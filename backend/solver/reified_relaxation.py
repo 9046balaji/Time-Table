@@ -43,10 +43,19 @@ class ReifiedRelaxationManager:
         "HC-05_CAPACITY_FIT": 100000,
     }
 
-    def __init__(self, model: Optional[Any] = None):
+    def __init__(
+        self,
+        model: Optional[Any] = None,
+        penalty_overrides: Optional[Dict[str, int]] = None,
+    ):
         self.model = model
         self.reified_literals: Dict[str, Dict[str, Any]] = {}
         self.penalty_terms: List[Any] = []
+        self.penalty_overrides: Dict[str, int] = {
+            k.upper().strip(): int(v)
+            for k, v in (penalty_overrides or {}).items()
+            if not self.is_immutable(k) and isinstance(v, int) and v > 0
+        }
 
     def is_immutable(self, rule_id: str) -> bool:
         """Checks if a rule is an immutable invariant that can never be relaxed."""
@@ -54,8 +63,11 @@ class ReifiedRelaxationManager:
         return any(rule_upper == inv or inv in rule_upper for inv in self.IMMUTABLE_INVARIANTS)
 
     def get_penalty_weight(self, rule_id: str) -> int:
-        """Retrieves objective penalty weight according to the relaxation hierarchy."""
+        """Retrieves objective penalty weight according to tenant overrides or default hierarchy."""
         rule_upper = rule_id.upper().strip()
+        for key, weight in self.penalty_overrides.items():
+            if key in rule_upper or rule_upper == key:
+                return weight
         for key, weight in self.RELAXATION_PENALTIES.items():
             if key in rule_upper:
                 return weight

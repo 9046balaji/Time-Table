@@ -50,42 +50,70 @@ def _normalize_genetic_algorithm_result(raw_result: Any, expected_entries: int) 
     return result
 
 
-def _calendar_candidate_errors(entries: Any, time_slots: Any) -> list[str]:
-    """Check every candidate period against the explicit legacy tenant grid."""
+def _calendar_candidate_errors(
+    entries: Any,
+    time_slots: Any,
+    *,
+    allow_dynamic: Optional[bool] = None,
+) -> list[str]:
+    """Check every candidate period against the explicit tenant grid (legacy 6x8 or dynamic)."""
     try:
         from app.services.solver_calendar_inputs import validate_legacy_solver_time_slots
+        from backend.solver.dynamic_constraint_compiler import TimeGridTopology
     except ImportError:
         from backend.app.services.solver_calendar_inputs import validate_legacy_solver_time_slots
+        from solver.dynamic_constraint_compiler import TimeGridTopology
     try:
         from backend.solver.constraints import ConstraintRules
     except ImportError:
         from solver.constraints import ConstraintRules
-    try:
-        available = validate_legacy_solver_time_slots(time_slots)
-    except (TypeError, ValueError) as exc:
-        return [str(exc)]
-    # Solver-specific global exclusions are stricter than calendar availability.
+
+    has_dynamic_metadata = isinstance(time_slots, list) and any(
+        isinstance(row, dict) and (
+            str(row.get("day") or "").strip().upper() in {"SUN", "SUNDAY"}
+            or (isinstance(row.get("period"), int) and not isinstance(row.get("period"), bool) and row["period"] > 8)
+            or row.get("shift_id") is not None
+            or row.get("interval_type") is not None
+        )
+        for row in time_slots
+    )
+    use_dynamic = has_dynamic_metadata if allow_dynamic is None else allow_dynamic
+
     aliases = {
         "MONDAY": "MON", "TUESDAY": "TUE", "WEDNESDAY": "WED",
-        "THURSDAY": "THU", "FRIDAY": "FRI", "SATURDAY": "SAT",
+        "THURSDAY": "THU", "FRIDAY": "FRI", "SATURDAY": "SAT", "SUNDAY": "SUN",
     }
-    row_by_coordinate = {}
-    for row in time_slots:
-        if not isinstance(row, dict) or row.get("period") in (None, 0):
-            continue
-        raw_day = str(row.get("day") or "").strip().upper()
-        day = aliases.get(raw_day, raw_day[:3])
-        period = int(row["period"])
-        row_by_coordinate[(day, period)] = row
-    available = {
-        (day, period) for day, period in available
-        if not ConstraintRules.is_break_slot(
-            period,
-            str(row_by_coordinate[(day, period)].get("slot_name")
-                or row_by_coordinate[(day, period)].get("slot_label") or ""),
-        )
-        and not ConstraintRules.is_saturday_period_8_blocked(day, period)
-    }
+    if use_dynamic:
+        if not isinstance(time_slots, list) or not time_slots:
+            return ["An explicit non-empty solver time-slot list is required"]
+        topology = TimeGridTopology.from_time_slots(time_slots)
+        available = set(topology.slot_by_day_period.keys())
+        max_span_bound = topology.max_period
+    else:
+        try:
+            available = validate_legacy_solver_time_slots(time_slots)
+        except (TypeError, ValueError) as exc:
+            return [str(exc)]
+        # Solver-specific global exclusions are stricter than calendar availability.
+        row_by_coordinate = {}
+        for row in time_slots:
+            if not isinstance(row, dict) or row.get("period") in (None, 0):
+                continue
+            raw_day = str(row.get("day") or "").strip().upper()
+            day = aliases.get(raw_day, raw_day[:3])
+            period = int(row["period"])
+            row_by_coordinate[(day, period)] = row
+        available = {
+            (day, period) for day, period in available
+            if not ConstraintRules.is_break_slot(
+                period,
+                str(row_by_coordinate[(day, period)].get("slot_name")
+                    or row_by_coordinate[(day, period)].get("slot_label") or ""),
+            )
+            and not ConstraintRules.is_saturday_period_8_blocked(day, period)
+        }
+        max_span_bound = 8
+
     if not isinstance(entries, list):
         return ["Candidate entries are not a list"]
     errors: list[str] = []
@@ -105,7 +133,7 @@ def _calendar_candidate_errors(entries: Any, time_slots: Any) -> list[str]:
         except (TypeError, ValueError):
             errors.append(f"candidate row {index} has an invalid period or span")
             continue
-        if str(raw_period).strip() not in {str(period), f"{period}.0"} or span < 1 or span > 8:
+        if str(raw_period).strip() not in {str(period), f"{period}.0"} or span < 1 or span > max_span_bound:
             errors.append(f"candidate row {index} has an invalid period or span")
             continue
         missing = [(day, p) for p in range(period, period + span) if (day, p) not in available]

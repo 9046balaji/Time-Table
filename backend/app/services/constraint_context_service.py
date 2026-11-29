@@ -42,6 +42,26 @@ _BLOCK_VIRTUAL_RE = re.compile(r"\b(?:VIRTUAL|LIBRARY)\b", re.IGNORECASE)
 NON_RELAXABLE_HARD_CONSTRAINT_CODES = frozenset(f"HC-{number:02d}" for number in range(1, 16))
 
 
+async def _table_exists(session: AsyncSession, table_name: str) -> bool:
+    try:
+        dialect = getattr(getattr(session.get_bind(), "dialect", None), "name", "")
+        if dialect == "postgresql":
+            res = await session.execute(
+                text("SELECT to_regclass(:tname) IS NOT NULL"),
+                {"tname": f"public.{table_name}"},
+            )
+            return bool(res.scalar())
+        if dialect == "sqlite":
+            res = await session.execute(
+                text("SELECT 1 FROM sqlite_master WHERE type='table' AND name=:tname"),
+                {"tname": table_name},
+            )
+            return res.scalar() is not None
+    except Exception:
+        return False
+    return False
+
+
 class ConstraintContextService:
     """
     Cached, database-backed provider for all domain constraints and entity topologies.
@@ -388,6 +408,98 @@ class ConstraintContextService:
             except Exception as ce:
                 raise RuntimeError("Constraint definitions could not be loaded/compiled; solver configuration is unavailable") from ce
 
+            # 8. Institution Calendar Metadata & Phase 3 Hierarchy/Capability Profiles
+            from app.models.institution import Institution
+            inst_row = (await session.execute(select(Institution).where(Institution.id == institution_id))).scalar_one_or_none()
+            if inst_row is not None and isinstance(inst_row.working_days, list) and inst_row.working_days:
+                state["operating_days"] = tuple(
+                    _DAY_ALIASES.get(str(d).strip().upper(), str(d).strip().upper()[:3])
+                    for d in inst_row.working_days
+                )
+            else:
+                state["operating_days"] = ("MON", "TUE", "WED", "THU", "FRI", "SAT")
+            state["max_periods_per_day"] = int(getattr(inst_row, "daily_periods", None) or 8)
+
+            state["room_profiles"] = {}
+            state["section_profiles"] = {}
+            state["subject_profiles"] = {}
+            state["elective_baskets"] = []
+            state["section_batches"] = {}
+
+            if await _table_exists(session, "room_profiles"):
+                from app.models.campus import RoomProfile
+                rps = (await session.execute(select(RoomProfile).where(RoomProfile.institution_id == institution_id))).scalars().all()
+                state["room_profiles"] = {
+                    int(rp.room_id): {
+                        "campus_id": rp.campus_id,
+                        "building_id": rp.building_id,
+                        "equipment_tags": list(rp.equipment_tags or []),
+                        "is_ada_accessible": bool(rp.is_ada_accessible),
+                        "allowed_shift_codes": rp.allowed_shift_codes,
+                    }
+                    for rp in rps
+                }
+            if await _table_exists(session, "section_profiles"):
+                from app.models.campus import SectionProfile
+                sps = (await session.execute(select(SectionProfile).where(SectionProfile.institution_id == institution_id))).scalars().all()
+                state["section_profiles"] = {
+                    int(sp.section_id): {
+                        "campus_id": sp.campus_id,
+                        "program_id": sp.program_id,
+                        "regulation_id": sp.regulation_id,
+                        "shift_code": sp.shift_code,
+                    }
+                    for sp in sps
+                }
+            if await _table_exists(session, "subject_profiles"):
+                from app.models.campus import SubjectProfile
+                subps = (await session.execute(select(SubjectProfile).where(SubjectProfile.institution_id == institution_id))).scalars().all()
+                state["subject_profiles"] = {
+                    int(sp.subject_id): {
+                        "delivery_modality": sp.delivery_modality,
+                        "required_equipment_tags": list(sp.required_equipment_tags or []),
+                        "lab_batch_required": bool(sp.lab_batch_required),
+                    }
+                    for sp in subps
+                }
+            if await _table_exists(session, "elective_baskets") and await _table_exists(session, "elective_basket_subjects"):
+                from app.models.institution_config import ElectiveBasket, ElectiveBasketSubject
+                bs = (await session.execute(select(ElectiveBasket).where(
+                    ElectiveBasket.institution_id == institution_id,
+                    ElectiveBasket.is_active == True,
+                ))).scalars().all()
+                if bs:
+                    ebs = (await session.execute(select(ElectiveBasketSubject).where(
+                        ElectiveBasketSubject.institution_id == institution_id,
+                        ElectiveBasketSubject.basket_id.in_([b.id for b in bs]),
+                    ))).scalars().all()
+                    eb_map: Dict[int, List[int]] = {}
+                    for item in ebs:
+                        eb_map.setdefault(int(item.basket_id), []).append(int(item.subject_id))
+                    state["elective_baskets"] = [
+                        {
+                            "id": b.id,
+                            "code": b.code,
+                            "name": b.name,
+                            "year_level": b.year_level,
+                            "slots_per_week": b.slots_per_week,
+                            "subject_ids": eb_map.get(int(b.id), []),
+                            "is_active": b.is_active,
+                        }
+                        for b in bs
+                    ]
+            if await _table_exists(session, "section_batches"):
+                from app.models.institution_config import SectionBatch
+                batches = (await session.execute(select(SectionBatch).where(SectionBatch.institution_id == institution_id))).scalars().all()
+                sb_map: Dict[int, List[Dict[str, Any]]] = {}
+                for b in batches:
+                    sb_map.setdefault(int(b.section_id), []).append({
+                        "id": b.id,
+                        "batch_name": b.batch_name,
+                        "student_count": b.student_count,
+                    })
+                state["section_batches"] = sb_map
+
             state["loaded_at"] = time.monotonic()
             state["shared_epoch"] = await cls._shared_epoch(institution_id)
             cls._tenant_caches[institution_id] = state
@@ -682,5 +794,45 @@ class ConstraintContextService:
         if rule is not None:
             return rule.get("parameters", {})
         return {}
+
+    @classmethod
+    def get_operating_days(cls, default: Tuple[str, ...] = ("MON", "TUE", "WED", "THU", "FRI", "SAT")) -> Tuple[str, ...]:
+        days = cls._state().get("operating_days")
+        return tuple(days) if days else default
+
+    @classmethod
+    def get_max_periods_per_day(cls, default: int = 8) -> int:
+        val = cls._state().get("max_periods_per_day")
+        return int(val) if isinstance(val, int) and val > 0 else default
+
+    @classmethod
+    def get_room_profiles(cls) -> Dict[int, Dict[str, Any]]:
+        return cls._state().get("room_profiles", {})
+
+    @classmethod
+    def get_section_profiles(cls) -> Dict[int, Dict[str, Any]]:
+        return cls._state().get("section_profiles", {})
+
+    @classmethod
+    def get_subject_profiles(cls) -> Dict[int, Dict[str, Any]]:
+        return cls._state().get("subject_profiles", {})
+
+    @classmethod
+    def get_elective_baskets(cls) -> List[Dict[str, Any]]:
+        return cls._state().get("elective_baskets", [])
+
+    @classmethod
+    def get_section_batches(cls) -> Dict[int, List[Dict[str, Any]]]:
+        return cls._state().get("section_batches", {})
+
+    @classmethod
+    def get_relaxation_weights(cls) -> Dict[str, int]:
+        weights: Dict[str, int] = {}
+        c_map = cls._state().get("constraints_by_code", {})
+        for code in ("HC-05", "HC-08", "HC-09", "HC-10"):
+            rule = c_map.get(code)
+            if rule and isinstance(rule.get("weight"), int) and rule["weight"] > 0:
+                weights[code] = int(rule["weight"])
+        return weights
 
 

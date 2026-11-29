@@ -3,7 +3,7 @@ import hashlib
 import json
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import List, Dict, Any, Set, Tuple, Optional
+from typing import List, Dict, Any, Set, Tuple, Optional, Sequence
 import sys
 import os
 _parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -166,6 +166,8 @@ class ConflictChecker:
     """
 
     IGNORED_ROOM_CODES: Set[str] = ConstraintRules.IGNORED_ROOM_CODES
+    _LEGACY_DAYS: Set[str] = {"MON", "TUE", "WED", "THU", "FRI", "SAT"}
+    _ALL_DAYS: Set[str] = {"MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"}
     _DAY_ALIASES = {
         "MON": "MON", "MONDAY": "MON",
         "TUE": "TUE", "TUES": "TUE", "TUESDAY": "TUE",
@@ -173,7 +175,39 @@ class ConflictChecker:
         "THU": "THU", "THUR": "THU", "THURS": "THU", "THURSDAY": "THU",
         "FRI": "FRI", "FRIDAY": "FRI",
         "SAT": "SAT", "SATURDAY": "SAT",
+        "SUN": "SUN", "SUNDAY": "SUN",
     }
+
+    def __init__(
+        self,
+        *,
+        operating_days: Optional[Sequence[str]] = None,
+        max_period: Optional[int] = None,
+        time_slots: Optional[List[Dict[str, Any]]] = None,
+        allow_dynamic_calendar: bool = False,
+    ) -> None:
+        self.allow_dynamic_calendar = bool(
+            allow_dynamic_calendar
+            or operating_days is not None
+            or max_period is not None
+            or time_slots is not None
+        )
+        self._topology = None
+        if time_slots is not None:
+            from backend.solver.dynamic_constraint_compiler import TimeGridTopology
+            self._topology = TimeGridTopology.from_time_slots(time_slots, working_days=operating_days)
+            self.operating_days: Tuple[str, ...] = self._topology.operating_days
+            self.max_period: int = int(max_period or self._topology.max_period)
+        elif operating_days is not None or max_period is not None or allow_dynamic_calendar:
+            self.operating_days = (
+                tuple(self._DAY_ALIASES.get(str(d).strip().upper(), str(d).strip().upper()[:3]) for d in operating_days)
+                if operating_days
+                else ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+            )
+            self.max_period = int(max_period or 16)
+        else:
+            self.operating_days = ("MON", "TUE", "WED", "THU", "FRI", "SAT")
+            self.max_period = 8
 
     @staticmethod
     def _get_attr(slot: Any, key: str, default: Any = None) -> Any:
@@ -183,7 +217,14 @@ class ConflictChecker:
         return getattr(slot, key, default)
 
     @classmethod
-    def _normalize_candidate_coordinates(cls, slot: Any) -> Tuple[Optional[str], Optional[int], List[str]]:
+    def _normalize_candidate_coordinates(
+        cls,
+        slot: Any,
+        *,
+        allowed_days: Optional[Set[str]] = None,
+        max_period: int = 8,
+        dynamic_mode: bool = False,
+    ) -> Tuple[Optional[str], Optional[int], List[str]]:
         """Validate coordinates needed for independent temporal/resource checks."""
         raw_period = cls._get_attr(slot, "period", None)
         period: Optional[int] = None
@@ -201,17 +242,29 @@ class ConflictChecker:
         else:
             period_error = "missing_period" if raw_period is None else "invalid_period_type_or_value"
 
+        eff_days = allowed_days if allowed_days is not None else cls._LEGACY_DAYS
         reasons: List[str] = []
         if period_error:
             reasons.append(period_error)
-        elif period is None or not 1 <= period <= 8:
-            reasons.append("period_outside_supported_mon_sat_p1_p8_calendar")
+        elif period is None or not 1 <= period <= max_period:
+            reasons.append(
+                "period_outside_supported_calendar"
+                if dynamic_mode
+                else "period_outside_supported_mon_sat_p1_p8_calendar"
+            )
 
         raw_day = cls._get_attr(slot, "day", None)
         day_token = ConstraintRules.normalize_string(str(raw_day)) if raw_day is not None else ""
         day = cls._DAY_ALIASES.get(day_token)
-        if not day:
-            reasons.append("missing_day" if not day_token else "day_outside_supported_mon_sat_calendar")
+        if not day or day not in eff_days:
+            if not day_token:
+                reasons.append("missing_day")
+            else:
+                reasons.append(
+                    "day_outside_supported_calendar"
+                    if dynamic_mode
+                    else "day_outside_supported_mon_sat_calendar"
+                )
         return day, period, reasons
 
     def detect_conflicts(self, parsed_result: Any, check_extended_rules: bool = False, context: Dict[str, Any] | None = None) -> ClashReport:
@@ -355,12 +408,39 @@ class ConflictChecker:
                 return True
             return False
 
+        ctx_days = (context or {}).get("operating_days")
+        ctx_max_period = (context or {}).get("max_period")
+        ctx_time_slots = (context or {}).get("time_slots")
+        ctx_dynamic = bool((context or {}).get("allow_dynamic_calendar", False))
+
+        eff_topology = self._topology
+        if ctx_time_slots is not None:
+            from backend.solver.dynamic_constraint_compiler import TimeGridTopology
+            eff_topology = TimeGridTopology.from_time_slots(ctx_time_slots, working_days=ctx_days)
+
+        eff_dynamic = bool(self.allow_dynamic_calendar or ctx_dynamic or ctx_days is not None or ctx_max_period is not None or ctx_time_slots is not None)
+        if eff_topology is not None:
+            eff_allowed_days = set(eff_topology.operating_days)
+            eff_max_period = int(ctx_max_period or eff_topology.max_period)
+        elif eff_dynamic:
+            eff_allowed_days = (
+                {self._DAY_ALIASES.get(str(d).strip().upper(), str(d).strip().upper()[:3]) for d in ctx_days}
+                if ctx_days
+                else set(self.operating_days)
+            )
+            eff_max_period = int(ctx_max_period or self.max_period)
+        else:
+            eff_allowed_days = set(self._LEGACY_DAYS)
+            eff_max_period = 8
+
         # Pre-scan valid slots so we know whether the input uses explicit per-period
         # projected rows (e.g. both MON P3 and MON P4 for a span=2 practical) or an
         # unexpanded multi-period session row carrying span_periods > 1.
         explicit_period_coords: Set[Tuple[str, int, str, str]] = set()
         for slot in slots:
-            day_norm, period, coordinate_errors = self._normalize_candidate_coordinates(slot)
+            day_norm, period, coordinate_errors = self._normalize_candidate_coordinates(
+                slot, allowed_days=eff_allowed_days, max_period=eff_max_period, dynamic_mode=eff_dynamic
+            )
             if coordinate_errors or day_norm is None or period is None:
                 continue
             sec_raw = str(self._get_attr(slot, "section", "") or self._get_attr(slot, "section_id", "") or "").strip().upper()
@@ -375,7 +455,9 @@ class ConflictChecker:
         position_valid_slots: List[Any] = []
 
         for entry_index, slot in enumerate(slots):
-            day_norm, period, coordinate_errors = self._normalize_candidate_coordinates(slot)
+            day_norm, period, coordinate_errors = self._normalize_candidate_coordinates(
+                slot, allowed_days=eff_allowed_days, max_period=eff_max_period, dynamic_mode=eff_dynamic
+            )
             if coordinate_errors:
                 report.candidate_coordinate_unevaluated_items += 1
                 raw_day = self._get_attr(slot, "day", None)
@@ -417,10 +499,10 @@ class ConflictChecker:
             occupied_periods = (
                 [period]
                 if span == 1 or has_explicit_sibling_row
-                else [p for p in range(period, min(8, period + span - 1) + 1)]
+                else [p for p in range(period, min(eff_max_period, period + span - 1) + 1)]
             )
 
-            if not has_explicit_sibling_row and period + span - 1 > 8:
+            if not has_explicit_sibling_row and period + span - 1 > eff_max_period:
                 report.lab_continuity_clashes += 1
                 report.details.append(
                     ClashDetail(
@@ -432,7 +514,7 @@ class ConflictChecker:
                         subject_a=subject_code,
                         section_b="N/A",
                         subject_b="N/A",
-                        message=f"[SPAN_BOUNDS_CLASH] {day_norm} P{period} span={span} overflows Period-8 for {section}",
+                        message=f"[SPAN_BOUNDS_CLASH] {day_norm} P{period} span={span} overflows Period-{eff_max_period} for {section}",
                     )
                 )
 

@@ -582,11 +582,37 @@ class ConstraintRules:
         return {"min_hours": 0, "max_hours": 20, "is_numeric": False, "raw": s, "is_comment": True}
 
     @classmethod
-    def is_valid_lab_pair(cls, p1: int, p2: int, day: str = "MON") -> bool:
+    def derive_break_guard_pairs(cls, time_slots: Optional[List[Dict[str, Any]]] = None) -> Set[Tuple[int, int]]:
+        """Derive contiguous period pairs separated by breaks from tenant time_slots."""
+        if not time_slots:
+            return set(cls.BREAK_GUARD_PAIRS)
+        from backend.solver.dynamic_constraint_compiler import TimeGridTopology
+        return TimeGridTopology.from_time_slots(time_slots).break_guard_pairs
+
+    @classmethod
+    def derive_valid_lab_start_periods(
+        cls, time_slots: Optional[List[Dict[str, Any]]] = None, span: int = 2
+    ) -> Set[int]:
+        """Derive valid continuous lab start periods dynamically from tenant time_slots."""
+        if not time_slots:
+            return set(cls.VALID_LAB_START_PERIODS)
+        from backend.solver.dynamic_constraint_compiler import TimeGridTopology
+        return TimeGridTopology.from_time_slots(time_slots).valid_lab_starts_union(span=span)
+
+    @classmethod
+    def is_valid_lab_pair(
+        cls,
+        p1: int,
+        p2: int,
+        day: str = "MON",
+        time_slots: Optional[List[Dict[str, Any]]] = None,
+    ) -> bool:
         """HC-08: Lab Consecutiveness & Break Guard validation."""
         if not cls.is_constraint_active("HC-08", default=True):
             return True
-        day_norm = cls.normalize_string(day)
+        if time_slots:
+            from backend.solver.dynamic_constraint_compiler import TimeGridTopology
+            return p2 == p1 + 1 and TimeGridTopology.from_time_slots(time_slots).is_valid_span(day, p1, span=2)
         if (p1, p2) in cls.BREAK_GUARD_PAIRS:
             return False
         return p1 in cls.VALID_LAB_START_PERIODS and p2 == p1 + 1

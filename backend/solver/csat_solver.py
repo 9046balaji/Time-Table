@@ -233,6 +233,7 @@ class SolverConfig(BaseModel):
     objective_weights: Dict[str, int] = Field(default_factory=dict)
     use_beam_search: bool = False
     beam_width: int = 2
+    allow_dynamic_calendar: bool = False
     stop_after_first_solution: bool = False
 
 
@@ -559,6 +560,12 @@ class CPSATSolver:
         blocked_faculty_slots: Optional[Set[Tuple[Any, Any]]] = None,
         locked_slot_assignments: Optional[List[Dict[str, Any]]] = None,
         allow_soft_quota_slack: bool = False,
+        allow_dynamic_calendar: Optional[bool] = None,
+        elective_baskets: Optional[List[Dict[str, Any]]] = None,
+        room_profiles: Optional[Dict[Any, Dict[str, Any]]] = None,
+        section_profiles: Optional[Dict[Any, Dict[str, Any]]] = None,
+        subject_profiles: Optional[Dict[Any, Dict[str, Any]]] = None,
+        section_batches: Optional[Dict[Any, List[Dict[str, Any]]]] = None,
     ) -> Dict[str, Any]:
         """
         Executes CP-SAT constraint optimization across section timetable demands.
@@ -566,22 +573,92 @@ class CPSATSolver:
         """
         if max_classes_per_teacher_per_day is None:
             max_classes_per_teacher_per_day = ConstraintRules.get_faculty_daily_cap()
-        # This solver still has ACSE's six-day, eight-period static constraints.
-        # Reject direct callers that pass a different coordinate space instead
-        # of silently dropping unsupported slots or scheduling into them.
+        is_dynamic_calendar = bool(
+            allow_dynamic_calendar
+            if allow_dynamic_calendar is not None
+            else getattr(self.config, "allow_dynamic_calendar", False)
+        )
         try:
-            from app.services.solver_calendar_inputs import validate_legacy_solver_time_slots
-            validate_legacy_solver_time_slots(time_slots)
+            from backend.solver.dynamic_constraint_compiler import (
+                TimeGridTopology,
+                apply_cbcs_elective_basket_sync,
+                is_room_eligible_for_profile,
+                preflight_pigeonhole_audit,
+            )
         except ImportError:
-            from backend.app.services.solver_calendar_inputs import validate_legacy_solver_time_slots
-            validate_legacy_solver_time_slots(time_slots)
+            from solver.dynamic_constraint_compiler import (
+                TimeGridTopology,
+                apply_cbcs_elective_basket_sync,
+                is_room_eligible_for_profile,
+                preflight_pigeonhole_audit,
+            )
+
+        if is_dynamic_calendar:
+            try:
+                from app.services.solver_calendar_inputs import InvalidSolverCalendar
+            except ImportError:
+                from backend.app.services.solver_calendar_inputs import InvalidSolverCalendar
+            topology = TimeGridTopology.from_time_slots(time_slots)
+            if not topology.usable_teaching_slots:
+                raise InvalidSolverCalendar("Dynamic calendar contains no usable teaching slots")
+        else:
+            # Preserve strict legacy six-day / eight-period validation unless opted into dynamic TimeGrid
+            try:
+                from app.services.solver_calendar_inputs import validate_legacy_solver_time_slots
+                validate_legacy_solver_time_slots(time_slots)
+            except ImportError:
+                from backend.app.services.solver_calendar_inputs import validate_legacy_solver_time_slots
+                validate_legacy_solver_time_slots(time_slots)
+            topology = TimeGridTopology.from_time_slots(time_slots)
+
         start_perf_counter = time.perf_counter()
         try:
             from app.services.constraint_context_service import ConstraintContextService
         except ImportError:
             custom_rules = []
+            eff_elective_baskets = list(elective_baskets or [])
+            eff_room_profiles = dict(room_profiles or {})
+            eff_section_profiles = dict(section_profiles or {})
+            eff_subject_profiles = dict(subject_profiles or {})
+            eff_section_batches = dict(section_batches or {})
         else:
             custom_rules = ConstraintContextService.get_active_custom_rules()
+            eff_elective_baskets = list(
+                elective_baskets if elective_baskets is not None else ConstraintContextService.get_elective_baskets()
+            )
+            eff_room_profiles = dict(
+                room_profiles if room_profiles is not None else ConstraintContextService.get_room_profiles()
+            )
+            eff_section_profiles = dict(
+                section_profiles if section_profiles is not None else ConstraintContextService.get_section_profiles()
+            )
+            eff_subject_profiles = dict(
+                subject_profiles if subject_profiles is not None else ConstraintContextService.get_subject_profiles()
+            )
+            eff_section_batches = dict(
+                section_batches if section_batches is not None else ConstraintContextService.get_section_batches()
+            )
+
+        if is_dynamic_calendar and sections and section_subjects:
+            pf = preflight_pigeonhole_audit(
+                sections,
+                section_subjects,
+                rooms,
+                time_slots,
+                room_profiles=eff_room_profiles,
+                section_profiles=eff_section_profiles,
+                subject_profiles=eff_subject_profiles,
+                section_batches=eff_section_batches,
+            )
+            if not pf["feasible"]:
+                return {
+                    "status": "INFEASIBLE",
+                    "entries": [],
+                    "entries_count": 0,
+                    "runtime_seconds": round(time.perf_counter() - start_perf_counter, 4),
+                    "preflight_blockers": pf["blockers"],
+                    "solver_diagnostics": {"preflight": pf},
+                }
 
         logger.info(
             "[CP-SAT Solver] Entering solve(): %d sections, %d subjects, %d rooms, %d slots (hierarchical=%s, timeout=%ds)",
@@ -639,6 +716,12 @@ class CPSATSolver:
                 max_classes_per_teacher_per_day=max_classes_per_teacher_per_day,
                 warm_start_hints=warm_start_hints,
                 locked_slot_assignments=locked_slot_assignments,
+                allow_dynamic_calendar=is_dynamic_calendar,
+                elective_baskets=eff_elective_baskets,
+                room_profiles=eff_room_profiles,
+                section_profiles=eff_section_profiles,
+                subject_profiles=eff_subject_profiles,
+                section_batches=eff_section_batches,
             )
 
         model_build_perf_counter = time.perf_counter()
@@ -1249,12 +1332,22 @@ class CPSATSolver:
                     sec_capacity = max(sec_capacity, combined_group_capacity.get((s_id, sub_id), 0))
                     compat_pool = [
                         r for r in room_pool
-                        if (r.get("capacity", 60) >= sec_capacity)
-                        and ConstraintRules.is_room_compatible(
+                        if ConstraintRules.is_room_compatible(
                             sub_type,
                             r.get("room_type", "classroom"),
                             r.get("code") or str(r.get("id")),
                             sub_code,
+                        )
+                        and is_room_eligible_for_profile(
+                            section_id=s_id,
+                            subject_id=sub_id,
+                            room=r,
+                            section_strength=sec_capacity,
+                            room_profiles=eff_room_profiles,
+                            section_profiles=eff_section_profiles,
+                            subject_profiles=eff_subject_profiles,
+                            section_batches=eff_section_batches,
+                            raw_subject_id=ss.get("_raw_subject_id") or ss.get("subject_record_id"),
                         )
                     ]
                     removed_rooms = [r for r in room_pool if r not in compat_pool]
@@ -1435,10 +1528,13 @@ class CPSATSolver:
                             p08_domains.exclude_slot(p08_component_key, "long_practical_period_1_2_guard", t, len(room_pool))
                             continue
 
-                    # Domain Pruning 2: Minors/Honors Global Slot Protection (HC-09: Strictly WED P7-P8 & THU P7-P8)
+                    # Domain Pruning 2: Minors/Honors Global Slot Protection (parameterized from HC-09 config)
+                    mh_cfg = ConstraintRules.get_minors_honors_config()
+                    mh_days = set(mh_cfg.get("days", ["WED", "THU"]))
+                    mh_periods = set(mh_cfg.get("periods", [7, 8]))
                     is_minors_sub = self.is_minors_subject(sub_code, sub_type, ss.get("name", ""))
                     if is_minors_sub:
-                        if not (t_day in ("WED", "THU") and t_p in (7, 8)):
+                        if not (t_day in mh_days and t_p in mh_periods):
                             p08_domains.exclude_slot(p08_component_key, "minors_honors_window", t, len(room_pool))
                             continue
                     elif (
@@ -1447,8 +1543,8 @@ class CPSATSolver:
                             if self.config.minors_honors_scope_mode == "section_enrollment"
                             else has_minors_scope
                         )
-                        and t_day in ("WED", "THU")
-                        and t_p in (7, 8)
+                        and t_day in mh_days
+                        and t_p in mh_periods
                     ):
                         # Non-minors cannot displace Minors cohort slots for sections in minors scope
                         p08_domains.exclude_slot(p08_component_key, "protected_minors_honors_cohort_slot", t, len(room_pool))
@@ -1515,23 +1611,24 @@ class CPSATSolver:
                             p08_domains.exclude_slot(p08_component_key, "leadership_faculty_period_1_2_ban", t, len(room_pool))
                             continue
 
-                    # Domain Pruning 6: HC-15 Wednesday P5 Counselling Lock
-                    # WED P5 is reserved for Student Mentoring & Counselling for sections with counselling in syllabus (Rule S11)
+                    # Domain Pruning 6: HC-15 Mentoring & Counselling Lock (parameterized / skipped in non-VFSTR dynamic mode unless configured)
                     sec_has_counselling = any(
                         self.is_counselling_subject(item.get("subject_code"), item.get("subject_type"), item.get("name"))
                         for item in sec_subjs
                     )
                     is_counselling = self.is_counselling_subject(sub_code, sub_type, ss.get("name", ""))
+                    hc15_params = ConstraintRules.get_constraint_parameters("HC-15")
+                    hc15_day = str(hc15_params.get("day", "WED")).strip().upper()[:3] if hc15_params else "WED"
+                    hc15_period = int(hc15_params.get("period", 5)) if hc15_params else 5
+                    enforce_universal_hc15 = (not is_dynamic_calendar) or bool(hc15_params) or sec_has_counselling
                     if is_counselling:
-                        # HC-15: Student Mentoring & Counselling is strictly locked to Wednesday Period 5
-                        if not (t_day == "WED" and t_p == 5):
+                        if not (t_day == hc15_day and t_p == hc15_period):
                             p08_domains.exclude_slot(p08_component_key, "counselling_wednesday_period_5_lock", t, len(room_pool))
                             continue
-                    elif t_day == "WED" and t_p == 5 and not (
+                    elif enforce_universal_hc15 and t_day == hc15_day and t_p == hc15_period and not (
                         self.is_library_subject(sub_code, sub_type, ss.get("name", ""))
                         or any(k in sub_code for k in ("CRT", "IIC", "ADVISORY", "COUNSELL", "COUNSEL"))
                     ):
-                        # HC-15: Wednesday Period 5 (11:50-12:40) is universally locked for Student Mentoring & Counselling
                         p08_domains.exclude_slot(p08_component_key, "universally_locked_wednesday_period_5_counselling", t, len(room_pool))
                         continue
 
@@ -1770,8 +1867,8 @@ class CPSATSolver:
                 if policy_limit is None or int(policy_limit) >= 2:
                     continue
                 subject_id = subject.get("subject_id")
-                for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT"):
-                    for period in range(1, 8):
+                for day in topology.operating_days:
+                    for period in range(1, topology.max_period):
                         first_slot = slot_by_day_p.get((day, period))
                         second_slot = slot_by_day_p.get((day, period + 1))
                         if first_slot is None or second_slot is None:
@@ -2080,17 +2177,19 @@ class CPSATSolver:
                 for ss in sec_subjs_by_sec.get(s_id, [])
                 if not self.is_self_directed_subject(ss.get("subject_type", "L"), ss.get("subject_code", ""), ss.get("name", ""))
             )
-            min_needed_per_day = (sec_needed + 5) // 6 if sec_needed > 0 else 6
+            num_days = max(1, len(topology.operating_days))
+            min_needed_per_day = (sec_needed + num_days - 1) // num_days if sec_needed > 0 else min(6, topology.max_period)
             is_fourth_sec_inst = (parsed_sec_yr == 4)
-            cap_limit = 7 if (is_fourth_sec_inst and day not in ("WED", "THU")) else 8
+            cap_limit = min(topology.max_period, 7 if (is_fourth_sec_inst and not is_dynamic_calendar and day not in ("WED", "THU")) else topology.max_period)
             effective_cap = min(cap_limit, max(daily_cap, min_needed_per_day))
             sec_day_slack = model.new_int_var(0, len(sec_daily_teaching_vars), f"sec_day_slack_{s_id}_{day}")
             model.add(sum(sec_daily_teaching_vars) <= effective_cap + sec_day_slack)
             obj_terms.append(sec_day_slack * 80)
 
-            # Minimum daily teaching load on regular instructional days (MON-FRI):
+            # Minimum daily teaching load on regular instructional days:
             # Prevents "orphan days" where a student comes in for only 1 or 2 isolated periods
-            if day in ("MON", "TUE", "WED", "THU", "FRI") and sec_needed >= 18:
+            regular_days = set(topology.operating_days) - {"SAT"}
+            if day in regular_days and sec_needed >= max(12, num_days * 3):
                 min_daily_target = 3
                 day_under_var = model.new_int_var(0, min_daily_target, f"sec_day_under_{s_id}_{day}")
                 model.add(sum(sec_daily_teaching_vars) + day_under_var >= min_daily_target)
@@ -2188,23 +2287,36 @@ class CPSATSolver:
                         num_sessions = span_session_count + singleton_session_count
                         sec_lab_count[s_id] += num_sessions
 
-                        # HC-08: Practical sessions are strictly max 2 continuous periods
-                        # 2-hour practical sessions can start at Periods [1, 3, 4, 6, 7]
-                        valid_start_periods = [1, 3, 4, 6, 7]
+                        # HC-08: Practical sessions are bounded by dynamic break-free spans
+                        dynamic_starts_by_day = (
+                            topology.valid_lab_starts_by_day(span=effective_c_slots)
+                            if is_dynamic_calendar
+                            else None
+                        )
+                        mh_cfg = ConstraintRules.get_minors_honors_config()
+                        mh_days = set(mh_cfg.get("days", ["WED", "THU"]))
+                        mh_periods = set(mh_cfg.get("periods", [7, 8]))
+                        hc15_params = ConstraintRules.get_constraint_parameters("HC-15")
+                        hc15_day = str(hc15_params.get("day", "WED")).strip().upper()[:3] if hc15_params else "WED"
+                        hc15_period = int(hc15_params.get("period", 5)) if hc15_params else 5
+                        enforce_universal_hc15 = (not is_dynamic_calendar) or bool(hc15_params) or sec_has_counselling
 
                         session_start_vars = []
-                        # IDP and practicals can run across the approved six-day calendar.
-                        days_pool = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
+                        days_pool = list(topology.operating_days)
                         for lab_day in days_pool:
                             day_valid_starts = []
-                            for p in valid_start_periods:
-                                # On WED, any lab spanning across Period 5 hits Counselling (HC-15) if section has counselling
-                                if sec_has_counselling and lab_day == "WED" and p <= 5 and (p + effective_c_slots - 1) >= 5:
-                                    continue
-                                # On WED & THU, Year 3 or minors-scope afternoon lab spanning Period 7 or 8 hits Minors/Honors (HC-09)
+                            cand_starts = (
+                                dynamic_starts_by_day.get(lab_day, [])
+                                if dynamic_starts_by_day is not None
+                                else [1, 3, 4, 6, 7]
+                            )
+                            for p in cand_starts:
+                                if (sec_has_counselling or enforce_universal_hc15) and lab_day == hc15_day and p <= hc15_period and (p + effective_c_slots - 1) >= hc15_period:
+                                    if sec_has_counselling:
+                                        continue
                                 if (not is_minors_sub and (is_third_year or sec_has_minors_scope)
-                                        and lab_day in ("WED", "THU")
-                                        and (p + effective_c_slots - 1) >= 7):
+                                        and lab_day in mh_days
+                                        and any(occ_p in mh_periods for occ_p in range(p, p + effective_c_slots))):
                                     continue
                                 day_valid_starts.append(p)
 
@@ -2261,13 +2373,18 @@ class CPSATSolver:
                         singleton_start_vars = []
                         if singleton_session_count:
                             for lab_day in days_pool:
-                                for p in valid_start_periods:
-                                    if lab_day == "SAT" and p > 5:
+                                singleton_cands = (
+                                    dynamic_starts_by_day.get(lab_day, [])
+                                    if dynamic_starts_by_day is not None
+                                    else [1, 3, 4, 6, 7]
+                                )
+                                for p in singleton_cands:
+                                    if (not is_dynamic_calendar) and lab_day == "SAT" and p > 5:
                                         continue
-                                    if lab_day == "WED" and p == 5:
+                                    if (sec_has_counselling or not is_dynamic_calendar) and lab_day == hc15_day and p == hc15_period:
                                         continue
                                     if (not is_minors_sub and is_third_year
-                                            and lab_day in ("WED", "THU") and p >= 7):
+                                            and lab_day in mh_days and p in mh_periods):
                                         continue
                                     time_id = slot_by_day_p.get((lab_day, p))
                                     if time_id is None:
@@ -2372,6 +2489,12 @@ class CPSATSolver:
                 p_div_slack = model.new_int_var(0, len(p_start_vars), f"lab_p_div_{s_id}_{start_p}")
                 model.add(sum(p_start_vars) <= max_allowed_at_p + p_div_slack)
                 obj_terms.append(p_div_slack * 10000)
+
+        # 6.6 CBCS Parallel Elective Basket Synchronization (Phase 4 Dynamic Compiler)
+        if eff_elective_baskets:
+            apply_cbcs_elective_basket_sync(
+                model, x, eff_elective_baskets, usable_slots, section_subjects
+            )
 
 
         # -----------------------------------------------------------------------
@@ -2806,13 +2929,14 @@ class CPSATSolver:
         # GAP 13 & Micro-Pattern 8: Student Schedule Compactness / Swiss-Cheese Prevention (SC-11)
         # Formulate complete daily prefix/suffix active indicators so EVERY internal idle hole is penalized.
         w_sc11_base = max(w_sc11, 450)  # Strong dominant weight to prevent holes
+        max_p_sc11 = topology.max_period
         for sec in sections:
             s_id = sec["id"]
             sec_info_name = str(sec.get("name") or s_id)
-            for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT"):
+            for day in topology.operating_days:
                 # Collect active indicator per period y_p
                 y_vars: Dict[int, Any] = {}
-                for p in range(1, 9):
+                for p in range(1, max_p_sc11 + 1):
                     t_id = slot_by_day_p.get((day, p), f"{day}_{p}")
                     v_list = vars_by_sec_slot.get((s_id, t_id), [])
                     if v_list:
@@ -2824,7 +2948,7 @@ class CPSATSolver:
 
                 # Prefix active indicators: u_p = 1 iff student started on or before period p
                 u_vars: Dict[int, Any] = {}
-                for p in range(1, 9):
+                for p in range(1, max_p_sc11 + 1):
                     if p == 1:
                         if y_vars[1] is not None:
                             u_vars[1] = y_vars[1]
@@ -2846,12 +2970,12 @@ class CPSATSolver:
 
                 # Suffix active indicators: v_p = 1 iff student has class on or after period p
                 v_vars: Dict[int, Any] = {}
-                for p in range(8, 0, -1):
-                    if p == 8:
-                        if y_vars[8] is not None:
-                            v_vars[8] = y_vars[8]
+                for p in range(max_p_sc11, 0, -1):
+                    if p == max_p_sc11:
+                        if y_vars[max_p_sc11] is not None:
+                            v_vars[max_p_sc11] = y_vars[max_p_sc11]
                         else:
-                            v_vars[8] = None
+                            v_vars[max_p_sc11] = None
                     else:
                         next_v = v_vars.get(p + 1)
                         curr_y = y_vars.get(p)
@@ -2866,9 +2990,8 @@ class CPSATSolver:
                         else:
                             v_vars[p] = None
 
-                # Detect and penalize every internal hole at p in 2..7:
-                # A hole exists if student started earlier (u_{p-1} == 1) AND has class later (v_{p+1} == 1) AND curr is empty (y_p == 0)
-                for p in range(2, 8):
+                # Detect and penalize every internal hole at p in 2..(max_p_sc11 - 1)
+                for p in range(2, max_p_sc11):
                     u_prev = u_vars.get(p - 1)
                     v_next = v_vars.get(p + 1)
                     curr_y = y_vars.get(p)
@@ -3094,7 +3217,12 @@ class CPSATSolver:
             except ImportError:
                 from solver.graph_feasibility import TimetableConflictGraph
 
-            conflict_graph = TimetableConflictGraph(sections, section_subjects, max_slots_per_week=len(usable_slots))
+            conflict_graph = TimetableConflictGraph(
+                sections,
+                section_subjects,
+                max_slots_per_week=len(usable_slots),
+                elective_baskets=eff_elective_baskets,
+            )
             auto_hints = conflict_graph.generate_warm_start_hints(usable_slots, rooms)
             for hint in auto_hints:
                 s_id = hint.get("section_id")
@@ -3358,7 +3486,7 @@ class CPSATSolver:
             try:
                 def _iis_builder(iis_model: Any, add_assumed: Any) -> None:
                     # Probe custom-rule interactions via solver-native IIS assumptions
-                    slot_var = iis_model.new_int_var(1, 8, "slot_probe")
+                    slot_var = iis_model.new_int_var(1, topology.max_period, "slot_probe")
                     for idx_r, (rule, _w) in enumerate(custom_rules[:25]):
                         if isinstance(rule, BanSlot):
                             add_assumed(f"ban_{rule.day}_P{rule.period}_{idx_r}", iis_model.add(slot_var != rule.period))
@@ -3671,8 +3799,14 @@ class CPSATSolver:
                 return None
             return r_c
 
+        try:
+            from app.services.constraint_context_service import ConstraintContextService
+            repair_max_period = ConstraintContextService.get_max_periods_per_day(default=8)
+        except Exception:
+            repair_max_period = 8
+
         def _is_slot_valid_for_entry(day_val: str, p_val: int, sec_val: str, sub_code_val: str, sub_type_val: str, fac_keys: Set[str]) -> bool:
-            if p_val < 1 or p_val > 8 or ConstraintRules.is_break_slot(p_val, ""):
+            if p_val < 1 or p_val > repair_max_period or ConstraintRules.is_break_slot(p_val, ""):
                 return False
             if day_val == "WED" and p_val == 5 and not self.is_counselling_subject(sub_code_val, sub_type_val) and not self.is_library_subject(sub_code_val, sub_type_val):
                 return False
@@ -3954,8 +4088,11 @@ class CPSATSolver:
             entry_lits: List[cp_model.IntVar] = []
             entry_cands: List[Tuple[cp_model.IntVar, str, int, str, int]] = []
 
+            mpr_max_p = max(
+                [8] + [int(e.get("period") or 8) for e in entries if e.get("period") is not None]
+            )
             for d in days:
-                for p in range(1, 9):
+                for p in range(1, mpr_max_p + 1):
                     if override and (d != override[0] or p != override[1]):
                         continue
                     if not override:
@@ -5711,13 +5848,20 @@ class CPSATSolver:
             isinstance(group, dict) and group.get("policy_exact_binding") is not True
             for group in (target_comb or [])
         )
-        clash_context = {"verified_solver_combined_groups": verified_solver_combined_groups}
+        clash_context = {
+            "verified_solver_combined_groups": verified_solver_combined_groups,
+            "time_slots": time_slots,
+            "allow_dynamic_calendar": bool(kwargs.get("allow_dynamic_calendar", getattr(cfg, "allow_dynamic_calendar", False))),
+        }
         if not verified_solver_combined_groups and has_legacy_combined_groups:
             clash_context["historical_cohort_inference"] = True
         if all_entries:
             try:
                 from backend.solver.conflict_checker import ConflictChecker
-                checker = ConflictChecker()
+                checker = ConflictChecker(
+                    time_slots=time_slots,
+                    allow_dynamic_calendar=bool(kwargs.get("allow_dynamic_calendar", getattr(cfg, "allow_dynamic_calendar", False))),
+                )
                 clash_rep = checker.detect(all_entries, context=clash_context)
                 clashes_before_repair = int(clash_rep.faculty_clashes + clash_rep.physical_room_clashes)
                 clashes_after_repair = clashes_before_repair
@@ -5939,7 +6083,10 @@ class CPSATSolver:
         except ImportError:
             from solver.conflict_checker import ConflictChecker, faculty_identity_key
 
-        checker = ConflictChecker()
+        checker = ConflictChecker(
+            time_slots=time_slots,
+            allow_dynamic_calendar=bool((context or {}).get("allow_dynamic_calendar", False)),
+        )
 
         classroom_pool = [
             str(r.get("code") or r.get("id")).strip().upper()

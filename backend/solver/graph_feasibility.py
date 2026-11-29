@@ -25,11 +25,24 @@ class TimetableConflictGraph:
         self,
         sections: List[Dict[str, Any]],
         section_subjects: List[Dict[str, Any]],
-        max_slots_per_week: int = 48,
+        max_slots_per_week: Optional[int] = None,
+        time_slots: Optional[List[Dict[str, Any]]] = None,
+        elective_baskets: Optional[List[Dict[str, Any]]] = None,
     ) -> None:
         self.sections = sections
         self.section_subjects = section_subjects
-        self.max_slots_per_week = max_slots_per_week
+        self.elective_baskets = elective_baskets or []
+        if max_slots_per_week is not None:
+            self.max_slots_per_week = max_slots_per_week
+        elif time_slots is not None:
+            usable = [
+                t for t in time_slots
+                if not t.get("is_blocked", False)
+                and (t.get("period") is not None and int(t.get("period") or 0) > 0)
+            ]
+            self.max_slots_per_week = max(1, len(usable))
+        else:
+            self.max_slots_per_week = 48
 
         # Vertices: session_id strings, e.g. "SEC_1::SUB_101::0"
         self.vertices: List[str] = []
@@ -61,25 +74,41 @@ class TimetableConflictGraph:
                     "subject_type": str(ss.get("subject_type") or "L").upper(),
                 }
 
+        # Build set of parallel CBCS elective pairs (same basket -> intentionally simultaneous, not conflicting!)
+        basket_id_by_sub: Dict[str, List[Any]] = defaultdict(list)
+        for b in self.elective_baskets:
+            if b.get("is_active", True) is False:
+                continue
+            bid = b.get("id") or b.get("code")
+            for sid in (b.get("subject_ids") or []):
+                if sid is not None and str(sid).strip():
+                    basket_id_by_sub[str(sid).strip()].append(bid)
+
         # 2. Add edges
         # Edge between u and v if:
-        # - u and v share the same student section (HC-03)
+        # - u and v share the same student section (HC-03) and are NOT distinct members of a parallel elective basket
         # - u and v share any faculty instructor (HC-02)
         n = len(self.vertices)
         for i in range(n):
             u = self.vertices[i]
             meta_u = self.vertex_meta[u]
             sec_u = meta_u["section_id"]
+            sub_u = meta_u["subject_id"]
             facs_u = {meta_u["faculty"]}.union(meta_u["co_faculty"]) - {"", "NONE", "UNASSIGNED", "TBD"}
 
             for j in range(i + 1, n):
                 v = self.vertices[j]
                 meta_v = self.vertex_meta[v]
                 sec_v = meta_v["section_id"]
+                sub_v = meta_v["subject_id"]
                 facs_v = {meta_v["faculty"]}.union(meta_v["co_faculty"]) - {"", "NONE", "UNASSIGNED", "TBD"}
 
-                # Check conflict conditions
-                same_section = (sec_u and sec_u == sec_v)
+                in_same_parallel_basket = bool(
+                    sub_u != sub_v
+                    and basket_id_by_sub.get(sub_u)
+                    and (set(basket_id_by_sub.get(sub_u, [])) & set(basket_id_by_sub.get(sub_v, [])))
+                )
+                same_section = (sec_u and sec_u == sec_v and not in_same_parallel_basket)
                 shared_faculty = bool(facs_u and facs_v and (facs_u & facs_v))
 
                 if same_section or shared_faculty:
