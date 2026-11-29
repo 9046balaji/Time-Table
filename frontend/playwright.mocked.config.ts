@@ -6,7 +6,7 @@ const baseURL = 'http://127.0.0.1:3137';
 
 export default defineConfig({
   testDir: './e2e',
-  testMatch: 'timetable-creation-mocked.spec.ts',
+  testMatch: ['timetable-creation-mocked.spec.ts', 'onboarding-multi-college.spec.ts'],
   fullyParallel: false,
   forbidOnly: true,
   reporter: 'line',

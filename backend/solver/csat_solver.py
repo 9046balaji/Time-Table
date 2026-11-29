@@ -1,4 +1,5 @@
 import logging
+import math
 import re
 import time
 import os
@@ -265,51 +266,59 @@ class LiveSolutionCallback(cp_model.CpSolverSolutionCallback):
     def on_solution_callback(self) -> None:
         self._solution_count += 1
         elapsed = round(max(0.0, time.perf_counter() - self._start_time), 2)
-        obj_val: float = 0.0
-        try:
-            ov: Any = getattr(self, "objective_value", None)
-            if callable(ov):
-                val = ov()
-                obj_val = float(val) if isinstance(val, (int, float)) else 0.0
-            elif isinstance(ov, (int, float)):
-                obj_val = float(ov)
-            elif hasattr(self, "ObjectiveValue"):
-                ov_fn: Any = getattr(self, "ObjectiveValue")
-                if callable(ov_fn):
-                    val = ov_fn()
-                    obj_val = float(val) if isinstance(val, (int, float)) else 0.0
-        except Exception:
-            obj_val = 0.0
+        def callback_number(*names: str) -> Optional[float]:
+            for name in names:
+                try:
+                    value = getattr(self, name, None)
+                    value = value() if callable(value) else value
+                    if isinstance(value, (int, float)) and not isinstance(value, bool):
+                        numeric = float(value)
+                        if math.isfinite(numeric):
+                            return numeric
+                except Exception:
+                    continue
+            return None
+
+        obj_val = callback_number("objective_value", "ObjectiveValue")
+        best_bound = callback_number("best_objective_bound", "BestObjectiveBound")
+        relative_gap = None
+        if obj_val is not None and best_bound is not None:
+            relative_gap = abs(obj_val - best_bound) / max(abs(obj_val), abs(best_bound), 1.0)
 
         demand_complete = True
         if self._demand_slack_vars:
             try:
                 demand_complete = all(self.value(v) == 0 for v in self._demand_slack_vars)
             except Exception:
-                demand_complete = obj_val < 500
+                demand_complete = obj_val is not None and obj_val < 500
 
         logger.info(
-            "[CP-SAT Solver] Intermediate solution #%d found (cost=%.1f) in %.2fs",
-            self._solution_count, obj_val, elapsed
+            "[CP-SAT Solver] Intermediate solution #%d found (cost=%s) in %.2fs",
+            self._solution_count, f"{obj_val:.1f}" if obj_val is not None else "not reported", elapsed
         )
 
         if self._progress_callback:
-            self._progress_callback({
+            progress = {
                 "type": "progress",
                 "generation": self._solution_count * 20,
-                "fitness": -int(obj_val),
-                "hard_violations": 0,
-                "soft_violations": 0,
                 "runtime_seconds": elapsed,
                 "message": f"Intermediate CP-SAT solution #{self._solution_count} found."
-            })
+            }
+            if obj_val is not None:
+                progress["objective_value"] = obj_val
+                progress["fitness"] = -int(obj_val)
+            if best_bound is not None:
+                progress["best_objective_bound"] = best_bound
+            if relative_gap is not None:
+                progress["relative_gap"] = relative_gap
+            self._progress_callback(progress)
 
         # Early-exit conditions for multi-section / hierarchical stages:
         # Once at least 1 feasible complete-demand solution is found:
         if self._max_search_time is not None and self._solution_count >= 1 and elapsed >= self._max_search_time and demand_complete:
             logger.info(
                 "[CP-SAT Solver] Early-stopping search at %.2fs (solution #%d, cost=%.1f) - reached stage search cap on complete schedule",
-                elapsed, self._solution_count, obj_val
+                elapsed, self._solution_count, obj_val if obj_val is not None else float("nan")
             )
             self.StopSearch()
             return
@@ -317,6 +326,8 @@ class LiveSolutionCallback(cp_model.CpSolverSolutionCallback):
         # Stop if soft objective gain has plateaued (<0.5% relative improvement) after min_search_time
         if self._solution_count >= 5 and elapsed >= self._min_search_time and demand_complete:
             if self._last_obj_val is not None:
+                if obj_val is None:
+                    return
                 denom = max(1.0, abs(self._last_obj_val))
                 rel_gain = (self._last_obj_val - obj_val) / denom
                 if 0 <= rel_gain < 0.005:
@@ -330,7 +341,8 @@ class LiveSolutionCallback(cp_model.CpSolverSolutionCallback):
                         return
                 else:
                     self._plateau_count = 0
-        self._last_obj_val = obj_val
+        if obj_val is not None:
+            self._last_obj_val = obj_val
 
 
 class CPSATSolver:
@@ -5852,6 +5864,8 @@ class CPSATSolver:
             "verified_solver_combined_groups": verified_solver_combined_groups,
             "time_slots": time_slots,
             "allow_dynamic_calendar": bool(kwargs.get("allow_dynamic_calendar", getattr(cfg, "allow_dynamic_calendar", False))),
+            "subject_profiles": kwargs.get("subject_profiles"),
+            "section_batches": kwargs.get("section_batches"),
         }
         if not verified_solver_combined_groups and has_legacy_combined_groups:
             clash_context["historical_cohort_inference"] = True
