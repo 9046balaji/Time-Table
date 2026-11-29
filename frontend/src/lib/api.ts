@@ -1,4 +1,5 @@
 import axios from 'axios';
+import type { AnalyticsDashboardPayload } from '@/lib/analyticsTypes';
 import { clearAuthToken, getAuthToken } from './auth';
 import {
   Section,
@@ -14,6 +15,14 @@ import {
   CombinedCohortMaster,
   InstitutionalSlotLockMaster,
   ConfiguredTimeSlot,
+  CampusMaster,
+  BuildingMaster,
+  ProgramMaster,
+  AcademicRegulationMaster,
+  CalendarShiftMaster,
+  PeriodConfigSlot,
+  ElectiveBasketMaster,
+  SectionBatchMaster,
   CSVImportPreview,
   CSVImportResult,
   MasterImportEntity,
@@ -376,6 +385,139 @@ export const timetableApi = {
     invalidateApiCache('/api/v1/configure');
     return api.delete(`/api/v1/configure/time-slots/${id}`);
   },
+  getCampuses: () => cachedGet<CampusMaster[]>('/api/v1/configure/campuses'),
+  createCampus: (data: Omit<CampusMaster, 'id'>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.post<CampusMaster>('/api/v1/configure/campuses', data);
+  },
+  updateCampus: (id: number, data: Omit<CampusMaster, 'id'>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.put<CampusMaster>(`/api/v1/configure/campuses/${id}`, data);
+  },
+  deleteCampus: (id: number) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.delete(`/api/v1/configure/campuses/${id}`);
+  },
+  getBuildings: (campusId?: number) =>
+    cachedGet<BuildingMaster[]>('/api/v1/configure/buildings', campusId ? { campus_id: campusId } : undefined),
+  createBuilding: (data: Omit<BuildingMaster, 'id'>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.post<BuildingMaster>('/api/v1/configure/buildings', data);
+  },
+  updateBuilding: (id: number, data: Omit<BuildingMaster, 'id'>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.put<BuildingMaster>(`/api/v1/configure/buildings/${id}`, data);
+  },
+  deleteBuilding: (id: number) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.delete(`/api/v1/configure/buildings/${id}`);
+  },
+  getPrograms: () => cachedGet<ProgramMaster[]>('/api/v1/configure/programs'),
+  createProgram: (data: Omit<ProgramMaster, 'id'>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.post<ProgramMaster>('/api/v1/configure/programs', data);
+  },
+  updateProgram: (id: number, data: Omit<ProgramMaster, 'id'>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.put<ProgramMaster>(`/api/v1/configure/programs/${id}`, data);
+  },
+  deleteProgram: (id: number) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.delete(`/api/v1/configure/programs/${id}`);
+  },
+  getRegulations: () => cachedGet<AcademicRegulationMaster[]>('/api/v1/configure/regulations'),
+  createRegulation: (data: Omit<AcademicRegulationMaster, 'id'>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.post<AcademicRegulationMaster>('/api/v1/configure/regulations', data);
+  },
+  updateRegulation: (id: number, data: Omit<AcademicRegulationMaster, 'id'>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.put<AcademicRegulationMaster>(`/api/v1/configure/regulations/${id}`, data);
+  },
+  deleteRegulation: (id: number) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.delete(`/api/v1/configure/regulations/${id}`);
+  },
+  getCalendarShifts: () => cachedGet<CalendarShiftMaster[]>('/api/v1/configure/shifts'),
+  createCalendarShift: (data: Omit<CalendarShiftMaster, 'id'>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.post<CalendarShiftMaster>('/api/v1/configure/shifts', data);
+  },
+  deleteCalendarShift: (shiftCode: string) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.delete(`/api/v1/configure/shifts/${encodeURIComponent(shiftCode)}`);
+  },
+  getPeriodConfigs: (shiftId?: string) =>
+    cachedGet<PeriodConfigSlot[]>('/api/v1/configure/period-configs', shiftId ? { shift_id: shiftId } : undefined),
+  upsertPeriodConfigSlot: (data: Omit<PeriodConfigSlot, 'id' | 'duration_minutes'>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.post<PeriodConfigSlot>('/api/v1/configure/period-configs/slot', data);
+  },
+  generateTimeGridFromPreset: (data: {
+    preset_key: 'INDIAN_AICTE_6X8' | 'INTERNATIONAL_5X7_MWF' | 'MIDDLE_EAST_SUN_THU' | 'DUAL_SHIFT_MORNING_EVENING' | 'CUSTOM';
+    shift_code?: string;
+    working_days?: string[];
+    daily_periods?: number;
+    per_day_period_caps?: Record<string, number>;
+    period_duration_minutes?: number;
+    morning_start?: string;
+    breaks?: Array<{
+      label: string;
+      interval_type?: 'INSTITUTIONAL_BREAK' | 'MEAL_INTERVAL' | 'PRAYER_INTERVAL' | 'ASSEMBLY_INTERVAL';
+      after_period: number;
+      duration_minutes: number;
+      days?: string[];
+    }>;
+    replace_existing_shift?: boolean;
+    sync_legacy_time_slots?: boolean;
+  }) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.post<{
+      preset_key: string;
+      shift_code: string;
+      created_period_configs: number;
+      synced_legacy_slots: number;
+      working_days: string[];
+      daily_periods: number;
+    }>('/api/v1/configure/time-grids/generate-from-preset', data);
+  },
+  getElectiveBaskets: () => cachedGet<ElectiveBasketMaster[]>('/api/v1/configure/elective-baskets'),
+  createElectiveBasket: (data: Omit<ElectiveBasketMaster, 'id'>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.post<ElectiveBasketMaster>('/api/v1/configure/elective-baskets', data);
+  },
+  deleteElectiveBasket: (id: number) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.delete(`/api/v1/configure/elective-baskets/${id}`);
+  },
+  getSectionBatches: (sectionId?: number) =>
+    cachedGet<SectionBatchMaster[]>('/api/v1/configure/section-batches', sectionId ? { section_id: sectionId } : undefined),
+  createSectionBatch: (data: Omit<SectionBatchMaster, 'id'>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.post<SectionBatchMaster>('/api/v1/configure/section-batches', data);
+  },
+  deleteSectionBatch: (id: number) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.delete(`/api/v1/configure/section-batches/${id}`);
+  },
+  getRoomProfiles: () => cachedGet<Record<string, unknown>[]>('/api/v1/configure/rooms/profiles'),
+  getRoomProfile: (roomId: number) => cachedGet<Record<string, unknown>>(`/api/v1/configure/rooms/${roomId}/profile`),
+  upsertRoomProfile: (roomId: number, data: { room_id: number; campus_id?: number | null; building_id?: number | null; equipment_tags: string[]; is_ada_accessible?: boolean; allowed_shift_codes?: string[] | null }) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.put(`/api/v1/configure/rooms/${roomId}/profile`, data);
+  },
+  getSectionProfiles: () => cachedGet<Record<string, unknown>[]>('/api/v1/configure/sections/profiles'),
+  getSectionProfile: (sectionId: number) => cachedGet<Record<string, unknown>>(`/api/v1/configure/sections/${sectionId}/profile`),
+  upsertSectionProfile: (sectionId: number, data: { section_id: number; campus_id?: number | null; program_id?: number | null; regulation_id?: number | null; shift_code?: string }) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.put(`/api/v1/configure/sections/${sectionId}/profile`, data);
+  },
+  getSubjectProfiles: () => cachedGet<Record<string, unknown>[]>('/api/v1/configure/subjects/profiles'),
+  getSubjectProfile: (subjectId: number) => cachedGet<Record<string, unknown>>(`/api/v1/configure/subjects/${subjectId}/profile`),
+  upsertSubjectProfile: (subjectId: number, data: { subject_id: number; delivery_modality: string; required_equipment_tags: string[]; lab_batch_required?: boolean }) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.put(`/api/v1/configure/subjects/${subjectId}/profile`, data);
+  },
 
   importCSV: (entityType: string, file: File) => {
     invalidateApiCache('/api/v1/configure');
@@ -731,8 +873,8 @@ export const analyticsApi = {
     if (nocache) params.append('nocache', 'true');
     const qs = params.toString() ? `?${params.toString()}` : '';
     return nocache
-      ? api.get<any>(`/api/v1/analytics/full${qs}`)
-      : cachedGet<any>(`/api/v1/analytics/full${qs}`, 5000);
+      ? api.get<AnalyticsDashboardPayload>(`/api/v1/analytics/full${qs}`)
+      : cachedGet<AnalyticsDashboardPayload>(`/api/v1/analytics/full${qs}`, 5000);
   },
 };
 

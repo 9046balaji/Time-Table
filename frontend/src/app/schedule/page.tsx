@@ -38,7 +38,7 @@ import { timetableApi } from "@/lib/api";
 import { toast } from "@/hooks/useToast";
 
 
-import { Faculty } from "@/lib/types";
+import { ConfiguredTimeSlot, Faculty, PeriodConfigSlot } from "@/lib/types";
 import { useSolver } from "@/hooks/useSolver";
 import { SolverProgress } from "@/components/solver/SolverProgress";
 import { useSearchParams } from "next/navigation";
@@ -133,6 +133,21 @@ export default function SchedulePage() {
   } = useSolver();
   const [facultyList, setFacultyList] = useState<Faculty[]>([]);
   const [selectedFacultyId, setSelectedFacultyIdState] = useState<number | null>(null);
+  const [configuredTimeSlots, setConfiguredTimeSlots] = useState<ConfiguredTimeSlot[]>([]);
+  const [periodConfigs, setPeriodConfigs] = useState<PeriodConfigSlot[]>([]);
+
+  useEffect(() => {
+    if (typeof timetableApi.getConfiguredTimeSlots === "function") {
+      timetableApi.getConfiguredTimeSlots()
+        .then((res) => { if (Array.isArray(res.data)) setConfiguredTimeSlots(res.data); })
+        .catch(() => {});
+    }
+    if (typeof timetableApi.getPeriodConfigs === "function") {
+      timetableApi.getPeriodConfigs()
+        .then((res) => { if (Array.isArray(res.data)) setPeriodConfigs(res.data); })
+        .catch(() => {});
+    }
+  }, []);
 
   const setSelectedFacultyId = (facId: number | null) => {
     setSelectedFacultyIdState(facId);
@@ -1460,6 +1475,8 @@ export default function SchedulePage() {
                 onOpenInspector={() => setMode('inspector')}
                 onExportICal={handleExportICalFeed}
                 subjectList={subjectList}
+                timeSlots={configuredTimeSlots}
+                periodConfigs={periodConfigs}
               />
             )}
           </div>

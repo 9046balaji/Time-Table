@@ -82,4 +82,52 @@ describe('TimetableGrid Component', () => {
     expect(screen.getByTestId('slot-cell-MON-1').className).toContain('h-[72px]');
     expect(screen.getByRole('button', { name: 'S - spacious row height' })).toHaveAttribute('aria-pressed', 'true');
   });
+
+  it('renders dynamic SUN-THU 10-period grid with custom break columns from periodConfigs', () => {
+    const periodConfigs = ['SUN', 'MON', 'TUE', 'WED', 'THU'].flatMap((day, dIdx) => {
+      const rows = Array.from({ length: 10 }, (_, idx) => {
+        const p = idx + 1;
+        return {
+          id: dIdx * 20 + p,
+          shift_id: 'GULF',
+          day,
+          period: p,
+          slot_label: `P${p}`,
+          start_time: `${String(7 + Math.floor(idx / 2)).padStart(2, '0')}:00:00`,
+          end_time: `${String(7 + Math.floor(idx / 2)).padStart(2, '0')}:45:00`,
+          duration_minutes: 45,
+          is_blocked: false,
+          interval_type: 'TEACHING_PERIOD',
+        };
+      });
+      if (day === 'THU') {
+        rows.push({
+          id: dIdx * 20 + 99,
+          shift_id: 'GULF',
+          day: 'THU',
+          period: 0,
+          slot_label: 'PRAYER',
+          start_time: '09:00:00',
+          end_time: '09:30:00',
+          duration_minutes: 30,
+          is_blocked: true,
+          interval_type: 'PRAYER_INTERVAL',
+        });
+      }
+      return rows;
+    });
+
+    const gulfEntries: SlotEntry[] = [
+      { id: 'g1', day: 'SUN', period: 1, subjectCode: 'CS101', roomCode: 'R101', subjectType: 'L' },
+      { id: 'g2', day: 'THU', period: 10, subjectCode: 'AI202', roomCode: 'R202', subjectType: 'P' },
+    ];
+
+    render(<TimetableGrid sectionName="Y2-GULF" entries={gulfEntries} periodConfigs={periodConfigs} />);
+
+    expect(screen.getAllByText('SUN').length).toBeGreaterThan(0);
+    expect(screen.queryByText('SAT')).not.toBeInTheDocument();
+    expect(screen.getByText('10')).toBeInTheDocument();
+    expect(within(screen.getByTestId('slot-cell-SUN-1')).getByText('CS101')).toBeInTheDocument();
+    expect(within(screen.getByTestId('slot-cell-THU-10')).getByText('AI202')).toBeInTheDocument();
+  });
 });

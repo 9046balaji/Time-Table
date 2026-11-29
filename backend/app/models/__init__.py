@@ -13,6 +13,16 @@ except ImportError:
 try:
     from app.models.institution import Institution
     from app.models.user import User
+    from app.models.campus import (
+        AcademicRegulation,
+        Building,
+        CalendarShift,
+        Campus,
+        Program,
+        RoomProfile,
+        SectionProfile,
+        SubjectProfile,
+    )
     from app.models.institution_config import (
         InstitutionPeriodConfig, InstitutionConstraintConfig,
         InstitutionalMandatorySession, ElectiveBasket,
@@ -48,6 +58,8 @@ try:
     from app.models.system_setting import SystemSetting
 except ImportError:
     Institution = User = None  # type: ignore[assignment,misc]
+    Campus = Building = Program = AcademicRegulation = CalendarShift = None  # type: ignore[assignment,misc]
+    RoomProfile = SectionProfile = SubjectProfile = None  # type: ignore[assignment,misc]
     InstitutionPeriodConfig = InstitutionConstraintConfig = InstitutionalMandatorySession = None  # type: ignore[assignment,misc]
     ElectiveBasket = ElectiveBasketSubject = SectionBatch = None  # type: ignore[assignment,misc]
     Department = AcademicYear = Branch = Section = Faculty = None  # type: ignore[assignment,misc]

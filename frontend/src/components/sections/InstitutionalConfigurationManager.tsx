@@ -9,6 +9,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Building2, CalendarDays, Clock3, Layers3, Plus, RefreshCw, Save, Search, ShieldCheck, Trash2, X, CheckCircle2 } from "lucide-react";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { InstitutionCalendarPreview } from "./InstitutionCalendarPreview";
+import { MultiCampusHierarchyDrawer } from "./MultiCampusHierarchyDrawer";
 import Link from "next/link";
 import { timetableApi } from "@/lib/api";
 import {
@@ -19,6 +20,7 @@ import {
   DepartmentMaster,
   Faculty,
   InstitutionalSlotLockMaster,
+  PeriodConfigSlot,
   Room,
   Section,
   Subject,
@@ -92,6 +94,7 @@ function recordDescription(item: MasterRecord): string {
 export function InstitutionalConfigurationManager({ facultyList, roomList, sectionList, subjectList = [] }: InstitutionalConfigurationManagerProps) {
   const [resource, setResource] = useState<ResourceKey>("departments");
   const [data, setData] = useState<Record<ResourceKey, MasterRecord[]>>({ departments: [], branches: [], academicYears: [], cohorts: [], locks: [], timeSlots: [] });
+  const [periodConfigs, setPeriodConfigs] = useState<PeriodConfigSlot[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
@@ -132,6 +135,14 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
       });
       setData(next);
       if (errors.length) setLoadError(errors.join(" "));
+      if (typeof timetableApi.getPeriodConfigs === "function") {
+        try {
+          const pcRes = await timetableApi.getPeriodConfigs();
+          if (Array.isArray(pcRes?.data)) setPeriodConfigs(pcRes.data);
+        } catch {
+          // Optional enhancement endpoint; fallback to legacy timeSlots preview
+        }
+      }
     } catch (error: unknown) {
       setLoadError(messageFor(error));
     } finally {
@@ -297,9 +308,9 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
       </>; }
       case "locks": {
         const protectedEdit = editingId !== null && hardSlotLockTypes.has(String(draft.lock_type).toUpperCase());
-        return protectedEdit ? <><p role="status" className="it-notice it-form-wide">This is a protected timetable rule. Its type, day, period, scope, and active state cannot be changed here.</p>{renderTextField("description", "Description")}</> : <>{renderSelectField("lock_type", "Lock type", ["MINORS_HONORS", "COUNSELLING", "LIBRARY", "SELF_LEARNING", "SL_EL", "MAINTENANCE", "OTHER"].map((value) => ({ value, label: value.replaceAll("_", " ") })), true)}{renderSelectField("day", "Day", ["MON", "TUE", "WED", "THU", "FRI", "SAT"].map((value) => ({ value, label: value })), true)}{renderSelectField("period", "Period", Array.from({ length: 8 }, (_, index) => ({ value: String(index + 1), label: `Period ${index + 1}` })), true)}{renderSelectField("target_year_level", "Year scope", [1, 2, 3, 4].map((year) => ({ value: String(year), label: `Year ${year}` })), false, "All years")}{renderTextField("description", "Description")}{renderBooleanField("is_active", "Lock is active")}</>;
+        return protectedEdit ? <><p role="status" className="it-notice it-form-wide">This is a protected timetable rule. Its type, day, period, scope, and active state cannot be changed here.</p>{renderTextField("description", "Description")}</> : <>{renderSelectField("lock_type", "Lock type", ["MINORS_HONORS", "COUNSELLING", "LIBRARY", "SELF_LEARNING", "SL_EL", "MAINTENANCE", "OTHER"].map((value) => ({ value, label: value.replaceAll("_", " ") })), true)}{renderSelectField("day", "Day", ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"].map((value) => ({ value, label: value })), true)}{renderSelectField("period", "Period", Array.from({ length: 16 }, (_, index) => ({ value: String(index + 1), label: `Period ${index + 1}` })), true)}{renderSelectField("target_year_level", "Year scope", [1, 2, 3, 4].map((year) => ({ value: String(year), label: `Year ${year}` })), false, "All years")}{renderTextField("description", "Description")}{renderBooleanField("is_active", "Lock is active")}</>;
       }
-      case "timeSlots": return <>{renderSelectField("day", "Day", ["MON", "TUE", "WED", "THU", "FRI", "SAT"].map((value) => ({ value, label: value })), true)}<label className="it-field">Time-slot period<select value={String(draft.period ?? "")} onChange={(event) => { const value = event.target.value; if (value === "0") setDraft((current) => ({ ...current, period: 0, slot_label: "TEA BREAK", is_blocked: true })); else if (value) setDraft((current) => ({ ...current, period: Number(value), slot_label: `P${value}`, is_blocked: false })); else setField("period", ""); }} ><option value="">No period number</option><option value="0">0 · Blocked interval (tea break)</option>{Array.from({ length: 8 }, (_, index) => <option key={index + 1} value={index + 1}>Period {index + 1}</option>)}</select></label>{renderTextField("slot_label", "Slot label")}{renderTextField("start_time", "Starts at", "time", true)}{renderTextField("end_time", "Ends at", "time", true)}{renderBooleanField("is_blocked", "Blocked from scheduling")}</>;
+      case "timeSlots": return <>{renderSelectField("day", "Day", ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"].map((value) => ({ value, label: value })), true)}<label className="it-field">Time-slot period<select value={String(draft.period ?? "")} onChange={(event) => { const value = event.target.value; if (value === "0") setDraft((current) => ({ ...current, period: 0, slot_label: "TEA BREAK", is_blocked: true })); else if (value) setDraft((current) => ({ ...current, period: Number(value), slot_label: `P${value}`, is_blocked: false })); else setField("period", ""); }} ><option value="">No period number</option><option value="0">0 · Blocked interval (tea break)</option>{Array.from({ length: 16 }, (_, index) => <option key={index + 1} value={index + 1}>Period {index + 1}</option>)}</select></label>{renderTextField("slot_label", "Slot label")}{renderTextField("start_time", "Starts at", "time", true)}{renderTextField("end_time", "Ends at", "time", true)}{renderBooleanField("is_blocked", "Blocked from scheduling")}</>;
     }
   };
 
@@ -332,19 +343,66 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
           {loadError && <div role="alert" className="it-notice it-notice-error"><span className="flex-1">{loadError}</span><button type="button" onClick={() => void loadData()} className="it-button"><RefreshCw />Retry</button></div>}
           {notice && <div role="status" className="it-notice it-notice-success"><CheckCircle2 aria-hidden="true" /><span>{notice}</span><button type="button" aria-label="Dismiss confirmation" className="it-button it-button-quiet ml-auto" onClick={() => setNotice(null)}><X size={16} /></button></div>}
           {mutationError && !editorOpen && <div role="alert" className="it-notice it-notice-error">{mutationError}</div>}
-          {(resource === 'locks' || resource === 'timeSlots') && <InstitutionCalendarPreview slots={data.timeSlots.filter((item): item is ConfiguredTimeSlot => 'start_time' in item)} locks={data.locks.filter((item): item is InstitutionalSlotLockMaster => 'lock_type' in item)} />}
+          {(resource === 'locks' || resource === 'timeSlots') && <InstitutionCalendarPreview slots={data.timeSlots.filter((item): item is ConfiguredTimeSlot => 'start_time' in item)} locks={data.locks.filter((item): item is InstitutionalSlotLockMaster => 'lock_type' in item)} periodConfigs={periodConfigs} />}
           <div className="it-panel">
             <div className="it-panel-top it-header mb-0"><div><div className="it-actions"><h3 className="it-heading">{resourceLabels[resource]}</h3><span className="it-badge">{rows.length} {rows.length === 1 ? 'record' : 'records'}</span></div><p className="it-description">{categoryInfo[resource].description}</p></div><button type="button" disabled={isSaving || isDeleting || isLoading} onClick={addRecord} className="it-button it-button-primary"><Plus aria-hidden="true" />Add {categoryInfo[resource].singular}</button></div>
-            <div className="it-toolbar"><label className="it-search"><Search aria-hidden="true" /><span className="sr-only">Search records</span><input value={search} onChange={(event) => { setSearch(event.target.value); setCurrentPage(1); }} type="search" placeholder={`Search ${resourceLabels[resource].toLowerCase()}…`} /></label>{(resource === 'locks' || resource === 'timeSlots') && <select aria-label="Filter records by day" className="it-filter" value={dayFilter} onChange={(event) => { setDayFilter(event.target.value); setCurrentPage(1); }}><option value="">All days</option>{['MON','TUE','WED','THU','FRI','SAT'].map((day) => <option key={day} value={day}>{day}</option>)}</select>}<span className="it-note m-0">{visibleRows.length} {search || dayFilter ? 'matching' : 'total'}</span></div>
+            <div className="it-toolbar"><label className="it-search"><Search aria-hidden="true" /><span className="sr-only">Search records</span><input value={search} onChange={(event) => { setSearch(event.target.value); setCurrentPage(1); }} type="search" placeholder={`Search ${resourceLabels[resource].toLowerCase()}…`} /></label>{(resource === 'locks' || resource === 'timeSlots') && <select aria-label="Filter records by day" className="it-filter" value={dayFilter} onChange={(event) => { setDayFilter(event.target.value); setCurrentPage(1); }}><option value="">All days</option>{['MON','TUE','WED','THU','FRI','SAT','SUN'].map((day) => <option key={day} value={day}>{day}</option>)}</select>}<span className="it-note m-0">{visibleRows.length} {search || dayFilter ? 'matching' : 'total'}</span></div>
             {isLoading ? <p role="status" className="it-empty">Loading institutional records…</p> : visibleRows.length === 0 ? <div className="it-empty"><strong>{rows.length ? 'No matching records' : `No ${resourceLabels[resource].toLowerCase()} yet`}</strong><p>{rows.length ? 'Try a different search or day filter.' : `Add the first ${categoryInfo[resource].singular} to get started.`}</p></div> : <table className="it-table"><thead><tr><th scope="col">Record</th><th scope="col">Status</th><th scope="col" className="text-right">Actions</th></tr></thead><tbody>{pageRows.map((item) => { const protectedLock = resource === 'locks' && 'lock_type' in item && hardSlotLockTypes.has(item.lock_type.toUpperCase()); return <tr key={item.id}><td><p className="it-record-title">{recordTitle(item)}</p><p className="it-record-meta">{description(item)}</p></td><td><span className={`it-badge ${protectedLock ? 'it-badge-protected' : ''}`}>{protectedLock && <ShieldCheck aria-hidden="true" />}{status(item)}</span></td><td><div className="it-row-actions"><button type="button" disabled={isSaving || isDeleting} onClick={() => beginEdit(item)} className="it-button it-button-quiet">Edit</button><button type="button" aria-label={`Delete ${recordTitle(item)}`} title={protectedLock ? 'Protected institutional rule' : 'Review dependencies and delete'} disabled={protectedLock || isSaving || isDeleting} onClick={() => void remove(item)} className="it-button it-button-quiet it-button-danger"><Trash2 aria-hidden="true" /></button></div></td></tr>; })}</tbody></table>}
             {visibleRows.length > 10 && <nav aria-label="Record pages" className="it-pagination"><span>{(displayedPage - 1) * 10 + 1}–{Math.min(displayedPage * 10, visibleRows.length)} of {visibleRows.length}</span><div className="it-actions"><button type="button" disabled={displayedPage === 1} onClick={() => setCurrentPage(displayedPage - 1)} className="it-button">Previous</button><span>{displayedPage} / {pageCount}</span><button type="button" disabled={displayedPage === pageCount} onClick={() => setCurrentPage(displayedPage + 1)} className="it-button">Next</button></div></nav>}
           </div>
           <p className="it-note">Changes apply to shared institutional records. Review affected schedules after updating them.</p>
+          <MultiCampusHierarchyDrawer
+            departments={data.departments as DepartmentMaster[]}
+            academicYears={data.academicYears as AcademicYearMaster[]}
+            sectionList={sectionList}
+            subjectList={subjectList}
+            onMutated={loadData}
+          />
         </div>
       </div>
       {editorOpen && <div className="it-overlay" onClick={(event) => { if (event.target === event.currentTarget) closeEditor(); }}><div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="institution-editor-title" aria-describedby="institution-editor-description" tabIndex={-1} className="it-dialog">
         <header className="it-dialog-head"><div><span className="it-kicker">{resourceLabels[resource]}</span><h3 id="institution-editor-title" className="it-heading">{editingId ? 'Edit' : 'Add'} {categoryInfo[resource].singular}</h3><p id="institution-editor-description" className="it-description">{categoryInfo[resource].description}</p></div><button type="button" aria-label="Close editor" disabled={isSaving || isDeleting} onClick={closeEditor} className="it-button it-button-quiet"><X aria-hidden="true" /></button></header>
-        <form onSubmit={(event) => void submit(event)} className="contents"><div className="it-dialog-body">{mutationError && <div role="alert" className="it-notice it-notice-error">{mutationError}</div>}<fieldset disabled={isSaving || isDeleting} className="it-form-grid">{fields()}</fieldset>{resource === 'timeSlots' && <p className="it-note">Teaching periods use P1–P8. Period 0 is a blocked tea-break interval. Lunch is the gap between P5 and P6.</p>}{editingId !== null && <MasterRecordHistory key={`${resource}-${editingId}`} entityType={historyTables[resource]} entityId={editingId} />}</div><footer className="it-dialog-foot"><button type="button" disabled={isSaving || isDeleting} onClick={closeEditor} className="it-button">Cancel</button><button type="submit" disabled={isSaving || isDeleting || isLoading} className="it-button it-button-primary"><Save aria-hidden="true" />{isSaving ? 'Saving…' : editingId ? 'Save changes' : 'Create record'}</button></footer></form>
+        <form onSubmit={(event) => void submit(event)} className="contents"><div className="it-dialog-body">{mutationError && <div role="alert" className="it-notice it-notice-error">{mutationError}</div>}<fieldset disabled={isSaving || isDeleting} className="it-form-grid">{fields()}</fieldset>{resource === 'timeSlots' && (
+        <>
+          <p className="it-note">Teaching periods support P1–P16 across MON–SUN. Period 0 is reserved for blocked intervals (breaks, meals, prayer, or assembly).</p>
+          <div className="it-toolbar" data-testid="timegrid-preset-bar" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
+            <span className="it-badge">Quick TimeGrid Preset:</span>
+            {([
+              { key: 'INDIAN_AICTE_6X8', label: 'India 6×8 (MON–SAT)' },
+              { key: 'INTERNATIONAL_5X7_MWF', label: 'International 5×7 (MON–FRI)' },
+              { key: 'MIDDLE_EAST_SUN_THU', label: 'Middle East 5×7 (SUN–THU)' },
+              { key: 'DUAL_SHIFT_MORNING_EVENING', label: 'Dual Shift (6×12)' },
+            ] as const).map((preset) => (
+              <button
+                key={preset.key}
+                type="button"
+                className="it-btn"
+                disabled={isSaving || isDeleting}
+                onClick={async () => {
+                  if (typeof timetableApi.generateTimeGridFromPreset !== 'function') return;
+                  setIsSaving(true);
+                  setMutationError(null);
+                  try {
+                    const res = await timetableApi.generateTimeGridFromPreset({
+                      preset_key: preset.key,
+                      replace_existing_shift: true,
+                      sync_legacy_time_slots: true,
+                    });
+                    setNotice(`Applied preset ${preset.label} (${res.data.created_period_configs} periods).`);
+                    await loadData();
+                  } catch (error: unknown) {
+                    setMutationError(messageFor(error));
+                  } finally {
+                    setIsSaving(false);
+                  }
+                }}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </>
+      )}{editingId !== null && <MasterRecordHistory key={`${resource}-${editingId}`} entityType={historyTables[resource]} entityId={editingId} />}</div><footer className="it-dialog-foot"><button type="button" disabled={isSaving || isDeleting} onClick={closeEditor} className="it-button">Cancel</button><button type="submit" disabled={isSaving || isDeleting || isLoading} className="it-button it-button-primary"><Save aria-hidden="true" />{isSaving ? 'Saving…' : editingId ? 'Save changes' : 'Create record'}</button></footer></form>
       </div></div>}
     </section>
   );

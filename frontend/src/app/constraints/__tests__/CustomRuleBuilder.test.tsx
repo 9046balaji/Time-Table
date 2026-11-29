@@ -41,4 +41,20 @@ describe('CustomRuleBuilder', () => {
     expect(nextType).toBe('SOFT');
     expect(JSON.parse(nextJson).kind).toBe('prefer_day');
   });
+
+  it('supports Sunday and extended periods P9-P16 in visual rule authoring', () => {
+    const onChange = vi.fn();
+    render(
+      <CustomRuleBuilder
+        parametersJson={JSON.stringify({ kind: 'ban_slot', day: 'MON', period: 1 })}
+        ruleType="HARD"
+        onChange={onChange}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'SUN' }));
+    fireEvent.click(screen.getByRole('button', { name: 'P12' }));
+    expect(JSON.parse(onChange.mock.calls[0][0]).day).toBe('SUN');
+    expect(JSON.parse(onChange.mock.calls[1][0]).period).toBe(12);
+  });
 });

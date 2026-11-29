@@ -73,16 +73,31 @@ ARCHITECTURAL_COMPOSITE_FKS = {
     "fk_timetable_versions_solver_run_tenant",
     "fk_versions_academic_year_composite",
     "fk_versions_backup_academic_year_tenant",
+    # Phase 3 Multi-Campus & Entity Profile Composite FKs
+    "fk_buildings_campus_composite",
+    "fk_regulations_program_composite",
+    "fk_room_profiles_room_composite",
+    "fk_room_profiles_campus_composite",
+    "fk_room_profiles_building_composite",
+    "fk_section_profiles_section_composite",
+    "fk_section_profiles_campus_composite",
+    "fk_section_profiles_program_composite",
+    "fk_section_profiles_regulation_composite",
+    "fk_subject_profiles_subject_composite",
 }
 
 # Storage-engine unique constraints on (institution_id, id) or multi-tenant keys
 ARCHITECTURAL_STORAGE_UNIQUE_CONSTRAINTS = {
     "uq_academic_years_inst_id",
+    "uq_academic_regulations_inst_id",
     "uq_agent_sessions_inst_id",
     "uq_branches_inst_id",
+    "uq_buildings_inst_id",
+    "uq_campuses_inst_id",
     "uq_departments_inst_id",
     "uq_elective_baskets_inst_id",
     "uq_faculty_inst_id",
+    "uq_programs_inst_id",
     "uq_rooms_inst_id",
     "uq_sections_inst_id",
     "uq_solver_runs_inst_id",

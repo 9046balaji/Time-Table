@@ -234,7 +234,7 @@ class ConstraintContextService:
                     if not is_practical and not is_non_classroom:
                         classrooms.add(a_norm)
 
-                # Blocks & Floors
+                # Blocks & Floors (preserve VFSTR canonical aliases + any custom institution block code)
                 blk = str(r.block or "NB").strip()
                 if _BLOCK_NB_RE.search(blk) or "Block-VI" in blk:
                     b_code = "NB"
@@ -245,7 +245,7 @@ class ConstraintContextService:
                 elif _BLOCK_VIRTUAL_RE.search(blk):
                     b_code = "VIRTUAL"
                 else:
-                    b_code = "UNKNOWN"
+                    b_code = re.sub(r"[^A-Z0-9]+", "_", blk.upper()).strip("_") or "UNKNOWN"
 
                 room_blocks[code_norm] = b_code
                 try:

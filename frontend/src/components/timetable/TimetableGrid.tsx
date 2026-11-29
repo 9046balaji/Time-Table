@@ -36,14 +36,14 @@ import { VfstrLogo } from '@/components/ui/VfstrLogo';
 import { formatIndian12Hour } from '@/lib/dateUtils';
 import { TimetableToolbar } from './TimetableToolbar';
 import { TimetableRoster, SubjectEntry } from './TimetableRoster';
-import { PERIODS, DAYS, PERIOD_GROUPS } from '@/lib/constants/schedule';
+import { PERIODS, DAYS } from '@/lib/constants/schedule';
 import { resolveSubjectTitle } from '@/lib/constants/curriculumCatalog';
-import { Subject } from '@/lib/types';
+import { ConfiguredTimeSlot, PeriodConfigSlot, Subject } from '@/lib/types';
 export type { SubjectEntry };
 
 export interface SlotEntry {
   id: string;
-  day: 'MON' | 'TUE' | 'WED' | 'THU' | 'FRI' | 'SAT';
+  day: 'MON' | 'TUE' | 'WED' | 'THU' | 'FRI' | 'SAT' | 'SUN';
   period: number;
   subjectCode: string;
   subjectName?: string;
@@ -115,6 +115,9 @@ interface TimetableGridProps {
   facultyDesignation?: string;
   facultyEmployeeId?: string;
   subjectList?: Subject[];
+  timeSlots?: ConfiguredTimeSlot[];
+  periodConfigs?: PeriodConfigSlot[];
+  shiftId?: string;
 }
 
 const SKIP_CODES = new Set(['BREAK', 'LUNCH', 'LIBRARY', 'SL/EL', 'IDP', 'MINORS_HONORS', 'CRT', 'SL_EL']);
@@ -195,6 +198,9 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
   facultyDesignation,
   facultyEmployeeId,
   subjectList,
+  timeSlots,
+  periodConfigs,
+  shiftId,
 }) => {
   const [draggedSlotId, setDraggedSlotId] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState<string>('ALL');
@@ -205,7 +211,138 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
   const [showRoster, setShowRoster] = useState<boolean>(true);
   const [selectedSlot, setSelectedSlot] = useState<SlotEntry | null>(null);
   const [highlightSubject, setHighlightSubject] = useState<string | null>(null);
-  const [activeMobileDay, setActiveMobileDay] = useState<string>('MON');
+
+  const calendarMeta = useMemo(() => {
+    const DAY_LABELS: Record<string, string> = {
+      SUN: 'Sunday', MON: 'Monday', TUE: 'Tuesday', WED: 'Wednesday',
+      THU: 'Thursday', FRI: 'Friday', SAT: 'Saturday',
+    };
+    const CANONICAL_ORDER = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+    const GULF_ORDER = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+
+    const sourceRows: Array<{
+      day: string;
+      period: number | null;
+      slot_label?: string | null;
+      start_time: string;
+      end_time: string;
+      is_blocked: boolean;
+    }> = [];
+
+    if (periodConfigs && periodConfigs.length > 0) {
+      const targetShift = shiftId || periodConfigs[0].shift_id;
+      periodConfigs
+        .filter((p) => p.shift_id === targetShift)
+        .forEach((p) =>
+          sourceRows.push({
+            day: p.day.toUpperCase(),
+            period: p.period > 0 ? p.period : null,
+            slot_label: p.slot_label,
+            start_time: p.start_time.slice(0, 5),
+            end_time: p.end_time.slice(0, 5),
+            is_blocked: p.is_blocked,
+          })
+        );
+    } else if (timeSlots && timeSlots.length > 0) {
+      timeSlots.forEach((t) =>
+        sourceRows.push({
+          day: t.day.toUpperCase(),
+          period: t.period && t.period > 0 ? t.period : null,
+          slot_label: t.slot_label,
+          start_time: t.start_time.slice(0, 5),
+          end_time: t.end_time.slice(0, 5),
+          is_blocked: t.is_blocked,
+        })
+      );
+    }
+
+    const entryDays = new Set<string>(entries.map((e) => e.day.toUpperCase()));
+    const maxEntryPeriod = entries.reduce((acc, e) => (e.period > acc ? e.period : acc), 0);
+
+    let activeDays: Array<{ code: string; name: string }> = [...DAYS];
+    if (sourceRows.length > 0) {
+      const present = new Set(sourceRows.map((r) => r.day));
+      const order = present.has('SUN') && !present.has('SAT') ? GULF_ORDER : CANONICAL_ORDER;
+      const ordered = order.filter((d) => present.has(d));
+      if (ordered.length > 0) {
+        activeDays = ordered.map((d) => ({ code: d, name: DAY_LABELS[d] || d }));
+      }
+    } else if (entryDays.has('SUN') || maxEntryPeriod > 8) {
+      const present = new Set([...DAYS.map((d) => d.code), ...entryDays]);
+      const order = entryDays.has('SUN') && !entryDays.has('SAT') ? GULF_ORDER : CANONICAL_ORDER;
+      activeDays = order.filter((d) => present.has(d)).map((d) => ({ code: d, name: DAY_LABELS[d] || d }));
+    }
+
+    type GridCol = { id: number | null; label: string; time: string; isBreak?: boolean };
+    let gridColumns: GridCol[] = [];
+    let periodGroups: number[][] = [];
+
+    if (sourceRows.length > 0) {
+      const periodMeta = new Map<number, { start: string; end: string }>();
+      sourceRows
+        .filter((r) => r.period !== null && r.period > 0 && !r.is_blocked)
+        .forEach((r) => {
+          if (r.period && !periodMeta.has(r.period)) {
+            periodMeta.set(r.period, { start: r.start_time, end: r.end_time });
+          }
+        });
+      const sortedPeriods = Array.from(periodMeta.keys()).sort((a, b) => a - b);
+      const maxP = Math.max(maxEntryPeriod, sortedPeriods[sortedPeriods.length - 1] || 8);
+      const allPeriods = Array.from({ length: maxP }, (_, i) => i + 1);
+
+      const breakAfter = new Map<number, { label: string; range: string }>();
+      sourceRows
+        .filter((r) => r.is_blocked || !r.period || r.period <= 0)
+        .forEach((blk) => {
+          const sameDayTeaching = sourceRows
+            .filter((r) => r.day === blk.day && r.period !== null && r.period > 0 && !r.is_blocked)
+            .sort((a, b) => (a.period ?? 0) - (b.period ?? 0));
+          const prev = [...sameDayTeaching].reverse().find((t) => t.end_time <= blk.start_time);
+          if (prev?.period && !breakAfter.has(prev.period)) {
+            breakAfter.set(prev.period, {
+              label: (blk.slot_label || 'BREAK').toUpperCase(),
+              range: `${blk.start_time} - ${blk.end_time}`,
+            });
+          }
+        });
+
+      let currentGroup: number[] = [];
+      for (const p of allPeriods) {
+        const tm = periodMeta.get(p);
+        gridColumns.push({
+          id: p,
+          label: String(p),
+          time: tm ? `${tm.start} - ${tm.end}` : `Period ${p}`,
+        });
+        currentGroup.push(p);
+        const brk = breakAfter.get(p);
+        if (brk) {
+          gridColumns.push({ id: null, label: brk.label, time: brk.range, isBreak: true });
+          periodGroups.push(currentGroup);
+          currentGroup = [];
+        }
+      }
+      if (currentGroup.length > 0) periodGroups.push(currentGroup);
+    } else if (maxEntryPeriod > 8) {
+      gridColumns = Array.from({ length: maxEntryPeriod }, (_, idx) => ({
+        id: idx + 1,
+        label: String(idx + 1),
+        time: `Period ${idx + 1}`,
+      }));
+      periodGroups = [Array.from({ length: maxEntryPeriod }, (_, idx) => idx + 1)];
+    } else {
+      gridColumns = [...PERIODS];
+      periodGroups = [[1, 2], [3, 4, 5], [6, 7, 8]];
+    }
+
+    const teachingPeriods = gridColumns.filter((c) => c.id !== null && !c.isBreak).map((c) => c.id as number);
+    return { activeDays, gridColumns, periodGroups, teachingPeriods };
+  }, [entries, periodConfigs, timeSlots, shiftId]);
+
+  const [activeMobileDay, setActiveMobileDay] = useState<string>(calendarMeta.activeDays[0]?.code || 'MON');
+  const effectiveMobileDay = calendarMeta.activeDays.some((d) => d.code === activeMobileDay)
+    ? activeMobileDay
+    : (calendarMeta.activeDays[0]?.code || 'MON');
 
   const currentVersion = useMemo(() => {
     if (!versions || !selectedVersionId) return null;
@@ -227,11 +364,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
       map.set(`${e.day}_${e.period}`, e);
     });
 
-    const periodGroups = [
-      [1, 2],
-      [3, 4, 5],
-      [6, 7, 8],
-    ];
+    const periodGroups = calendarMeta.periodGroups;
     const groupOf = (p: number) => periodGroups.find((g) => g.includes(p));
 
     entries.forEach((e) => {
@@ -269,13 +402,9 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
   // Compute multi-period spans per day so labs render as one seamless wide cell (colSpan)
   const daySpans = useMemo(() => {
     const map = new Map<string, { span: number; skip: boolean }>();
-    const periodGroups = [
-      [1, 2],
-      [3, 4, 5],
-      [6, 7, 8],
-    ];
+    const periodGroups = calendarMeta.periodGroups;
 
-    DAYS.forEach((d) => {
+    calendarMeta.activeDays.forEach((d) => {
       const day = d.code;
       periodGroups.forEach((group) => {
         let i = 0;
@@ -664,11 +793,11 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
       {/* 4. RESPONSIVE MOBILE DAY ACCORDION (< 768px) */}
       <div className="block md:hidden p-3 bg-surface border-b border-border space-y-3">
         <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-1">
-          {DAYS.map((d) => (
+          {calendarMeta.activeDays.map((d) => (
             <button
               key={d.code}
               onClick={() => setActiveMobileDay(d.code)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${activeMobileDay === d.code
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${effectiveMobileDay === d.code
                 ? 'bg-blue-600 text-white shadow-xs font-black'
                 : 'bg-card text-text-muted hover:text-text-primary border border-border'
                 }`}
@@ -679,10 +808,10 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
         </div>
 
         <div className="space-y-2">
-          {[1, 2, 3, 4, 5, 6, 7, 8].map((periodId) => {
-            const rawEntry = slotMap.get(`${activeMobileDay}_${periodId}`);
+          {calendarMeta.teachingPeriods.map((periodId) => {
+            const rawEntry = slotMap.get(`${effectiveMobileDay}_${periodId}`);
             const entry = rawEntry && matchesCategoryFilter(rawEntry, activeFilter) ? rawEntry : undefined;
-            const spanInfo = daySpans.get(`${activeMobileDay}_${periodId}`) || { span: 1, skip: false };
+            const spanInfo = daySpans.get(`${effectiveMobileDay}_${periodId}`) || { span: 1, skip: false };
             if (spanInfo.skip) return null;
 
             const cleanCode = entry?.subjectCode
@@ -701,7 +830,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                   } else if (!rawEntry) {
                     const newSlot: SlotEntry = {
                       id: '',
-                      day: activeMobileDay as SlotEntry['day'],
+                      day: effectiveMobileDay as SlotEntry['day'],
                       period: periodId,
                       subjectCode: '',
                       roomCode: '',
@@ -760,16 +889,12 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
         <table className="w-full border-collapse text-xs table-fixed min-w-[880px] border-b border-slate-900 dark:border-slate-700">
           <colgroup>
             <col className="w-[8%] min-w-[65px]" />
-            <col className="w-[10.5%] min-w-[76px]" />
-            <col className="w-[10.5%] min-w-[76px]" />
-            <col className="w-[3.5%] min-w-[30px]" />
-            <col className="w-[10.5%] min-w-[76px]" />
-            <col className="w-[10.5%] min-w-[76px]" />
-            <col className="w-[10.5%] min-w-[76px]" />
-            <col className="w-[3.5%] min-w-[30px]" />
-            <col className="w-[10.5%] min-w-[76px]" />
-            <col className="w-[10.5%] min-w-[76px]" />
-            <col className="w-[11.5%] min-w-[80px]" />
+            {calendarMeta.gridColumns.map((col, idx) => (
+              <col
+                key={`col-${idx}`}
+                className={col.isBreak ? 'w-[3.5%] min-w-[30px]' : 'min-w-[76px]'}
+              />
+            ))}
           </colgroup>
           <thead>
             {/* Row 1: Period Header Numbers & Spanning Break/Lunch Headers */}
@@ -777,26 +902,24 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
               <th className="py-2.5 px-1 border-r border-slate-900 dark:border-slate-700 font-extrabold text-xs uppercase tracking-wider text-black dark:text-white">
                 Period
               </th>
-              <th className="py-2.5 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">1</th>
-              <th className="py-2.5 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">2</th>
-              <th
-                rowSpan={2}
-                className="py-1 px-1 border-r border-slate-900 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10px] text-black dark:text-white font-bold"
-              >
-                09:55 - 10:10
-              </th>
-              <th className="py-2.5 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">3</th>
-              <th className="py-2.5 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">4</th>
-              <th className="py-2.5 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">5</th>
-              <th
-                rowSpan={2}
-                className="py-1 px-1 border-r border-slate-900 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10px] text-black dark:text-white font-bold"
-              >
-                12:40 - 1:40
-              </th>
-              <th className="py-2.5 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">6</th>
-              <th className="py-2.5 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold">7</th>
-              <th className="py-2.5 px-1 text-xs sm:text-sm font-extrabold">8</th>
+              {calendarMeta.gridColumns.map((col, idx) =>
+                col.isBreak ? (
+                  <th
+                    key={`brk-${idx}`}
+                    rowSpan={2}
+                    className="py-1 px-1 border-r border-slate-900 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10px] text-black dark:text-white font-bold"
+                  >
+                    {col.time}
+                  </th>
+                ) : (
+                  <th
+                    key={`p-${col.id}-${idx}`}
+                    className="py-2.5 px-1 border-r border-slate-900 dark:border-slate-700 text-xs sm:text-sm font-extrabold last:border-r-0"
+                  >
+                    {col.label}
+                  </th>
+                )
+              )}
             </tr>
 
             {/* Row 2: Day/Hour Subheader & Specific Timings */}
@@ -804,19 +927,18 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
               <th className="py-1 px-1 border-r border-slate-900 dark:border-slate-700 font-extrabold text-xs text-black dark:text-white">
                 Day/Hour
               </th>
-              <th className="py-1 px-0.5 border-r border-slate-900 dark:border-slate-700">8:15-9:05</th>
-              <th className="py-1 px-0.5 border-r border-slate-900 dark:border-slate-700">9:05-09:55</th>
-              <th className="py-1 px-0.5 border-r border-slate-900 dark:border-slate-700">10:10-11:00</th>
-              <th className="py-1 px-0.5 border-r border-slate-900 dark:border-slate-700">11:00-11:50</th>
-              <th className="py-1 px-0.5 border-r border-slate-900 dark:border-slate-700">11:50-12:40</th>
-              <th className="py-1 px-0.5 border-r border-slate-900 dark:border-slate-700">1:40-2:30</th>
-              <th className="py-1 px-0.5 border-r border-slate-900 dark:border-slate-700">2:30-3:20</th>
-              <th className="py-1 px-0.5">3:20-4:05</th>
+              {calendarMeta.gridColumns
+                .filter((col) => !col.isBreak)
+                .map((col, idx) => (
+                  <th key={`tm-${col.id}-${idx}`} className="py-1 px-0.5 border-r border-slate-900 dark:border-slate-700 last:border-r-0">
+                    {col.time}
+                  </th>
+                ))}
             </tr>
           </thead>
 
           <tbody className="divide-y divide-slate-900 dark:divide-slate-700">
-            {DAYS.map((dayObj, dIdx) => {
+            {calendarMeta.activeDays.map((dayObj, dIdx) => {
               const day = dayObj.code;
               return (
                 <tr key={day} className="border-b border-slate-900 dark:border-slate-700 bg-white dark:bg-slate-900">
@@ -825,35 +947,21 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                     {day}
                   </td>
 
-                  {PERIODS.map((p, pIdx) => {
+                  {calendarMeta.gridColumns.map((p, pIdx) => {
                     // Spanning Break & Lunch Columns (Vertical Letter Stack)
                     if ('isBreak' in p && p.isBreak) {
                       if (dIdx === 0) {
-                        const isLunch = p.label === 'LUNCH';
+                        const letters = p.label.slice(0, 7).split('');
                         return (
                           <td
                             key={pIdx}
-                            rowSpan={6}
+                            rowSpan={calendarMeta.activeDays.length}
                             className="border-r border-slate-900 dark:border-slate-700 bg-white dark:bg-slate-900 text-center align-middle p-1 select-none"
                           >
                             <div className="flex flex-col items-center justify-center font-black text-xs text-black dark:text-white tracking-widest gap-2.5 sm:gap-3 py-4">
-                              {isLunch ? (
-                                <>
-                                  <span>L</span>
-                                  <span>U</span>
-                                  <span>N</span>
-                                  <span>C</span>
-                                  <span>H</span>
-                                </>
-                              ) : (
-                                <>
-                                  <span>B</span>
-                                  <span>R</span>
-                                  <span>E</span>
-                                  <span>A</span>
-                                  <span>K</span>
-                                </>
-                              )}
+                              {letters.map((ch, li) => (
+                                <span key={li}>{ch}</span>
+                              ))}
                             </div>
                           </td>
                         );

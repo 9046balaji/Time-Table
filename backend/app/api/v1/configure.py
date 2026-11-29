@@ -73,6 +73,42 @@ async def get_institutional_configure_service(request: Request, db: AsyncSession
     return InstitutionalConfigureService(db)
 
 
+from app.schemas.multi_campus import (  # noqa: E402
+    AcademicRegulationCreate,
+    AcademicRegulationResponse,
+    BuildingCreate,
+    BuildingResponse,
+    CalendarShiftCreate,
+    CalendarShiftResponse,
+    CampusCreate,
+    CampusResponse,
+    ElectiveBasketCreate,
+    ElectiveBasketResponse,
+    PeriodConfigResponse,
+    PeriodConfigSlotInput,
+    ProgramCreate,
+    ProgramResponse,
+    RoomProfileUpsert,
+    SectionBatchCreate,
+    SectionBatchResponse,
+    SectionProfileUpsert,
+    SubjectProfileUpsert,
+    TimeGridPresetRequest,
+)
+from app.services.multi_campus_timegrid_service import MultiCampusTimeGridService  # noqa: E402
+
+
+async def get_multi_campus_service(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: Dict[str, Any] = Depends(get_current_user),
+) -> MultiCampusTimeGridService:
+    db.info["master_data_actor"] = user.get("sub", "unknown")
+    await guard_master_write(request, db)
+    await check_master_revision(request, db)
+    return MultiCampusTimeGridService(db)
+
+
 @router.get("/history")
 async def master_record_history(entity_type: str, entity_id: int, db: AsyncSession = Depends(get_db)):
     if entity_type not in MASTER_TABLES:
@@ -597,6 +633,301 @@ async def update_system_settings(
     service: ConfigureService = Depends(get_configure_service)
 ):
     return await service.save_system_settings(payload.model_dump(exclude_unset=True))
+
+
+# ---------------------------------------------------------
+# PHASE 3: MULTI-CAMPUS HIERARCHY, SHIFTS & DYNAMIC TIMEGRID
+# ---------------------------------------------------------
+@router.get("/campuses", response_model=List[CampusResponse])
+async def list_campuses(service: MultiCampusTimeGridService = Depends(get_multi_campus_service)):
+    return await service.list_campuses()
+
+
+@router.post("/campuses", response_model=CampusResponse, status_code=status.HTTP_201_CREATED)
+async def create_campus(
+    payload: CampusCreate,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.create_campus(payload)
+
+
+@router.put("/campuses/{campus_id}", response_model=CampusResponse)
+async def update_campus(
+    campus_id: int,
+    payload: CampusCreate,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.update_campus(campus_id, payload)
+
+
+@router.delete("/campuses/{campus_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_campus(
+    campus_id: int,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    await service.delete_campus(campus_id)
+    return None
+
+
+@router.get("/buildings", response_model=List[BuildingResponse])
+async def list_buildings(
+    campus_id: Optional[int] = Query(None, gt=0),
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.list_buildings(campus_id=campus_id)
+
+
+@router.post("/buildings", response_model=BuildingResponse, status_code=status.HTTP_201_CREATED)
+async def create_building(
+    payload: BuildingCreate,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.create_building(payload)
+
+
+@router.put("/buildings/{building_id}", response_model=BuildingResponse)
+async def update_building(
+    building_id: int,
+    payload: BuildingCreate,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.update_building(building_id, payload)
+
+
+@router.delete("/buildings/{building_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_building(
+    building_id: int,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    await service.delete_building(building_id)
+    return None
+
+
+@router.get("/programs", response_model=List[ProgramResponse])
+async def list_programs(service: MultiCampusTimeGridService = Depends(get_multi_campus_service)):
+    return await service.list_programs()
+
+
+@router.post("/programs", response_model=ProgramResponse, status_code=status.HTTP_201_CREATED)
+async def create_program(
+    payload: ProgramCreate,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.create_program(payload)
+
+
+@router.put("/programs/{program_id}", response_model=ProgramResponse)
+async def update_program(
+    program_id: int,
+    payload: ProgramCreate,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.update_program(program_id, payload)
+
+
+@router.delete("/programs/{program_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_program(
+    program_id: int,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    await service.delete_program(program_id)
+    return None
+
+
+@router.get("/regulations", response_model=List[AcademicRegulationResponse])
+async def list_regulations(service: MultiCampusTimeGridService = Depends(get_multi_campus_service)):
+    return await service.list_regulations()
+
+
+@router.post("/regulations", response_model=AcademicRegulationResponse, status_code=status.HTTP_201_CREATED)
+async def create_regulation(
+    payload: AcademicRegulationCreate,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.create_regulation(payload)
+
+
+@router.put("/regulations/{regulation_id}", response_model=AcademicRegulationResponse)
+async def update_regulation(
+    regulation_id: int,
+    payload: AcademicRegulationCreate,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.update_regulation(regulation_id, payload)
+
+
+@router.delete("/regulations/{regulation_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_regulation(
+    regulation_id: int,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    await service.delete_regulation(regulation_id)
+    return None
+
+
+@router.get("/shifts", response_model=List[CalendarShiftResponse])
+async def list_shifts(service: MultiCampusTimeGridService = Depends(get_multi_campus_service)):
+    return await service.list_shifts()
+
+
+@router.post("/shifts", response_model=CalendarShiftResponse, status_code=status.HTTP_201_CREATED)
+async def create_shift(
+    payload: CalendarShiftCreate,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.create_shift(payload)
+
+
+@router.delete("/shifts/{shift_code}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_shift(
+    shift_code: str,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    await service.delete_shift(shift_code)
+    return None
+
+
+@router.get("/period-configs", response_model=List[PeriodConfigResponse])
+async def list_period_configs(
+    shift_id: Optional[str] = Query(None, max_length=20),
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.list_period_configs(shift_id=shift_id)
+
+
+@router.post("/period-configs/slot", response_model=PeriodConfigResponse)
+async def upsert_period_config_slot(
+    payload: PeriodConfigSlotInput,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.upsert_period_slot(payload)
+
+
+@router.post("/time-grids/generate-from-preset")
+async def generate_time_grid_from_preset(
+    payload: TimeGridPresetRequest,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.generate_timegrid_from_preset(payload)
+
+
+@router.get("/elective-baskets", response_model=List[ElectiveBasketResponse])
+async def list_elective_baskets(service: MultiCampusTimeGridService = Depends(get_multi_campus_service)):
+    return await service.list_elective_baskets()
+
+
+@router.post("/elective-baskets", response_model=ElectiveBasketResponse, status_code=status.HTTP_201_CREATED)
+async def create_elective_basket(
+    payload: ElectiveBasketCreate,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.create_elective_basket(payload)
+
+
+@router.delete("/elective-baskets/{basket_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_elective_basket(
+    basket_id: int,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    await service.delete_elective_basket(basket_id)
+    return None
+
+
+@router.get("/section-batches", response_model=List[SectionBatchResponse])
+async def list_section_batches(
+    section_id: Optional[int] = Query(None, gt=0),
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.list_section_batches(section_id=section_id)
+
+
+@router.post("/section-batches", response_model=SectionBatchResponse, status_code=status.HTTP_201_CREATED)
+async def create_section_batch(
+    payload: SectionBatchCreate,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.create_section_batch(payload)
+
+
+@router.delete("/section-batches/{batch_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_section_batch(
+    batch_id: int,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    await service.delete_section_batch(batch_id)
+    return None
+
+
+@router.get("/rooms/profiles")
+async def list_room_profiles(service: MultiCampusTimeGridService = Depends(get_multi_campus_service)):
+    return await service.list_room_profiles()
+
+
+@router.get("/rooms/{room_id}/profile")
+async def get_room_profile(
+    room_id: int,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.get_room_profile(room_id)
+
+
+@router.put("/rooms/{room_id}/profile")
+async def upsert_room_profile(
+    room_id: int,
+    payload: RoomProfileUpsert,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    if payload.room_id != room_id:
+        raise HTTPException(status_code=400, detail="Path room_id must match payload room_id.")
+    return await service.upsert_room_profile(payload)
+
+
+@router.get("/sections/profiles")
+async def list_section_profiles(service: MultiCampusTimeGridService = Depends(get_multi_campus_service)):
+    return await service.list_section_profiles()
+
+
+@router.get("/sections/{section_id}/profile")
+async def get_section_profile(
+    section_id: int,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.get_section_profile(section_id)
+
+
+@router.put("/sections/{section_id}/profile")
+async def upsert_section_profile(
+    section_id: int,
+    payload: SectionProfileUpsert,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    if payload.section_id != section_id:
+        raise HTTPException(status_code=400, detail="Path section_id must match payload section_id.")
+    return await service.upsert_section_profile(payload)
+
+
+@router.get("/subjects/profiles")
+async def list_subject_profiles(service: MultiCampusTimeGridService = Depends(get_multi_campus_service)):
+    return await service.list_subject_profiles()
+
+
+@router.get("/subjects/{subject_id}/profile")
+async def get_subject_profile(
+    subject_id: int,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.get_subject_profile(subject_id)
+
+
+@router.put("/subjects/{subject_id}/profile")
+async def upsert_subject_profile(
+    subject_id: int,
+    payload: SubjectProfileUpsert,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    if payload.subject_id != subject_id:
+        raise HTTPException(status_code=400, detail="Path subject_id must match payload subject_id.")
+    return await service.upsert_subject_profile(payload)
 
 
 

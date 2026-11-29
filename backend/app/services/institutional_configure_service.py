@@ -505,10 +505,6 @@ class InstitutionalConfigureService:
             ))
             if duplicate_break.scalar_one_or_none() is not None:
                 raise ConflictException(f"A {values.get('slot_label') or 'break'} row already exists for {values['day']}.")
-        if period not in (None, 0) and not values.get("is_blocked"):
-            for break_start, break_end in ((time(9, 55), time(10, 10)), (time(12, 40), time(13, 40))):
-                if start < break_end and end > break_start:
-                    raise ConflictException("Teaching periods cannot overlap the institutional tea break or lunch.")
         neighboring_slots = (await self.db.execute(select(TimeSlot).where(
             TimeSlot.institution_id == tenant_id,
             TimeSlot.day == values["day"], TimeSlot.id != (row_id or -1)

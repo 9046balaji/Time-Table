@@ -580,6 +580,88 @@ export interface CutoverCheckItem {
   details?: Record<string, unknown>;
 }
 
+export interface CampusMaster {
+  id: number;
+  code: string;
+  name: string;
+  timezone?: string | null;
+  address?: string | null;
+  is_default: boolean;
+  is_active: boolean;
+}
+
+export interface BuildingMaster {
+  id: number;
+  campus_id: number;
+  code: string;
+  name: string;
+  floors_count: number;
+  is_active: boolean;
+}
+
+export interface ProgramMaster {
+  id: number;
+  dept_id?: number | null;
+  code: string;
+  name: string;
+  degree_level: string;
+  duration_years: number;
+  is_active: boolean;
+}
+
+export interface AcademicRegulationMaster {
+  id: number;
+  program_id?: number | null;
+  code: string;
+  name: string;
+  min_weekly_periods: number;
+  max_weekly_periods: number;
+  default_lab_block_size: number;
+  is_active: boolean;
+}
+
+export interface CalendarShiftMaster {
+  id: number;
+  code: string;
+  name: string;
+  start_time: string;
+  end_time: string;
+  is_default: boolean;
+  is_active: boolean;
+}
+
+export interface PeriodConfigSlot {
+  id: number;
+  shift_id: string;
+  day: string;
+  period: number;
+  slot_label?: string | null;
+  start_time: string;
+  end_time: string;
+  duration_minutes: number;
+  is_blocked: boolean;
+  block_reason?: string | null;
+  interval_type: string;
+}
+
+export interface ElectiveBasketMaster {
+  id: number;
+  academic_year_id: number;
+  code: string;
+  name: string;
+  year_level: number;
+  slots_per_week: number;
+  subject_ids: number[];
+  is_active: boolean;
+}
+
+export interface SectionBatchMaster {
+  id: number;
+  section_id: number;
+  batch_name: string;
+  student_count: number;
+}
+
 export interface CutoverReadinessReport {
   overall_verdict: 'GO' | 'NO-GO';
   passed_count: number;

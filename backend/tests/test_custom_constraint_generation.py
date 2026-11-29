@@ -50,7 +50,7 @@ async def test_saved_custom_rules_affect_generation(async_db_session, monkeypatc
                 },
             )
 
-        assert (await create("INVALID", "HARD", kind="ban_slot", day="MON", period=9)).status_code == 422
+        assert (await create("INVALID", "HARD", kind="ban_slot", day="MON", period=17)).status_code == 422
         assert (await create("CUSTOM-CODE-THAT-IS-TOO-LONG", "SOFT", kind="prefer_slot", day="TUE", period=3)).status_code == 422
         assert (await create("BAN", "HARD", kind="ban_slot", day="MON", period=3)).status_code == 201
         assert (await solve("MON"))["status"] == "INFEASIBLE"

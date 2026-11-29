@@ -3,8 +3,8 @@
 import React, { useMemo, useState } from 'react';
 import { Code2, SlidersHorizontal } from 'lucide-react';
 
-export const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'] as const;
-export const PERIODS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
+export const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'] as const;
+export const PERIODS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] as const;
 
 export type RuleKind =
   | 'ban_slot'
@@ -311,9 +311,17 @@ interface CustomRuleBuilderProps {
   parametersJson: string;
   ruleType: 'HARD' | 'SOFT';
   onChange: (nextJson: string, suggestedType?: 'HARD' | 'SOFT') => void;
+  days?: readonly string[];
+  periods?: readonly number[];
 }
 
-export function CustomRuleBuilder({ parametersJson, ruleType, onChange }: CustomRuleBuilderProps) {
+export function CustomRuleBuilder({
+  parametersJson,
+  ruleType,
+  onChange,
+  days = DAYS,
+  periods = PERIODS,
+}: CustomRuleBuilderProps) {
   const parsed = useMemo(() => parseJsonSafe(parametersJson), [parametersJson]);
   const [editorMode, setEditorMode] = useState<'visual' | 'json'>(parsed?.kind ? 'visual' : 'visual');
 
@@ -414,13 +422,13 @@ export function CustomRuleBuilder({ parametersJson, ruleType, onChange }: Custom
               <div>
                 <span className="block font-bold text-foreground mb-1">Day</span>
                 <div className="flex flex-wrap gap-1">
-                  {DAYS.map((d) => (
+                  {days.map((d) => (
                     <button
                       type="button"
                       key={d}
                       onClick={() => updateField({ day: d })}
                       className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
-                        (parsed?.day || 'MON') === d
+                        (parsed?.day || days[0] || 'MON') === d
                           ? 'bg-primary text-primary-foreground border-primary'
                           : 'bg-background text-muted-foreground border-border hover:text-foreground'
                       }`}
@@ -433,13 +441,13 @@ export function CustomRuleBuilder({ parametersJson, ruleType, onChange }: Custom
               <div>
                 <span className="block font-bold text-foreground mb-1">Period</span>
                 <div className="flex flex-wrap gap-1">
-                  {PERIODS.map((p) => (
+                  {periods.map((p) => (
                     <button
                       type="button"
                       key={p}
                       onClick={() => updateField({ period: p })}
                       className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
-                        Number(parsed?.period || 1) === p
+                        Number(parsed?.period || periods[0] || 1) === p
                           ? 'bg-primary text-primary-foreground border-primary'
                           : 'bg-background text-muted-foreground border-border hover:text-foreground'
                       }`}
@@ -472,7 +480,7 @@ export function CustomRuleBuilder({ parametersJson, ruleType, onChange }: Custom
                     Every Day
                   </button>
                 )}
-                {DAYS.map((d) => (
+                {days.map((d) => (
                   <button
                     type="button"
                     key={d}
@@ -498,7 +506,7 @@ export function CustomRuleBuilder({ parametersJson, ruleType, onChange }: Custom
                   {currentKind === 'prefer_day' ? 'Preferred Days' : 'Allowed Days (optional if Periods selected)'}
                 </span>
                 <div className="flex flex-wrap gap-1">
-                  {DAYS.map((d) => {
+                  {days.map((d) => {
                     const active = Array.isArray(parsed?.allowed_days) && parsed.allowed_days.includes(d);
                     return (
                       <button
@@ -523,7 +531,7 @@ export function CustomRuleBuilder({ parametersJson, ruleType, onChange }: Custom
                     Allowed Periods (optional if Days selected)
                   </span>
                   <div className="flex flex-wrap gap-1">
-                    {PERIODS.map((p) => {
+                    {periods.map((p) => {
                       const active = Array.isArray(parsed?.allowed_periods) && parsed.allowed_periods.includes(p);
                       return (
                         <button
@@ -645,16 +653,16 @@ export function CustomRuleBuilder({ parametersJson, ruleType, onChange }: Custom
           {currentKind === 'max_daily_periods' && (
             <div>
               <label htmlFor="builder-max-periods" className="block font-bold text-foreground mb-1">
-                Max Periods Per Day (0–8)
+                Max Periods Per Day (0–16)
               </label>
               <input
                 id="builder-max-periods"
                 type="number"
                 min={0}
-                max={8}
+                max={16}
                 value={Number(parsed?.max_periods ?? 3)}
                 onChange={(e) =>
-                  updateField({ max_periods: Math.min(8, Math.max(0, parseInt(e.target.value, 10) || 0)) })
+                  updateField({ max_periods: Math.min(16, Math.max(0, parseInt(e.target.value, 10) || 0)) })
                 }
                 className="w-full px-3 py-1.5 rounded-xl border border-border bg-background font-bold text-foreground"
               />

@@ -1,4 +1,5 @@
 """Independent custom-rule evidence over candidate rows, never solver decisions."""
+from typing import Optional
 if __name__.startswith("backend."):
     from backend.solver.custom_rules import (
         AvoidSlot, BanDay, BanFacultySlot, BanSlot, FacultyAllowedSections,
@@ -63,6 +64,25 @@ def _infer_year_from_section(section_name: str):
     if "I" in tokens or cleaned.startswith("I ") or cleaned.startswith("1"):
         return 1
     return None
+
+
+_SUPPORTED_DAYS = frozenset({"MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"})
+_MAX_PERIODS_PER_DAY = 16
+
+
+def _extract_day_period_span(row) -> tuple[str, Optional[int], Optional[int]]:
+    day = str(_field(row, "day") or "").strip().upper()
+    period = _integer(_field(row, "period"))
+    raw_span = _field(row, "span_periods")
+    span = 1 if raw_span is None else _integer(raw_span)
+    if (
+        day not in _SUPPORTED_DAYS
+        or period is None
+        or span is None
+        or not (1 <= period <= _MAX_PERIODS_PER_DAY and 1 <= span <= _MAX_PERIODS_PER_DAY and period + span - 1 <= _MAX_PERIODS_PER_DAY)
+    ):
+        return day, None, None
+    return day, period, span
 
 
 def evaluate_custom_rules(slots, compiled_rules):
@@ -149,7 +169,7 @@ def evaluate_custom_rules(slots, compiled_rules):
                     failures.append({**witness, "faculty": fac_val, "allowed_sections": rule.allowed_sections})
             elif isinstance(rule, BanDay) or rule_kind == "ban_day":
                 day = str(_field(row, "day") or "").strip().upper()
-                if day not in {"MON", "TUE", "WED", "THU", "FRI", "SAT"}:
+                if day not in _SUPPORTED_DAYS:
                     unknown.append({**witness, "reason": "Missing/invalid supported day for BanDay"})
                     continue
                 evaluated += 1
@@ -157,7 +177,7 @@ def evaluate_custom_rules(slots, compiled_rules):
                     failures.append({**witness, "day": day})
             elif isinstance(rule, PreferDay) or rule_kind == "prefer_day":
                 day = str(_field(row, "day") or "").strip().upper()
-                if day not in {"MON", "TUE", "WED", "THU", "FRI", "SAT"}:
+                if day not in _SUPPORTED_DAYS:
                     unknown.append({**witness, "reason": "Missing/invalid supported day for PreferDay"})
                     continue
                 evaluated += 1
@@ -165,11 +185,8 @@ def evaluate_custom_rules(slots, compiled_rules):
                     failures.append({**witness, "day": day, "allowed_days": rule.allowed_days})
                     penalty += compiled.weight
             elif isinstance(rule, TimeWindow) or rule_kind == "time_window":
-                day = str(_field(row, "day") or "").strip().upper()
-                period = _integer(_field(row, "period"))
-                raw_span = _field(row, "span_periods")
-                span = 1 if raw_span is None else _integer(raw_span)
-                if day not in {"MON", "TUE", "WED", "THU", "FRI", "SAT"} or period is None or span is None or not (1 <= period <= 8 and 1 <= span <= 8 and period + span - 1 <= 8):
+                day, period, span = _extract_day_period_span(row)
+                if period is None or span is None:
                     unknown.append({**witness, "reason": "Missing/invalid day or period for TimeWindow"})
                     continue
                 for occupied in range(period, period + span):
@@ -179,11 +196,8 @@ def evaluate_custom_rules(slots, compiled_rules):
                     if day_bad or period_bad:
                         failures.append({**witness, "day": day, "period": occupied})
             elif isinstance(rule, MaxDailyPeriods) or rule_kind == "max_daily_periods":
-                day = str(_field(row, "day") or "").strip().upper()
-                period = _integer(_field(row, "period"))
-                raw_span = _field(row, "span_periods")
-                span = 1 if raw_span is None else _integer(raw_span)
-                if day not in {"MON", "TUE", "WED", "THU", "FRI", "SAT"} or period is None or span is None or not (1 <= period <= 8 and 1 <= span <= 8 and period + span - 1 <= 8):
+                day, period, span = _extract_day_period_span(row)
+                if period is None or span is None:
                     unknown.append({**witness, "reason": "Missing/invalid day or span for MaxDailyPeriods"})
                     continue
                 if rule.day and day != rule.day:
@@ -195,11 +209,8 @@ def evaluate_custom_rules(slots, compiled_rules):
                 daily_counts[g_key] = daily_counts.get(g_key, 0) + span
                 daily_last_witness[g_key] = {**witness, "day": day}
             elif is_pin:
-                day = str(_field(row, "day") or "").strip().upper()
-                period = _integer(_field(row, "period"))
-                raw_span = _field(row, "span_periods")
-                span = 1 if raw_span is None else _integer(raw_span)
-                if day not in {"MON", "TUE", "WED", "THU", "FRI", "SAT"} or period is None or span is None or not (1 <= period <= 8 and 1 <= span <= 8 and period + span - 1 <= 8):
+                day, period, span = _extract_day_period_span(row)
+                if period is None or span is None:
                     unknown.append({**witness, "reason": "Missing/invalid supported day, period or occupied span for PinSlot"})
                     continue
                 pin_target_matches += 1
@@ -211,11 +222,8 @@ def evaluate_custom_rules(slots, compiled_rules):
                 if day == rule.day and rule.period in occupied_periods and room_ok:
                     pin_satisfied = True
             else:
-                day = str(_field(row, "day") or "").strip().upper()
-                period = _integer(_field(row, "period"))
-                raw_span = _field(row, "span_periods")
-                span = 1 if raw_span is None else _integer(raw_span)
-                if day not in {"MON", "TUE", "WED", "THU", "FRI", "SAT"} or period is None or span is None or not (1 <= period <= 8 and 1 <= span <= 8 and period + span - 1 <= 8):
+                day, period, span = _extract_day_period_span(row)
+                if period is None or span is None:
                     unknown.append({**witness, "reason": "Missing/invalid supported day, period or occupied span"})
                     continue
                 is_ban = isinstance(rule, (BanSlot, BanFacultySlot, AvoidSlot)) or rule_kind in ("ban_slot", "ban_faculty_slot", "avoid_slot")

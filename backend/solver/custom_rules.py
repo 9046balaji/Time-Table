@@ -8,7 +8,7 @@ import re
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
-DayCode = Literal["MON", "TUE", "WED", "THU", "FRI", "SAT"]
+DayCode = Literal["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
 SubjectTypeCode = Literal["L", "T", "P", "IDP"]
 
 
@@ -64,7 +64,7 @@ def _normalize_str_list(values: list[str], label: str) -> list[str]:
 
 class _TargetScopeMixin(BaseModel):
     section: Optional[str] = None
-    year_level: Optional[int] = Field(default=None, ge=1, le=5)
+    year_level: Optional[int] = Field(default=None, ge=1, le=8)
     subject_code: Optional[str] = None
     subject_type: Optional[SubjectTypeCode] = None
     faculty_name: Optional[str] = None
@@ -76,7 +76,7 @@ class SlotRule(_TargetScopeMixin):
     model_config = ConfigDict(extra="forbid")
 
     day: DayCode
-    period: int = Field(strict=True, ge=1, le=8)
+    period: int = Field(strict=True, ge=1, le=16)
 
 
 class BanSlot(SlotRule):
@@ -150,8 +150,8 @@ class TimeWindow(_TargetScopeMixin):
         if not value:
             raise ValueError("allowed_periods cannot be empty when specified")
         for p in value:
-            if type(p) is not int or not (1 <= p <= 8):
-                raise ValueError("allowed_periods entries must be integers between 1 and 8")
+            if type(p) is not int or not (1 <= p <= 16):
+                raise ValueError("allowed_periods entries must be integers between 1 and 16")
         return sorted(set(value))
 
     @model_validator(mode="after")
@@ -179,7 +179,7 @@ class BanFacultySlot(BaseModel):
     kind: Literal["ban_faculty_slot"]
     faculty_name: str = Field(min_length=1)
     day: DayCode
-    period: int = Field(strict=True, ge=1, le=8)
+    period: int = Field(strict=True, ge=1, le=16)
 
 
 class FacultyAllowedSections(BaseModel):
@@ -204,7 +204,7 @@ class RequireRoomType(BaseModel):
     subject_code: Optional[str] = None
     subject_type: Optional[SubjectTypeCode] = None
     section: Optional[str] = None
-    year_level: Optional[int] = Field(default=None, ge=1, le=5)
+    year_level: Optional[int] = Field(default=None, ge=1, le=8)
     faculty_name: Optional[str] = None
 
     @model_validator(mode="after")
@@ -225,7 +225,7 @@ class _RoomSelectionRule(BaseModel):
 
     allowed_rooms: list[str] = Field(min_length=1)
     section: Optional[str] = None
-    year_level: Optional[int] = Field(default=None, ge=1, le=5)
+    year_level: Optional[int] = Field(default=None, ge=1, le=8)
     subject_code: Optional[str] = None
     subject_type: Optional[SubjectTypeCode] = None
     faculty_name: Optional[str] = None
@@ -262,7 +262,7 @@ class RequireBuilding(BaseModel):
     kind: Literal["require_building"]
     allowed_buildings: list[str] = Field(min_length=1)
     section: Optional[str] = None
-    year_level: Optional[int] = Field(default=None, ge=1, le=5)
+    year_level: Optional[int] = Field(default=None, ge=1, le=8)
     subject_code: Optional[str] = None
     subject_type: Optional[SubjectTypeCode] = None
     faculty_name: Optional[str] = None
@@ -294,7 +294,7 @@ class MinimumRoomCapacity(BaseModel):
     kind: Literal["minimum_room_capacity"]
     minimum_capacity: int = Field(strict=True, gt=0)
     section: Optional[str] = None
-    year_level: Optional[int] = Field(default=None, ge=1, le=5)
+    year_level: Optional[int] = Field(default=None, ge=1, le=8)
     subject_code: Optional[str] = None
     subject_type: Optional[SubjectTypeCode] = None
     faculty_name: Optional[str] = None
@@ -304,7 +304,7 @@ class MaxDailyPeriods(_TargetScopeMixin):
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["max_daily_periods"]
-    max_periods: int = Field(strict=True, ge=0, le=8)
+    max_periods: int = Field(strict=True, ge=0, le=16)
     day: Optional[DayCode] = None
 
     @model_validator(mode="after")

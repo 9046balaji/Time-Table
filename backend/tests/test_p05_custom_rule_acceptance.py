@@ -73,8 +73,8 @@ def test_hard_deactivation_guard_does_not_block_custom_or_soft_rule_changes():
 @pytest.mark.no_db
 @pytest.mark.parametrize("changes", [
     {"parameters": {"kind": "invented_hard_rule"}},
-    {"parameters": {"kind": "ban_slot", "day": "SUN", "period": 4}},
-    {"parameters": {"kind": "ban_slot", "day": "MON", "period": 9}},
+    {"parameters": {"kind": "ban_slot", "day": "FUNDAY", "period": 4}},
+    {"parameters": {"kind": "ban_slot", "day": "MON", "period": 17}},
     {"parameters": {"kind": "prefer_slot", "day": "MON", "period": 3}},
     {"weight": True}, {"type": "UNRECOGNIZED"},
 ])
@@ -129,7 +129,7 @@ def test_capacity_requires_actual_metadata(synthetic_custom_state, capacity, exp
 
 
 @pytest.mark.no_db
-@pytest.mark.parametrize("changes", [{"day": "UNKNOWN"}, {"span_periods": 0}, {"period": None}, {"period": 8, "span_periods": 2}])
+@pytest.mark.parametrize("changes", [{"day": "UNKNOWN"}, {"span_periods": 0}, {"period": None}, {"period": 16, "span_periods": 2}])
 def test_invalid_coordinates_or_span_never_pass_custom_hard_rule(synthetic_custom_state, changes):
     synthetic_custom_state(record())
     evidence = evaluate_custom_rules([candidate(**changes)], ConstraintContextService.get_compiled_custom_rules())[0]

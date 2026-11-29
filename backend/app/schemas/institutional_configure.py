@@ -4,7 +4,7 @@ from typing import List, Optional, Literal, ClassVar
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
-WEEKDAYS = {"MON", "TUE", "WED", "THU", "FRI", "SAT"}
+WEEKDAYS = {"MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"}
 
 
 class InstitutionalPatch(BaseModel):
@@ -200,7 +200,7 @@ class CombinedCohortResponse(CombinedCohortCreate):
 class InstitutionalSlotLockCreate(BaseModel):
     lock_type: str = Field(min_length=1, max_length=50)
     day: str
-    period: int = Field(ge=1, le=8)
+    period: int = Field(ge=1, le=16)
     target_year_level: Optional[int] = Field(default=None, ge=1, le=4)
     description: Optional[str] = Field(default=None, max_length=200)
     is_active: bool = True
@@ -218,7 +218,7 @@ class InstitutionalSlotLockUpdate(InstitutionalPatch):
     required_values = ("lock_type", "day", "period", "is_active")
     lock_type: Optional[str] = Field(default=None, min_length=1, max_length=50)
     day: Optional[str] = None
-    period: Optional[int] = Field(default=None, ge=1, le=8)
+    period: Optional[int] = Field(default=None, ge=1, le=16)
     target_year_level: Optional[int] = Field(default=None, ge=1, le=4)
     description: Optional[str] = Field(default=None, max_length=200)
     is_active: Optional[bool] = None
@@ -239,9 +239,8 @@ class InstitutionalSlotLockResponse(InstitutionalSlotLockCreate):
 
 class TimeSlotCreate(BaseModel):
     day: str
-    # The checked-in production-shaped snapshot uses period 0 for blocked
-    # inter-period intervals (one tea break row per weekday).
-    period: Optional[int] = Field(default=None, ge=0, le=8)
+    # Blocked inter-period intervals may use period 0 or None alongside explicit clock bounds.
+    period: Optional[int] = Field(default=None, ge=0, le=16)
     slot_label: Optional[str] = Field(default=None, max_length=20)
     start_time: time
     end_time: time
@@ -267,7 +266,7 @@ class TimeSlotCreate(BaseModel):
 class TimeSlotUpdate(InstitutionalPatch):
     required_values = ("day", "start_time", "end_time", "is_blocked")
     day: Optional[str] = None
-    period: Optional[int] = Field(default=None, ge=0, le=8)
+    period: Optional[int] = Field(default=None, ge=0, le=16)
     slot_label: Optional[str] = Field(default=None, max_length=20)
     start_time: Optional[time] = None
     end_time: Optional[time] = None
