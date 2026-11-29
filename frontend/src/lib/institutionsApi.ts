@@ -1,0 +1,205 @@
+import axios from 'axios';
+import { getApiBaseUrl } from '@/lib/api';
+import { getAuthToken } from '@/lib/auth';
+
+export type TimeGridPresetKey =
+  | 'INDIAN_AICTE_6X8'
+  | 'INTERNATIONAL_5X7_MWF'
+  | 'MIDDLE_EAST_SUN_THU'
+  | 'DUAL_SHIFT_MORNING_EVENING'
+  | 'CUSTOM';
+
+export type IntervalType =
+  | 'TEACHING_PERIOD'
+  | 'INSTITUTIONAL_BREAK'
+  | 'MEAL_INTERVAL'
+  | 'PRAYER_INTERVAL'
+  | 'ASSEMBLY_INTERVAL';
+
+export interface BreakWindowPayload {
+  label: string;
+  interval_type: IntervalType;
+  after_period: number;
+  duration_minutes: number;
+  days?: string[];
+}
+
+export interface InstitutionSummary {
+  id: number;
+  name: string;
+  short_name: string;
+  domain?: string | null;
+  country?: string | null;
+  timezone?: string | null;
+  working_days: string[];
+  daily_periods: number;
+  period_duration_minutes: number;
+  morning_start: string;
+  is_active: boolean;
+}
+
+export interface InstitutionCreatePayload {
+  name: string;
+  short_name: string;
+  domain?: string | null;
+  country?: string;
+  timezone?: string;
+  academic_year_start_month?: number;
+  preset_key: TimeGridPresetKey;
+  working_days: string[];
+  daily_periods: number;
+  period_duration_minutes: number;
+  morning_start: string;
+  breaks?: BreakWindowPayload[];
+  seed_default_constraints?: boolean;
+}
+
+export interface InstitutionBootstrapPayload {
+  department_code?: string;
+  department_name?: string;
+  branch_code?: string;
+  branch_name?: string;
+  academic_year?: number;
+  semester?: number;
+  academic_label?: string;
+  campus_code?: string;
+  campus_name?: string;
+  building_code?: string;
+  building_name?: string;
+  rooms?: Array<{
+    code: string;
+    room_type: string;
+    capacity: number;
+    block: string;
+    gpu_capable?: boolean;
+    equipment_tags?: string[];
+    allowed_shift_codes?: string[];
+    is_ada_accessible?: boolean;
+  }>;
+  faculty?: Array<{
+    employee_id: string;
+    name: string;
+    designation?: string;
+    max_hours_per_week?: number;
+    max_daily_classes?: number;
+  }>;
+  subjects?: Array<{
+    code: string;
+    full_name: string;
+    lecture_hours?: number;
+    tutorial_hours?: number;
+    lab_hours?: number;
+    is_lab?: boolean;
+    gpu_required?: boolean;
+    slot_type?: string;
+    delivery_modality?: string;
+    required_equipment_tags?: string[];
+    lab_batch_required?: boolean;
+  }>;
+  sections?: Array<{
+    year_level: number;
+    label: string;
+    name: string;
+    strength: number;
+    shift_code?: string;
+    batches?: Array<{ batch_name: string; student_count: number }>;
+  }>;
+  elective_baskets?: Array<{
+    code: string;
+    name: string;
+    year_level: number;
+    slots_per_week: number;
+    subject_codes: string[];
+  }>;
+  assignments?: Array<{
+    section_name: string;
+    subject_code: string;
+    lecture_slots?: number;
+    tutorial_slots?: number;
+    lab_slots?: number;
+    lecture_faculty_emp_id?: string | null;
+    tutorial_faculty_emp_id?: string | null;
+    lab_faculty_emp_id?: string | null;
+  }>;
+}
+
+export interface ReadinessDimension {
+  key: string;
+  label: string;
+  score: number;
+  max_score: number;
+  status: string;
+  detail: string;
+}
+
+export interface InstitutionReadinessReport {
+  institution_id: number;
+  institution_name: string;
+  short_name: string;
+  readiness_score: number;
+  max_score: number;
+  gate_status: 'READY' | 'NEEDS_CONFIGURATION' | 'BLOCKED_UNSAT' | string;
+  operating_days: string[];
+  daily_periods: number;
+  usable_weekly_slots: number;
+  counts: Record<string, number>;
+  dimensions: ReadinessDimension[];
+  preflight_diagnostics: Record<string, any>;
+  graph_audit: Record<string, any>;
+  blockers: string[];
+}
+
+export interface ScheduleCertificateResponse {
+  institution_id: number;
+  institution_name: string;
+  short_name: string;
+  version_id: number;
+  version_label: string;
+  publication_status: string;
+  entries_count: number;
+  operating_days: string[];
+  max_period: number;
+  hard_violations: number;
+  soft_violations: number;
+  is_verified_conflict_free: boolean;
+  conflict_breakdown: Record<string, number>;
+  certificate_sha256: string;
+  verified_at: string;
+}
+
+const instHttp = axios.create({
+  timeout: 30000,
+  headers: { 'Content-Type': 'application/json' },
+});
+
+instHttp.interceptors.request.use((config) => {
+  config.baseURL = getApiBaseUrl();
+  if (typeof window !== 'undefined') {
+    const token = getAuthToken();
+    if (token && config.headers) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+  }
+  return config;
+});
+
+export const institutionsApi = {
+  list: () => instHttp.get<InstitutionSummary[]>('/api/v1/institutions'),
+  get: (institutionId: number) => instHttp.get<InstitutionSummary>(`/api/v1/institutions/${institutionId}`),
+  create: (payload: InstitutionCreatePayload) =>
+    instHttp.post<{ institution: InstitutionSummary; timegrid: Record<string, any>; constraints_seeded: number }>(
+      '/api/v1/institutions',
+      payload,
+    ),
+  bootstrap: (institutionId: number, payload: InstitutionBootstrapPayload) =>
+    instHttp.post<{ status: string; institution_id: number; counts: Record<string, number> }>(
+      `/api/v1/institutions/${institutionId}/bootstrap`,
+      payload,
+    ),
+  getReadiness: (institutionId: number) =>
+    instHttp.get<InstitutionReadinessReport>(`/api/v1/institutions/${institutionId}/readiness`),
+  getCertificate: (institutionId: number, versionId: number) =>
+    instHttp.get<ScheduleCertificateResponse>(
+      `/api/v1/institutions/${institutionId}/versions/${versionId}/certificate`,
+    ),
+};

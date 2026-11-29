@@ -45,7 +45,7 @@ import {
   Minimize2,
   ArrowUpDown,
 } from 'lucide-react';
-import { constraintsApi } from '@/lib/api';
+import { constraintsApi, timetableApi } from '@/lib/api';
 import { getSavedState, saveState } from '@/lib/persistence';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
 import { toast } from '@/hooks/useToast';
@@ -201,6 +201,9 @@ export default function ConstraintsManagementPage() {
     };
   }, []);
 
+  const [dynamicDays, setDynamicDays] = useState<string[]>(['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']);
+  const [dynamicPeriods, setDynamicPeriods] = useState<number[]>([1, 2, 3, 4, 5, 6, 7, 8]);
+
   // Form State for Add New Custom Rule
   const [newRule, setNewRule] = useState({
     code: '',
@@ -244,6 +247,29 @@ export default function ConstraintsManagementPage() {
 
   useEffect(() => {
     fetchConstraintsData();
+    Promise.allSettled([timetableApi.getPeriodConfigs(), timetableApi.getConfiguredTimeSlots()])
+      .then(([pcRes, tsRes]) => {
+        const pcRows = pcRes.status === 'fulfilled' && Array.isArray(pcRes.value.data) ? pcRes.value.data : [];
+        const tsRows = tsRes.status === 'fulfilled' && Array.isArray(tsRes.value.data) ? tsRes.value.data : [];
+        const rows = pcRows.length > 0 ? pcRows : tsRows;
+        if (rows.length === 0) return;
+        const orderedWeekdays = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+        const foundDays = new Set<string>();
+        let maxPeriod = 0;
+        for (const r of rows) {
+          const d = String(r.day || '').trim().toUpperCase().slice(0, 3);
+          if (orderedWeekdays.includes(d)) foundDays.add(d);
+          const p = typeof r.period === 'number' ? r.period : 0;
+          if (!r.is_blocked && p > maxPeriod && p <= 16) maxPeriod = p;
+        }
+        if (foundDays.size > 0) {
+          setDynamicDays(orderedWeekdays.filter((d) => foundDays.has(d)));
+        }
+        if (maxPeriod > 0) {
+          setDynamicPeriods(Array.from({ length: maxPeriod }, (_, i) => i + 1));
+        }
+      })
+      .catch(() => {});
   }, []);
 
   // Compute Enriched & Filtered Rules
@@ -1876,6 +1902,8 @@ export default function ConstraintsManagementPage() {
                 <CustomRuleBuilder
                   parametersJson={editParamsText}
                   ruleType={editingItem.type}
+                  days={dynamicDays}
+                  periods={dynamicPeriods}
                   onChange={(nextJson, suggestedType) => {
                     setEditParamsText(nextJson);
                     if (suggestedType && suggestedType !== editingItem.type) {
@@ -2054,6 +2082,8 @@ export default function ConstraintsManagementPage() {
               <CustomRuleBuilder
                 parametersJson={newRule.parameters_json}
                 ruleType={newRule.type}
+                days={dynamicDays}
+                periods={dynamicPeriods}
                 onChange={(nextJson, suggestedType) => {
                   const nextType = suggestedType || newRule.type;
                   const nextWeight = nextType === 'HARD' ? 10000 : (newRule.type === 'HARD' ? 50 : newRule.weight);

@@ -33,6 +33,7 @@ import {
   Code2
 } from 'lucide-react';
 import { timetableApi, analyticsApi, getApiBaseUrl } from '@/lib/api';
+import { institutionsApi, ScheduleCertificateResponse } from '@/lib/institutionsApi';
 import { Faculty, Section, Room, MasterImportEntity } from '@/lib/types';
 
 export default function ExportPage() {
@@ -47,6 +48,9 @@ export default function ExportPage() {
   } | null>(null);
   const [versions, setVersions] = useState<any[]>([]);
   const [selectedVersionId, setSelectedVersionId] = useState<number | undefined>(undefined);
+  const [activeInstitutionId, setActiveInstitutionId] = useState<number | null>(null);
+  const [provenanceCert, setProvenanceCert] = useState<ScheduleCertificateResponse | null>(null);
+  const [copiedCertSha, setCopiedCertSha] = useState(false);
 
   // Active Category Tab: 'sections' | 'all' | 'years' | 'faculty' | 'rooms' | 'calendar' | 'developer'
   // 'sections' is default to eliminate initial DOM bloat (>80 download buttons)
@@ -188,7 +192,34 @@ export default function ExportPage() {
         }
       })
       .catch(() => setRoomList([]));
+
+    institutionsApi.list()
+      .then(res => {
+        const list = Array.isArray(res.data) ? res.data : [];
+        if (list.length > 0) {
+          setActiveInstitutionId(list[0].id);
+        }
+      })
+      .catch(() => setActiveInstitutionId(null));
   }, []);
+
+  useEffect(() => {
+    if (!activeInstitutionId || !selectedVersionId) {
+      setProvenanceCert(null);
+      return;
+    }
+    let cancelled = false;
+    institutionsApi.getCertificate(activeInstitutionId, selectedVersionId)
+      .then((res) => {
+        if (!cancelled) setProvenanceCert(res.data);
+      })
+      .catch(() => {
+        if (!cancelled) setProvenanceCert(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeInstitutionId, selectedVersionId]);
 
   const handleTabChange = (tabKey: string) => {
     setActiveTab(tabKey);
@@ -748,6 +779,47 @@ export default function ExportPage() {
       )}
 
 
+      {/* Schedule Provenance Integrity Banner */}
+      {provenanceCert && (
+        <div className="px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs flex flex-wrap items-center justify-between gap-2 shadow-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`px-2 py-0.5 rounded-full text-[11px] font-black border ${
+                provenanceCert.is_verified_conflict_free
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/40'
+                  : 'bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/40'
+              }`}
+            >
+              {provenanceCert.is_verified_conflict_free ? 'VERIFIED ZERO-CLASH' : `${provenanceCert.hard_violations} HARD VIOLATIONS`}
+            </span>
+            <span className="font-bold text-slate-900 dark:text-slate-100">
+              {provenanceCert.institution_name} ({provenanceCert.short_name})
+            </span>
+            <span className="text-slate-500 dark:text-slate-400 tabular-nums">
+              {provenanceCert.operating_days.join('–')} · {provenanceCert.max_period}P · {provenanceCert.entries_count} slots
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <code className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+              SHA-256: {provenanceCert.certificate_sha256.slice(0, 16)}…
+            </code>
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(provenanceCert.certificate_sha256).then(() => {
+                  setCopiedCertSha(true);
+                  setTimeout(() => setCopiedCertSha(false), 2000);
+                });
+              }}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              {copiedCertSha ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
+              {copiedCertSha ? 'Copied' : 'Copy SHA'}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 3. CATEGORY NAVIGATION TABS */}
       <div className="flex items-center justify-between gap-2 overflow-x-auto pb-1 border-b border-slate-200 dark:border-slate-800">
         <div role="tablist" aria-label="Export categories" className="flex items-center gap-1.5 shrink-0">
@@ -801,7 +873,9 @@ export default function ExportPage() {
                 Section Timetables
               </h2>
             </div>
-            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">44 Student Sections</span>
+            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+              {sectionList.length || 0} Student Sections
+            </span>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
@@ -809,8 +883,8 @@ export default function ExportPage() {
             <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-                    All 44 Sections
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 tabular-nums">
+                    All {sectionList.length || 0} Sections
                   </span>
                   <BookOpen className="w-4 h-4 text-blue-500" />
                 </div>
