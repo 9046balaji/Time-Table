@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import { getApiBaseUrl, getWsBaseUrl, timetableApi } from '@/lib/api';
 import { sortVersionsByOrder, pickDefaultVersion } from '@/lib/versionSort';
+import { getActiveVersion } from '@/lib/persistence';
 import { TimetableGrid, SlotEntry } from '@/components/timetable/TimetableGrid';
 import { SlotEditorModal } from '@/components/timetable/SlotEditorModal';
 import type { TimetableSlot } from './drills/types';
@@ -173,7 +174,9 @@ export function MultiAgentSynthesisWorkspace({
           if (Array.isArray(data) && data.length > 0) {
             const sorted = sortVersionsByOrder(data);
             setAvailableVersions(sorted);
-            const active = pickDefaultVersion(sorted) || sorted[0];
+            const saved = getActiveVersion('');
+            const matched = saved ? sorted.find((v: any) => String(v.id) === String(saved)) : undefined;
+            const active = matched || pickDefaultVersion(sorted) || sorted[0];
             if (!versionId || !sorted.some((v: any) => v.id === activeVersionId)) {
               setActiveVersionId(active.id);
             }

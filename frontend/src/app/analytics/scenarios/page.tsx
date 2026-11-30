@@ -7,6 +7,7 @@ import { MotionConfig, motion, useReducedMotion } from 'motion/react';
 import { AlertCircle, ArrowRight, CheckCircle2, CircleHelp, LoaderCircle, Play, StopCircle } from 'lucide-react';
 import { getApiBaseUrl, timetableApi } from '@/lib/api';
 import { authenticatedFetch } from '@/lib/auth';
+import { getActiveVersion, saveActiveVersion } from '@/lib/persistence';
 import type { Room, TimetableVersionInfo } from '@/lib/types';
 
 type ScenarioJob = {
@@ -64,7 +65,9 @@ export default function ScenarioPlanningPage() {
         const availableVersions = versionResponse.data;
         setVersions(availableVersions);
         setRooms(roomResponse.data.filter((room) => room.is_available !== false));
-        const preferred = availableVersions.find((version) => version.is_current) ?? availableVersions[0];
+        const savedVer = getActiveVersion('');
+        const matched = savedVer ? availableVersions.find((version) => String(version.id) === String(savedVer)) : undefined;
+        const preferred = matched || availableVersions.find((version) => version.is_current) || availableVersions[0];
         if (preferred) setVersionId(String(preferred.id));
       })
       .catch((reason: unknown) => {
@@ -160,7 +163,20 @@ export default function ScenarioPlanningPage() {
               </div>
               <div>
                 <label htmlFor="scenario-version" className="mb-1.5 block text-sm font-medium">Baseline timetable</label>
-                <select id="scenario-version" value={versionId} onChange={(event) => setVersionId(event.target.value)} required className="min-h-10 w-full rounded-lg border border-[#e3e8ee] dark:border-[#23252a] bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <select
+                  id="scenario-version"
+                  value={versionId}
+                  onChange={(event) => {
+                    const nextVal = event.target.value;
+                    setVersionId(nextVal);
+                    const picked = versions.find((v) => String(v.id) === String(nextVal));
+                    if (picked) {
+                      saveActiveVersion(picked.id, '', picked.version_label || `Version ${picked.id}`, picked.created_at_ist || undefined);
+                    }
+                  }}
+                  required
+                  className="min-h-10 w-full rounded-lg border border-[#e3e8ee] dark:border-[#23252a] bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
                   <option value="">Select a version</option>
                   {versions.map((version) => <option key={version.id} value={version.id}>{version.version_label}{version.is_current ? ' · Current' : ''}</option>)}
                 </select>

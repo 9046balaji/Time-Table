@@ -61,7 +61,10 @@ export function saveActiveVersion(
 ): void {
   if (!versionId) return;
   const strVal = String(versionId);
-  saveState(GLOBAL_VERSION_STORAGE_KEY, strVal, urlParamKey);
+  const prevId = typeof window !== 'undefined' ? getSavedState(GLOBAL_VERSION_STORAGE_KEY, undefined, '') : '';
+  const idChanged = Boolean(prevId && prevId !== strVal);
+
+  saveState(GLOBAL_VERSION_STORAGE_KEY, strVal, urlParamKey || undefined);
   saveState('vfstr_dashboard_version', strVal);
   saveState('vfstr_selected_version_id', strVal);
   saveState('vfstr_selected_version', strVal);
@@ -69,16 +72,57 @@ export function saveActiveVersion(
   saveState('vfstr_analytics_version', strVal);
   saveState('vfstr_export_version', strVal);
 
-  // Persist human-readable label & timestamp for TopBar badge (no extra API call needed)
-  if (versionLabel) saveState(GLOBAL_VERSION_LABEL_KEY, versionLabel);
-  if (createdAtIst) saveState(GLOBAL_VERSION_TS_KEY, createdAtIst);
+  // Persist human-readable label & timestamp for TopBar badge; clear stale meta when ID changes without new meta
+  let resolvedLabel = '';
+  let resolvedTs = '';
+  if (versionLabel) {
+    saveState(GLOBAL_VERSION_LABEL_KEY, versionLabel);
+    resolvedLabel = versionLabel;
+  } else if (idChanged) {
+    saveState(GLOBAL_VERSION_LABEL_KEY, '');
+  } else {
+    resolvedLabel = getSavedState(GLOBAL_VERSION_LABEL_KEY, undefined, '');
+  }
+
+  if (createdAtIst) {
+    saveState(GLOBAL_VERSION_TS_KEY, createdAtIst);
+    resolvedTs = createdAtIst;
+  } else if (idChanged) {
+    saveState(GLOBAL_VERSION_TS_KEY, '');
+  } else {
+    resolvedTs = getSavedState(GLOBAL_VERSION_TS_KEY, undefined, '');
+  }
 
   // Notify same-tab listeners (TopBar badge) immediately
   try {
     window.dispatchEvent(new CustomEvent('vfstr-version-change', {
-      detail: { id: strVal, label: versionLabel || '', ts: createdAtIst || '' }
+      detail: { id: strVal, label: resolvedLabel, ts: resolvedTs },
     }));
   } catch (_) {}
+}
+
+/**
+ * Resolves the active version with strict precedence:
+ * 1. Explicit URL parameter (`urlVersionId`)
+ * 2. Persisted user selection in localStorage (`getActiveVersion`)
+ * 3. Default fallback (`fallbackPicker`) or first item
+ */
+export function resolvePreferredVersion<T extends { id: number }>(
+  versions: T[],
+  urlVersionId?: string | null,
+  fallbackPicker?: (list: T[]) => T | undefined,
+): T | undefined {
+  if (!versions.length) return undefined;
+  if (urlVersionId) {
+    const fromUrl = versions.find((v) => String(v.id) === String(urlVersionId));
+    if (fromUrl) return fromUrl;
+  }
+  const saved = getActiveVersion('');
+  if (saved) {
+    const fromStorage = versions.find((v) => String(v.id) === String(saved));
+    if (fromStorage) return fromStorage;
+  }
+  return (fallbackPicker ? fallbackPicker(versions) : undefined) || versions[0];
 }
 
 /**

@@ -19,14 +19,31 @@ import {
   Crown,
   Layers,
   LogOut,
+  Building2,
 } from 'lucide-react';
 import { useTheme } from '@/hooks/useTheme';
 import { NotificationDrawer } from '@/components/ui/NotificationDrawer';
 import { toast } from '@/hooks/useToast';
 import { getApiBaseUrl } from '@/lib/api';
-import { signOut } from '@/lib/auth';
-import { GLOBAL_VERSION_STORAGE_KEY, GLOBAL_VERSION_LABEL_KEY, GLOBAL_VERSION_TS_KEY, getActiveVersion, getActiveVersionMeta } from '@/lib/persistence';
+import { AUTH_STATE_EVENT, signOut } from '@/lib/auth';
+import {
+  GLOBAL_VERSION_STORAGE_KEY,
+  GLOBAL_VERSION_LABEL_KEY,
+  GLOBAL_VERSION_TS_KEY,
+  getActiveVersion,
+  getActiveVersionMeta,
+  saveActiveVersion,
+} from '@/lib/persistence';
+import { pickDefaultVersion, sortVersionsByOrder } from '@/lib/versionSort';
+import type { TimetableVersionInfo } from '@/lib/types';
 import { getReadNotificationIds, NOTIFICATIONS_READ_EVENT } from '@/lib/notifications';
+import {
+  getActiveInstitutionMeta,
+  INSTITUTION_CHANGE_EVENT,
+  institutionsApi,
+  InstitutionSummary,
+  setActiveInstitutionMeta,
+} from '@/lib/institutionsApi';
 
 interface TopBarProps {
   isSidebarCollapsed?: boolean;
@@ -89,9 +106,16 @@ export function TopBar({
   const [unreadCount, setUnreadCount] = useState(0);
   const [activeRole, setActiveRole] = useState<StakeholderRole>('coordinator');
   const [isRoleDropdownOpen, setIsRoleDropdownOpen] = useState(false);
+  const [institutions, setInstitutions] = useState<InstitutionSummary[]>([]);
+  const [activeInst, setActiveInst] = useState<InstitutionSummary | null>(null);
+  const [authRole, setAuthRole] = useState<string>('');
+  const [isTenantDropdownOpen, setIsTenantDropdownOpen] = useState(false);
+  const [switchingTenant, setSwitchingTenant] = useState(false);
 
   // Global version badge — reads localStorage and refreshes whenever any page changes version
   const [versionMeta, setVersionMeta] = useState<{ id: string; label: string; ts: string }>({ id: '', label: '', ts: '' });
+  const [availableVersions, setAvailableVersions] = useState<TimetableVersionInfo[]>([]);
+  const [isVersionDropdownOpen, setIsVersionDropdownOpen] = useState(false);
 
   useEffect(() => {
     const readMeta = () => {
@@ -166,6 +190,92 @@ export function TopBar({
     };
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    const loadTenantState = async () => {
+      try {
+        const stored = getActiveInstitutionMeta();
+        if (stored && active) setActiveInst(stored);
+        const meRes = await authenticatedFetch(`${getApiBaseUrl()}/api/v1/auth/me`);
+        if (!meRes.ok || !active) return;
+        const meData = await meRes.json();
+        setAuthRole(String(meData?.role || '').toUpperCase());
+        const listRes = await institutionsApi.list();
+        if (!active || !Array.isArray(listRes.data)) return;
+        setInstitutions(listRes.data);
+        const match = listRes.data.find((item) => item.id === Number(meData?.institution_id)) || listRes.data[0] || null;
+        if (match) {
+          setActiveInst(match);
+          setActiveInstitutionMeta(match);
+        }
+        // Reconcile active timetable version metadata against backend DB list without overriding user choice
+        try {
+          const verRes = await authenticatedFetch(`${getApiBaseUrl()}/api/v1/timetable/versions`);
+          if (verRes.ok && active) {
+            const rawVersions = await verRes.json();
+            if (Array.isArray(rawVersions) && rawVersions.length > 0 && typeof rawVersions[0]?.id === 'number') {
+              const sorted = sortVersionsByOrder(rawVersions as TimetableVersionInfo[]);
+              setAvailableVersions(sorted);
+              const savedId = getActiveVersion('');
+              const savedMatch = savedId ? sorted.find((v) => String(v.id) === String(savedId)) : undefined;
+              const target = savedMatch || pickDefaultVersion(sorted) || sorted[0];
+              if (target) {
+                const targetLabel = target.version_label || `V#${target.id}`;
+                const targetTs = target.created_at_ist || '';
+                const curMeta = getActiveVersionMeta();
+                if (!savedMatch || curMeta.label !== targetLabel || curMeta.ts !== targetTs) {
+                  saveActiveVersion(target.id, 'version_id', targetLabel, targetTs || undefined);
+                }
+              }
+            }
+          }
+        } catch {
+          // Ignore version list errors cleanly
+        }
+      } catch {
+        // Ignore gracefully in isolated tests or unauthenticated state.
+      }
+    };
+    loadTenantState();
+
+    const onInstChange = (e: Event) => {
+      const detail = (e as CustomEvent).detail as InstitutionSummary | null | undefined;
+      if (detail && detail.id) {
+        setActiveInst(detail);
+      } else {
+        loadTenantState();
+      }
+    };
+    const onAuthChange = () => {
+      loadTenantState();
+    };
+    window.addEventListener(INSTITUTION_CHANGE_EVENT, onInstChange);
+    window.addEventListener(AUTH_STATE_EVENT, onAuthChange);
+    return () => {
+      active = false;
+      window.removeEventListener(INSTITUTION_CHANGE_EVENT, onInstChange);
+      window.removeEventListener(AUTH_STATE_EVENT, onAuthChange);
+    };
+  }, []);
+
+  const handleTenantSwitch = async (inst: InstitutionSummary) => {
+    if (switchingTenant || activeInst?.id === inst.id) {
+      setIsTenantDropdownOpen(false);
+      return;
+    }
+    setSwitchingTenant(true);
+    try {
+      const res = await institutionsApi.switchSession(inst.id);
+      setActiveInst(res.data.institution);
+      setIsTenantDropdownOpen(false);
+      toast.success(`Active tenant switched to ${inst.short_name}`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || 'Could not switch institution session.');
+    } finally {
+      setSwitchingTenant(false);
+    }
+  };
+
   const handleRoleSelect = (role: StakeholderRole) => {
     setActiveRole(role);
     setIsRoleDropdownOpen(false);
@@ -207,28 +317,132 @@ export function TopBar({
           )}
 
           <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white tracking-tight truncate">
-            Department of ACSE Timetable Management
+            {activeInst ? activeInst.name : 'Academic Timetable Management'}
           </h2>
-          <span className="hidden 2xl:inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 px-2.5 py-1 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-xs font-semibold rounded-full border border-blue-200 dark:border-blue-800/60">
-            <span className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400"></span>
-            AY 2026-27 • Semester I
-          </span>
+          {activeInst && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => authRole === 'SUPER_ADMIN' && institutions.length > 0 && setIsTenantDropdownOpen((p) => !p)}
+                disabled={switchingTenant || authRole !== 'SUPER_ADMIN'}
+                className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 px-2.5 py-1 bg-slate-100 dark:bg-slate-800/80 text-slate-800 dark:text-slate-100 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 hover:border-[#533afd]/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] disabled:cursor-default cursor-pointer"
+                title={authRole === 'SUPER_ADMIN' ? 'Switch Active Institution Session' : `Active Institution: ${activeInst.name}`}
+              >
+                <Building2 className="w-3.5 h-3.5 text-[#533afd] dark:text-[#7c66ff]" />
+                <span>{activeInst.short_name}</span>
+                {authRole === 'SUPER_ADMIN' && <ChevronDown className="w-3 h-3 text-slate-500" />}
+              </button>
+              {isTenantDropdownOpen && authRole === 'SUPER_ADMIN' && (
+                <div className="absolute left-0 mt-2 w-72 bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-xl shadow-lg p-1.5 z-40">
+                  <div className="px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Switch Active Institution ({institutions.length})
+                  </div>
+                  <div className="max-h-64 overflow-y-auto space-y-0.5">
+                    {institutions.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => handleTenantSwitch(item)}
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-left text-xs transition-colors cursor-pointer ${
+                          activeInst?.id === item.id
+                            ? 'bg-[#533afd]/10 text-[#533afd] dark:text-[#8b7aff] font-bold'
+                            : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold">{item.name}</div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+                            {item.short_name} • {(item.working_days || []).length}d × {item.daily_periods}p
+                          </div>
+                        </div>
+                        {activeInst?.id === item.id && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#533afd] text-white font-bold shrink-0">
+                            ACTIVE
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
           {/* Global Active Version Badge — label + IST timestamp, visible on every page */}
           {versionMeta.id && (
-            <span
-              className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-xs font-bold rounded-full border border-indigo-200 dark:border-indigo-800/60 max-w-[180px] lg:max-w-[260px] xl:max-w-[320px] truncate shrink-0"
-              title={versionMeta.ts ? `Version ${versionMeta.label || versionMeta.id} • Created: ${versionMeta.ts} IST` : ''}
-            >
-              <Layers className="w-3 h-3 text-indigo-500 shrink-0" />
-              <span className="truncate">
-                {versionMeta.label || `V#${versionMeta.id}`}
-                {versionMeta.ts ? (
-                  <span className="hidden lg:inline">
-                    {' '}&bull; <span className="font-normal opacity-80">{versionMeta.ts}</span>
-                  </span>
-                ) : null}
+            <div className="relative hidden md:inline-flex">
+              <span
+                role={availableVersions.length > 0 ? 'button' : undefined}
+                tabIndex={availableVersions.length > 0 ? 0 : undefined}
+                onClick={() => availableVersions.length > 0 && setIsVersionDropdownOpen((p) => !p)}
+                onKeyDown={(e) => {
+                  if (availableVersions.length > 0 && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
+                    setIsVersionDropdownOpen((p) => !p);
+                  }
+                }}
+                className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-xs font-bold rounded-full border border-indigo-200 dark:border-indigo-800/60 max-w-[180px] lg:max-w-[260px] xl:max-w-[320px] truncate shrink-0 ${availableVersions.length > 0 ? 'cursor-pointer hover:border-[#533afd]' : ''}`}
+                title={versionMeta.ts ? `Version ${versionMeta.label || versionMeta.id} • Created: ${versionMeta.ts} IST` : `Version ${versionMeta.label || versionMeta.id}`}
+              >
+                <Layers className="w-3 h-3 text-indigo-500 shrink-0" />
+                <span className="truncate">
+                  {versionMeta.label || `V#${versionMeta.id}`}
+                  {versionMeta.ts ? (
+                    <span className="hidden lg:inline">
+                      {' '}&bull; <span className="font-normal opacity-80">{versionMeta.ts}</span>
+                    </span>
+                  ) : null}
+                </span>
               </span>
-            </span>
+              {isVersionDropdownOpen && availableVersions.length > 0 && (
+                <div className="absolute left-0 mt-2 w-72 bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-xl shadow-lg p-1.5 z-40">
+                  <div className="px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Select Active Version ({availableVersions.length})
+                  </div>
+                  <div className="max-h-64 overflow-y-auto space-y-0.5">
+                    {availableVersions.map((ver) => {
+                      const selected = String(ver.id) === String(versionMeta.id);
+                      return (
+                        <button
+                          key={ver.id}
+                          type="button"
+                          onClick={() => {
+                            saveActiveVersion(
+                              ver.id,
+                              'version_id',
+                              ver.version_label || `V#${ver.id}`,
+                              ver.created_at_ist || undefined,
+                            );
+                            setIsVersionDropdownOpen(false);
+                            toast.success(`Selected ${ver.version_label || `V#${ver.id}`}`);
+                          }}
+                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-left text-xs transition-colors cursor-pointer ${
+                            selected
+                              ? 'bg-[#533afd]/10 text-[#533afd] dark:text-[#8b7aff] font-bold'
+                              : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate font-semibold">
+                              {ver.version_label || `V#${ver.id}`}{ver.is_current ? ' ★ Active' : ''}
+                            </div>
+                            {ver.created_at_ist && (
+                              <div className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
+                                {ver.created_at_ist}
+                              </div>
+                            )}
+                          </div>
+                          {selected && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#533afd] text-white font-bold shrink-0">
+                              SELECTED
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
           )}
         </div>
 

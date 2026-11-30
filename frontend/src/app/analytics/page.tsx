@@ -196,7 +196,7 @@ export default function AnalyticsPage() {
           const active = matched || pickDefaultVersion(sortedData) || sortedData[0];
           setSelectedVersionId(active.id);
           setCompareVersionId(sortedData.find((version) => version.id !== active.id)?.id);
-          saveActiveVersion(active.id);
+          saveActiveVersion(active.id, 'version_id', active.version_label || `V#${active.id}`, active.created_at_ist || undefined);
         } else {
           setVersions([]);
           setError('No timetable versions are available for analytics.');
@@ -233,7 +233,8 @@ export default function AnalyticsPage() {
     setComparison(null);
     setValidationStatus('loading');
     setSelectedVersionId(versionId);
-    saveActiveVersion(versionId);
+    const picked = versions.find((v) => v.id === versionId);
+    saveActiveVersion(versionId, 'version_id', picked?.version_label || `V#${versionId}`, picked?.created_at_ist || undefined);
   };
 
   const fetchAnalytics = useCallback(async (nocache = false) => {

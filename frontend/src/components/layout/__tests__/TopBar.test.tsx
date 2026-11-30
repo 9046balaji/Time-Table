@@ -97,7 +97,7 @@ describe('TopBar Responsive and Active Version Indicator Tests', () => {
     expect(leftContainer?.className).toContain('items-center');
 
     // Title truncation
-    const title = screen.getByText(/Department of ACSE Timetable Management/i);
+    const title = screen.getByText(/Academic Timetable Management/i);
     expect(title.className).toContain('truncate');
   });
 

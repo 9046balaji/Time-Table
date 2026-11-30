@@ -178,7 +178,7 @@ export const SubstituteDispatcherPanel: React.FC<{ sessionId?: number; versionId
           const sorted = [...vList].sort((a: any, b: any) => (b.slots_count || 0) - (a.slots_count || 0));
           const cur = matched || vList.find((v: any) => v.is_active && (v.slots_count || 0) > 1000) || sorted[0];
           setActiveVersionId(cur.id);
-          saveActiveVersion(cur.id);
+          saveActiveVersion(cur.id, 'version_id', cur.version_label || `V#${cur.id}`, cur.created_at_ist || undefined);
         }
       }).catch(() => {});
     }

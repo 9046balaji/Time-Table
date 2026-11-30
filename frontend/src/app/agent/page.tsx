@@ -73,7 +73,7 @@ export default function AgentConsolePage() {
   const [isRollbackModalOpen, setIsRollbackModalOpen] = useState(false);
   const [session, setSession] = useState<AgentSession | null>(null);
   const [activeVersionId, setActiveVersionId] = useState<number | undefined>(undefined);
-  const [qualityDraft, setQualityDraft] = useState<{versionId: number; entries: TimetableSlot[]} | null>(null);
+  const [qualityDraft, setQualityDraft] = useState<{ versionId: number; entries: TimetableSlot[] } | null>(null);
   const [appliedDirective, setAppliedDirective] = useState<string>('');
   const [originalEntries, setOriginalEntries] = useState<any[]>([]);
   const [repairedEntries, setRepairedEntries] = useState<any[]>([]);
@@ -135,7 +135,7 @@ export default function AgentConsolePage() {
             const matched = savedVer ? sortedVList.find((v: any) => String(v.id) === String(savedVer)) : null;
             const cur = matched || pickDefaultVersion(sortedVList) || sortedVList[0];
             setActiveVersionId(cur.id);
-            saveActiveVersion(cur.id);
+            saveActiveVersion(cur.id, 'version_id', cur.version_label || `V#${cur.id}`, cur.created_at_ist || undefined);
           }
         }
       } catch { }
@@ -169,7 +169,7 @@ export default function AgentConsolePage() {
           session_id: currentSessionId,
           target_code: targetCode,
           affected_sections: affectedSections || [],
-          extra: {...extra,version_id:activeVersionId},
+          extra: { ...extra, version_id: activeVersionId },
         }),
       });
       if (!res.ok) {
@@ -291,10 +291,10 @@ export default function AgentConsolePage() {
   useEffect(() => {
     if (!activeVersionId) return;
     const controller = new AbortController();
-    authenticatedFetch(`${apiBase}/api/v1/timetable?version_id=${activeVersionId}&section_name=ALL`, {signal:controller.signal})
-      .then(response => {if (!response.ok) throw new Error('Could not load the selected timetable.');return response.json();})
-      .then(data => {if (!controller.signal.aborted) setOriginalEntries(data.entries || []);})
-      .catch(error => {if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'Could not load timetable.');});
+    authenticatedFetch(`${apiBase}/api/v1/timetable?version_id=${activeVersionId}&section_name=ALL`, { signal: controller.signal })
+      .then(response => { if (!response.ok) throw new Error('Could not load the selected timetable.'); return response.json(); })
+      .then(data => { if (!controller.signal.aborted) setOriginalEntries(data.entries || []); })
+      .catch(error => { if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'Could not load timetable.'); });
     return () => controller.abort();
   }, [activeVersionId, apiBase]);
 
@@ -310,7 +310,7 @@ export default function AgentConsolePage() {
         try {
           const data = JSON.parse(evt.data);
           if (data.type === 'AGENT_EVENT' || data.type === 'SESSION_UPDATE') {
-            loadSession(session.id).catch(() => {});
+            loadSession(session.id).catch(() => { });
           }
         } catch { }
       };
@@ -521,11 +521,10 @@ export default function AgentConsolePage() {
               aria-selected={isSelected}
               tabIndex={isSelected ? 0 : -1}
               onClick={() => setActiveTab(id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer shrink-0 ${
-                isSelected
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer shrink-0 ${isSelected
                   ? 'bg-card text-foreground shadow-xs border border-border font-extrabold'
                   : 'text-muted-foreground hover:text-foreground hover:bg-card/50 border border-transparent'
-              }`}
+                }`}
             >
               <Icon size={15} className={isSelected ? 'text-primary' : 'text-muted-foreground'} aria-hidden="true" />
               <span>{label}</span>
@@ -543,7 +542,7 @@ export default function AgentConsolePage() {
             sessionId={session?.id}
             initialDirective={appliedDirective}
             initialEntries={qualityDraft?.versionId === activeVersionId ? qualityDraft?.entries : undefined}
-            onVersionChange={id => {setActiveVersionId(id); saveActiveVersion(id);}}
+            onVersionChange={id => { setActiveVersionId(id); saveActiveVersion(id); }}
           />
         )}
 
@@ -578,12 +577,12 @@ export default function AgentConsolePage() {
         {activeTab === 'pareto' && (
           <div className="studio-stack"><ParetoExplorerPanel
             versionId={activeVersionId}
-            onReviewCandidate={entries => {if (activeVersionId) setQualityDraft({versionId:activeVersionId,entries});setActiveTab('synthesis');}}
+            onReviewCandidate={entries => { if (activeVersionId) setQualityDraft({ versionId: activeVersionId, entries }); setActiveTab('synthesis'); }}
             onApplyProfile={(profileId, profileName) => {
               setAppliedDirective(`Optimize schedule emphasizing ${profileName} profile (Focus ID: ${profileId})`);
               setActiveTab('synthesis');
             }}
-          /><StudioOperations versionId={activeVersionId}/></div>
+          /><StudioOperations versionId={activeVersionId} /></div>
         )}
       </div>
 

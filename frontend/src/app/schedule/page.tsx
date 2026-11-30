@@ -99,7 +99,8 @@ export default function SchedulePage() {
 
   const setSelectedVersionId = (vId: number) => {
     setSelectedVersionIdState(vId);
-    saveActiveVersion(vId);
+    const v = versions.find((item) => item.id === vId);
+    saveActiveVersion(vId, 'version_id', v?.version_label || `V#${vId}`, v?.created_at_ist || undefined);
   };
 
   // Inspector Drawer State (Free Slot / Venue / Faculty Inspector)
@@ -140,12 +141,12 @@ export default function SchedulePage() {
     if (typeof timetableApi.getConfiguredTimeSlots === "function") {
       timetableApi.getConfiguredTimeSlots()
         .then((res) => { if (Array.isArray(res.data)) setConfiguredTimeSlots(res.data); })
-        .catch(() => {});
+        .catch(() => { });
     }
     if (typeof timetableApi.getPeriodConfigs === "function") {
       timetableApi.getPeriodConfigs()
         .then((res) => { if (Array.isArray(res.data)) setPeriodConfigs(res.data); })
-        .catch(() => {});
+        .catch(() => { });
     }
   }, []);
 
@@ -266,7 +267,7 @@ export default function SchedulePage() {
       if (secs.length > 0) {
         const matched = secs.find((s: any) => (s.name || s.section_name) === targetSec);
         const activeName = matched ? (matched.name || matched.section_name) : (secs[0].name || secs[0].section_name || '');
-        
+
         setSelectedSectionState(activeName);
         saveState('vfstr_selected_section', activeName, 'section');
 
@@ -275,11 +276,11 @@ export default function SchedulePage() {
 
         const branch = activeName.includes('AIML') ? 'AIML' :
           activeName.includes('CSBS') ? 'CSBS' :
-          activeName.includes('BS(DS)') ? 'BS(DS)' :
-          activeName.includes('MSC(DS)') ? 'MSC(DS)' :
-          activeName.includes('MTECH') ? 'MTECH' :
-          activeName.includes('DS') ? 'DS' :
-          activeName.includes('IOT') ? 'IOT' : 'CS';
+            activeName.includes('BS(DS)') ? 'BS(DS)' :
+              activeName.includes('MSC(DS)') ? 'MSC(DS)' :
+                activeName.includes('MTECH') ? 'MTECH' :
+                  activeName.includes('DS') ? 'DS' :
+                    activeName.includes('IOT') ? 'IOT' : 'CS';
         const year = activeName.startsWith('I ') ? 'I' : activeName.startsWith('II ') ? 'II' : activeName.startsWith('III ') ? 'III' : 'IV';
         setSelectedCohort(`${year}_${branch}`);
       }
@@ -302,7 +303,7 @@ export default function SchedulePage() {
           const matched = sortedVersions.find((v: any) => String(v.id) === String(urlVersionId));
           if (matched) {
             setSelectedVersionIdState(matched.id);
-            saveActiveVersion(matched.id);
+            saveActiveVersion(matched.id, 'version_id', matched.version_label || `V#${matched.id}`, matched.created_at_ist || undefined);
             return;
           }
         }
@@ -311,14 +312,14 @@ export default function SchedulePage() {
           const matched = sortedVersions.find((v: any) => String(v.id) === String(savedVersionId));
           if (matched) {
             setSelectedVersionIdState(matched.id);
-            saveActiveVersion(matched.id);
+            saveActiveVersion(matched.id, 'version_id', matched.version_label || `V#${matched.id}`, matched.created_at_ist || undefined);
             return;
           }
         }
         const defaultVer = pickDefaultVersion(sortedVersions);
         if (defaultVer) {
           setSelectedVersionIdState(defaultVer.id);
-          saveActiveVersion(defaultVer.id);
+          saveActiveVersion(defaultVer.id, 'version_id', defaultVer.version_label || `V#${defaultVer.id}`, defaultVer.created_at_ist || undefined);
         }
       })
       .catch(() => {
@@ -430,8 +431,8 @@ export default function SchedulePage() {
         const cleanSName = sName.toUpperCase().replace(/\s+/g, '');
         const cleanFilter = sectionBranchFilter.toUpperCase().replace(/\s+/g, '');
         const matchesBranch = sBranch === sectionBranchFilter ||
-                              cleanSName.includes(cleanFilter) ||
-                              (sectionBranchFilter === "DS" && (sBranch === "DS" || sBranch === "BS(DS)" || sBranch === "MSC(DS)"));
+          cleanSName.includes(cleanFilter) ||
+          (sectionBranchFilter === "DS" && (sBranch === "DS" || sBranch === "BS(DS)" || sBranch === "MSC(DS)"));
         if (!matchesBranch) return false;
       }
 
@@ -664,8 +665,8 @@ export default function SchedulePage() {
         const facNames = Array.isArray(matched.faculty)
           ? matched.faculty
           : Array.isArray(matched.faculty_names)
-          ? matched.faculty_names
-          : [];
+            ? matched.faculty_names
+            : [];
         const res = await timetableApi.updateSlot({
           entry_id: matched.id,
           version_id: selectedVersionId,
@@ -705,13 +706,13 @@ export default function SchedulePage() {
     const isLab = targetEntry.subjectType === 'P' || targetEntry.subjectCode?.includes('(P)');
     const companionEntry = isLab
       ? entries.find(
-          (e) =>
-            e.id !== targetEntry.id &&
-            e.day === oldDay &&
-            e.period === oldPeriod + 1 &&
-            e.subjectCode === targetEntry.subjectCode &&
-            e.roomCode === targetEntry.roomCode
-        )
+        (e) =>
+          e.id !== targetEntry.id &&
+          e.day === oldDay &&
+          e.period === oldPeriod + 1 &&
+          e.subjectCode === targetEntry.subjectCode &&
+          e.roomCode === targetEntry.roomCode
+      )
       : undefined;
 
     if (companionEntry && ![1, 3, 4, 6, 7].includes(targetPeriod)) {
@@ -840,7 +841,7 @@ export default function SchedulePage() {
           setAllVersionSlots(rawSlots);
           setCohortAllSlots(rawSlots);
         })
-        .catch(() => {});
+        .catch(() => { });
 
       toast.success(
         "Slot Moved",
@@ -925,7 +926,7 @@ export default function SchedulePage() {
           setAllVersionSlots(rawSlots);
           setCohortAllSlots(rawSlots);
         })
-        .catch(() => {});
+        .catch(() => { });
 
       toast.info(
         "Slot Move Reverted",
@@ -970,8 +971,8 @@ export default function SchedulePage() {
       const fids: any[] = Array.isArray(s.faculty_ids)
         ? s.faculty_ids
         : s.faculty_id
-        ? [s.faculty_id]
-        : [];
+          ? [s.faculty_id]
+          : [];
 
       const secName = String(s.section || s.section_name || s.sectionName || "").toUpperCase();
       let sBranch = "AIML";
@@ -1173,7 +1174,7 @@ export default function SchedulePage() {
           setAllVersionSlots(allRaw);
           setCohortAllSlots(allRaw);
         })
-        .catch(() => {});
+        .catch(() => { });
     } catch (err) {
       console.error("Failed to update slot:", err);
       toast.error(
@@ -1188,13 +1189,13 @@ export default function SchedulePage() {
     const isLab = deletedEntry && (deletedEntry.subjectType === 'P' || deletedEntry.subjectCode?.includes('(P)'));
     const companionEntry = isLab
       ? entries.find(
-          (e) =>
-            e.id !== entryId &&
-            e.day === deletedEntry.day &&
-            e.period === deletedEntry.period + 1 &&
-            e.subjectCode === deletedEntry.subjectCode &&
-            e.roomCode === deletedEntry.roomCode
-        )
+        (e) =>
+          e.id !== entryId &&
+          e.day === deletedEntry.day &&
+          e.period === deletedEntry.period + 1 &&
+          e.subjectCode === deletedEntry.subjectCode &&
+          e.roomCode === deletedEntry.roomCode
+      )
       : undefined;
 
     try {
@@ -1291,18 +1292,18 @@ export default function SchedulePage() {
       const yearNum: string = s.year ? String(s.year) : '';
       const branch: string = s.branch || (
         sName.includes('AIML') ? 'AIML' :
-        sName.includes('CSBS') ? 'CSBS' :
-        sName.includes('BS(DS)') ? 'BS(DS)' :
-        sName.includes('MSC(DS)') ? 'MSC(DS)' :
-        sName.includes('MTECH') ? 'MTECH' :
-        sName.includes('DS') ? 'DS' :
-        sName.includes('IOT') ? 'IOT' :
-        sName.includes('CS') ? 'CS' : 'OTHER'
+          sName.includes('CSBS') ? 'CSBS' :
+            sName.includes('BS(DS)') ? 'BS(DS)' :
+              sName.includes('MSC(DS)') ? 'MSC(DS)' :
+                sName.includes('MTECH') ? 'MTECH' :
+                  sName.includes('DS') ? 'DS' :
+                    sName.includes('IOT') ? 'IOT' :
+                      sName.includes('CS') ? 'CS' : 'OTHER'
       );
       const year: string = (yearNum === '1' || yearLevel.includes('1') || sName.startsWith('I ')) ? 'I' :
         (yearNum === '2' || yearLevel.includes('2') || sName.startsWith('II ')) ? 'II' :
-        (yearNum === '3' || yearLevel.includes('3') || sName.startsWith('III ')) ? 'III' :
-        (yearNum === '4' || yearLevel.includes('4') || sName.startsWith('IV ')) ? 'IV' : 'II';
+          (yearNum === '3' || yearLevel.includes('3') || sName.startsWith('III ')) ? 'III' :
+            (yearNum === '4' || yearLevel.includes('4') || sName.startsWith('IV ')) ? 'IV' : 'II';
       const key = `${year}_${branch}`;
       if (!map[key]) map[key] = [];
       map[key].push(sName);

@@ -128,9 +128,9 @@ export default function ExportPage() {
           const savedVer = getActiveVersion();
           const matched = savedVer ? sortedVList.find((v: any) => String(v.id) === String(savedVer)) : null;
           const fallback = pickDefaultVersion(sortedVList) || sortedVList[0];
-          const activeVer = matched ? matched.id : fallback.id;
-          setSelectedVersionId(activeVer);
-          saveActiveVersion(activeVer);
+          const chosen = matched || fallback;
+          setSelectedVersionId(chosen.id);
+          saveActiveVersion(chosen.id, 'version_id', chosen.version_label || `V#${chosen.id}`, chosen.created_at_ist || undefined);
         }
       })
       .catch(() => {
@@ -726,7 +726,8 @@ export default function ExportPage() {
               onChange={(e) => {
                 const vid = Number(e.target.value);
                 setSelectedVersionId(vid);
-                saveActiveVersion(vid);
+                const vObj = versions.find((v) => v.id === vid);
+                saveActiveVersion(vid, 'version_id', vObj?.version_label || `V#${vid}`, vObj?.created_at_ist || undefined);
               }}
               className="bg-transparent text-[#0d253d] dark:text-[#f7f8f8] text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] cursor-pointer pr-1"
             >
@@ -750,11 +751,10 @@ export default function ExportPage() {
         <div
           role={syncResult.status === 'ERROR' ? 'alert' : 'status'}
           aria-live="polite"
-          className={`px-3.5 py-2 rounded-xl border text-xs font-medium flex items-center justify-between shadow-sm animate-in fade-in ${
-          syncResult.status === 'ERROR'
-            ? 'bg-red-50 dark:bg-red-950/60 border-red-200 dark:border-red-800 text-red-800 dark:text-red-300'
-            : 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
-        }`}>
+          className={`px-3.5 py-2 rounded-xl border text-xs font-medium flex items-center justify-between shadow-sm animate-in fade-in ${syncResult.status === 'ERROR'
+              ? 'bg-red-50 dark:bg-red-950/60 border-red-200 dark:border-red-800 text-red-800 dark:text-red-300'
+              : 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
+            }`}>
           <div className="flex items-center gap-2">
             {syncResult.status === 'ERROR' ? (
               <AlertCircle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
@@ -784,11 +784,10 @@ export default function ExportPage() {
         <div className="px-3.5 py-2.5 rounded-xl border border-[#e3e8ee] dark:border-[#23252a] bg-white dark:bg-[#0f1011] text-xs flex flex-wrap items-center justify-between gap-2 shadow-sm">
           <div className="flex flex-wrap items-center gap-2">
             <span
-              className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
-                provenanceCert.is_verified_conflict_free
+              className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${provenanceCert.is_verified_conflict_free
                   ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/40'
                   : 'bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/40'
-              }`}
+                }`}
             >
               {provenanceCert.is_verified_conflict_free ? 'VERIFIED ZERO-CLASH' : `${provenanceCert.hard_violations} HARD VIOLATIONS`}
             </span>
@@ -841,17 +840,15 @@ export default function ExportPage() {
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => handleTabChange(tab.key)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
-                  isActive
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${isActive
                     ? 'bg-[#533afd] text-white shadow-sm'
                     : 'text-[#64748d] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8] hover:bg-white dark:hover:bg-[#141516]'
-                }`}
+                  }`}
               >
                 <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-white' : 'text-[#64748d] dark:text-[#8a8f98]'}`} aria-hidden="true" />
                 <span>{tab.label}</span>
-                <span className={`text-[11px] px-2 py-0.5 rounded-full font-mono font-semibold tabular-nums ${
-                  isActive ? 'bg-white/20 text-white' : 'bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] text-[#64748d] dark:text-[#8a8f98]'
-                }`}>
+                <span className={`text-[11px] px-2 py-0.5 rounded-full font-mono font-semibold tabular-nums ${isActive ? 'bg-white/20 text-white' : 'bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] text-[#64748d] dark:text-[#8a8f98]'
+                  }`}>
                   {tab.count}
                 </span>
               </button>
@@ -1050,11 +1047,10 @@ export default function ExportPage() {
                       key={y.key}
                       type="button"
                       onClick={() => setSelectedYear(y.key as any)}
-                      className={`p-2 rounded-xl text-left border transition-all cursor-pointer ${
-                        selectedYear === y.key
+                      className={`p-2 rounded-xl text-left border transition-all cursor-pointer ${selectedYear === y.key
                           ? 'bg-teal-50 dark:bg-teal-950/60 border-teal-500 text-teal-800 dark:text-teal-200 shadow-sm'
                           : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-                      }`}
+                        }`}
                     >
                       <div className="text-xs font-bold leading-tight">{y.label}</div>
                       <div className="text-[11px] opacity-80 mt-0.5 font-medium">{y.count}</div>

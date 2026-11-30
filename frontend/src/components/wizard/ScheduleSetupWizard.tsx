@@ -18,7 +18,7 @@ import {
   isSolveJobSnapshot
 } from "@/lib/types";
 import { TimetableGrid } from "@/components/timetable/TimetableGrid";
-import { getSavedState, saveState, saveActiveVersion } from "@/lib/persistence";
+import { getActiveVersion, getSavedState, resolvePreferredVersion, saveActiveVersion, saveState } from "@/lib/persistence";
 import { sortVersionsByOrder, pickDefaultVersion } from "@/lib/versionSort";
 import { toast } from "@/hooks/useToast";
 import { formatIndian12Hour } from "@/lib/dateUtils";
@@ -158,8 +158,9 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
   const [loadingWorkingVersion, setLoadingWorkingVersion] = useState(false);
   const [versionsList, setVersionsList] = useState<TimetableVersionInfo[]>([]);
   const [selectedVersionId, setSelectedVersionIdState] = useState<number | null>(() => {
-    const saved = getSavedState<string>("vfstr_wizard_base_version", "vid", "");
-    return saved ? Number(saved) : null;
+    const saved = getSavedState<string>("", "vid", "") || getActiveVersion("");
+    const parsed = saved ? Number(saved) : NaN;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
   });
   const setSelectedVersionId = (vid: number | null) => {
     setSelectedVersionIdState(vid);
@@ -260,6 +261,8 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
 
   const handleVersionChange = (newVid: number) => {
     setSelectedVersionId(newVid);
+    const picked = versionsList.find((v) => v.id === newVid);
+    saveActiveVersion(newVid, "version_id", picked?.version_label || `V#${newVid}`, picked?.created_at_ist || undefined);
     fetchWorkingVersion(newVid);
     setResult(null);
     setError(null);
@@ -312,20 +315,21 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
         const sorted = sortVersionsByOrder(list);
         setVersionsList(sorted);
         if (sorted.length > 0) {
-          setSelectedVersionIdState((prev) => {
-            if (prev !== null && sorted.some((v) => v.id === prev)) return prev;
-            const def = pickDefaultVersion(sorted);
-            if (def) {
-              saveState("vfstr_wizard_base_version", String(def.id), "vid");
-              return def.id;
-            }
-            return prev;
-          });
+          const explicitVid = getSavedState<string>("", "vid", "");
+          const preferred = resolvePreferredVersion(sorted, explicitVid || undefined, pickDefaultVersion);
+          if (preferred) {
+            setSelectedVersionId(preferred.id);
+            saveActiveVersion(preferred.id, "version_id", preferred.version_label || `V#${preferred.id}`, preferred.created_at_ist || undefined);
+            fetchWorkingVersion(preferred.id);
+          }
+        } else {
+          fetchWorkingVersion();
         }
       })
-      .catch(console.error);
-
-    fetchWorkingVersion();
+      .catch((err) => {
+        console.error(err);
+        fetchWorkingVersion();
+      });
   }, []);
 
   // Filtered section list based on year + branch + search query

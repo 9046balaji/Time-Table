@@ -9,7 +9,7 @@ import {
   Shield, Layers, FileSpreadsheet, Check, Info, Clock3
 } from 'lucide-react';
 import { timetableApi } from '@/lib/api';
-import { saveState, saveActiveVersion } from '@/lib/persistence';
+import { resolvePreferredVersion, saveActiveVersion, saveState } from '@/lib/persistence';
 import { sortVersionsByOrder, pickDefaultVersion, formatVersionStatusTag } from '@/lib/versionSort';
 import { Faculty, Room, Subject, Section, TimetableVersionInfo } from '@/lib/types';
 import { FacultyMasterProfile } from '@/components/faculty/FacultyMasterProfile';
@@ -82,15 +82,15 @@ export default function ConfigurePage() {
         }
         const sorted = sortVersionsByOrder(vList);
         setVersions(sorted);
-        const active = sorted.find((v) => v.is_current || v.is_active) || pickDefaultVersion(sorted);
-        setSelectedVersionId((currentVersionId) => {
-          if (currentVersionId && sorted.some((v) => v.id === currentVersionId)) {
-            return currentVersionId;
-          }
-          return active?.id ?? null;
-        });
-        if (!urlVersionId && active) {
-          saveActiveVersion(active.id, 'version_id', active.version_label || `Version ${active.id}`, active.created_at_ist || undefined);
+        const preferred = resolvePreferredVersion(sorted, urlVersionId, pickDefaultVersion);
+        if (preferred) {
+          setSelectedVersionId(preferred.id);
+          saveActiveVersion(
+            preferred.id,
+            'version_id',
+            preferred.version_label || `Version ${preferred.id}`,
+            preferred.created_at_ist || undefined,
+          );
         }
       })
       .catch(() => setVersions([]));
@@ -108,7 +108,7 @@ export default function ConfigurePage() {
     : activeTab === 'rooms' ? 'Venues & Labs'
       : activeTab === 'subjects' ? 'Curriculum Courses'
         : activeTab === 'sections' ? 'Student Sections'
-            : activeTab === 'assignments' ? 'Curriculum Assignments' : 'Institution & Tools';
+          : activeTab === 'assignments' ? 'Curriculum Assignments' : 'Institution & Tools';
 
   // Entity States
   const [facultyList, setFacultyList] = useState<Faculty[]>([]);
@@ -204,7 +204,7 @@ export default function ConfigurePage() {
 
   const facultyCountLabel = loading ? '…' : facultyLoadError ? '—' : String(facultyList.length);
   const venueCountLabel = loading ? '…' : roomLoadError ? '—' : String(roomList.length);
-  const leadMetricsVersion = activeScheduleVersion || selectedMetricsVersion || pickDefaultVersion(versions);
+  const leadMetricsVersion = selectedMetricsVersion || activeScheduleVersion || pickDefaultVersion(versions);
   const historicalMetricsVersions = leadMetricsVersion ? versions.filter((version) => version.id !== leadMetricsVersion.id) : versions;
   const filteredHistoricalMetricsVersions = historicalMetricsVersions.filter((version) => {
     const query = versionSearchQuery.trim().toLocaleLowerCase();
@@ -230,35 +230,35 @@ export default function ConfigurePage() {
             {/* Timetable Version Switcher */}
             {workspace !== 'institution' && activeTab !== 'assignments' && versions.length > 0 && (
               <>
-              {historicalMetricsVersions.length > 8 && <label className="flex min-h-8 min-w-0 items-center gap-1.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a] bg-white dark:bg-[#141516] px-2.5 text-xs text-[#64748d] dark:text-[#8a8f98] focus-within:ring-2 focus-within:ring-[#533afd]">
-                <Search aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                <span className="sr-only">Search historical schedules by name, version number, or date</span>
-                <input
-                  type="search"
-                  value={versionSearchQuery}
-                  onChange={(event) => setVersionSearchQuery(event.target.value)}
-                  placeholder="Search history…"
-                  aria-label="Search historical schedules by name, version number, or date"
-                  className="w-28 min-w-0 bg-transparent text-xs text-[#0d253d] dark:text-[#f7f8f8] placeholder:text-[#64748d] dark:placeholder:text-[#8a8f98] focus-visible:outline-none sm:w-36"
-                />
-                {versionSearchQuery && <button type="button" onClick={() => setVersionSearchQuery('')} aria-label="Clear schedule search" className="rounded p-1 text-[#64748d] dark:text-[#8a8f98] hover:bg-[#f6f9fc] dark:hover:bg-[#18191a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"><X aria-hidden="true" className="h-3 w-3" /></button>}
-              </label>}
-              <label className="flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a] bg-[#f6f9fc] dark:bg-[#141516] px-2.5 py-1 text-[10px] font-semibold text-[#64748d] dark:text-[#8a8f98]">
-                <span>Metrics</span>
-                <select
-                  value={selectedVersionId || ''}
-                  onChange={(e) => selectMetricsVersion(Number(e.target.value))}
-                  aria-label="Timetable metrics version"
-                  className="min-w-0 max-w-[13rem] bg-transparent text-xs font-semibold text-[#533afd] dark:text-indigo-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] cursor-pointer pr-1"
-                >
-                  {leadMetricsVersion && <optgroup label={leadMetricsVersion.is_current || leadMetricsVersion.is_active ? 'Active schedule' : 'Selected/default schedule'}><option value={leadMetricsVersion.id} className="bg-white dark:bg-[#0f1011] text-[#0d253d] dark:text-[#f7f8f8]">{leadMetricsVersion.version_label || `Version ${leadMetricsVersion.id}`}{leadMetricsVersion.is_current || leadMetricsVersion.is_active ? ' · Active' : ' · Selected'}</option></optgroup>}
-                  {historicalMetricsVersions.length > 0 && <optgroup label={`Historical schedules (${filteredHistoricalMetricsVersions.length} of ${historicalMetricsVersions.length})`}>
-                    {filteredHistoricalMetricsVersions.map((version) => <option key={version.id} value={version.id} className="bg-white dark:bg-[#0f1011] text-[#0d253d] dark:text-[#f7f8f8]">{version.version_label || `Version ${version.id}`}{formatVersionStatusTag(version)}</option>)}
-                  </optgroup>}
-                </select>
-              </label>
-              {activeScheduleVersion && selectedMetricsVersion?.id !== activeScheduleVersion.id && <button type="button" onClick={() => selectMetricsVersion(activeScheduleVersion.id)} className="it-button min-h-8 px-2.5 py-1 text-xs">Use active {activeScheduleVersion.version_label || `V${activeScheduleVersion.id}`}</button>}
-              {versionSearchQuery.trim() && filteredHistoricalMetricsVersions.length === 0 && <span role="status" className="sr-only">No historical schedules match this search.</span>}
+                {historicalMetricsVersions.length > 8 && <label className="flex min-h-8 min-w-0 items-center gap-1.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a] bg-white dark:bg-[#141516] px-2.5 text-xs text-[#64748d] dark:text-[#8a8f98] focus-within:ring-2 focus-within:ring-[#533afd]">
+                  <Search aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                  <span className="sr-only">Search historical schedules by name, version number, or date</span>
+                  <input
+                    type="search"
+                    value={versionSearchQuery}
+                    onChange={(event) => setVersionSearchQuery(event.target.value)}
+                    placeholder="Search history…"
+                    aria-label="Search historical schedules by name, version number, or date"
+                    className="w-28 min-w-0 bg-transparent text-xs text-[#0d253d] dark:text-[#f7f8f8] placeholder:text-[#64748d] dark:placeholder:text-[#8a8f98] focus-visible:outline-none sm:w-36"
+                  />
+                  {versionSearchQuery && <button type="button" onClick={() => setVersionSearchQuery('')} aria-label="Clear schedule search" className="rounded p-1 text-[#64748d] dark:text-[#8a8f98] hover:bg-[#f6f9fc] dark:hover:bg-[#18191a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"><X aria-hidden="true" className="h-3 w-3" /></button>}
+                </label>}
+                <label className="flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a] bg-[#f6f9fc] dark:bg-[#141516] px-2.5 py-1 text-[10px] font-semibold text-[#64748d] dark:text-[#8a8f98]">
+                  <span>Metrics</span>
+                  <select
+                    value={selectedVersionId || ''}
+                    onChange={(e) => selectMetricsVersion(Number(e.target.value))}
+                    aria-label="Timetable metrics version"
+                    className="min-w-0 max-w-[13rem] bg-transparent text-xs font-semibold text-[#533afd] dark:text-indigo-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] cursor-pointer pr-1"
+                  >
+                    {leadMetricsVersion && <optgroup label={leadMetricsVersion.is_current || leadMetricsVersion.is_active ? 'Active schedule' : 'Selected/default schedule'}><option value={leadMetricsVersion.id} className="bg-white dark:bg-[#0f1011] text-[#0d253d] dark:text-[#f7f8f8]">{leadMetricsVersion.version_label || `Version ${leadMetricsVersion.id}`}{leadMetricsVersion.is_current || leadMetricsVersion.is_active ? ' · Active' : ' · Selected'}</option></optgroup>}
+                    {historicalMetricsVersions.length > 0 && <optgroup label={`Historical schedules (${filteredHistoricalMetricsVersions.length} of ${historicalMetricsVersions.length})`}>
+                      {filteredHistoricalMetricsVersions.map((version) => <option key={version.id} value={version.id} className="bg-white dark:bg-[#0f1011] text-[#0d253d] dark:text-[#f7f8f8]">{version.version_label || `Version ${version.id}`}{formatVersionStatusTag(version)}</option>)}
+                    </optgroup>}
+                  </select>
+                </label>
+                {activeScheduleVersion && selectedMetricsVersion?.id !== activeScheduleVersion.id && <button type="button" onClick={() => selectMetricsVersion(activeScheduleVersion.id)} className="it-button min-h-8 px-2.5 py-1 text-xs">Use active {activeScheduleVersion.version_label || `V${activeScheduleVersion.id}`}</button>}
+                {versionSearchQuery.trim() && filteredHistoricalMetricsVersions.length === 0 && <span role="status" className="sr-only">No historical schedules match this search.</span>}
               </>
             )}
           </div>

@@ -57,7 +57,7 @@ import { LiveSystemStreamChart } from '@/components/telemetry/LiveSystemStreamCh
 import { ContainerFleetGrid } from '@/components/telemetry/ContainerFleetGrid';
 import { EnvironmentalGauges } from '@/components/telemetry/EnvironmentalGauges';
 import { SolverAgentLivePanel } from '@/components/telemetry/SolverAgentLivePanel';
-import { getSavedState, saveState, getActiveVersion } from '@/lib/persistence';
+import { getSavedState, saveState, getActiveVersion, saveActiveVersion } from '@/lib/persistence';
 import { toast } from '@/hooks/useToast';
 import type {
   CutoverReadinessReport,
@@ -324,6 +324,7 @@ export default function SettingsPage() {
     setPublishingId(versionId);
     try {
       await timetableApi.publishVersion(versionId);
+      saveActiveVersion(versionId, 'version_id', label);
       toast.success('Version Published', `Version '${label}' is now the active timetable.`);
       fetchVersions();
     } catch (err: any) {
