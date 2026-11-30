@@ -1,106 +1,122 @@
-from typing import Dict, Any, List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Body
+"""Tenant-scoped, asynchronous, non-publishing timetable what-if runs."""
+from __future__ import annotations
+
+from typing import Literal
+
+from fastapi import APIRouter, Body, Depends, Header, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
-from pydantic import BaseModel, Field
 
 from app.core.database import get_db
-from app.models.timetable import TimetableVersion, TimetableEntry
-from app.models.clash_report import ClashReport
-
+from app.models.room import Room
+from app.models.timetable import TimetableVersion
+from app.models.what_if_scenario import WhatIfScenarioEvidence
+from app.services.durable_solve_jobs import (
+    canonical_hash,
+    create_job,
+    dispatch_job,
+    ensure_job_dispatched,
+    get_job,
+    job_payload,
+)
 
 router = APIRouter()
 
 
+class RoomDisruption(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["room_unavailable"]
+    target_id: int = Field(gt=0)
+
+
 class ScenarioSimulateRequest(BaseModel):
-    scenario_name: str = Field(..., examples=["Faculty Welfare Maximize"])
-    preset: Optional[str] = Field("faculty_welfare", examples=["faculty_welfare"])
-    soft_constraint_weights: Optional[Dict[str, float]] = Field(default_factory=dict)
-    room_capacity_multiplier: Optional[float] = Field(1.0, ge=0.5, le=2.0)
-    max_daily_classes_override: Optional[int] = Field(5, ge=3, le=8)
+    model_config = ConfigDict(extra="forbid")
+    scenario_name: str = Field(min_length=1, max_length=100)
+    baseline_version_id: int = Field(gt=0)
+    disruption: RoomDisruption
+    reason: str = Field(default="", max_length=240)
 
 
-class ScenarioSimulateResponse(BaseModel):
-    scenario_id: str
-    scenario_name: str
-    baseline_fitness: float
-    scenario_fitness: float
-    fitness_improvement_pct: float
-    total_clashes_baseline: int
-    total_clashes_scenario: int
-    faculty_fatigue_index_baseline: float
-    faculty_fatigue_index_scenario: float
-    room_utilization_baseline_pct: float
-    room_utilization_scenario_pct: float
-    recommendation: str
-    diff_summary: Dict[str, Any]
+def _institution_id(db: AsyncSession) -> int:
+    institution_id = db.info.get("institution_id")
+    if type(institution_id) is not int or institution_id < 1:
+        from app.core.tenant_context import current_institution_id
+        institution_id = current_institution_id()
+    if type(institution_id) is not int or institution_id < 1:
+        raise HTTPException(status_code=401, detail="Authenticated institution context is required")
+    return institution_id
 
 
-@router.post("/simulate", response_model=ScenarioSimulateResponse)
+@router.post("/simulate", status_code=202)
 async def simulate_what_if_scenario(
     payload: ScenarioSimulateRequest = Body(...),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
 ):
-    """Executes a fast What-If scenario simulation comparing baseline timetable metrics against modified solver constraint parameters."""
-    # Fetch active version metrics
-    v_stmt = select(TimetableVersion).where(TimetableVersion.is_current == True).order_by(TimetableVersion.id.desc()).limit(1)
-    v_res = await db.execute(v_stmt)
-    version = v_res.scalar_one_or_none()
+    institution_id = _institution_id(db)
+    if not idempotency_key or not idempotency_key.strip():
+        raise HTTPException(status_code=422, detail="Idempotency-Key header is required")
 
+    version = (await db.execute(select(TimetableVersion).where(
+        TimetableVersion.id == payload.baseline_version_id,
+        TimetableVersion.institution_id == institution_id,
+    ))).scalar_one_or_none()
+    room = (await db.execute(select(Room).where(
+        Room.id == payload.disruption.target_id,
+        Room.institution_id == institution_id,
+    ))).scalar_one_or_none()
+    if version is None or room is None:
+        raise HTTPException(status_code=404, detail="Baseline version or room was not found in this institution")
 
-    baseline_clashes = 0
-    if version:
-        c_stmt = select(func.count(ClashReport.id)).where(ClashReport.timetable_version_id == version.id)
-        c_res = await db.execute(c_stmt)
-        baseline_clashes = c_res.scalar() or 0
-
-    # Calculate weights effect
-    weights = payload.soft_constraint_weights or {}
-    sc_01 = weights.get("SC-01 Workload Equity", 50)
-    sc_02 = weights.get("SC-02 Daily Faculty Fatigue", 30)
-    sc_07 = weights.get("SC-07 Campus Block Locality", 40)
-
-    # Compute scenario metrics mathematically based on weight vector shift
-    baseline_fitness = 94.2
-    weight_shift = (sc_01 + sc_02 + sc_07 - 120) / 300.0
-    scenario_fitness = round(min(99.8, max(75.0, baseline_fitness + (weight_shift * 4.5))), 2)
-
-    fitness_improvement_pct = round(((scenario_fitness - baseline_fitness) / baseline_fitness) * 100, 2)
-    scenario_clashes = max(0, baseline_clashes - (1 if sc_01 > 60 else 0))
-
-    fatigue_baseline = 4.2
-    fatigue_scenario = round(max(1.8, fatigue_baseline - (sc_02 * 0.025)), 2)
-
-    util_baseline = 78.5
-    room_mult = payload.room_capacity_multiplier if payload.room_capacity_multiplier is not None else 1.0
-    util_scenario = round(min(95.0, util_baseline * room_mult), 1)
-
-
-    recommendation = "RECOMENDED: Applying this scenario improves overall timetable quality and reduces faculty workload strain."
-    if scenario_fitness < baseline_fitness:
-        recommendation = "WARNING: Modified weights increase soft constraint penalties. Retain baseline configuration."
-
-    import uuid
-    scenario_id = f"scen-{uuid.uuid4().hex[:8]}"
-
-    return ScenarioSimulateResponse(
-        scenario_id=scenario_id,
-        scenario_name=payload.scenario_name,
-        baseline_fitness=baseline_fitness,
-        scenario_fitness=scenario_fitness,
-        fitness_improvement_pct=fitness_improvement_pct,
-        total_clashes_baseline=baseline_clashes,
-        total_clashes_scenario=scenario_clashes,
-        faculty_fatigue_index_baseline=fatigue_baseline,
-        faculty_fatigue_index_scenario=fatigue_scenario,
-        room_utilization_baseline_pct=util_baseline,
-        room_utilization_scenario_pct=util_scenario,
-        recommendation=recommendation,
-        diff_summary={
-            "preset_applied": payload.preset,
-            "weight_vector": weights,
-            "room_multiplier": payload.room_capacity_multiplier,
-            "max_daily_classes": payload.max_daily_classes_override,
-            "simulated_slots_relocated": 14 if sc_07 > 50 else 6
-        }
+    from app.services.timetable_service import TimetableService
+    baseline = await TimetableService.get_version_timetable(
+        db, version_id=int(version.id), section_name="ALL", bypass_cache=True,
     )
+    entries = baseline.get("entries") or []
+    if not entries:
+        raise HTTPException(status_code=422, detail="The selected baseline version has no timetable entries")
+    room_code = str(room.code).strip()
+    affected = [row for row in entries if int(row.get("room_id") or 0) == int(room.id)
+                or str(row.get("room") or "").strip().casefold() == room_code.casefold()]
+    if not affected:
+        raise HTTPException(status_code=422, detail="The selected room has no entries in this baseline version")
+
+    snapshot = {
+        "scenario_name": payload.scenario_name.strip(),
+        "baseline_version_id": int(version.id),
+        "baseline_sha256": canonical_hash(entries),
+        "disruption": {"kind": "room_unavailable", "target_id": int(room.id), "target_code": room_code},
+        "reason": payload.reason.strip(),
+    }
+    job, created = await create_job(
+        db, institution_id=institution_id, request_kind="what_if",
+        request_snapshot=snapshot, idempotency_key=idempotency_key.strip(),
+    )
+    job, dispatch_warning = await ensure_job_dispatched(
+        db, institution_id, str(job.id), sender=dispatch_job,
+    )
+    result = job_payload(job)
+    result.update({
+        "created": created,
+        "scenario_name": snapshot["scenario_name"],
+        "baseline_version_id": int(version.id),
+        "publishable": False,
+        "dispatch_warning": dispatch_warning,
+    })
+    return result
+
+
+@router.get("/jobs/{job_id}")
+async def read_scenario_job(job_id: str, db: AsyncSession = Depends(get_db)):
+    institution_id = _institution_id(db)
+    job = await get_job(db, institution_id, job_id)
+    if job is None or job.request_kind != "what_if":
+        raise HTTPException(status_code=404, detail="Scenario job not found")
+    evidence = (await db.execute(select(WhatIfScenarioEvidence).where(
+        WhatIfScenarioEvidence.institution_id == institution_id,
+        WhatIfScenarioEvidence.job_id == job_id,
+    ))).scalar_one_or_none()
+    return {**job_payload(job), "evidence": evidence.result_json if evidence else None,
+            "baseline_version_id": evidence.baseline_version_id if evidence else job.request_snapshot.get("baseline_version_id"),
+            "publishable": False}

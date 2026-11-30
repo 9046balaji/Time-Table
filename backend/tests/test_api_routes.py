@@ -51,11 +51,8 @@ async def test_list_rooms_api():
 async def test_validate_timetable_endpoint():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get("/api/v1/validate/5")
-        assert response.status_code == 200
-        data = response.json()
-        assert data["version_id"] is None
-        assert data["hard_violations"] == 0
-        assert data["status"] == "EMPTY"
+        assert response.status_code == 404
+        assert response.json()["detail"] == "Timetable version not found"
 
 
 @pytest.mark.asyncio

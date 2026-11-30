@@ -772,6 +772,14 @@ def test_authenticated_api_queues_and_replays_status(monkeypatch):
     ]
     assert state["dispatch_sent_at"] is not None
     assert state["dispatch_status"] == "SUBMITTED_WAITING_FOR_WORKER"
+    recent_response = client.get("/api/v1/solve/jobs/recent?limit=6")
+    assert recent_response.status_code == 200, recent_response.text
+    recent = recent_response.json()
+    assert recent["returned"] == len(recent["items"])
+    matching = next(item for item in recent["items"] if item["run_id"] == queued["run_id"])
+    assert matching["status"] == "queued"
+    assert matching["dispatch_status"] == "SUBMITTED_WAITING_FOR_WORKER"
+    assert "request_snapshot" not in matching and "outcome" not in matching
     repeated = client.post(
         "/api/v1/solve/jobs",
         headers={"Idempotency-Key": "p06-api-key"},

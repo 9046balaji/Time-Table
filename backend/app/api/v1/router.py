@@ -16,6 +16,7 @@ from app.api.v1.telemetry import router as telemetry_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.agent import router as agent_router
 from app.api.v1.analytics import router as analytics_router
+from app.api.v1.analytics_reports import router as analytics_reports_router
 from app.api.v1.calendar import router as calendar_router
 from app.api.v1.scenario import router as scenario_router
 from app.api.v1.substitute import router as substitute_router
@@ -28,6 +29,7 @@ from app.api.v1.academic_policy import router as academic_policy_router
 from app.api.v1.master_data_preflight import router as master_data_preflight_router
 from app.api.v1.solve_jobs import router as solve_jobs_router
 from app.api.v1.institutions import router as institutions_router
+from app.api.v1.dashboard import router as dashboard_router
 
 api_v1_router = APIRouter()
 
@@ -48,6 +50,8 @@ api_v1_router.include_router(timetable_router, prefix="/timetable", tags=["Timet
 api_v1_router.include_router(validate_router, prefix="/validate", tags=["Validation"], dependencies=tenant_dependencies)
 api_v1_router.include_router(export_router, prefix="/export", tags=["Export"], dependencies=tenant_dependencies)
 api_v1_router.include_router(analytics_router, prefix="/analytics", tags=["Visual Analytics"], dependencies=tenant_dependencies)
+api_v1_router.include_router(dashboard_router, prefix="/dashboard", tags=["Dashboard"], dependencies=tenant_dependencies)
+api_v1_router.include_router(analytics_reports_router, prefix="/analytics/reports", tags=["Scheduled Analytics Reports"], dependencies=tenant_dependencies)
 api_v1_router.include_router(scenario_router, prefix="/scenario", tags=["What-If Scenario Sandbox"], dependencies=tenant_dependencies)
 
 # Administrative Configuration & Import Endpoints (Role Restricted)

@@ -63,7 +63,7 @@ class SolveJob(Base):
             ondelete="RESTRICT",
         ),
         CheckConstraint(
-            "status IN ('queued','running','candidate','validating','draft','published','failed','cancelled')",
+            "status IN ('queued','running','candidate','validating','draft','published','what_if_complete','failed','cancelled')",
             name="ck_solve_jobs_status",
         ),
         CheckConstraint("attempt_count >= 0 AND max_attempts BETWEEN 1 AND 5", name="ck_solve_jobs_attempts"),

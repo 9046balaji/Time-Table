@@ -18,15 +18,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.solve_job import SolveJob, SolveJobEvent
 
-TERMINAL_STATES = {"draft", "published", "failed", "cancelled"}
+TERMINAL_STATES = {"draft", "published", "what_if_complete", "failed", "cancelled"}
 ACTIVE_STATES = {"queued", "running", "candidate", "validating"}
 ALLOWED_TRANSITIONS = {
     "queued": {"running", "cancelled", "failed"},
-    "running": {"candidate", "validating", "draft", "published", "failed", "cancelled"},
+    "running": {"candidate", "validating", "draft", "published", "what_if_complete", "failed", "cancelled"},
     "candidate": {"validating", "failed", "cancelled"},
-    "validating": {"draft", "published", "failed", "cancelled"},
+    "validating": {"draft", "published", "what_if_complete", "failed", "cancelled"},
     "failed": {"queued"},
-    "draft": set(), "published": set(), "cancelled": set(),
+    "draft": set(), "published": set(), "what_if_complete": set(), "cancelled": set(),
 }
 MAX_JOB_ATTEMPTS = 3
 JOB_LEASE_SECONDS = 900
@@ -168,7 +168,7 @@ async def create_job(
 ) -> Tuple[SolveJob, bool]:
     if type(institution_id) is not int or institution_id < 1:
         raise HTTPException(status_code=401, detail="Authenticated institution context is required")
-    if request_kind not in {"wizard", "solve_config"}:
+    if request_kind not in {"wizard", "solve_config", "what_if"}:
         raise HTTPException(status_code=422, detail="Unsupported solve request kind")
     if not idempotency_key or len(idempotency_key) > 128:
         raise HTTPException(status_code=422, detail="A valid Idempotency-Key is required")
@@ -537,7 +537,7 @@ async def transition_job(
     error_message: Optional[str] = None, commit: bool = True,
     expected_attempt_count: Optional[int] = None,
 ) -> Optional[SolveJob]:
-    if status not in {"queued", "running", "candidate", "validating", "draft", "published", "failed", "cancelled"}:
+    if status not in {"queued", "running", "candidate", "validating", "draft", "published", "what_if_complete", "failed", "cancelled"}:
         raise ValueError("Unsupported durable solve state")
     job = await get_job(db, institution_id, job_id, for_update=True)
     if job is None:
@@ -548,7 +548,7 @@ async def transition_job(
         return job
     if status != str(job.status) and status not in ALLOWED_TRANSITIONS.get(str(job.status), set()):
         raise HTTPException(status_code=409, detail=f"Invalid solve job transition: {job.status} to {status}")
-    if job.cancel_requested and status in {"candidate", "validating", "draft", "published"}:
+    if job.cancel_requested and status in {"candidate", "validating", "draft", "published", "what_if_complete"}:
         status = "cancelled"
         event_type = "cancelled"
     job.status = status

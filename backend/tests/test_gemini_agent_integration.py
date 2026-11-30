@@ -26,6 +26,10 @@ async def test_gemini_system2_response_and_telemetry(monkeypatch):
     import httpx
     import app.services.gemini_service as gemini_service_module
 
+    # The test uses a mocked transport and must not depend on deployment
+    # credentials or enable a real external provider call.
+    monkeypatch.setattr(gemini_system2, "api_key", "test-only-mocked-provider-key")
+    monkeypatch.setattr(gemini_system2, "_is_available", True)
     assert gemini_system2.is_available is True
 
     def response_handler(request: httpx.Request) -> httpx.Response:
@@ -60,6 +64,20 @@ async def test_gemini_system2_response_and_telemetry(monkeypatch):
     assert res["latency_ms"] > 0
     assert res["tokens"] > 0
     assert agent_runtime_counters.gemini_tokens_burned_session > tokens_before
+
+
+@pytest.mark.asyncio
+async def test_gemini_is_disabled_without_configured_key(monkeypatch):
+    import app.services.gemini_service as gemini_service_module
+
+    monkeypatch.setattr(gemini_service_module.settings, "GEMINI_API_KEY", None)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    service = GeminiSystem2Service()
+
+    assert service.is_available is False
+    assert await service.generate_content("This must not make a provider request") == {
+        "error": "Gemini API key is not configured"
+    }
 
 
 @pytest.mark.asyncio

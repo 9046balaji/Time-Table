@@ -32,6 +32,119 @@ class VersionLifecycleService:
         return stmt
 
     @staticmethod
+    async def _validate_exact_curriculum_demand(db: AsyncSession, version: TimetableVersion) -> None:
+        """Fail publication when persisted entries differ from this year's exact L/T/P source demand.
+
+        This deliberately does not impose the unapproved static year quota or faculty-hour policy.
+        """
+        from app.models.section import Section
+        from app.models.section_subject import SectionSubject
+        from app.models.subject import Subject
+        from app.models.time_slot import TimeSlot
+        from backend.solver.demand_ledger import CurriculumDemandLedger
+
+        institution_id = int(version.institution_id)
+        sections = (await db.execute(
+            select(Section).where(
+                Section.institution_id == institution_id,
+                Section.academic_year_id == version.academic_year_id,
+                Section.is_active.is_(True),
+            ).order_by(Section.id)
+        )).scalars().all()
+        if not sections:
+            raise HTTPException(
+                status_code=422,
+                detail="EXACT_DEMAND_SOURCE_UNAVAILABLE: No active sections exist in the version's tenant and academic year.",
+            )
+
+        section_ids = [int(section.id) for section in sections]
+        mapping_rows = (await db.execute(
+            select(SectionSubject, Subject)
+            .join(Subject, Subject.id == SectionSubject.subject_id)
+            .where(
+                SectionSubject.institution_id == institution_id,
+                Subject.institution_id == institution_id,
+                SectionSubject.section_id.in_(section_ids),
+            )
+            .order_by(SectionSubject.id)
+        )).all()
+        section_metadata = [
+            {"id": int(section.id), "name": str(section.name), "year_level": int(section.year_level),
+             "academic_year": str(section.academic_year_id)}
+            for section in sections
+        ]
+        source_demand = []
+        for mapping, subject in mapping_rows:
+            for activity, quantity in (
+                ("L", mapping.lecture_slots_needed),
+                ("T", mapping.tutorial_slots_needed),
+                ("P", mapping.lab_slots_needed),
+            ):
+                if int(quantity or 0) > 0:
+                    source_demand.append({
+                        "institution_id": institution_id,
+                        "academic_year": str(version.academic_year_id),
+                        "section_id": int(mapping.section_id),
+                        "section_name": next((s.name for s in sections if s.id == mapping.section_id), ""),
+                        "subject_id": int(subject.id), "subject_code": subject.code,
+                        "subject_name": subject.full_name, "subject_type": activity,
+                        "slots_needed": int(quantity),
+                        "continuous_slots": (
+                            int(mapping.lab_consecutive_override)
+                            if activity == "P" and mapping.lab_consecutive_override else 1
+                        ),
+                    })
+        if not source_demand:
+            raise HTTPException(
+                status_code=422,
+                detail="EXACT_DEMAND_SOURCE_UNAVAILABLE: No positive L/T/P curriculum demand exists for the version's active sections.",
+            )
+
+        ledger = CurriculumDemandLedger.build_from_section_subjects(
+            sections=section_metadata,
+            section_subjects=source_demand,
+            institution_id=institution_id,
+        )
+        entry_rows = (await db.execute(
+            select(TimetableEntry, Section, Subject, TimeSlot)
+            .join(Section, Section.id == TimetableEntry.section_id)
+            .outerjoin(Subject, Subject.id == TimetableEntry.subject_id)
+            .join(TimeSlot, TimeSlot.id == TimetableEntry.time_slot_id)
+            .where(
+                TimetableEntry.institution_id == institution_id,
+                TimetableEntry.timetable_version_id == version.id,
+                Section.institution_id == institution_id,
+                Section.academic_year_id == version.academic_year_id,
+                TimeSlot.institution_id == institution_id,
+            )
+            .order_by(TimetableEntry.id)
+        )).all()
+        candidate = [
+            {
+                "id": int(entry.id), "institution_id": institution_id,
+                "academic_year": str(section.academic_year_id),
+                "section_id": int(section.id), "section": str(section.name),
+                "subject_id": entry.subject_id,
+                "subject_code": subject.code if subject is not None else "",
+                "subject": subject.code if subject is not None else "",
+                "entry_type": entry.entry_type or "L", "day": slot.day,
+                "period": slot.period, "time_slot_id": slot.id,
+            }
+            for entry, section, subject, slot in entry_rows
+        ]
+        report = ledger.reconcile_solution(candidate)
+        if not report.is_complete:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "EXACT_CURRICULUM_DEMAND_MISMATCH: Timetable entries do not match the tenant's "
+                    f"active-year L/T/P assignments ({report.total_unscheduled_periods} missing, "
+                    f"{report.total_excess_periods} excess, {report.total_unmapped_periods} unmapped, "
+                    f"{report.total_duplicate_periods} duplicate periods)."
+                ),
+            )
+
+    @staticmethod
     async def archive_version(
         db: AsyncSession,
         version_id: int,
@@ -651,6 +764,12 @@ class VersionLifecycleService:
                     detail=f"INSUFFICIENT_COVERAGE: Cannot publish timetable version covering only {sched_secs_count}/{total_active_secs} active sections."
                 )
 
+            # The public activation route enables section coverage. Keep its
+            # exact L/T/P completeness gate aligned with generation and draft
+            # persistence. Static quota and unapproved workload checks remain
+            # outside this gate.
+            await VersionLifecycleService._validate_exact_curriculum_demand(db, version)
+
         # 3b. Verify entries, room completeness (when enforced), and zero hard conflicts before publishing
         db_entry_count = (await db.execute(
             select(func.count(TimetableEntry.id)).where(
@@ -688,7 +807,7 @@ class VersionLifecycleService:
             from app.services.timetable_service import TimetableService
             from solver.conflict_checker import ConflictChecker
             tt_data = await TimetableService.get_version_timetable(
-                db, version_id=version_id, section_name="ALL"
+                db, version_id=version_id, section_name="ALL", bypass_cache=True
             )
             tt_entries = tt_data.get("entries", [])
             if tt_entries:

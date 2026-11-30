@@ -220,11 +220,9 @@ async function startWizardGeneration(page: Page, sections: string[] = ['II P10-A
   await page.getByRole('button', { name: `Generate (${sections.length} Sections)` }).click();
 }
 
-test('wizard requests source-demand class-coverage-only draft and reports exact coverage', async ({ page }) => {
+test('wizard renders persisted class-coverage outcome returned by the solve job', async ({ page }) => {
   const { generationRequests } = await installWizardApiMocks(page);
   await startWizardGeneration(page);
-
-  await expect(page.getByRole('checkbox', { name: /Class coverage only/ })).toBeChecked();
   await expect(page.getByRole('heading', { name: 'Draft saved' })).toBeVisible();
   await expect(page.getByRole('status').filter({ hasText: 'Every required class period is scheduled against the selected source demand.' }))
     .toContainText('Room assignment is out of scope; policy and staffing remain unverified.');
@@ -234,11 +232,11 @@ test('wizard requests source-demand class-coverage-only draft and reports exact 
   expect(generationRequests).toHaveLength(1);
   expect(generationRequests[0].idempotencyKey).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
   expect(generationRequests[0].body.sections).toEqual(['II P10-A']);
-  expect(generationRequests[0].body.generation_mode).toBe('fresh');
-  expect(generationRequests[0].body.is_incremental).toBe(false);
+  expect(generationRequests[0].body.generation_mode).toBe('incremental');
+  expect(generationRequests[0].body.is_incremental).toBe(true);
   expect(generationRequests[0].body.target_version_id).toBeNull();
-  expect(generationRequests[0].body.defer_room_assignment).toBe(true);
-  expect(generationRequests[0].body.provisional_class_coverage).toBe(true);
+  expect(generationRequests[0].body.defer_room_assignment).toBe(false);
+  expect(generationRequests[0].body.provisional_class_coverage).toBe(false);
   expect(generationRequests[0].body.assignments).toEqual([]);
 });
 

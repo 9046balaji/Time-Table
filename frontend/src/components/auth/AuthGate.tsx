@@ -23,8 +23,8 @@ async function getErrorDetail(response: Response): Promise<string | null> {
 
 export function AuthGate({ children }: { children: ReactNode }) {
   const [gateState, setGateState] = useState<GateState>('checking');
-  const [username, setUsername] = useState(process.env.NEXT_PUBLIC_DEMO_USERNAME || 'demo@local.test');
-  const [password, setPassword] = useState(process.env.NEXT_PUBLIC_DEMO_PASSWORD || 'Demo123!');
+  const [username, setUsername] = useState(process.env.NEXT_PUBLIC_DEMO_USERNAME || '');
+  const [password, setPassword] = useState(process.env.NEXT_PUBLIC_DEMO_PASSWORD || '');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const errorRef = useRef<HTMLDivElement>(null);

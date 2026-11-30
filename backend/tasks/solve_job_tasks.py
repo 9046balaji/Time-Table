@@ -1,6 +1,7 @@
 """Celery entry point for P06 durable wizard solve jobs."""
 import asyncio
 import logging
+from datetime import datetime, timezone
 
 from backend.tasks.celery_app import celery_app
 from backend.tasks.solver_tasks import _tenant_scoped_task
@@ -75,7 +76,7 @@ async def _execute(
         db.info["institution_id"] = institution_id
         job = await claim_job(db, institution_id, job_id)
         if job is None:
-            current = await get_job(db, institution_id, job_id)
+            current = await get_job(db, institution_id, job_id, for_update=True)
             return {"run_id": job_id, "status": current.status if current else "NOT_FOUND",
                     "duplicate_delivery": True}
         attempt_count = int(job.attempt_count)
@@ -222,14 +223,57 @@ async def _execute(
                 solver_run_record_id=solver_run_record_id,
             )
             result_data = dict(SolveService.get_run_status(job_id, institution_id) or {})
+        elif request_kind == "what_if":
+            from app.services.what_if_scenario_service import execute_room_unavailable
+            from app.services.durable_solve_jobs import cancellation_requested
+
+            async def _cancel_check() -> bool:
+                async with AsyncSessionLocal() as check_db:
+                    check_db.info["institution_id"] = institution_id
+                    return await cancellation_requested(check_db, institution_id, job_id)
+
+            async with AsyncSessionLocal() as db:
+                db.info["institution_id"] = institution_id
+                result_data = await execute_room_unavailable(
+                    db, institution_id=institution_id, snapshot=request_snapshot,
+                    cancel_check=_cancel_check,
+                )
         else:
             raise ValueError("Unsupported durable solve request kind")
         async with AsyncSessionLocal() as db:
             db.info["institution_id"] = institution_id
             current = await get_job(db, institution_id, job_id)
-            if current is None or current.status in {"draft", "published", "failed", "cancelled"}:
+            if current is None or current.status in {"draft", "published", "what_if_complete", "failed", "cancelled"}:
                 return {"run_id": job_id, "status": current.status if current else "NOT_FOUND"}
-            if result_data.get("persistence_status") == "COMMITTED" and result_data.get("version_id"):
+            if request_kind == "what_if" and current.cancel_requested:
+                await transition_job(db, institution_id, job_id, "cancelled", outcome=None,
+                                     expected_attempt_count=attempt_count)
+            elif request_kind == "what_if" and result_data.get("status") == "COMPLETED":
+                from app.models.what_if_scenario import WhatIfScenarioEvidence
+                evidence = result_data["outcome"]
+                db.add(WhatIfScenarioEvidence(
+                    institution_id=institution_id,
+                    job_id=job_id,
+                    baseline_version_id=int(evidence["baseline_version_id"]),
+                    scenario_name=str(evidence["scenario_name"]),
+                    status=str(result_data["evidence_status"]),
+                    baseline_sha256=str(result_data["baseline_sha256"]),
+                    result_sha256=str(result_data["result_sha256"]),
+                    result_json=evidence,
+                    started_at=result_data["started_at"],
+                    completed_at=datetime.now(timezone.utc),
+                ))
+                await transition_job(
+                    db, institution_id, job_id, "what_if_complete",
+                    event_type="what_if_complete", outcome=evidence,
+                    payload={"candidate_status": evidence.get("candidate_status"),
+                             "baseline_version_id": evidence.get("baseline_version_id")},
+                    expected_attempt_count=attempt_count,
+                )
+            elif request_kind == "what_if" and result_data.get("status") == "CANCELLED":
+                await transition_job(db, institution_id, job_id, "cancelled", outcome=None,
+                                     expected_attempt_count=attempt_count)
+            elif result_data.get("persistence_status") == "COMMITTED" and result_data.get("version_id"):
                 final_status = "published" if result_data.get("publication_status") == "PUBLISHED" else "draft"
                 await transition_job(db, institution_id, job_id, final_status,
                                      event_type=final_status, outcome=result_data,
@@ -284,7 +328,7 @@ async def _execute(
                 current = await get_job(db, institution_id, job_id)
                 # If the wizard's DB transaction committed just before its ACK was lost,
                 # its same-transaction terminal job state wins over this exception path.
-                if current is not None and current.status not in {"draft", "published", "failed", "cancelled"}:
+                if current is not None and current.status not in {"draft", "published", "what_if_complete", "failed", "cancelled"}:
                     if current.cancel_requested:
                         await transition_job(db, institution_id, job_id, "cancelled", event_type="cancelled",
                                              payload={"cancelled_before_commit": True},

@@ -153,6 +153,11 @@ async def test_constraint_context_separates_canonical_rooms_from_aliases(monkeyp
         def scalars(self):
             return _FakeScalarResult(self._rows)
 
+        def scalar_one_or_none(self):
+            if len(self._rows) > 1:
+                raise AssertionError("Expected at most one fake scalar row")
+            return self._rows[0] if self._rows else None
+
     class _FakeSession:
         def __init__(self):
             self.info = {"institution_id": 999}

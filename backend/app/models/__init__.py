@@ -44,7 +44,10 @@ try:
     from app.models.timetable_backup import TimetableVersionBackup, TimetableEntryBackup
     from app.models.solver_run import SolverRun
     from app.models.solve_job import SolveJob, SolveJobEvent
+    from app.models.what_if_scenario import WhatIfScenarioEvidence
     from app.models.clash_report import ClashReport
+    from app.models.analytics_audit_run import AnalyticsAuditRun
+    from app.models.analytics_report_schedule import AnalyticsReportSchedule, AnalyticsReportDelivery
     from app.models.audit_log import AuditLog
     from app.models.constraint_definition import ConstraintDefinition
     from app.models.agent import AgentSession, AgentEvent, AgentAction, AgentDecision, ApprovalRequest, AgentRun
@@ -67,7 +70,9 @@ except ImportError:
     Subject = SectionSubject = Room = TimeSlot = None  # type: ignore[assignment,misc]
     TimetableVersion = TimetableEntry = TimetableEntryFaculty = MultiFacultyAssignment = None  # type: ignore[assignment,misc]
     TimetableVersionBackup = TimetableEntryBackup = None  # type: ignore[assignment,misc]
-    SolverRun = SolveJob = SolveJobEvent = ClashReport = AuditLog = ConstraintDefinition = None  # type: ignore[assignment,misc]
+    SolverRun = SolveJob = SolveJobEvent = ClashReport = AnalyticsAuditRun = AuditLog = ConstraintDefinition = None  # type: ignore[assignment,misc]
+    WhatIfScenarioEvidence = None  # type: ignore[assignment,misc]
+    AnalyticsReportSchedule = AnalyticsReportDelivery = None  # type: ignore[assignment,misc]
     AgentSession = AgentEvent = AgentAction = AgentDecision = None  # type: ignore[assignment,misc]
     ApprovalRequest = AgentRun = None  # type: ignore[assignment,misc]
     AgentWorkflowCheckpoint = AgentWorkflowCandidateSnapshot = AgentWorkflowEvent = None  # type: ignore[assignment,misc]
@@ -107,7 +112,11 @@ __all__ = [
     "SolverRun",
     "SolveJob",
     "SolveJobEvent",
+    "WhatIfScenarioEvidence",
     "ClashReport",
+    "AnalyticsAuditRun",
+    "AnalyticsReportSchedule",
+    "AnalyticsReportDelivery",
     "AuditLog",
     "ConstraintDefinition",
     "AgentSession",

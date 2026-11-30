@@ -1,5 +1,10 @@
 import axios from 'axios';
-import type { AnalyticsDashboardPayload } from '@/lib/analyticsTypes';
+import type {
+  AnalyticsAuditHistory,
+  AnalyticsAuditRun,
+  AnalyticsDashboardPayload,
+  AnalyticsVersionComparison,
+} from '@/lib/analyticsTypes';
 import { clearAuthToken, getAuthToken } from './auth';
 import {
   Section,
@@ -885,6 +890,14 @@ export const analyticsApi = {
       ? api.get<AnalyticsDashboardPayload>(`/api/v1/analytics/full${qs}`)
       : cachedGet<AnalyticsDashboardPayload>(`/api/v1/analytics/full${qs}`, 5000);
   },
+  compareVersions: (baselineVersionId: number, candidateVersionId: number) =>
+    api.get<AnalyticsVersionComparison>('/api/v1/analytics/compare', {
+      params: { baseline_version_id: baselineVersionId, candidate_version_id: candidateVersionId },
+    }),
+  createAuditRun: (versionId: number) =>
+    api.post<AnalyticsAuditRun>(`/api/v1/analytics/audit-runs/${versionId}`),
+  getAuditHistory: (versionId: number) =>
+    api.get<AnalyticsAuditHistory>(`/api/v1/analytics/audit-runs/${versionId}`),
 };
 
 export const constraintsApi = {

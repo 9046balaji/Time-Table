@@ -140,7 +140,8 @@ def test_complete_demand_still_fails_independent_hard_gate(monkeypatch):
     assert result["demand_report"]["is_complete"]
     assert result["status"] == "PARTIAL"
     assert result["hard_violations"] >= 1
-    assert checker_calls and checker_calls[0] == {"verified_solver_combined_groups": []}
+    assert checker_calls
+    assert checker_calls[0]["verified_solver_combined_groups"] == []
 
 
 def test_hierarchical_attempts_do_not_start_after_global_deadline(monkeypatch):

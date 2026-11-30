@@ -46,11 +46,11 @@ def test_unknown_no_entry_stage_retries_with_existing_occupancy_and_deadline_bud
         {"id": 11, "section_id": 1, "subject_id": 101, "subject_code": "SYN-A",
          "subject_name": "Synthetic A", "subject_type": "L", "total_slots_needed": 1,
          "continuous_slots": 1, "faculty_name": "Faculty A"},
-        {"id": 12, "section_id": 2, "subject_id": 102, "subject_code": "SYN-B",
-         "subject_name": "Synthetic B", "subject_type": "L", "total_slots_needed": 1,
+        {"id": 12, "section_id": 2, "subject_id": 102, "subject_code": "SHARED",
+         "subject_name": "Shared Synthetic Course", "subject_type": "L", "total_slots_needed": 1,
          "continuous_slots": 1, "faculty_name": "Faculty B"},
-        {"id": 13, "section_id": 3, "subject_id": 103, "subject_code": "SYN-C",
-         "subject_name": "Synthetic C", "subject_type": "L", "total_slots_needed": 1,
+        {"id": 13, "section_id": 3, "subject_id": 103, "subject_code": "SHARED",
+         "subject_name": "Shared Synthetic Course", "subject_type": "L", "total_slots_needed": 1,
          "continuous_slots": 1, "faculty_name": "Faculty C"},
     ]
     rooms = [

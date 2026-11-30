@@ -18,6 +18,20 @@ NON_CORE_CODES = {
 
 class WizardDefaultsService:
     @staticmethod
+    async def _load_multi_faculty_rows(session: AsyncSession, institution_id: int):
+        """Load lab co-teaching mappings through their owning section subject."""
+        return await session.execute(text("""
+            SELECT ss.section_id, ss.subject_id, 'P' AS component,
+                   mfa.primary_faculty_id, mfa.co_faculty_ids
+            FROM multi_faculty_assignments AS mfa
+            JOIN section_subjects AS ss
+              ON ss.id = mfa.section_subject_id
+             AND ss.institution_id = mfa.institution_id
+            WHERE mfa.institution_id = :inst_id
+              AND mfa.role = 'LAB_CO_INSTRUCTORS'
+        """), {"inst_id": institution_id})
+
+    @staticmethod
     async def get_wizard_defaults(db: Optional[AsyncSession] = None) -> Dict[str, Any]:
         """
         Dynamically extracts and structures real department faculty, rooms, sections,
@@ -119,12 +133,9 @@ class WizardDefaultsService:
 
             mfa_by_key: Dict[tuple[int, int, str], List[int]] = defaultdict(list)
             try:
-                mfa_rows = (await session.execute(text("""
-                    SELECT section_id, subject_id, COALESCE(UPPER(component), 'P') AS component,
-                           primary_faculty_id, co_faculty_ids
-                    FROM multi_faculty_assignments
-                    WHERE institution_id = :inst_id
-                """), {"inst_id": inst_id})).fetchall()
+                mfa_rows = (await WizardDefaultsService._load_multi_faculty_rows(
+                    session, inst_id
+                )).fetchall()
                 for mrow in mfa_rows:
                     mkey = (int(mrow.section_id), int(mrow.subject_id), str(mrow.component or "P").strip().upper())
                     mco = mrow.co_faculty_ids or []

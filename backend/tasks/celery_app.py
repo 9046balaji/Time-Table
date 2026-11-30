@@ -9,7 +9,7 @@ celery_app = Celery(
     "vfstr_timetable_tasks",
     broker=CELERY_BROKER_URL,
     backend=CELERY_RESULT_BACKEND,
-    include=["backend.tasks.solver_tasks", "backend.tasks.solve_job_tasks", "backend.tasks.exam_tasks", "backend.tasks.substitute_offer_tasks"]
+    include=["backend.tasks.solver_tasks", "backend.tasks.solve_job_tasks", "backend.tasks.exam_tasks", "backend.tasks.substitute_offer_tasks", "backend.tasks.analytics_report_tasks"]
 )
 
 celery_app.conf.update(
@@ -28,6 +28,8 @@ celery_app.conf.update(
     broker_transport_options={"visibility_timeout": 3600},
     task_default_queue="celery",
     task_routes={
+        "analytics_reports.dispatch_delivery": {"queue": "notifications"},
+        "analytics_reports.poll_due": {"queue": "notifications"},
         "execute_durable_solve_job": {"queue": "solver"},
         "run_solver_task": {"queue": "solver"},
         "run_async_local_repair": {"queue": "solver"},
@@ -35,6 +37,12 @@ celery_app.conf.update(
         "dispatch_substitute_whatsapp_task": {"queue": "notifications"},
         "substitute_offer.deliver_outbox": {"queue": "notifications"},
         "substitute_offer.process_response": {"queue": "notifications"},
+    },
+    beat_schedule={
+        "analytics-reports-poll-due-every-minute": {
+            "task": "analytics_reports.poll_due",
+            "schedule": 60.0,
+        },
     },
 )
 

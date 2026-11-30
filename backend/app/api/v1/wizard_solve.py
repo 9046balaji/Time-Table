@@ -4,6 +4,8 @@ import asyncio
 import re
 import logging
 import os
+import math
+import threading
 from copy import deepcopy
 from pathlib import Path
 from fastapi import APIRouter, HTTPException, status, Query, Header, Depends
@@ -13,6 +15,67 @@ from collections import defaultdict
 from typing import Dict, Any, List, Optional, Tuple, Set
 
 logger = logging.getLogger(__name__)
+_MAX_SOLVER_PROGRESS_SAMPLES = 24
+_SOLVER_PROGRESS_SAMPLE_INTERVAL_SECONDS = 2.0
+
+
+def _finite_metric(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    result = float(value)
+    return result if math.isfinite(result) else None
+
+
+class _BoundedSolverProgressCollector:
+    """Thread-safe, throttled collector for real CP-SAT incumbent/bound samples."""
+
+    def __init__(
+        self,
+        *,
+        started_at: float,
+        clock=time.monotonic,
+        max_samples: int = _MAX_SOLVER_PROGRESS_SAMPLES,
+        min_interval_seconds: float = _SOLVER_PROGRESS_SAMPLE_INTERVAL_SECONDS,
+    ) -> None:
+        self._started_at = started_at
+        self._clock = clock
+        self._max_samples = max_samples
+        self._min_interval_seconds = min_interval_seconds
+        self._last_elapsed = -min_interval_seconds
+        self._samples: list[dict[str, float | int | str]] = []
+        self._lock = threading.Lock()
+
+    def record(self, update: dict) -> None:
+        if not isinstance(update, dict):
+            return
+        objective = _finite_metric(update.get("objective_value"))
+        bound = _finite_metric(update.get("best_objective_bound"))
+        gap = _finite_metric(update.get("relative_gap"))
+        if objective is None and bound is None:
+            return
+        elapsed = round(max(0.0, self._clock() - self._started_at), 2)
+        with self._lock:
+            if len(self._samples) >= self._max_samples:
+                return
+            if elapsed - self._last_elapsed < self._min_interval_seconds:
+                return
+            sample: dict[str, float | int | str] = {
+                "metrics_source": "CP_SAT_SOLUTION_CALLBACK",
+                "elapsed_seconds": elapsed,
+                "sample_index": len(self._samples) + 1,
+            }
+            if objective is not None:
+                sample["objective_value"] = objective
+            if bound is not None:
+                sample["best_objective_bound"] = bound
+            if gap is not None:
+                sample["relative_gap"] = gap
+            self._samples.append(sample)
+            self._last_elapsed = elapsed
+
+    def snapshot(self) -> list[dict[str, float | int | str]]:
+        with self._lock:
+            return [dict(sample) for sample in self._samples]
 try:
     from app.schemas.wizard import TimetableGenerationRequest, WizardGenerationResponse, WorkingVersionSummary
 except ImportError:
@@ -754,6 +817,38 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 event_type, payload or {}, status=phase_status,
                 expected_attempt_count=durable_job_attempt,
             )
+
+    solver_progress_collector = _BoundedSolverProgressCollector(started_at=time.monotonic())
+
+    def capture_solver_progress(update: dict) -> None:
+        if durable_job_id:
+            solver_progress_collector.record(update)
+
+    async def persist_solver_progress_samples() -> None:
+        if not durable_job_id or durable_job_attempt is None:
+            return
+        samples = solver_progress_collector.snapshot()
+        if not samples:
+            return
+        from app.services.durable_solve_jobs import append_job_event
+        p06_inst_id = int(current_institution_id() or active_inst_id)
+        async with async_session_factory() as p06_db:
+            await _safe_set_tenant_session(p06_db, p06_inst_id)
+            try:
+                for sample in samples:
+                    await append_job_event(
+                        p06_db,
+                        p06_inst_id,
+                        durable_job_id,
+                        "solver_progress",
+                        sample,
+                        expected_attempt_count=durable_job_attempt,
+                        commit=False,
+                    )
+                await p06_db.commit()
+            except Exception:
+                await p06_db.rollback()
+                raise
 
     await _p06_event("wizard_inputs_loading", "running", {"phase": "input_loading"})
     logger.info(
@@ -2348,6 +2443,9 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
     wizard_solver_input_snapshot = deepcopy(section_subjects)
     provisional_source_demand = wizard_solver_input_snapshot if provisional_class_coverage_mode else None
     await _p06_event("solver_started", "running", {"phase": "solving", "metrics_status": "NOT_MEASURED"})
+    # Use solve-relative elapsed time; input loading and policy preflight are
+    # not part of the CP-SAT convergence timeline.
+    solver_progress_collector = _BoundedSolverProgressCollector(started_at=time.monotonic())
     if use_hierarchical:
         result = await asyncio.to_thread(
             CPSATSolver.solve_hierarchically,
@@ -2365,6 +2463,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
             blocked_room_slots=blocked_room_slots,
             blocked_faculty_slots=blocked_faculty_slots,
             config=solver_cfg,
+            progress_callback=capture_solver_progress,
         )
     else:
         result = await asyncio.to_thread(
@@ -2382,7 +2481,15 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
             warm_start_hints=warm_start_hints,
             blocked_room_slots=blocked_room_slots,
             blocked_faculty_slots=blocked_faculty_slots,
+            progress_callback=capture_solver_progress,
         )
+
+    try:
+        await persist_solver_progress_samples()
+    except Exception as telemetry_exc:
+        # Solver telemetry is observational; it must never invalidate an
+        # otherwise valid candidate or publication path.
+        logger.warning("Could not persist bounded solver progress samples (%s)", type(telemetry_exc).__name__)
 
     policy_sha256 = getattr(approved_policy_snapshot, "policy_sha256", None)
     try:

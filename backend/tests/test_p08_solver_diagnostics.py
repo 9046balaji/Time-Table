@@ -19,6 +19,7 @@ from backend.solver.diagnostics import (
 )
 from backend.solver.csat_solver import (
     CPSATSolver,
+    LiveSolutionCallback,
     SolverConfig,
     _write_hierarchical_solver_input_snapshot,
 )
@@ -54,6 +55,26 @@ class _FakeSolver:
 
     def best_objective_bound(self):
         return 9
+
+
+def test_live_solution_callback_reports_actual_incumbent_bound_and_gap():
+    model = cp_model.CpModel()
+    decision = model.new_int_var(0, 10, "decision")
+    model.add(decision >= 3)
+    model.minimize(decision)
+    updates = []
+    callback = LiveSolutionCallback(progress_callback=updates.append)
+
+    status = cp_model.CpSolver().solve(model, callback)
+
+    assert status in (cp_model.OPTIMAL, cp_model.FEASIBLE)
+    assert updates
+    update = updates[-1]
+    assert update["objective_value"] == 3.0
+    assert update["best_objective_bound"] == 3.0
+    assert update["relative_gap"] == 0.0
+    assert "hard_violations" not in update
+    assert "soft_violations" not in update
 
 
 def test_status_demotion_reasons_distinguish_internal_ledger_and_inherited_hc10():

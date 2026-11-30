@@ -23,9 +23,6 @@ MODEL_CASCADE = [
     "gemini-3.6-flash"
 ]
 
-FALLBACK_KEY = "AQ.Ab8RN6IEiI7qoWAK59XQk-f1JJwIxuaKDZdq7cTCRbWaRsLhFw"
-
-
 class GeminiSystem2Service:
     """
     Tier 3: Deep System 2 LLM Cognitive Engine.
@@ -34,7 +31,7 @@ class GeminiSystem2Service:
     """
 
     def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None):
-        self.api_key = api_key or getattr(settings, "GEMINI_API_KEY", None) or os.getenv("GEMINI_API_KEY") or FALLBACK_KEY
+        self.api_key = api_key or getattr(settings, "GEMINI_API_KEY", None) or os.getenv("GEMINI_API_KEY")
         self.primary_model = model or getattr(settings, "GEMINI_MODEL", None) or "gemini-3.5-flash"
         self._is_available = bool(self.api_key and len(self.api_key) > 10)
 

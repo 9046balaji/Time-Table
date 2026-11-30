@@ -32,7 +32,7 @@ def test_base_subject_code_extraction():
 
 
 def test_sister_stage_coupling_csbs_iot():
-    """Official combined-class edges form one indivisible connected stage."""
+    """Official legacy combined-class pairs stay together within bounded stages."""
     solver = CPSATSolver()
     sections = [
         {"id": "II CSBS", "name": "II CSBS", "year_level": 2},
@@ -53,13 +53,17 @@ def test_sister_stage_coupling_csbs_iot():
         config=SolverConfig(timeout_seconds=5)
     )
     # Current official directives connect CSBS–CS-A, CS-A–CS-B, and
-    # CS-B–IOT. The transitive component must therefore be one stage. This
-    # intentionally supplies no subjects: the test isolates partitioning and
-    # expects the solver to report the missing-demand preflight in that stage.
-    assert res.get("decomposition_stages") == 1
-    assert len(res["manifest"]) == 1
-    assert set(res["manifest"][0]["sections"]) == {"II CSBS", "II IOT", "II CS-A", "II CS-B"}
-    assert res["manifest"][0]["preflight_proof_code"] == "MISSING_SUBJECTS"
+    # CS-B–IOT. Legacy combined groups preserve each direct pair while bounding
+    # transitive merges to two sections per stage. With no subjects, this test
+    # isolates partitioning and the missing-subject preflight in each stage.
+    assert res.get("decomposition_stages") == 2
+    assert len(res["manifest"]) == 2
+    stages = {frozenset(row["sections"]) for row in res["manifest"]}
+    assert stages == {
+        frozenset({"II CSBS", "II CS-A"}),
+        frozenset({"II CS-B", "II IOT"}),
+    }
+    assert all(row["preflight_proof_code"] == "MISSING_SUBJECTS" for row in res["manifest"])
 
 
 def test_multi_period_span_accumulation_and_prevention():

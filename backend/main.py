@@ -112,10 +112,12 @@ app.add_exception_handler(DomainException, rfc7807_domain_exception_handler)
 
 from app.core.rate_limit import SolverRateLimiterMiddleware, AuthRateLimiterMiddleware
 from app.core.security_headers import SecurityHeadersMiddleware
+from app.core.analytics_request_metrics import AnalyticsRequestMetricsMiddleware
 
 # Direct request, response, and error logging to log files
 app.add_middleware(RequestAndErrorLoggingMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(AnalyticsRequestMetricsMiddleware)
 
 # CORS configuration with explicit origins when allow_credentials=True
 app.add_middleware(

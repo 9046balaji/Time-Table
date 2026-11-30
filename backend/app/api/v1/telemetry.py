@@ -12,6 +12,7 @@ from app.core.auth import require_roles
 from app.core.database import ensure_websocket_auth, get_db
 from app.core.tenant_context import reset_current_institution_id, set_current_institution_id
 from app.core.redis_cache import RedisCacheManager
+from app.core.analytics_request_metrics import get_analytics_request_metrics_shared
 from app.services.telemetry_service import TelemetryService, telemetry_ws_manager
 
 router = APIRouter()
@@ -449,6 +450,7 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
 
     return {
         "status": "UP",
+        "analytics_requests": await get_analytics_request_metrics_shared(),
         "system": {
             "cpu_percent": round(psutil.cpu_percent(interval=None) or 0.0, 1),
             "memory_mb": round(memory_info.rss / (1024 * 1024), 1),

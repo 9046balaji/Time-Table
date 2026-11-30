@@ -10,18 +10,35 @@ async def test_system_settings_db_persistence():
         assert get_res.status_code == 200
         data = get_res.json()
         assert "profile" in data
-        assert "solver_config" in data
+        assert set(data) == {"profile"}
 
-        # Test updating settings
-        update_payload = {
-            "solver_config": {
-                "laya_confidence_threshold": 0.75
-            }
+        # Only the supported coordinator profile is persisted through this API.
+        update_payload = {"profile": {"name": "Test Coordinator", "department": "ACSE"}}
+        expected_profile = {
+            "name": "Test Coordinator",
+            "employee_id": "",
+            "designation": "",
+            "department": "ACSE",
+            "email": "",
+            "phone": "",
+            "office_location": "",
         }
         post_res = await ac.post("/api/v1/configure/settings", json=update_payload)
         assert post_res.status_code == 200
         post_data = post_res.json()
-        assert post_data["solver_config"]["laya_confidence_threshold"] == 0.75
+        assert post_data == {"profile": expected_profile}
+
+        persisted_res = await ac.get("/api/v1/configure/settings")
+        assert persisted_res.status_code == 200
+        assert persisted_res.json() == {"profile": expected_profile}
+
+        rejected_legacy_write = await ac.post(
+            "/api/v1/configure/settings", json={"solver_config": {"timeout_seconds": 10}}
+        )
+        assert rejected_legacy_write.status_code == 422
+        after_rejection = await ac.get("/api/v1/configure/settings")
+        assert after_rejection.status_code == 200
+        assert after_rejection.json() == {"profile": expected_profile}
 
 
 @pytest.mark.asyncio
@@ -53,7 +70,30 @@ async def test_ical_calendar_feeds(async_db_session):
 
 
 @pytest.mark.asyncio
-async def test_what_if_scenario_simulation():
+async def test_what_if_scenario_rejects_old_unmeasured_overrides_without_enqueue(async_db_session, monkeypatch):
+    from app.core.database import get_db
+    from app.models.academic_year import AcademicYear
+    from app.models.timetable import TimetableVersion
+    from app.api.v1 import scenario as scenario_api
+
+    year = AcademicYear(institution_id=1, year=2032, semester=1, label="Scenario Test", is_current=False)
+    async_db_session.add(year)
+    await async_db_session.flush()
+    version = TimetableVersion(
+        institution_id=1, academic_year_id=year.id, version_label="SCENARIO-BASE",
+        is_current=True, source="MANUAL",
+    )
+    async_db_session.add(version)
+    await async_db_session.commit()
+
+    async def override_db():
+        yield async_db_session
+
+    previous_override = app.dependency_overrides.get(get_db)
+    app.dependency_overrides[get_db] = override_db
+    def fail_if_enqueued(*_args, **_kwargs):
+        raise AssertionError("Unsupported legacy scenario request must not enqueue a solver job")
+    monkeypatch.setattr(scenario_api, "create_job", fail_if_enqueued)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         payload = {
             "scenario_name": "Faculty Welfare Mode",
@@ -65,14 +105,18 @@ async def test_what_if_scenario_simulation():
             "room_capacity_multiplier": 1.1,
             "max_daily_classes_override": 4
         }
-        res = await ac.post("/api/v1/scenario/simulate", json=payload)
-        assert res.status_code == 200
-        data = res.json()
-        assert "scenario_id" in data
-        assert data["scenario_name"] == "Faculty Welfare Mode"
-        assert "baseline_fitness" in data
-        assert "scenario_fitness" in data
-        assert "recommendation" in data
+        res = await ac.post(
+            "/api/v1/scenario/simulate", json=payload,
+            headers={"Idempotency-Key": "legacy-scenario-contract"},
+        )
+        try:
+            assert res.status_code == 422
+            assert "detail" in res.json()
+        finally:
+            if previous_override is None:
+                app.dependency_overrides.pop(get_db, None)
+            else:
+                app.dependency_overrides[get_db] = previous_override
 
 
 @pytest.mark.asyncio

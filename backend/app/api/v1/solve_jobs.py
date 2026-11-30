@@ -1,14 +1,18 @@
 """Authenticated polling, replay, cancel, and bounded retry for durable solve jobs."""
 import asyncio
 import json
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from app.core.database import ensure_websocket_auth, get_db
+from app.models.solve_job import SolveJob
 from app.services.durable_solve_jobs import (
-    create_job, dispatch_job, ensure_job_dispatched, events_after, get_job, job_payload,
+    ACTIVE_STATES, TERMINAL_STATES, create_job, dispatch_job, ensure_job_dispatched, events_after, get_job, job_payload,
     request_cancel, retry_job,
 )
 
@@ -148,6 +152,86 @@ async def enqueue_solve_job(
     return await enqueue_solve_config(validated, db, idempotency_key.strip())
 
 
+def _recent_job_payload(job: SolveJob, now: datetime) -> dict[str, Any]:
+    """Expose only operational status fields, never request or solver payloads."""
+    if job.status in TERMINAL_STATES:
+        dispatch_status = "SUBMITTED" if job.dispatch_sent_at else "TERMINATED"
+    elif job.dispatch_lease_expires_at and job.dispatch_lease_expires_at.replace(
+        tzinfo=job.dispatch_lease_expires_at.tzinfo or timezone.utc,
+    ) > now:
+        dispatch_status = "PUBLISHING"
+    elif job.dispatch_sent_at and job.status == "queued":
+        dispatch_status = "SUBMITTED_WAITING_FOR_WORKER"
+    elif job.dispatch_sent_at:
+        dispatch_status = "SUBMITTED"
+    elif job.dispatch_error == "DISPATCH_RETRIES_EXHAUSTED":
+        dispatch_status = "RETRY_EXHAUSTED"
+    elif job.dispatch_attempts:
+        dispatch_status = "RETRY_SCHEDULED"
+    else:
+        dispatch_status = "PENDING"
+    return {
+        "run_id": job.id,
+        "request_kind": job.request_kind,
+        "status": job.status,
+        "dispatch_status": dispatch_status,
+        "dispatch_error": job.dispatch_error,
+        "event_sequence": job.event_sequence,
+        "attempt_count": job.attempt_count,
+        "max_attempts": job.max_attempts,
+        "solver_run_id": job.solver_run_id,
+        "committed_version_id": job.committed_version_id,
+        "created_at": job.created_at.isoformat(),
+        "updated_at": job.updated_at.isoformat(),
+        "started_at": job.started_at.isoformat() if job.started_at else None,
+        "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+    }
+
+
+@router.get("/recent")
+async def list_recent_solve_jobs(
+    limit: int = Query(8, ge=1, le=20),
+    db: AsyncSession = Depends(get_db),
+):
+    """List active jobs first, then recent completed jobs in the authenticated tenant."""
+    institution_id = _institution_id(db)
+    active_statuses = tuple(sorted(ACTIVE_STATES))
+    summary_fields = (
+        SolveJob.id, SolveJob.request_kind, SolveJob.status, SolveJob.dispatch_sent_at,
+        SolveJob.dispatch_lease_expires_at, SolveJob.dispatch_error, SolveJob.dispatch_attempts,
+        SolveJob.event_sequence, SolveJob.attempt_count, SolveJob.max_attempts,
+        SolveJob.solver_run_id, SolveJob.committed_version_id, SolveJob.created_at,
+        SolveJob.updated_at, SolveJob.started_at, SolveJob.completed_at,
+    )
+    active_result = await db.execute(
+        select(SolveJob).options(load_only(*summary_fields))
+        .where(SolveJob.institution_id == institution_id, SolveJob.status.in_(active_statuses))
+        .order_by(SolveJob.created_at.desc(), SolveJob.id.desc())
+        .limit(limit + 1)
+    )
+    active = list(active_result.scalars().all())
+    has_more = len(active) > limit
+    items = active[:limit]
+    if len(items) < limit:
+        terminal_result = await db.execute(
+            select(SolveJob).options(load_only(*summary_fields))
+            .where(SolveJob.institution_id == institution_id, SolveJob.status.not_in(active_statuses))
+            .order_by(SolveJob.created_at.desc(), SolveJob.id.desc())
+            .limit(limit - len(items) + 1)
+        )
+        terminal = list(terminal_result.scalars().all())
+        remaining = limit - len(items)
+        has_more = has_more or len(terminal) > remaining
+        items.extend(terminal[:remaining])
+    now = datetime.now(timezone.utc)
+    return {
+        "items": [_recent_job_payload(job, now) for job in items],
+        "returned": len(items),
+        "has_more": has_more,
+        "as_of": now.isoformat(),
+    }
+
+
 @router.get("/{job_id}")
 async def read_solve_job(
     job_id: str,
@@ -240,7 +324,7 @@ async def stream_solve_job(websocket: WebSocket, job_id: str, after_sequence: in
                                 "created_at": event.created_at.isoformat(),
                             }, default=str))
                             cursor = event.sequence
-                        if job.status in {"draft", "published", "failed", "cancelled"} and not events:
+                        if job.status in {"draft", "published", "what_if_complete", "failed", "cancelled"} and not events:
                             terminal_payload = json.dumps({
                                 "type": "terminal", "status": job.status,
                                 "sequence": job.event_sequence,
