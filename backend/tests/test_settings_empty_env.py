@@ -2,6 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.config import Settings
+from app.schemas.configure import SystemSettingsPayload
 
 
 pytestmark = pytest.mark.no_db
@@ -35,3 +36,25 @@ def test_secret_key_is_required(monkeypatch):
 
     with pytest.raises(ValidationError):
         Settings(_env_file=None)
+
+
+@pytest.mark.parametrize("unsupported", [
+    {"academic_policies": {"max_daily_classes": 9}},
+    {"solver_config": {"timeout_seconds": 9999}},
+    {"soft_constraint_weights": {"SC-01": 100}},
+    {"webhooks": {"slack_webhook_url": "https://example.test/hook"}},
+    {"whatsapp": {"auto_cascade_timeout_mins": 3}},
+    {"exam": {"morning_shift": "08:00-10:00"}},
+    {"maintenance": {"blackout": []}},
+    {"theme": {"watermark_text": "Tenant override"}},
+])
+def test_settings_endpoint_payload_rejects_policy_and_unwired_categories(unsupported):
+    with pytest.raises(ValidationError):
+        SystemSettingsPayload.model_validate(unsupported)
+
+
+def test_coordinator_profile_payload_rejects_unknown_fields_and_oversized_values():
+    with pytest.raises(ValidationError):
+        SystemSettingsPayload.model_validate({"profile": {"role": "ADMIN"}})
+    with pytest.raises(ValidationError):
+        SystemSettingsPayload.model_validate({"profile": {"name": "x" * 121}})

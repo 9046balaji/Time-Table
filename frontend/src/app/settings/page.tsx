@@ -59,7 +59,11 @@ import { EnvironmentalGauges } from '@/components/telemetry/EnvironmentalGauges'
 import { SolverAgentLivePanel } from '@/components/telemetry/SolverAgentLivePanel';
 import { getSavedState, saveState, getActiveVersion } from '@/lib/persistence';
 import { toast } from '@/hooks/useToast';
-import type { CutoverReadinessReport, TimetableVersionInfo } from '@/lib/types';
+import type {
+  CutoverReadinessReport,
+  SystemSettingsHistoryResponse,
+  TimetableVersionInfo,
+} from '@/lib/types';
 
 type SettingsTab = 'profile' | 'versions' | 'webhooks' | 'telemetry';
 type ArchivedVersionRecord = {
@@ -87,6 +91,10 @@ export default function SettingsPage() {
     saveState('vfstr_settings_tab', tab, 'tab');
   };
   const [saving, setSaving] = useState(false);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [settingsLoadError, setSettingsLoadError] = useState<string | null>(null);
+  const [settingsLoadKey, setSettingsLoadKey] = useState(0);
+  const [savedSettingsSnapshot, setSavedSettingsSnapshot] = useState<string | null>(null);
 
   // Telemetry Store
   const {
@@ -348,32 +356,55 @@ export default function SettingsPage() {
 
   // Profile Form State
   const [profile, setProfile] = useState({
-    name: 'Timetable Coordinator',
-    employee_id: 'VF-ACSE-001',
-    designation: 'Lead Timetable Coordinator',
-    department: 'Department of ACSE',
-    email: 'coordinator.acse@vignan.ac.in',
-    phone: '+91 98765 43210',
-    office_location: 'Aryabhatta Bhavan, Room 615',
-    role: 'COORDINATOR'
+    name: '',
+    employee_id: '',
+    designation: '',
+    department: '',
+    email: '',
+    phone: '',
+    office_location: '',
   });
+  const [settingsHistory, setSettingsHistory] = useState<SystemSettingsHistoryResponse | null>(null);
+  const [settingsHistoryLoading, setSettingsHistoryLoading] = useState(false);
+  const [settingsHistoryError, setSettingsHistoryError] = useState<string | null>(null);
+  const [rollbackTarget, setRollbackTarget] = useState<number | null>(null);
+  const [rollbackReason, setRollbackReason] = useState('');
+  const [rollingBack, setRollingBack] = useState(false);
 
-  // Outbound Webhook Settings
-  const [webhooks, setWebhooks] = useState({
-    enabled: true,
-    slack_url: 'https://hooks.slack.com/services/VFSTR/ACSE/SCHEDULER',
-    erp_endpoint: 'https://erp.vignan.ac.in/api/v1/schedule-sync',
-    notify_on_mutation: true,
-    notify_on_violation: true,
-    notify_on_absence: true,
-  });
+  const fetchSettingsHistory = async () => {
+    setSettingsHistoryLoading(true);
+    try {
+      const response = await timetableApi.getSettingsHistory();
+      setSettingsHistory(response.data);
+      setSettingsHistoryError(null);
+    } catch {
+      setSettingsHistory(null);
+      setSettingsHistoryError('Revision history is unavailable. Apply the settings history migration and retry.');
+    } finally {
+      setSettingsHistoryLoading(false);
+    }
+  };
 
-  // WhatsApp Substitute Dispatch Settings
-  const [whatsapp, setWhatsapp] = useState({
-    enabled: true,
-    auto_cascade_timeout_mins: 15,
-    max_substitute_duties_per_week: 2,
-  });
+  const settingsSnapshot = JSON.stringify(profile);
+  const hasUnsavedSettings = settingsLoaded
+    && savedSettingsSnapshot !== null
+    && settingsSnapshot !== savedSettingsSnapshot;
+
+  useEffect(() => {
+    if (settingsLoaded && savedSettingsSnapshot === null) {
+      setSavedSettingsSnapshot(settingsSnapshot);
+    }
+  }, [settingsLoaded, savedSettingsSnapshot, settingsSnapshot]);
+
+  useEffect(() => {
+    if (!hasUnsavedSettings) return;
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warnBeforeLeaving);
+    return () => window.removeEventListener('beforeunload', warnBeforeLeaving);
+  }, [hasUnsavedSettings]);
 
   // WhatsApp Gateway State (WAHA / Console)
   const [gatewayMode, setGatewayMode] = useState<'waha' | 'console'>('waha');
@@ -541,44 +572,70 @@ export default function SettingsPage() {
 
   // Fetch initial settings from backend API
   useEffect(() => {
+    let cancelled = false;
     timetableApi.getSettings()
       .then(res => {
         const data = res.data || res;
-        if (data.profile) setProfile(prev => ({ ...prev, ...data.profile }));
-        if (data.webhooks) {
-          setWebhooks(prev => ({
-            ...prev,
-            enabled: typeof data.webhooks.enabled === 'boolean' ? data.webhooks.enabled : prev.enabled,
-            slack_url: data.webhooks.slack_url ?? data.webhooks.slack_webhook_url ?? prev.slack_url,
-            erp_endpoint: data.webhooks.erp_endpoint ?? prev.erp_endpoint,
-            notify_on_mutation: data.webhooks.notify_on_mutation ?? prev.notify_on_mutation,
-            notify_on_violation: data.webhooks.notify_on_violation ?? prev.notify_on_violation,
-            notify_on_absence: data.webhooks.notify_on_absence ?? prev.notify_on_absence,
-          }));
+        if (!cancelled) {
+          if (data.profile) setProfile(prev => ({ ...prev, ...data.profile }));
+          setSettingsLoadError(null);
+          setSettingsLoaded(true);
         }
-        if (data.whatsapp) setWhatsapp(prev => ({ ...prev, ...data.whatsapp }));
       })
-      .catch(() => {});
-  }, []);
+      .catch(() => {
+        if (!cancelled) setSettingsLoadError('Settings could not be loaded. Reconnect and retry before saving.');
+      });
+    return () => { cancelled = true; };
+  }, [settingsLoadKey]);
+
+  useEffect(() => {
+    void fetchSettingsHistory();
+  }, [settingsLoadKey]);
 
 
   const handleSaveAll = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!settingsLoaded || activeTab !== 'profile') {
+      setSettingsLoadError('Settings must load successfully before they can be saved.');
+      return;
+    }
     setSaving(true);
     try {
-      await timetableApi.updateSettings({
-        profile,
-        webhooks: {
-          ...webhooks,
-          slack_webhook_url: webhooks.slack_url,
-        },
-        whatsapp,
-      });
-      toast.success('Settings Saved', 'All System Settings updated successfully!');
+      await timetableApi.updateSettings({ profile }, settingsHistory?.current_revision);
+      await fetchSettingsHistory();
+      toast.success('Profile Saved', 'Coordinator profile changes were saved.');
+      setSavedSettingsSnapshot(settingsSnapshot);
     } catch (err: any) {
       toast.error('Save Failed', err?.response?.data?.detail || err?.message || 'Could not save system settings.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleRollbackSettings = async () => {
+    if (rollbackTarget === null || !settingsHistory || !settingsHistory.integrity_verified) return;
+    const reason = rollbackReason.trim();
+    if (reason.length < 5) return;
+    setRollingBack(true);
+    try {
+      const response = await timetableApi.rollbackSettings({
+        target_revision: rollbackTarget,
+        expected_revision: settingsHistory.current_revision,
+        reason,
+      });
+      const restoredProfile = { ...profile, ...response.data.profile };
+      setProfile(restoredProfile);
+      setSavedSettingsSnapshot(JSON.stringify(restoredProfile));
+      setRollbackTarget(null);
+      setRollbackReason('');
+      await fetchSettingsHistory();
+      toast.success('Profile Restored', `Revision ${response.data.target_revision} was restored as a new revision.`);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Could not restore this profile revision.';
+      toast.error('Restore Failed', message);
+      await fetchSettingsHistory();
+    } finally {
+      setRollingBack(false);
     }
   };
 
@@ -617,14 +674,19 @@ export default function SettingsPage() {
                 <span>Refresh Telemetry</span>
               </button>
             )}
-            <button
+            {hasUnsavedSettings && (
+              <span role="status" className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+                Unsaved changes
+              </span>
+            )}
+            {activeTab === 'profile' && <button
               onClick={handleSaveAll}
-              disabled={saving}
+              disabled={saving || !settingsLoaded || settingsHistoryLoading}
               className="inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-1.5 rounded-xl font-bold text-xs shadow-xs cursor-pointer transition-colors shrink-0 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <Save className="w-3.5 h-3.5" />
-              <span>{saving ? 'Saving...' : 'Save All Settings'}</span>
-            </button>
+              <span>{saving ? 'Saving...' : !settingsLoaded ? (settingsLoadError ? 'Settings Unavailable' : 'Loading Settings...') : settingsHistoryLoading ? 'Loading Revision History...' : 'Save Profile Changes'}</span>
+            </button>}
           </div>
         </div>
 
@@ -660,7 +722,7 @@ export default function SettingsPage() {
               activeTab === 'webhooks' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            <Bell className="w-3.5 h-3.5" /> Webhooks &amp; WhatsApp
+            <Bell className="w-3.5 h-3.5" /> WhatsApp &amp; Integrations
           </button>
 
           <button
@@ -676,9 +738,23 @@ export default function SettingsPage() {
         </div>
       </div>
 
+      {settingsLoadError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
+          <span>{settingsLoadError}</span>
+          <button
+            type="button"
+            onClick={() => { setSettingsLoadError(null); setSettingsLoadKey((key) => key + 1); }}
+            className="rounded-lg border border-current px-3 py-1.5 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* TAB 1: COORDINATOR PROFILE */}
       {activeTab === 'profile' && (
         <form onSubmit={handleSaveAll} className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-6">
+          <fieldset disabled={!settingsLoaded || saving || settingsHistoryLoading} className="m-0 min-w-0 border-0 p-0">
           <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
             <div className="flex items-center gap-3">
               <div className="p-2.5 bg-blue-50 dark:bg-blue-950/60 rounded-2xl text-blue-600 dark:text-blue-400">
@@ -686,7 +762,7 @@ export default function SettingsPage() {
               </div>
               <div>
                 <h3 className="font-extrabold text-base text-slate-900 dark:text-white">Timetable Coordinator Profile</h3>
-                <p className="text-xs text-slate-500">Official lead contact details used for timetable export stamping and administrative audits</p>
+              <p className="text-xs text-slate-500">Institutional coordinator contact record. Export stamping is not currently connected to this record.</p>
               </div>
             </div>
             <span className="px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 font-bold text-xs">👑 Coordinator Role</span>
@@ -757,7 +833,144 @@ export default function SettingsPage() {
               Save Profile Changes
             </button>
           </div>
+          </fieldset>
         </form>
+      )}
+
+      {activeTab === 'profile' && (
+        <section aria-labelledby="settings-history-title" className="space-y-4 rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900 sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
+            <div>
+              <h2 id="settings-history-title" className="flex items-center gap-2 text-base font-extrabold text-slate-900 dark:text-white">
+                <History aria-hidden="true" className="h-4 w-4 text-blue-600 dark:text-blue-400" /> Profile revision history
+              </h2>
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+                Changes are tenant-scoped and immutable. Restoring a revision creates a new audit entry.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void fetchSettingsHistory()}
+              disabled={settingsHistoryLoading}
+              className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <RefreshCw aria-hidden="true" className={`h-3.5 w-3.5 ${settingsHistoryLoading ? 'animate-spin' : ''}`} />
+              Refresh history
+            </button>
+          </div>
+
+          {settingsHistoryError && (
+            <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100">
+              {settingsHistoryError}
+            </div>
+          )}
+
+          {settingsHistory && (
+            <>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="rounded-full border border-slate-200 px-2.5 py-1 font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200">
+                  Current revision: {settingsHistory.current_revision}
+                </span>
+                <span className={`rounded-full border px-2.5 py-1 font-semibold ${settingsHistory.integrity_verified
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200'
+                  : 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200'
+                }`}>
+                  {settingsHistory.integrity_verified ? 'History integrity verified' : 'History integrity check failed'}
+                </span>
+              </div>
+
+              {!settingsHistory.integrity_verified && (
+                <p role="alert" className="text-xs font-semibold text-rose-700 dark:text-rose-300">
+                  Restore is disabled because the revision chain could not be verified.
+                </p>
+              )}
+
+              {settingsHistory.truncated && (
+                <p className="text-xs text-slate-600 dark:text-slate-300">Showing the 50 most recent revisions.</p>
+              )}
+
+              {settingsHistory.entries.length === 0 ? (
+                <p className="rounded-xl bg-slate-50 px-3 py-4 text-sm text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
+                  No profile changes have been recorded yet. The first save creates the baseline and revision history.
+                </p>
+              ) : (
+                <ol className="space-y-2" aria-label="Coordinator profile revisions">
+                  {settingsHistory.entries.map((entry) => (
+                    <li key={entry.revision} className="grid gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-800 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="font-bold text-slate-900 dark:text-white">Revision {entry.revision}</span>
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">{entry.action}</span>
+                          <time dateTime={entry.created_at} className="text-slate-600 dark:text-slate-300">
+                            {new Date(entry.created_at).toLocaleString()}
+                          </time>
+                        </div>
+                        <p className="mt-1 break-words text-xs text-slate-700 dark:text-slate-200">{entry.reason}</p>
+                        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">Actor: {entry.actor_id}</p>
+                      </div>
+                      {entry.revision !== settingsHistory.current_revision && entry.action !== 'BASELINE' && (
+                        <button
+                          type="button"
+                          onClick={() => { setRollbackTarget(entry.revision); setRollbackReason(''); }}
+                          disabled={!settingsHistory.integrity_verified || rollingBack}
+                          className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-amber-300 px-3 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-amber-800 dark:text-amber-200 dark:hover:bg-amber-950/40"
+                        >
+                          <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" /> Restore revision
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </>
+          )}
+
+          {rollbackTarget !== null && (
+            <div role="group" aria-labelledby="settings-rollback-title" className="space-y-3 rounded-2xl border border-amber-300 bg-amber-50/70 p-4 dark:border-amber-900 dark:bg-amber-950/20">
+              <div>
+                <h3 id="settings-rollback-title" className="text-sm font-bold text-amber-950 dark:text-amber-100">
+                  Restore revision {rollbackTarget}?
+                </h3>
+                <p className="mt-1 text-xs text-amber-900 dark:text-amber-200">
+                  Current profile values will be replaced. A new revision will preserve this action in the audit history.
+                </p>
+              </div>
+              <div>
+                <label htmlFor="settings-rollback-reason" className="mb-1 block text-xs font-semibold text-slate-800 dark:text-slate-100">
+                  Reason for restore
+                </label>
+                <textarea
+                  id="settings-rollback-reason"
+                  value={rollbackReason}
+                  onChange={(event) => setRollbackReason(event.target.value)}
+                  minLength={5}
+                  maxLength={500}
+                  rows={2}
+                  required
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  placeholder="Explain why this profile revision should be restored"
+                />
+              </div>
+              <div className="flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => { setRollbackTarget(null); setRollbackReason(''); }}
+                  disabled={rollingBack}
+                  className="min-h-10 rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200"
+                >Cancel</button>
+                <button
+                  type="button"
+                  onClick={() => void handleRollbackSettings()}
+                  disabled={rollingBack || rollbackReason.trim().length < 5 || !settingsHistory?.integrity_verified}
+                  className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-amber-700 px-3 py-2 text-xs font-bold text-white hover:bg-amber-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {rollingBack ? <RefreshCw aria-hidden="true" className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw aria-hidden="true" className="h-3.5 w-3.5" />}
+                  {rollingBack ? 'Restoring…' : 'Restore profile'}
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
       )}
 
       {/* TAB 2: TIMETABLE VERSIONS & ARCHIVE MANAGEMENT */}
@@ -1552,7 +1765,7 @@ export default function SettingsPage() {
 
       {/* TAB 4: WEBHOOKS & WHATSAPP GATEWAY */}
       {activeTab === 'webhooks' && (
-        <form onSubmit={handleSaveAll} className="space-y-4">
+        <div className="space-y-4">
           {/* Outbound Webhooks Card */}
           <section className="min-w-0 bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-4">
             <div className="flex items-start gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
@@ -1562,40 +1775,14 @@ export default function SettingsPage() {
                 </div>
                 <div className="min-w-0">
                   <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">Outbound Event Webhooks</h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Send timetable updates to Slack, Teams, or the university ERP.</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Slack, Teams, and ERP event delivery is not connected to a backend consumer yet.</p>
                 </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-              <div>
-                <label htmlFor="slack-webhook-url" className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Slack / Teams Webhook URL</label>
-                <input
-                  id="slack-webhook-url"
-                  type="url"
-                  inputMode="url"
-                  autoCapitalize="off"
-                  spellCheck={false}
-                  value={webhooks.slack_url}
-                  onChange={e => setWebhooks({ ...webhooks, slack_url: e.target.value })}
-                  className="w-full min-w-0 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="erp-sync-endpoint" className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">University ERP Endpoint</label>
-                <input
-                  id="erp-sync-endpoint"
-                  type="url"
-                  inputMode="url"
-                  autoCapitalize="off"
-                  spellCheck={false}
-                  value={webhooks.erp_endpoint}
-                  onChange={e => setWebhooks({ ...webhooks, erp_endpoint: e.target.value })}
-                  className="w-full min-w-0 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300" role="status">
+              No webhook URLs are collected or stored here. Configure an integration only after its authenticated delivery and retry workflow is implemented.
+            </p>
           </section>
 
           {/* WhatsApp Substitute Gateway Card */}
@@ -1815,28 +2002,17 @@ export default function SettingsPage() {
               </div>
             )}
 
-            {/* Auto-Cascade Timeout Configuration */}
+            {/* Runtime currently owns this value; the legacy stored preference is not consumed. */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-slate-200/80 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/40 px-4 py-3 text-xs">
               <div className="flex min-w-0 items-start gap-3">
                 <Clock className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
                 <div>
-                  <label htmlFor="auto-cascade-timeout" className="font-bold text-slate-700 dark:text-slate-300">Auto-Cascade Response Timeout</label>
-                  <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">Time to wait before inviting the next substitute candidate.</p>
+                  <span className="font-bold text-slate-700 dark:text-slate-300">Substitute Response Timeout</span>
+                  <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">The service currently applies a fixed 15-minute timeout; this value cannot be changed from Settings.</p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
-                <input
-                  id="auto-cascade-timeout"
-                  type="number"
-                  min={2}
-                  max={60}
-                  value={whatsapp.auto_cascade_timeout_mins}
-                  onChange={e => setWhatsapp({ ...whatsapp, auto_cascade_timeout_mins: Number(e.target.value) })}
-                  className="w-20 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-bold text-center"
-                />
-                <span className="font-bold text-slate-500">Mins</span>
-              </div>
+              <span className="rounded-lg bg-slate-100 px-3 py-1.5 font-bold text-slate-700 dark:bg-slate-700 dark:text-slate-200">15 minutes</span>
             </div>
 
             {/* Targeted Faculty Timetable PDF Dispatch Card */}
@@ -1984,17 +2160,8 @@ export default function SettingsPage() {
               </div>
             </section>
 
-            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 border-t border-slate-100 dark:border-slate-800 pt-4">
-              <button
-                type="submit"
-                disabled={saving}
-                className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {saving ? <><RefreshCw className="w-3.5 h-3.5 animate-spin" /> Saving Settings...</> : 'Save Webhook & WhatsApp Settings'}
-              </button>
-            </div>
           </section>
-        </form>
+        </div>
       )}
 
       {/* TAB 4: SYSTEM TELEMETRY */}

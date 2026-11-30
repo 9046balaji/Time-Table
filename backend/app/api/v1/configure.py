@@ -3,7 +3,7 @@ import csv
 import json
 from datetime import timezone
 from typing import List, Optional, Dict, Any
-from fastapi import APIRouter, Depends, UploadFile, File, Query, status, HTTPException, Request
+from fastapi import APIRouter, Depends, UploadFile, File, Query, status, HTTPException, Request, Header
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,7 +18,9 @@ from app.schemas.configure import (
     SectionCreate, SectionUpdate, SectionResponse,
     SectionSubjectMapRequest, SectionSubjectMapResponse,
     SectionSubjectCloneRequest, SectionSubjectCloneResponse,
-    CSVImportResult, CSVImportPreview, SystemSettingsPayload
+    CSVImportResult, CSVImportPreview, SystemSettingsPayload,
+    SystemSettingsHistoryResponse, SystemSettingsRollbackRequest,
+    SystemSettingsRollbackResponse,
 )
 from app.schemas.institutional_configure import (
     AcademicYearCreate, AcademicYearResponse, AcademicYearUpdate,
@@ -619,29 +621,81 @@ async def delete_time_slot(slot_id: int, service: InstitutionalConfigureService 
     return None
 
 
+_SETTINGS_PROFILE_FIELDS = (
+    "name",
+    "employee_id",
+    "designation",
+    "department",
+    "email",
+    "phone",
+    "office_location",
+)
+
+
+def _settings_profile_readback(stored: Dict[str, Any]) -> Dict[str, Any]:
+    profile = stored.get("profile")
+    if not isinstance(profile, dict):
+        return {}
+    return {key: profile[key] for key in _SETTINGS_PROFILE_FIELDS if key in profile}
+
+
 @router.get(
     "/settings",
     response_model=Dict[str, Any],
     summary="Get system settings and parameters",
-    description="Retrieve system configurations across profile, workload policies, constraint weights, webhooks, WhatsApp, exam rules, and theme."
+    description="Retrieve the supported institution coordinator profile record."
 )
 async def get_system_settings(
-    service: ConfigureService = Depends(get_configure_service)
+    service: ConfigureService = Depends(get_configure_service),
+    _actor: Dict[str, Any] = Depends(require_roles(["ADMIN"])),
 ):
-    return await service.get_system_settings()
+    # Legacy JSON keys can contain dormant policy values or webhook URLs.
+    # The Settings API only exposes the profile record supported by its UI.
+    stored = await service.get_system_settings()
+    return {"profile": _settings_profile_readback(stored)}
 
 
 @router.post(
     "/settings",
     response_model=Dict[str, Any],
     summary="Update system settings and parameters",
-    description="Update system parameters including soft constraint weights, outbound webhooks, WhatsApp dispatch thresholds, exam rules, and coordinator profile."
+    description="Update validated coordinator profile fields only. Policy and infrastructure settings use their dedicated workflows."
 )
 async def update_system_settings(
     payload: SystemSettingsPayload,
-    service: ConfigureService = Depends(get_configure_service)
+    expected_revision: Optional[int] = Header(None, alias="X-Settings-Revision", ge=0),
+    service: ConfigureService = Depends(get_configure_service),
+    _actor: Dict[str, Any] = Depends(require_roles(["ADMIN"])),
 ):
-    return await service.save_system_settings(payload.model_dump(exclude_unset=True))
+    if expected_revision is None:
+        stored = await service.save_system_settings(payload.model_dump(exclude_unset=True))
+    else:
+        stored = await service.save_system_settings(
+            payload.model_dump(exclude_unset=True), expected_revision=expected_revision
+        )
+    return {"profile": _settings_profile_readback(stored)}
+
+
+@router.get("/settings/history", response_model=SystemSettingsHistoryResponse)
+async def get_system_settings_history(
+    limit: int = Query(50, ge=1, le=100),
+    service: ConfigureService = Depends(get_configure_service),
+    _actor: Dict[str, Any] = Depends(require_roles(["ADMIN"])),
+):
+    return await service.get_system_settings_history(limit=limit)
+
+
+@router.post("/settings/rollback", response_model=SystemSettingsRollbackResponse)
+async def rollback_system_settings(
+    payload: SystemSettingsRollbackRequest,
+    service: ConfigureService = Depends(get_configure_service),
+    _actor: Dict[str, Any] = Depends(require_roles(["ADMIN"])),
+):
+    return await service.rollback_system_settings(
+        target_revision=payload.target_revision,
+        expected_revision=payload.expected_revision,
+        reason=payload.reason,
+    )
 
 
 # ---------------------------------------------------------

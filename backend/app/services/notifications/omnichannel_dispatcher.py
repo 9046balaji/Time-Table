@@ -88,7 +88,7 @@ class EmailChannel:
     @classmethod
     async def send(cls, target: NotificationTarget) -> Dict[str, Any]:
         api_key = os.getenv("SENDGRID_API_KEY", "")
-        from_email = os.getenv("NOTIFICATION_FROM_EMAIL", "noreply@vignan.ac.in")
+        from_email = os.getenv("NOTIFICATION_FROM_EMAIL", "").strip()
 
         if not api_key:
             logger.warning(
@@ -96,6 +96,13 @@ class EmailChannel:
                 "Simulating delivery for %s.", target.contact
             )
             return {"status": "simulated", "channel": "EMAIL", "contact": target.contact}
+        if not from_email:
+            logger.error("[Email] NOTIFICATION_FROM_EMAIL is required when SendGrid is enabled.")
+            return {
+                "status": "failed",
+                "channel": "EMAIL",
+                "error": "NOTIFICATION_FROM_EMAIL is not configured",
+            }
 
         try:
             import httpx

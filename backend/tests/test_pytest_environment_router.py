@@ -439,7 +439,7 @@ def test_login_resolver_repair_migration_is_additive_and_contains_exact_ddl(monk
     config = Config(str(backend / "alembic.ini"))
     config.set_main_option("script_location", str(backend / "alembic"))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == ["20261125_reconciler_hardening"]
+    assert script.get_heads() == ["20261129_settings_hist"]
     assert script.get_revision(migration.revision).down_revision == "20261118_calendar_pk_indexes"
     assert script.get_revision("20261118_runtime_app_acl").down_revision == migration.revision
     statements = []
@@ -483,7 +483,7 @@ def test_runtime_app_acl_migration_restores_p10_baseline_and_protected_revokes(m
     backend = Path(__file__).resolve().parents[1]
     config = Config(str(backend / "alembic.ini"))
     config.set_main_option("script_location", str(backend / "alembic"))
-    assert ScriptDirectory.from_config(config).get_heads() == ["20261125_reconciler_hardening"]
+    assert ScriptDirectory.from_config(config).get_heads() == ["20261129_settings_hist"]
     assert migration.down_revision == "20261118_login_resolver_acl"
 
     statements = []

@@ -161,17 +161,29 @@ class RedisCacheManager:
         scoped_key = cls._generic_tenant_key(key, institution_id=institution_id)
         if scoped_key is None:
             return None
+
+        def record_outcome(outcome: str) -> None:
+            try:
+                from app.core.analytics_request_metrics import record_analytics_cache_result
+
+                record_analytics_cache_result(outcome)
+            except ImportError:
+                return
+
         client = cls.get_client()
         if client is not None:
             try:
                 cached = await asyncio.wait_for(client.get(scoped_key), timeout=1.0)
                 if cached:
+                    record_outcome("redis_hit")
                     return _loads(cached)
             except Exception as e:
                 logger.debug(f"Redis get_json failed for {scoped_key}: {e}")
                 cls._last_error_time = time.time()
 
-        return cls._in_mem_get(scoped_key)
+        cached = cls._in_mem_get(scoped_key)
+        record_outcome("memory_hit" if cached is not None else "miss")
+        return cached
 
     @classmethod
     async def set_json(
@@ -364,6 +376,10 @@ class RedisCacheManager:
                 logger.debug("Redis invalidate_entities_cache failed: %s", e)
                 cls._last_error_time = time.time()
 
+        # Analytics combines master data across entity families; changing one
+        # family must invalidate the aggregate, not wait for its short TTL.
+        await cls.clear_pattern("cache:analytics:*", institution_id=inst_id)
+
     @classmethod
     async def invalidate_version_cache(
         cls,
@@ -395,6 +411,7 @@ class RedisCacheManager:
                 logger.debug(f"Redis invalidate failed: {e}")
                 cls._redis_available = False
                 cls._last_error_time = time.time()
+        await cls.clear_pattern("cache:analytics:*", institution_id=inst_id)
 
     @classmethod
     async def clear_pattern(

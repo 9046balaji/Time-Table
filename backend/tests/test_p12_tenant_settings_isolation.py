@@ -29,33 +29,25 @@ async def test_system_settings_read_write_are_isolated_a_b_a(async_test_engine, 
 
         service = ConfigureService(db)
         db.info["institution_id"] = 1
-        tenant_a_written = await service.save_system_settings({
-            "profile": {"name": "Existing tenant A coordinator"},
-            "solver_config": {"timeout_seconds": 73},
-            "theme": {"watermark_text": "TENANT_A_ONLY"},
-        })
+        tenant_a_written = await service.save_system_settings(
+            {"profile": {"name": "Existing tenant A coordinator"}}
+        )
         assert tenant_a_written["profile"]["name"] == "Existing tenant A coordinator"
 
         db.info["institution_id"] = 2
-        tenant_b_written = await service.save_system_settings({
-            "profile": {"name": "Meridian synthetic coordinator"},
-            "solver_config": {"timeout_seconds": 19},
-            "theme": {"watermark_text": "MERIDIAN_ONLY"},
-        })
+        tenant_b_written = await service.save_system_settings(
+            {"profile": {"name": "Meridian synthetic coordinator"}}
+        )
         assert tenant_b_written["profile"]["name"] == "Meridian synthetic coordinator"
 
         tenant_b_read = await service.get_system_settings()
         assert tenant_b_read["profile"]["name"] == "Meridian synthetic coordinator"
-        assert tenant_b_read["solver_config"]["timeout_seconds"] == 19
-        assert tenant_b_read["theme"]["watermark_text"] == "MERIDIAN_ONLY"
         tenant_b_read["profile"]["name"] = "Mutated response copy"
         assert ConfigureService._DEFAULT_SETTINGS["profile"]["name"] == "Timetable Coordinator"
 
         db.info["institution_id"] = 1
         tenant_a_read = await service.get_system_settings()
         assert tenant_a_read["profile"]["name"] == "Existing tenant A coordinator"
-        assert tenant_a_read["solver_config"]["timeout_seconds"] == 73
-        assert tenant_a_read["theme"]["watermark_text"] == "TENANT_A_ONLY"
 
         rows = (await db.execute(select(SystemSetting).where(
             SystemSetting.institution_id.in_([1, 2]),

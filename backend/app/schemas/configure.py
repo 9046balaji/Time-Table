@@ -365,14 +365,60 @@ class CSVImportPreview(BaseModel):
     can_commit: bool
 
 
+class CoordinatorProfileSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: Optional[str] = Field(default=None, max_length=120)
+    employee_id: Optional[str] = Field(default=None, max_length=60)
+    designation: Optional[str] = Field(default=None, max_length=120)
+    department: Optional[str] = Field(default=None, max_length=120)
+    email: Optional[str] = Field(default=None, max_length=254)
+    phone: Optional[str] = Field(default=None, max_length=40)
+    office_location: Optional[str] = Field(default=None, max_length=160)
+
+
 class SystemSettingsPayload(BaseModel):
-    profile: Optional[Dict[str, Any]] = Field(default=None, description="Coordinator profile settings")
-    academic_policies: Optional[Dict[str, Any]] = Field(default=None, description="Academic workload policies")
-    solver_config: Optional[Dict[str, Any]] = Field(default=None, description="CP-SAT solver engine defaults")
-    soft_constraint_weights: Optional[Dict[str, int]] = Field(default=None, description="Soft constraint weights SC-01..12")
-    webhooks: Optional[Dict[str, Any]] = Field(default=None, description="Outbound system webhooks")
-    whatsapp: Optional[Dict[str, Any]] = Field(default=None, description="Automated WhatsApp substitute dispatch settings")
-    exam: Optional[Dict[str, Any]] = Field(default=None, description="Exam timetabling shift & seating rules")
-    maintenance: Optional[Dict[str, Any]] = Field(default=None, description="Venue maintenance blackout thresholds")
-    theme: Optional[Dict[str, Any]] = Field(default=None, description="Visual branding & PDF watermark controls")
+    model_config = ConfigDict(extra="forbid")
+
+    profile: Optional[CoordinatorProfileSettings] = Field(default=None, description="Coordinator profile settings")
+
+
+class SystemSettingsHistoryEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    revision: int = Field(ge=0)
+    action: str = Field(pattern="^(BASELINE|UPDATE|ROLLBACK)$")
+    actor_id: str = Field(min_length=1, max_length=100)
+    reason: str = Field(max_length=500)
+    snapshot: Dict[str, str]
+    previous_hash: str = Field(pattern="^[0-9a-f]{64}$")
+    content_hash: str = Field(pattern="^[0-9a-f]{64}$")
+    source_revision: Optional[int] = Field(default=None, ge=0)
+    created_at: datetime
+
+
+class SystemSettingsHistoryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_revision: int = Field(ge=0)
+    integrity_verified: bool
+    truncated: bool
+    entries: List[SystemSettingsHistoryEntry]
+
+
+class SystemSettingsRollbackRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    target_revision: int = Field(ge=0)
+    expected_revision: int = Field(ge=0)
+    reason: str = Field(min_length=5, max_length=500)
+
+
+class SystemSettingsRollbackResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    profile: Dict[str, str]
+    revision: int = Field(ge=1)
+    target_revision: int = Field(ge=0)
+    source_revision: int = Field(ge=0)
 

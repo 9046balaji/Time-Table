@@ -118,6 +118,32 @@ export interface FacultyScheduleEntry {
   };
 }
 
+export interface SystemSettingsHistoryEntry {
+  revision: number;
+  action: 'BASELINE' | 'UPDATE' | 'ROLLBACK';
+  actor_id: string;
+  reason: string;
+  snapshot: Record<string, string>;
+  previous_hash: string;
+  content_hash: string;
+  source_revision: number | null;
+  created_at: string;
+}
+
+export interface SystemSettingsHistoryResponse {
+  current_revision: number;
+  integrity_verified: boolean;
+  truncated: boolean;
+  entries: SystemSettingsHistoryEntry[];
+}
+
+export interface SystemSettingsRollbackResponse {
+  profile: Record<string, string>;
+  revision: number;
+  target_revision: number;
+  source_revision: number;
+}
+
 export interface Room extends MasterVersionedRecord {
   id: number;
   code: string;

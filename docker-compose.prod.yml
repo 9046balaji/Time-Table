@@ -62,15 +62,33 @@ services:
       CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD through the deployment secret store}@redis:6379/1
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY through the deployment secret store}
       LAYA_DEVICE: ${LAYA_DEVICE:-cpu}
-      LAYA_SERVICE_URL: ${LAYA_SERVICE_URL:-http://laya_gpu:8001}
+      # Production Compose does not include a laya_gpu service. Require an
+      # explicitly reachable external endpoint instead of a dead service name.
+      LAYA_SERVICE_URL: ${LAYA_SERVICE_URL:?Set an externally reachable LAYA_SERVICE_URL}
       DECISION_ENGINE_BACKEND: ${DECISION_ENGINE_BACKEND:-auto}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?Set production ALLOWED_ORIGINS as a JSON array}
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:?Set production MCP_ALLOWED_HOSTS to exact trusted hostnames}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash}
+      # Production does not include a WAHA container. These variables must
+      # identify and authenticate to the externally operated gateway.
+      WHATSAPP_GATEWAY_MODE: ${WHATSAPP_GATEWAY_MODE:-waha}
+      WAHA_BASE_URL: ${WAHA_BASE_URL:?Set an externally reachable WAHA_BASE_URL}
+      WAHA_SESSION: ${WAHA_SESSION:-default}
+      WAHA_API_KEY_PLAIN: ${WAHA_API_KEY_PLAIN:?Set WAHA_API_KEY_PLAIN in the deployment secret store}
+      WAHA_WEBHOOK_HMAC_KEY: ${WAHA_WEBHOOK_HMAC_KEY:?Set WAHA_WEBHOOK_HMAC_KEY in the deployment secret store}
+      META_WHATSAPP_TOKEN: ${META_WHATSAPP_TOKEN:-}
+      META_WHATSAPP_PHONE_ID: ${META_WHATSAPP_PHONE_ID:-}
+      SENDGRID_API_KEY: ${SENDGRID_API_KEY:-}
+      NOTIFICATION_FROM_EMAIL: ${NOTIFICATION_FROM_EMAIL:-}
+      FRONTEND_BASE_URL: ${FRONTEND_BASE_URL:-}
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "python -c 'import urllib.request; urllib.request.urlopen(\"http://localhost:8000/health\")'"]
+      test: ["CMD-SHELL", "python -c 'import urllib.request; urllib.request.urlopen(\"http://localhost:8000/ready\")'"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -102,8 +120,21 @@ services:
       CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD through the deployment secret store}@redis:6379/1
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY through the deployment secret store}
       LAYA_DEVICE: ${LAYA_DEVICE:-cpu}
-      LAYA_SERVICE_URL: ${LAYA_SERVICE_URL:-http://laya_gpu:8001}
+      # Keep API and worker inference routing identical.
+      LAYA_SERVICE_URL: ${LAYA_SERVICE_URL:?Set an externally reachable LAYA_SERVICE_URL}
       DECISION_ENGINE_BACKEND: ${DECISION_ENGINE_BACKEND:-auto}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash}
+      WHATSAPP_GATEWAY_MODE: ${WHATSAPP_GATEWAY_MODE:-waha}
+      WAHA_BASE_URL: ${WAHA_BASE_URL:?Set an externally reachable WAHA_BASE_URL}
+      WAHA_SESSION: ${WAHA_SESSION:-default}
+      WAHA_API_KEY_PLAIN: ${WAHA_API_KEY_PLAIN:?Set WAHA_API_KEY_PLAIN in the deployment secret store}
+      WAHA_WEBHOOK_HMAC_KEY: ${WAHA_WEBHOOK_HMAC_KEY:?Set WAHA_WEBHOOK_HMAC_KEY in the deployment secret store}
+      META_WHATSAPP_TOKEN: ${META_WHATSAPP_TOKEN:-}
+      META_WHATSAPP_PHONE_ID: ${META_WHATSAPP_PHONE_ID:-}
+      SENDGRID_API_KEY: ${SENDGRID_API_KEY:-}
+      NOTIFICATION_FROM_EMAIL: ${NOTIFICATION_FROM_EMAIL:-}
+      FRONTEND_BASE_URL: ${FRONTEND_BASE_URL:-}
     depends_on:
       postgres:
         condition: service_healthy

@@ -16,6 +16,29 @@ from app.core.logging_config import setup_backend_logging, RequestAndErrorLoggin
 setup_backend_logging()
 logger = logging.getLogger("app.main")
 
+REQUIRED_POSTGRES_TABLES = (
+    "substitute_offers",
+    "solve_jobs",
+    "academic_policy_versions",
+    "system_setting_revisions",
+)
+
+
+def _required_schema_table_probe_sql() -> str:
+    """Build the schema readiness probe from the required public tables."""
+    checks = ", ".join(
+        f"to_regclass('public.{table_name}') IS NOT NULL AS {table_name}"
+        for table_name in REQUIRED_POSTGRES_TABLES
+    )
+    return f"SELECT {checks}"
+
+
+def _missing_required_schema_tables(row) -> list[str]:
+    if row is None:
+        return list(REQUIRED_POSTGRES_TABLES)
+    values = dict(row)
+    return [table_name for table_name in REQUIRED_POSTGRES_TABLES if not values.get(table_name)]
+
 # The isolated developer Conda environment can lag the pinned production
 # requirements. Keep the legacy API importable there, but never mount an
 # unimplemented SDK endpoint; the backend image installs MCP v2 from the pin.
@@ -31,33 +54,22 @@ except RuntimeError as exc:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    logger.info("Initializing VFSTR ACSE Timetable Backend Service (v%s)...", settings.VERSION)
+    logger.info("Initializing Timetable Backend Service (v%s)...", settings.VERSION)
     await ensure_database()
 
     if engine.dialect.name == "postgresql":
         try:
             async with engine.connect() as conn:
                 res = await conn.execute(
-                    text(
-                        "SELECT "
-                        "to_regclass('public.substitute_offers') IS NOT NULL AS substitute_offers, "
-                        "to_regclass('public.solve_jobs') IS NOT NULL AS solve_jobs, "
-                        "to_regclass('public.academic_policy_versions') IS NOT NULL AS academic_policy_versions"
-                    )
+                    text(_required_schema_table_probe_sql())
                 )
                 row = res.mappings().first()
-                if row:
-                    row_dict: dict = dict(row)  # cast RowMapping → plain dict for type checker
-                    missing = [
-                        table_name
-                        for table_name in ("substitute_offers", "solve_jobs", "academic_policy_versions")
-                        if not row_dict.get(table_name)
-                    ]
-                    if missing:
-                        logger.error(
-                            "[Startup Schema Parity] Missing required migrated tables %s; run `alembic -c /app/alembic.ini upgrade head`.",
-                            missing,
-                        )
+                missing = _missing_required_schema_tables(row)
+                if missing:
+                    logger.error(
+                        "[Startup Schema Parity] Missing required migrated tables %s; run `alembic -c /app/alembic.ini upgrade head`.",
+                        missing,
+                    )
         except Exception as exc:
             logger.warning("[Startup Schema Parity] Could not verify migrated tables (%s)", type(exc).__name__)
 
@@ -154,15 +166,10 @@ async def readiness_check():
             dependencies["database"] = "ready"
             if engine.dialect.name == "postgresql":
                 res = await conn.execute(
-                    text(
-                        "SELECT "
-                        "to_regclass('public.substitute_offers') IS NOT NULL AS substitute_offers, "
-                        "to_regclass('public.solve_jobs') IS NOT NULL AS solve_jobs, "
-                        "to_regclass('public.academic_policy_versions') IS NOT NULL AS academic_policy_versions"
-                    )
+                    text(_required_schema_table_probe_sql())
                 )
                 row = res.mappings().first()
-                if row and all(dict(row).get(t) for t in ("substitute_offers", "solve_jobs", "academic_policy_versions")):
+                if not _missing_required_schema_tables(row):
                     dependencies["schema"] = "ready"
     except Exception as exc:
         logger.warning("Readiness check: database unavailable (%s)", type(exc).__name__)

@@ -23,8 +23,7 @@ backend/scripts
 scripts/
 scripts
 docs/p00
-!/scripts/
-/scripts/*
+backend/scripts
 !/scripts/verify_timetable_compliance.py
 !/scripts/fetch_ci_failures.py
 !/scripts/timetable_pytest_runner.py
@@ -32,6 +31,7 @@ docs/p00
 !/scripts/timetable_p00_register.py
 !/scripts/timetable_p03_master_data_preflight.py
 !/scripts/p07_postgres_bootstrap.py
+!/scripts/check_environment_contract.py
 !/scripts/p10_real_browser_environment.py
 !/scripts/run_p10_real_api_playwright.py
 var/
@@ -51,11 +51,18 @@ venv/
 # Project Data (track data/seed/ and institutional files, ignore test outputs only)
 data/test_outputs/
 backend/scripts
-!backend/scripts/
+backend/scripts/
 !backend/scripts/p10_browser_seed.py
 # Temporary scratch and archive docs
 scratch/
 bin/
+.pytest-tmp-env-contract-20261130
+.pytest-tmp-env-contract-local-20261130
+docs
+backend/.pytest-tmp-settings-audit
+backend/.pytest-tmp-env-contract
+data
+.github
 files/
 log.txt
 time_table

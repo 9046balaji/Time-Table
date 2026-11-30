@@ -40,8 +40,6 @@ class Settings(BaseSettings):
     BOOTSTRAP_COORDINATOR_PASSWORD_HASH: Optional[str] = None
     BOOTSTRAP_HOD_EMAIL: Optional[str] = None
     BOOTSTRAP_HOD_PASSWORD_HASH: Optional[str] = None
-    SOLVER_DEFAULT_TIMEOUT: int = 120
-    SOLVER_MAX_WORKERS: int = 8
     MAX_UPLOAD_SIZE_BYTES: int = 15 * 1024 * 1024  # 15 MB Max Payload Capping
 
     # Google Gemini System 2 LLM Integration

@@ -43,7 +43,9 @@ import {
   WizardDefaultsResponse,
   WorkingVersionSummary,
   SolveJobDetail,
-  SolveJobSnapshot
+  SolveJobSnapshot,
+  SystemSettingsHistoryResponse,
+  SystemSettingsRollbackResponse,
 } from './types';
 import { getActiveVersion } from './persistence';
 
@@ -810,7 +812,14 @@ export const timetableApi = {
   getTelemetryMetrics: () => api.get('/api/v1/telemetry/metrics'),
   getCutoverReadiness: () => api.get<CutoverReadinessReport>('/api/v1/telemetry/cutover-readiness'),
   getSettings: () => api.get('/api/v1/configure/settings'),
-  updateSettings: (data: unknown) => api.post('/api/v1/configure/settings', data),
+  updateSettings: (data: unknown, expectedRevision?: number) => api.post(
+    '/api/v1/configure/settings',
+    data,
+    expectedRevision === undefined ? undefined : { headers: { 'X-Settings-Revision': expectedRevision } },
+  ),
+  getSettingsHistory: () => api.get<SystemSettingsHistoryResponse>('/api/v1/configure/settings/history'),
+  rollbackSettings: (data: { target_revision: number; expected_revision: number; reason: string }) =>
+    api.post<SystemSettingsRollbackResponse>('/api/v1/configure/settings/rollback', data),
   simulateScenario: (data: unknown) => api.post('/api/v1/scenario/simulate', data),
   logAbsence: (data: unknown) => api.post('/api/v1/substitute/absence', data),
   getDispatches: () => api.get('/api/v1/substitute/dispatches'),

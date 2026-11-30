@@ -56,6 +56,7 @@ try:
     from app.models.block_transit_cost import BlockTransitCost
     from app.models.institutional_slot_lock import InstitutionalSlotLock
     from app.models.system_setting import SystemSetting
+    from app.models.system_setting_revision import SystemSettingRevision
 except ImportError:
     Institution = User = None  # type: ignore[assignment,misc]
     Campus = Building = Program = AcademicRegulation = CalendarShift = None  # type: ignore[assignment,misc]
@@ -74,6 +75,7 @@ except ImportError:
     CalendarPublicationApproval = CalendarEventSeries = CalendarOccurrenceMutation = CalendarExceptionOutbox = None  # type: ignore[assignment,misc]
     SubstituteOffer = SubstituteOfferOutbox = None  # type: ignore[assignment,misc]
     CombinedCohort = BlockTransitCost = InstitutionalSlotLock = SystemSetting = None  # type: ignore[assignment,misc]
+    SystemSettingRevision = None  # type: ignore[assignment,misc]
 
 __all__ = [
     "BaseModel",
@@ -131,4 +133,5 @@ __all__ = [
     "BlockTransitCost",
     "InstitutionalSlotLock",
     "SystemSetting",
+    "SystemSettingRevision",
 ]

@@ -2,6 +2,7 @@ import os
 import io
 import csv
 import json
+import hashlib
 import logging
 from copy import deepcopy
 from typing import List, Optional, Dict, Any
@@ -49,6 +50,8 @@ from app.schemas.configure import (
 
 
 from app.models.system_setting import SystemSetting
+from app.models.system_setting_revision import SystemSettingRevision
+from app.models.institution import Institution
 
 
 class ConfigureService:
@@ -1517,8 +1520,8 @@ class ConfigureService:
     _DEFAULT_SETTINGS: Dict[str, Any] = {
         "profile": {
             "name": os.getenv("COORDINATOR_NAME", "Timetable Coordinator"),
-            "employee_id": "COORD-001",
-            "designation": "Timetable Coordinator",
+            "employee_id": "",
+            "designation": "",
             "department": "",
             "email": "",
             "phone": "",
@@ -1566,6 +1569,17 @@ class ConfigureService:
     }
 
     _SETTINGS_CACHE_BY_TENANT: Dict[int, Dict[str, Any]] = {}
+    _PROFILE_HISTORY_KEY = "profile"
+    _PROFILE_HISTORY_FIELDS = (
+        "name",
+        "employee_id",
+        "designation",
+        "department",
+        "email",
+        "phone",
+        "office_location",
+    )
+    _EMPTY_SETTINGS_HISTORY_HASH = "0" * 64
 
     @staticmethod
     def _settings_tenant_id(db: AsyncSession) -> Optional[int]:
@@ -1584,6 +1598,247 @@ class ConfigureService:
             else:
                 merged[key] = deepcopy(value)
         return merged
+
+    @classmethod
+    def _profile_history_snapshot(cls, profile: Any) -> Dict[str, str]:
+        """Return only supported, non-secret profile fields for durable history."""
+        if not isinstance(profile, dict):
+            profile = {}
+        return {
+            key: str(profile.get(key) or "").strip()
+            for key in cls._PROFILE_HISTORY_FIELDS
+        }
+
+    @staticmethod
+    def _settings_revision_digest(
+        *,
+        institution_id: int,
+        setting_key: str,
+        revision: int,
+        action: str,
+        actor_id: str,
+        reason: str,
+        snapshot: Dict[str, str],
+        previous_hash: str,
+        source_revision: Optional[int],
+    ) -> str:
+        payload = {
+            "institution_id": institution_id,
+            "setting_key": setting_key,
+            "revision": revision,
+            "action": action,
+            "actor_id": actor_id,
+            "reason": reason,
+            "snapshot": snapshot,
+            "previous_hash": previous_hash,
+            "source_revision": source_revision,
+        }
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    async def _lock_settings_tenant(self, institution_id: int) -> None:
+        """Serialize current-row creation and revision appends for this tenant."""
+        await self.db.execute(
+            select(Institution.id)
+            .where(Institution.id == institution_id)
+            .with_for_update()
+        )
+
+    async def _settings_history_rows(self, institution_id: int) -> List[SystemSettingRevision]:
+        result = await self.db.execute(
+            select(SystemSettingRevision)
+            .where(
+                SystemSettingRevision.institution_id == institution_id,
+                SystemSettingRevision.setting_key == self._PROFILE_HISTORY_KEY,
+            )
+            .order_by(SystemSettingRevision.revision.asc())
+        )
+        return list(result.scalars().all())
+
+    @classmethod
+    def _verify_settings_history_rows(
+        cls,
+        institution_id: int,
+        rows: List[SystemSettingRevision],
+    ) -> bool:
+        previous_hash = cls._EMPTY_SETTINGS_HISTORY_HASH
+        expected_revision = 0
+        for row in rows:
+            if int(row.revision) != expected_revision or row.previous_hash != previous_hash:
+                return False
+            snapshot = cls._profile_history_snapshot(row.snapshot)
+            expected_hash = cls._settings_revision_digest(
+                institution_id=institution_id,
+                setting_key=row.setting_key,
+                revision=int(row.revision),
+                action=row.action,
+                actor_id=row.actor_id,
+                reason=row.reason,
+                snapshot=snapshot,
+                previous_hash=row.previous_hash,
+                source_revision=row.source_revision,
+            )
+            if row.content_hash != expected_hash:
+                return False
+            previous_hash = row.content_hash
+            expected_revision += 1
+        return True
+
+    def _new_settings_revision(
+        self,
+        *,
+        institution_id: int,
+        revision: int,
+        action: str,
+        actor_id: str,
+        reason: str,
+        snapshot: Dict[str, str],
+        previous_hash: str,
+        source_revision: Optional[int] = None,
+    ) -> SystemSettingRevision:
+        stored_actor = actor_id[:100]
+        stored_reason = reason[:500]
+        digest = self._settings_revision_digest(
+            institution_id=institution_id,
+            setting_key=self._PROFILE_HISTORY_KEY,
+            revision=revision,
+            action=action,
+            actor_id=stored_actor,
+            reason=stored_reason,
+            snapshot=snapshot,
+            previous_hash=previous_hash,
+            source_revision=source_revision,
+        )
+        row = SystemSettingRevision(
+            institution_id=institution_id,
+            setting_key=self._PROFILE_HISTORY_KEY,
+            revision=revision,
+            action=action,
+            actor_id=stored_actor,
+            reason=stored_reason,
+            snapshot=deepcopy(snapshot),
+            previous_hash=previous_hash,
+            content_hash=digest,
+            source_revision=source_revision,
+        )
+        self.db.add(row)
+        return row
+
+    async def get_system_settings_history(self, limit: int = 50) -> Dict[str, Any]:
+        institution_id = self._settings_tenant_id(self.db)
+        if institution_id is None:
+            raise ValueError("Reading system settings history requires an authenticated institution context")
+        if type(limit) is not int or limit < 1 or limit > 100:
+            raise ValueError("Settings history limit must be between 1 and 100")
+        rows = await self._settings_history_rows(institution_id)
+        integrity_verified = self._verify_settings_history_rows(institution_id, rows)
+        latest_revision = int(rows[-1].revision) if rows else 0
+        selected = rows[-limit:]
+        entries = [
+            {
+                "revision": int(row.revision),
+                "action": row.action,
+                "actor_id": row.actor_id,
+                "reason": row.reason,
+                "snapshot": self._profile_history_snapshot(row.snapshot),
+                "previous_hash": row.previous_hash,
+                "content_hash": row.content_hash,
+                "source_revision": row.source_revision,
+                "created_at": row.created_at,
+            }
+            for row in reversed(selected)
+        ]
+        return {
+            "current_revision": latest_revision,
+            "integrity_verified": integrity_verified,
+            "truncated": len(rows) > limit,
+            "entries": entries,
+        }
+
+    async def rollback_system_settings(
+        self,
+        *,
+        target_revision: int,
+        expected_revision: int,
+        reason: str,
+        actor_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        institution_id = self._settings_tenant_id(self.db)
+        if institution_id is None:
+            raise ValueError("Rolling back system settings requires an authenticated institution context")
+        if type(target_revision) is not int or target_revision < 0:
+            raise ValueError("Target settings revision must be a non-negative integer")
+        if type(expected_revision) is not int or expected_revision < 0:
+            raise ValueError("Expected settings revision must be a non-negative integer")
+        clean_reason = reason.strip()
+        if len(clean_reason) < 5 or len(clean_reason) > 500:
+            raise ValueError("Rollback reason must contain 5 to 500 characters")
+
+        try:
+            await self._lock_settings_tenant(institution_id)
+            setting_result = await self.db.execute(
+                select(SystemSetting)
+                .where(
+                    SystemSetting.institution_id == institution_id,
+                    SystemSetting.key == "global_settings",
+                )
+                .with_for_update()
+            )
+            db_setting = setting_result.scalar_one_or_none()
+            rows = await self._settings_history_rows(institution_id)
+            if not rows or not self._verify_settings_history_rows(institution_id, rows):
+                raise ConflictException("Settings history is missing or failed integrity verification.")
+            latest = rows[-1]
+            if int(latest.revision) != expected_revision:
+                raise ConflictException(
+                    f"Settings changed since this view was loaded (expected revision {expected_revision}, current revision {latest.revision})."
+                )
+            target = next((row for row in rows if int(row.revision) == target_revision), None)
+            if target is None:
+                raise ResourceNotFoundException("System settings revision", target_revision)
+
+            candidate = deepcopy(type(self)._DEFAULT_SETTINGS)
+            if db_setting and isinstance(db_setting.value, dict):
+                candidate = self._merge_settings(candidate, db_setting.value)
+            current_profile = self._profile_history_snapshot(candidate.get("profile"))
+            if current_profile != self._profile_history_snapshot(latest.snapshot):
+                raise ConflictException("Current profile differs from its latest revision; rollback is blocked until reconciled.")
+
+            target_profile = self._profile_history_snapshot(target.snapshot)
+            candidate["profile"].update(target_profile)
+            new_revision = int(latest.revision) + 1
+            actor = str(actor_id or (getattr(self.db, "info", {}) or {}).get("master_data_actor") or "system")
+            self._new_settings_revision(
+                institution_id=institution_id,
+                revision=new_revision,
+                action="ROLLBACK",
+                actor_id=actor,
+                reason=clean_reason,
+                snapshot=target_profile,
+                previous_hash=latest.content_hash,
+                source_revision=target_revision,
+            )
+            if db_setting is None:
+                db_setting = SystemSetting(
+                    institution_id=institution_id,
+                    key="global_settings",
+                    value=candidate,
+                )
+                self.db.add(db_setting)
+            else:
+                db_setting.value = candidate
+            await self.db.commit()
+        except Exception:
+            await self.db.rollback()
+            raise
+
+        type(self)._SETTINGS_CACHE_BY_TENANT[institution_id] = deepcopy(candidate)
+        return {
+            "profile": deepcopy(target_profile),
+            "revision": new_revision,
+            "target_revision": target_revision,
+            "source_revision": target_revision,
+        }
 
     async def get_system_settings(self) -> Dict[str, Any]:
         institution_id = self._settings_tenant_id(self.db)
@@ -1606,11 +1861,22 @@ class ConfigureService:
             logger.exception("[SystemSettings DB Fetch Error]")
             raise
 
-    async def save_system_settings(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+    async def save_system_settings(
+        self, payload: Dict[str, Any], *, expected_revision: Optional[int] = None
+    ) -> Dict[str, Any]:
+        unsupported_keys = set(payload) - {"profile"}
+        if unsupported_keys:
+            raise ValueError(
+                "Unsupported system settings categories: "
+                + ", ".join(sorted(str(key) for key in unsupported_keys))
+            )
+        if "profile" in payload and payload["profile"] is not None and not isinstance(payload["profile"], dict):
+            raise ValueError("System settings profile must be an object")
         institution_id = self._settings_tenant_id(self.db)
         if institution_id is None:
             raise ValueError("Saving system settings requires an authenticated institution context")
         try:
+            await self._lock_settings_tenant(institution_id)
             stmt = select(SystemSetting).where(
                 SystemSetting.institution_id == institution_id,
                 SystemSetting.key == "global_settings",
@@ -1624,34 +1890,66 @@ class ConfigureService:
             await self.db.rollback()
             logger.exception("[SystemSettings DB Read Before Write Error]")
             raise
-        for key in ["profile", "academic_policies", "solver_config", "soft_constraint_weights", "webhooks", "whatsapp", "exam", "maintenance", "theme"]:
-            if key in payload and payload[key] is not None:
-                if isinstance(payload[key], dict) and key in candidate:
-                    candidate[key].update(deepcopy(payload[key]))
-                else:
-                    candidate[key] = deepcopy(payload[key])
+        if "profile" in payload and payload["profile"] is not None:
+            candidate["profile"].update(deepcopy(payload["profile"]))
 
-        # Synchronize SC-XX soft constraint weights to constraint_definitions so solvers honor settings
-        if "soft_constraint_weights" in payload and isinstance(payload["soft_constraint_weights"], dict):
-            from app.models.constraint_definition import ConstraintDefinition
-            from sqlalchemy import update as _sa_update
-            for label, val in payload["soft_constraint_weights"].items():
-                code_prefix = str(label).strip().split()[0].upper()
-                if code_prefix.startswith("SC-") and isinstance(val, (int, float)) and not isinstance(val, bool):
-                    try:
-                        await self.db.execute(
-                            _sa_update(ConstraintDefinition)
-                            .where(
-                                ConstraintDefinition.institution_id == institution_id,
-                                ConstraintDefinition.code == code_prefix,
-                                ConstraintDefinition.is_custom.is_(False),
-                            )
-                            .values(weight=max(0, int(val)))
-                        )
-                    except Exception as _sync_exc:
-                        logger.warning("Failed syncing soft weight %s to constraint_definitions: %s", code_prefix, _sync_exc)
+        # Only the coordinator profile is in the public settings contract and history.
+        # Keep legacy JSON settings out of snapshots because some may contain secrets.
+        profile_changed = "profile" in payload and (
+            self._profile_history_snapshot(candidate.get("profile"))
+            != self._profile_history_snapshot(
+                self._merge_settings(deepcopy(type(self)._DEFAULT_SETTINGS), db_setting.value).get("profile")
+                if db_setting and isinstance(db_setting.value, dict)
+                else type(self)._DEFAULT_SETTINGS.get("profile")
+            )
+        )
 
         try:
+            if profile_changed:
+                history_rows = await self._settings_history_rows(institution_id)
+                if history_rows and not self._verify_settings_history_rows(institution_id, history_rows):
+                    raise ConflictException("Settings history failed integrity verification; profile update is blocked.")
+                current_revision = int(history_rows[-1].revision) if history_rows else 0
+                if expected_revision is not None and expected_revision != current_revision:
+                    raise ConflictException(
+                        f"Settings changed since this view was loaded (expected revision {expected_revision}, current revision {current_revision})."
+                    )
+                actor = str((getattr(self.db, "info", {}) or {}).get("master_data_actor") or "system")
+                if not history_rows:
+                    baseline = self._profile_history_snapshot(
+                        self._merge_settings(deepcopy(type(self)._DEFAULT_SETTINGS), db_setting.value).get("profile")
+                        if db_setting and isinstance(db_setting.value, dict)
+                        else type(self)._DEFAULT_SETTINGS.get("profile")
+                    )
+                    baseline_row = self._new_settings_revision(
+                        institution_id=institution_id,
+                        revision=0,
+                        action="BASELINE",
+                        actor_id=actor,
+                        reason="Initial profile state captured before first audited update",
+                        snapshot=baseline,
+                        previous_hash=self._EMPTY_SETTINGS_HISTORY_HASH,
+                    )
+                    latest_hash = baseline_row.content_hash
+                    next_revision = 1
+                else:
+                    latest_hash = history_rows[-1].content_hash
+                    next_revision = int(history_rows[-1].revision) + 1
+                    if self._profile_history_snapshot(history_rows[-1].snapshot) != self._profile_history_snapshot(
+                        self._merge_settings(deepcopy(type(self)._DEFAULT_SETTINGS), db_setting.value).get("profile")
+                        if db_setting and isinstance(db_setting.value, dict)
+                        else type(self)._DEFAULT_SETTINGS.get("profile")
+                    ):
+                        raise ConflictException("Current profile differs from its latest revision; update is blocked until reconciled.")
+                self._new_settings_revision(
+                    institution_id=institution_id,
+                    revision=next_revision,
+                    action="UPDATE",
+                    actor_id=actor,
+                    reason="Coordinator profile updated",
+                    snapshot=self._profile_history_snapshot(candidate.get("profile")),
+                    previous_hash=latest_hash,
+                )
             if db_setting:
                 db_setting.value = candidate
             else:

@@ -8,5 +8,6 @@
     "${workspaceFolder}/backend",
     "${workspaceFolder}/backend/app"
   ],
-  "python.pyrefly.typeCheckingMode": "default"
+  "python.pyrefly.typeCheckingMode": "default",
+  "css.lint.unknownAtRules": "ignore"
 }

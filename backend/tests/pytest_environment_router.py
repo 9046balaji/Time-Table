@@ -24,6 +24,9 @@ def route_for(nodeid, fixtures):
         "test_pytest_environment_router.py",
         "test_p00_evidence_register.py",
         "test_provisional_acse_policy_profile.py",
+        # This test exercises the root checkout's scripts/ tree, which is not
+        # mounted in the backend-only test container.
+        "test_environment_contract.py",
         # This guard imports helpers from the checkout's root scripts/ tree,
         # which is not mounted in the backend-only test container.
         "test_p07_bootstrap_target_guard.py",
@@ -52,6 +55,7 @@ def route_for(nodeid, fixtures):
         "test_p18_fencing_postgres.py",
         "test_p18_worker_redelivery.py",
         "test_p01_write_ack_postgres.py",
+        "test_analytics_report_postgres.py",
         # Room-pending wizard acceptance inserts source rows and timetable
         # drafts through the production async session factory. Keep its writes
         # inside the disposable master database lane rather than vfstr_backend.
