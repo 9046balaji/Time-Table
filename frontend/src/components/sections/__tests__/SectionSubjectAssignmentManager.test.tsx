@@ -133,6 +133,23 @@ describe('SectionSubjectAssignmentManager', () => {
     expect(screen.getByRole('combobox', { name: 'Student section' })).toHaveValue('7');
   });
 
+  it('shows when section filters are active and resets them without changing the selected section', async () => {
+    render(<SectionSubjectAssignmentManager sectionList={sections} facultyList={faculty} subjectList={subjects} />);
+    expect(await screen.findByText(/No courses are assigned/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Find another section'));
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Year level' }), { target: { value: '4' } });
+    expect(screen.getByLabelText('1 active section filters')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Student section' }).querySelectorAll('option')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Reset section filters' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset section filters' }));
+    expect(screen.getByRole('combobox', { name: 'Year level' })).toHaveValue('');
+    expect(screen.getByRole('combobox', { name: 'Student section' })).toHaveValue('7');
+    expect(screen.getByRole('combobox', { name: 'Student section' }).querySelectorAll('option')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Reset section filters' })).not.toBeInTheDocument();
+  });
+
   it('removes a course mapping after confirmation and refreshes the section curriculum', async () => {
     const row = {
       id: 2,
@@ -192,5 +209,30 @@ describe('SectionSubjectAssignmentManager', () => {
     await act(async () => completeOld?.({ data: [{ ...row, section_id: 7, subject_name: 'Stale section course' }] }));
     expect(screen.queryByText('Stale section course')).not.toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Student section' })).toHaveValue('8');
+  });
+
+  it('does not offer a three-period practical override', async () => {
+    getSectionSubjectAssignments.mockResolvedValue({ data: [{
+      id: 2,
+      section_id: 7,
+      section_name: 'II AIML-A',
+      subject_id: 21,
+      subject_code: 'CS101',
+      subject_name: 'Foundations of Computing',
+      lecture_faculty_id: null,
+      tutorial_faculty_id: null,
+      lab_lead_faculty_id: 12,
+      lab_co_faculty_ids: [],
+      lecture_slots_needed: 0,
+      tutorial_slots_needed: 0,
+      lab_slots_needed: 2,
+      lab_consecutive_override: 2,
+      total_slots: 2,
+    }] });
+
+    render(<SectionSubjectAssignmentManager sectionList={sections} facultyList={faculty} subjectList={subjects} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit CS101 assignment' }));
+    const override = screen.getByLabelText('CS101 consecutive lab periods');
+    expect(Array.from((override as HTMLSelectElement).options).map((option) => option.value)).toEqual(['', '1', '2']);
   });
 });

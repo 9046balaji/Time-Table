@@ -59,6 +59,12 @@ const categoryInfo: Record<ResourceKey, { singular: string; description: string 
   timeSlots: { singular: 'time slot', description: 'Define teaching periods and blocked intervals across the six-day week.' },
 };
 const categoryIcons = { departments: Building2, branches: Layers3, academicYears: CalendarDays, cohorts: Layers3, locks: ShieldCheck, timeSlots: Clock3 };
+const timeGridPresets = [
+  { key: 'INDIAN_AICTE_6X8', label: 'India 6×8 (MON–SAT)', days: 'Monday–Saturday', periods: 8, shift: 'REGULAR' },
+  { key: 'INTERNATIONAL_5X7_MWF', label: 'International 5×7 (MON–FRI)', days: 'Monday–Friday', periods: 7, shift: 'REGULAR' },
+  { key: 'MIDDLE_EAST_SUN_THU', label: 'Middle East 5×7 (SUN–THU)', days: 'Sunday–Thursday', periods: 7, shift: 'REGULAR' },
+  { key: 'DUAL_SHIFT_MORNING_EVENING', label: 'Dual Shift (6×12)', days: 'Monday–Saturday', periods: 12, shift: 'EVENING' },
+] as const;
 
 const initialDrafts: Record<ResourceKey, Draft> = {
   departments: { code: "", name: "", head_faculty_id: "", program_type: "UG" },
@@ -104,11 +110,13 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [pendingPreset, setPendingPreset] = useState<(typeof timeGridPresets)[number] | null>(null);
   const [memberSearch, setMemberSearch] = useState('');
+  const [referenceSearch, setReferenceSearch] = useState<Record<string, string>>({});
   const [dayFilter, setDayFilter] = useState('');
   const closeEditor = () => {
     if (isSaving || isDeleting || !confirmDiscardMasterChanges()) return;
-    setEditorOpen(false); resetEditor();
+    setEditorOpen(false); setPendingPreset(null); resetEditor();
   };
   const dialogRef = useFocusTrap<HTMLDivElement>(editorOpen, closeEditor);
   usePendingMasterMutation(isSaving || isDeleting);
@@ -173,6 +181,7 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
     resetDraft({ ...initialDrafts[nextResource] });
     setMutationError(null);
     setMemberSearch("");
+    setReferenceSearch({});
   };
 
   const beginEdit = (item: MasterRecord) => {
@@ -278,12 +287,17 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
   const renderTextField = (key: string, label: string, type = "text", required = false) => (
     <label key={key} className="it-field">{label}<input type={type} required={required} value={String(draft[key] ?? "")} onChange={(event) => setField(key, type === "number" && event.target.value ? Number(event.target.value) : event.target.value)} /></label>
   );
-  const renderSelectField = (key: string, label: string, options: FieldOption[], required = false, optionalLabel?: string) => (
-    <label key={key} className="it-field">{label}<select required={required} value={String(draft[key] ?? "")} onChange={(event) => setField(key, event.target.value)}>
+  const renderSelectField = (key: string, label: string, options: FieldOption[], required = false, optionalLabel?: string) => {
+    const query = referenceSearch[key] || "";
+    const matches = options.filter((option) => `${option.label} ${option.value}`.toLowerCase().includes(query.toLowerCase()));
+    const selected = options.find((option) => option.value === String(draft[key] ?? ""));
+    const visibleOptions = selected && !matches.some((option) => option.value === selected.value) ? [selected, ...matches] : matches;
+    const selectId = `master-reference-${key}`;
+    return <div key={key} className="it-field"><label htmlFor={selectId}>{label}</label>{options.length >= 40 && <input type="search" aria-label={`Search ${label}`} placeholder={`Search ${label.toLowerCase()}…`} value={query} onChange={(event) => setReferenceSearch((current) => ({ ...current, [key]: event.target.value }))} />}<select id={selectId} aria-label={label} required={required} value={String(draft[key] ?? "")} onChange={(event) => setField(key, event.target.value)}>
       <option value="">{required ? `Choose ${label.toLowerCase()}` : optionalLabel || "Not set"}</option>
-      {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-    </select></label>
-  );
+      {visibleOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </select></div>;
+  };
   const renderBooleanField = (key: string, label: string) => <label key={key} className="it-checkbox"><input type="checkbox" checked={Boolean(draft[key])} onChange={(event) => setField(key, event.target.checked)} />{label}</label>;
   const fields = () => {
     switch (resource) {
@@ -333,7 +347,7 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
   };
   return (
     <section className="it-workspace" aria-labelledby="institutional-config-title">
-      <header className="it-header"><div><h2 id="institutional-config-title" className="it-heading">Institution &amp; time configuration</h2><p className="it-description">Academic structure, shared classes and the teaching week.</p></div><nav aria-label="Related configuration pages" className="it-actions"><Link href="/settings" className="it-button it-button-quiet">System settings</Link><Link href="/constraints" className="it-button it-button-quiet">Constraint definitions</Link></nav></header>
+      <header className="it-header"><div><h2 id="institutional-config-title" className="it-heading">Institution &amp; time configuration</h2><p className="it-description">Academic structure, shared classes and the teaching week.</p></div><nav aria-label="Related configuration pages" className="it-actions"><Link href="/settings" className="it-button">System settings</Link><Link href="/constraints" className="it-button">Constraint definitions</Link></nav></header>
       <div className="it-layout">
         <nav className="it-sidebar" aria-label="Institutional master categories">
           {[{ title: 'Academic structure', keys: ['departments', 'branches', 'academicYears', 'cohorts'] as ResourceKey[] }, { title: 'Teaching calendar', keys: ['locks', 'timeSlots'] as ResourceKey[] }].map((group) => <div key={group.title} className="it-nav-group"><span className="it-kicker">{group.title}</span>{group.keys.map((key) => { const Icon = categoryIcons[key]; return <button key={key} type="button" aria-pressed={resource === key} disabled={isSaving || isDeleting} onClick={() => chooseResource(key)} className="it-nav-button"><Icon aria-hidden="true" /><span>{resourceLabels[key]}</span><span className="it-nav-count">{data[key].length}</span></button>; })}</div>)}
@@ -365,42 +379,42 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
         <form onSubmit={(event) => void submit(event)} className="contents"><div className="it-dialog-body">{mutationError && <div role="alert" className="it-notice it-notice-error">{mutationError}</div>}<fieldset disabled={isSaving || isDeleting} className="it-form-grid">{fields()}</fieldset>{resource === 'timeSlots' && (
         <>
           <p className="it-note">Teaching periods support P1–P16 across MON–SUN. Period 0 is reserved for blocked intervals (breaks, meals, prayer, or assembly).</p>
-          <div className="it-toolbar" data-testid="timegrid-preset-bar" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3" data-testid="timegrid-preset-bar">
             <span className="it-badge">Quick TimeGrid Preset:</span>
-            {([
-              { key: 'INDIAN_AICTE_6X8', label: 'India 6×8 (MON–SAT)' },
-              { key: 'INTERNATIONAL_5X7_MWF', label: 'International 5×7 (MON–FRI)' },
-              { key: 'MIDDLE_EAST_SUN_THU', label: 'Middle East 5×7 (SUN–THU)' },
-              { key: 'DUAL_SHIFT_MORNING_EVENING', label: 'Dual Shift (6×12)' },
-            ] as const).map((preset) => (
+            {timeGridPresets.map((preset) => (
               <button
                 key={preset.key}
                 type="button"
-                className="it-btn"
+                className="it-button !min-h-8 !px-2.5 !py-1 text-xs"
                 disabled={isSaving || isDeleting}
-                onClick={async () => {
-                  if (typeof timetableApi.generateTimeGridFromPreset !== 'function') return;
-                  setIsSaving(true);
-                  setMutationError(null);
-                  try {
-                    const res = await timetableApi.generateTimeGridFromPreset({
-                      preset_key: preset.key,
-                      replace_existing_shift: true,
-                      sync_legacy_time_slots: true,
-                    });
-                    setNotice(`Applied preset ${preset.label} (${res.data.created_period_configs} periods).`);
-                    await loadData();
-                  } catch (error: unknown) {
-                    setMutationError(messageFor(error));
-                  } finally {
-                    setIsSaving(false);
-                  }
-                }}
+                onClick={() => { setMutationError(null); setPendingPreset(preset); }}
               >
                 {preset.label}
               </button>
             ))}
           </div>
+          {pendingPreset && <div className="it-preview mt-3" role="group" aria-labelledby="timegrid-replace-title">
+            <div className="it-notice it-notice-warning" role="status" aria-live="polite">
+              <ShieldCheck aria-hidden="true" />
+              <div><strong id="timegrid-replace-title">Review teaching-grid replacement</strong><p>Selected grid: {pendingPreset.days}, {pendingPreset.periods} teaching periods per day, {pendingPreset.shift} shift.</p><p>The request replaces period configuration for the {pendingPreset.shift} shift and updates its shift hours. It does not change timetable entries, course assignments, or protected-lock records, and the API does not check whether existing protected times fit the new grid. Verify protected-lock day and period definitions before confirming.</p><p>Legacy time slots are added only when none exist; existing legacy slots are left as-is. Loaded configuration: {periodConfigs.length} period records across shifts and {data.timeSlots.length} legacy time slots.</p></div>
+            </div>
+            <div className="it-actions"><button type="button" className="it-button" onClick={() => setPendingPreset(null)} disabled={isSaving}>Keep current grid</button><button type="button" className="it-button it-button-primary" disabled={isSaving || isDeleting || typeof timetableApi.generateTimeGridFromPreset !== 'function'} onClick={async () => {
+              if (!pendingPreset || typeof timetableApi.generateTimeGridFromPreset !== 'function') return;
+              const preset = pendingPreset;
+              setIsSaving(true);
+              setMutationError(null);
+              try {
+                const res = await timetableApi.generateTimeGridFromPreset({ preset_key: preset.key, replace_existing_shift: true, sync_legacy_time_slots: true });
+                setNotice(`Applied preset ${preset.label} (${res.data.created_period_configs} periods).`);
+                setPendingPreset(null);
+                await loadData();
+              } catch (error: unknown) {
+                setMutationError(messageFor(error));
+              } finally {
+                setIsSaving(false);
+              }
+            }}>{isSaving ? 'Replacing grid…' : 'Replace existing grid'}</button></div>
+          </div>}
         </>
       )}{editingId !== null && <MasterRecordHistory key={`${resource}-${editingId}`} entityType={historyTables[resource]} entityId={editingId} />}</div><footer className="it-dialog-foot"><button type="button" disabled={isSaving || isDeleting} onClick={closeEditor} className="it-button">Cancel</button><button type="submit" disabled={isSaving || isDeleting || isLoading} className="it-button it-button-primary"><Save aria-hidden="true" />{isSaving ? 'Saving…' : editingId ? 'Save changes' : 'Create record'}</button></footer></form>
       </div></div>}

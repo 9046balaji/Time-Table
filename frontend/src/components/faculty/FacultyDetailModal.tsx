@@ -133,27 +133,27 @@ export function FacultyDetailModal({
         aria-labelledby="faculty-detail-title"
         onClick={(e) => e.stopPropagation()}
         tabIndex={-1}
-        className="relative w-full max-w-4xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto focus:outline-none"
+        className="relative w-full max-w-4xl bg-white dark:bg-[#0f1011] rounded-2xl shadow-2xl border border-[#e3e8ee] dark:border-[#23252a] p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
       >
         {/* Modal Top Header Bar */}
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-5 border-b border-slate-200 dark:border-slate-800">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-5 border-b border-[#e3e8ee] dark:border-[#23252a]">
           <div className="flex items-center gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-blue-500 flex items-center justify-center text-white font-black text-lg shadow-lg shadow-blue-500/25 shrink-0 ring-4 ring-blue-50 dark:ring-blue-950/50">
+            <div className="w-12 h-12 rounded-xl bg-[#533afd] flex items-center justify-center text-white font-bold text-base shrink-0">
               {selectedFaculty.name.slice(0, 2).toUpperCase()}
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[11px] font-extrabold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/80 px-2.5 py-0.5 rounded-lg border border-blue-200 dark:border-blue-800 font-mono">
+                <span className="text-[11px] font-bold text-[#533afd] dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/60 px-2.5 py-0.5 rounded-lg border border-indigo-200/80 dark:border-indigo-800/70 font-mono">
                   {selectedFaculty.employee_id || `VF-ACSE-${selectedFaculty.id}`}
                 </span>
-                <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 rounded-lg border border-slate-200 dark:border-slate-700">
+                <span className="text-[11px] font-bold text-[#0d253d] dark:text-[#f7f8f8] bg-[#f6f9fc] dark:bg-[#141516] px-2.5 py-0.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a]">
                   {selectedFaculty.designation}
                 </span>
-                <span className="text-xs text-slate-600 dark:text-slate-400 hidden md:inline">
+                <span className="text-xs text-[#64748d] dark:text-[#8a8f98] hidden md:inline">
                   • Department of ACSE
                 </span>
               </div>
-              <h2 id="faculty-detail-title" className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight mt-1">
+              <h2 id="faculty-detail-title" className="text-xl sm:text-2xl font-bold text-[#0d253d] dark:text-[#f7f8f8] tracking-tight mt-1">
                 {selectedFaculty.name}
               </h2>
             </div>
@@ -162,42 +162,50 @@ export function FacultyDetailModal({
           {/* Action Controls in Header */}
           <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
             {/* Fast Instructor Switcher */}
-            <div className="flex items-center bg-slate-100 dark:bg-slate-800 rounded-xl p-1 border border-slate-200 dark:border-slate-700">
+            <div className="flex items-center bg-[#f6f9fc] dark:bg-[#141516] rounded-xl p-1 border border-[#e3e8ee] dark:border-[#23252a]">
               <button
+                type="button"
                 disabled={selectedFacultyIndex === 0}
                 onClick={onPrevFaculty}
-                className="p-1 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 disabled:opacity-30 cursor-pointer"
+                aria-label="Previous instructor"
+                className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-[#18191a] text-[#64748d] dark:text-[#8a8f98] disabled:opacity-30 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                 title="Previous Instructor"
               >
-                <ChevronLeft className="w-4 h-4" />
+                <ChevronLeft className="w-4 h-4" aria-hidden="true" />
               </button>
-              <span className="px-2 text-[10px] font-bold text-slate-500 dark:text-slate-400">
+              <span className="px-2 text-[10px] font-bold tabular-nums text-[#64748d] dark:text-[#8a8f98]">
                 {(selectedFacultyIndex ?? 0) + 1}/{filteredFacultyLength}
               </span>
               <button
+                type="button"
                 disabled={selectedFacultyIndex === filteredFacultyLength - 1}
                 onClick={onNextFaculty}
-                className="p-1 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 disabled:opacity-30 cursor-pointer"
+                aria-label="Next instructor"
+                className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-[#18191a] text-[#64748d] dark:text-[#8a8f98] disabled:opacity-30 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                 title="Next Instructor"
               >
-                <ChevronRight className="w-4 h-4" />
+                <ChevronRight className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
 
             <button
+              type="button"
               onClick={onPrintSchedule}
-              className="p-2 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+              aria-label="Print timetable dossier"
+              className="p-2 text-[#64748d] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8] rounded-xl hover:bg-[#f6f9fc] dark:hover:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
               title="Print Timetable Dossier"
             >
               <Printer className="w-4 h-4" />
             </button>
 
             <button
+              type="button"
               onClick={onCopySchedule}
-              className="p-2 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+              aria-label="Copy timetable to clipboard"
+              className="p-2 text-[#64748d] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8] rounded-xl hover:bg-[#f6f9fc] dark:hover:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
               title="Copy Timetable to Clipboard"
             >
-              {copiedToast ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
+              {copiedToast ? <Check className="w-4 h-4 text-[#533afd]" aria-hidden="true" /> : <Copy className="w-4 h-4" aria-hidden="true" />}
             </button>
 
             <button
@@ -205,25 +213,26 @@ export function FacultyDetailModal({
                 onClose();
                 onOpenEditModal(selectedFaculty);
               }}
-              className="inline-flex items-center gap-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white px-4 py-2 rounded-xl font-bold text-xs shadow-md shadow-blue-500/25 hover:shadow-lg transition-all cursor-pointer"
+              className="it-button it-button-primary"
             >
-              <Edit className="w-3.5 h-3.5" /> Edit Profile
+              <Edit className="w-3.5 h-3.5" aria-hidden="true" /> Edit Profile
             </button>
 
             <button
+              type="button"
               onClick={onClose}
               aria-label="Close faculty details"
-              className="p-2 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              className="p-2 text-[#64748d] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8] rounded-xl hover:bg-[#f6f9fc] dark:hover:bg-[#141516] transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
             >
-              <X className="w-5 h-5" />
+              <X className="w-5 h-5" aria-hidden="true" />
             </button>
           </div>
         </div>
 
         {/* Quick Metrics Bar (4 Cards) */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-800">
-            <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">
+          <div className="p-3 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a]">
+            <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase">
               Weekly Teaching Load
             </span>
             <p className="text-lg font-black text-blue-600 dark:text-blue-400 mt-0.5">
@@ -389,10 +398,11 @@ export function FacultyDetailModal({
                       if (slot) {
                         return (
                           <button
+                            type="button"
                             key={p}
                             onClick={() => setSelectedSlotDetail({ ...slot, day, period: p, timing: timingInfo })}
                             title={`Click to inspect ${slot.subject || 'Slot'} (${slot.section || ''})`}
-                            className="w-full py-2.5 px-1.5 rounded-xl bg-gradient-to-b from-blue-600 to-indigo-600 text-white text-[9px] font-extrabold shadow-sm border border-blue-500/30 leading-tight truncate hover:scale-105 hover:shadow-md transition-all cursor-pointer block"
+                            className="w-full py-2.5 px-1.5 rounded-xl bg-[#533afd] hover:bg-[#4434d4] text-white text-[9px] font-bold shadow-sm border border-[#533afd]/30 leading-tight truncate transition-[background-color,box-shadow] motion-reduce:transition-none cursor-pointer block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                           >
                             <span className="block font-black text-[10px]">{slot.subject || `P${p}`}</span>
                             <span className="block opacity-90 text-[8px] font-medium">{slot.section || ''}</span>
@@ -597,7 +607,7 @@ export function FacultyDetailModal({
                 onClose();
                 onOpenEditModal(selectedFaculty);
               }}
-              className="px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl text-xs font-bold shadow-md cursor-pointer inline-flex items-center gap-2 transition-all"
+              className="it-button it-button-primary"
             >
               <Edit className="w-3.5 h-3.5" /> Edit Profile
             </button>

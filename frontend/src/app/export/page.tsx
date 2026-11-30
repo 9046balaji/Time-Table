@@ -695,21 +695,21 @@ export default function ExportPage() {
   return (
     <div className="space-y-4 w-full max-w-full pb-10">
       {/* 1. TOP HEADER */}
-      <div className="bg-white dark:bg-slate-900 px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="bg-white dark:bg-[#0f1011] px-4 py-3 rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="p-2.5 bg-gradient-to-br from-blue-600 to-indigo-700 text-white rounded-xl shadow-xs shrink-0">
-            <Download className="w-5 h-5" />
+          <div className="p-2.5 bg-[#533afd] text-white rounded-xl shadow-sm shrink-0">
+            <Download className="w-5 h-5" aria-hidden="true" />
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
+              <h1 className="text-xl font-bold text-[#0d253d] dark:text-[#f7f8f8] tracking-tight">
                 Timetable Export Center
               </h1>
-              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#f6f9fc] dark:bg-[#141516] text-[#533afd] dark:text-indigo-300 border border-[#e3e8ee] dark:border-[#23252a]">
                 PDF • Excel • Calendar Sync
               </span>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-[#64748d] dark:text-[#8a8f98]">
               Download complete timetables in PDF and Excel formats, or sync directly to Google Calendar, Apple Calendar, and Outlook.
             </p>
           </div>
@@ -717,9 +717,9 @@ export default function ExportPage() {
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           {/* Version Selector */}
-          <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800/80 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700">
-            <Layers className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Version:</span>
+          <div className="flex items-center gap-2 bg-[#f6f9fc] dark:bg-[#141516] px-2.5 py-1.5 rounded-xl border border-[#e3e8ee] dark:border-[#23252a]">
+            <Layers className="w-3.5 h-3.5 text-[#533afd] dark:text-indigo-300 shrink-0" aria-hidden="true" />
+            <span className="text-xs font-semibold text-[#64748d] dark:text-[#8a8f98]">Version:</span>
             <select
               aria-label="Select Timetable Version"
               value={selectedVersionId ?? ''}
@@ -728,22 +728,20 @@ export default function ExportPage() {
                 setSelectedVersionId(vid);
                 saveActiveVersion(vid);
               }}
-              className="bg-transparent text-slate-900 dark:text-slate-100 text-xs font-bold focus:outline-none cursor-pointer pr-1"
+              className="bg-transparent text-[#0d253d] dark:text-[#f7f8f8] text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] cursor-pointer pr-1"
             >
               {versions.map(v => (
-                <option key={v.id} value={v.id} className="text-slate-900 dark:text-slate-100 bg-white dark:bg-slate-800">
+                <option key={v.id} value={v.id} className="text-[#0d253d] dark:text-[#f7f8f8] bg-white dark:bg-[#0f1011]">
                   Version {v.version_label} ({v.effective_date}{formatVersionStatusTag(v)})
                 </option>
               ))}
             </select>
             {selectedVersionObj && (
-              <span className="text-[11px] font-extrabold px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300">
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-[#533afd]/10 dark:bg-indigo-950/60 text-[#533afd] dark:text-indigo-300 tabular-nums">
                 V{selectedVersionObj.version_label}
               </span>
             )}
           </div>
-
-          
         </div>
       </div>
 
@@ -752,7 +750,7 @@ export default function ExportPage() {
         <div
           role={syncResult.status === 'ERROR' ? 'alert' : 'status'}
           aria-live="polite"
-          className={`px-3.5 py-2 rounded-xl border text-xs font-medium flex items-center justify-between shadow-xs animate-in fade-in ${
+          className={`px-3.5 py-2 rounded-xl border text-xs font-medium flex items-center justify-between shadow-sm animate-in fade-in ${
           syncResult.status === 'ERROR'
             ? 'bg-red-50 dark:bg-red-950/60 border-red-200 dark:border-red-800 text-red-800 dark:text-red-300'
             : 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
@@ -768,11 +766,13 @@ export default function ExportPage() {
           <div className="flex items-center gap-2.5 shrink-0">
             <span className="text-[11px] font-mono opacity-75">{syncResult.synced_at}</span>
             <button
+              type="button"
               onClick={() => setSyncResult(null)}
-              className="text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer p-0.5"
+              aria-label="Dismiss alert"
+              className="text-[#64748d] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8] cursor-pointer p-0.5"
               title="Dismiss"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -781,10 +781,10 @@ export default function ExportPage() {
 
       {/* Schedule Provenance Integrity Banner */}
       {provenanceCert && (
-        <div className="px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs flex flex-wrap items-center justify-between gap-2 shadow-xs">
+        <div className="px-3.5 py-2.5 rounded-xl border border-[#e3e8ee] dark:border-[#23252a] bg-white dark:bg-[#0f1011] text-xs flex flex-wrap items-center justify-between gap-2 shadow-sm">
           <div className="flex flex-wrap items-center gap-2">
             <span
-              className={`px-2 py-0.5 rounded-full text-[11px] font-black border ${
+              className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
                 provenanceCert.is_verified_conflict_free
                   ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/40'
                   : 'bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/40'
@@ -792,15 +792,15 @@ export default function ExportPage() {
             >
               {provenanceCert.is_verified_conflict_free ? 'VERIFIED ZERO-CLASH' : `${provenanceCert.hard_violations} HARD VIOLATIONS`}
             </span>
-            <span className="font-bold text-slate-900 dark:text-slate-100">
+            <span className="font-bold text-[#0d253d] dark:text-[#f7f8f8]">
               {provenanceCert.institution_name} ({provenanceCert.short_name})
             </span>
-            <span className="text-slate-500 dark:text-slate-400 tabular-nums">
+            <span className="text-[#64748d] dark:text-[#8a8f98] tabular-nums">
               {provenanceCert.operating_days.join('–')} · {provenanceCert.max_period}P · {provenanceCert.entries_count} slots
             </span>
           </div>
           <div className="flex items-center gap-2">
-            <code className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+            <code className="font-mono text-[11px] text-[#64748d] dark:text-[#8a8f98]">
               SHA-256: {provenanceCert.certificate_sha256.slice(0, 16)}…
             </code>
             <button
@@ -811,7 +811,7 @@ export default function ExportPage() {
                   setTimeout(() => setCopiedCertSha(false), 2000);
                 });
               }}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[#e3e8ee] dark:border-[#23252a] text-[11px] font-semibold text-[#0d253d] dark:text-[#f7f8f8] hover:bg-[#f6f9fc] dark:hover:bg-[#141516] cursor-pointer"
             >
               {copiedCertSha ? <Check className="w-3 h-3 text-emerald-500" /> : <Copy className="w-3 h-3" />}
               {copiedCertSha ? 'Copied' : 'Copy SHA'}
@@ -821,7 +821,7 @@ export default function ExportPage() {
       )}
 
       {/* 3. CATEGORY NAVIGATION TABS */}
-      <div className="flex items-center justify-between gap-2 overflow-x-auto pb-1 border-b border-slate-200 dark:border-slate-800">
+      <div className="flex items-center justify-between gap-2 overflow-x-auto pb-1.5 border-b border-[#e3e8ee] dark:border-[#23252a]">
         <div role="tablist" aria-label="Export categories" className="flex items-center gap-1.5 shrink-0">
           {[
             { key: 'all', label: 'All Downloads', count: 'Full', icon: Layers },
@@ -837,19 +837,20 @@ export default function ExportPage() {
             return (
               <button
                 key={tab.key}
+                type="button"
                 role="tab"
                 aria-selected={isActive}
                 onClick={() => handleTabChange(tab.key)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
                   isActive
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800/60'
+                    ? 'bg-[#533afd] text-white shadow-sm'
+                    : 'text-[#64748d] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8] hover:bg-white dark:hover:bg-[#141516]'
                 }`}
               >
-                <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-white' : 'text-slate-500'}`} />
+                <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-white' : 'text-[#64748d] dark:text-[#8a8f98]'}`} aria-hidden="true" />
                 <span>{tab.label}</span>
                 <span className={`text-[11px] px-2 py-0.5 rounded-full font-mono font-semibold tabular-nums ${
-                  isActive ? 'bg-white/20 text-white' : 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                  isActive ? 'bg-white/20 text-white' : 'bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] text-[#64748d] dark:text-[#8a8f98]'
                 }`}>
                   {tab.count}
                 </span>
@@ -880,7 +881,7 @@ export default function ExportPage() {
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
             {/* Left: All Sections Consolidated (5 cols) */}
-            <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
+            <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 tabular-nums">
@@ -906,7 +907,7 @@ export default function ExportPage() {
                 <button
                   onClick={handleExportAllSectionsPdf}
                   disabled={downloadingAllSectionsPdf}
-                  className="inline-flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-xs cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-sm cursor-pointer disabled:opacity-50"
                 >
                   {downloadingAllSectionsPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
                   Download PDF (.pdf)
@@ -915,7 +916,7 @@ export default function ExportPage() {
                 <button
                   onClick={handleExportMasterExcel}
                   disabled={downloadingMasterExcel}
-                  className="inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-xs cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-sm cursor-pointer disabled:opacity-50"
                 >
                   {downloadingMasterExcel ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5" />}
                   Download Excel (.xlsx)
@@ -924,7 +925,7 @@ export default function ExportPage() {
             </div>
 
             {/* Right: Separate Single Section Exporter (7 cols) */}
-            <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
+            <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
@@ -974,7 +975,7 @@ export default function ExportPage() {
                 <button
                   onClick={handleExportSingleSectionPdf}
                   disabled={downloadingSingleSectionPdf || !selectedSectionName}
-                  className="inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-xs cursor-pointer disabled:opacity-50 truncate"
+                  className="inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-sm cursor-pointer disabled:opacity-50 truncate"
                 >
                   {downloadingSingleSectionPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
                   Download PDF (.pdf)
@@ -983,7 +984,7 @@ export default function ExportPage() {
                 <button
                   onClick={handleExportSingleSectionExcel}
                   disabled={downloadingSingleSectionExcel || !selectedSectionName}
-                  className="inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-xs cursor-pointer disabled:opacity-50 truncate"
+                  className="inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-sm cursor-pointer disabled:opacity-50 truncate"
                 >
                   {downloadingSingleSectionExcel ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5" />}
                   Download Excel (.xlsx)
@@ -1025,7 +1026,7 @@ export default function ExportPage() {
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
             {/* Year-Wise Timetable Exporter (6 cols) */}
-            <div className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
+            <div className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-800">
@@ -1051,7 +1052,7 @@ export default function ExportPage() {
                       onClick={() => setSelectedYear(y.key as any)}
                       className={`p-2 rounded-xl text-left border transition-all cursor-pointer ${
                         selectedYear === y.key
-                          ? 'bg-teal-50 dark:bg-teal-950/60 border-teal-500 text-teal-800 dark:text-teal-200 shadow-xs'
+                          ? 'bg-teal-50 dark:bg-teal-950/60 border-teal-500 text-teal-800 dark:text-teal-200 shadow-sm'
                           : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
                       }`}
                     >
@@ -1066,7 +1067,7 @@ export default function ExportPage() {
                 <button
                   onClick={handleExportYearPdf}
                   disabled={downloadingYearPdf}
-                  className="inline-flex items-center justify-center gap-1.5 bg-teal-600 hover:bg-teal-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-xs cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-1.5 bg-teal-600 hover:bg-teal-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-sm cursor-pointer disabled:opacity-50"
                 >
                   {downloadingYearPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
                   Download PDF (.pdf)
@@ -1075,7 +1076,7 @@ export default function ExportPage() {
                 <button
                   onClick={handleExportYearExcel}
                   disabled={downloadingYearExcel}
-                  className="inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-xs cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-sm cursor-pointer disabled:opacity-50"
                 >
                   {downloadingYearExcel ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5" />}
                   Download Excel (.xlsx)
@@ -1084,7 +1085,7 @@ export default function ExportPage() {
             </div>
 
             {/* Branch / Cohort Exporter (6 cols) */}
-            <div className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
+            <div className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
@@ -1120,7 +1121,7 @@ export default function ExportPage() {
                 <button
                   onClick={handleExportCohortPdf}
                   disabled={downloadingCohortPdf}
-                  className="inline-flex items-center justify-center gap-1.5 bg-teal-600 hover:bg-teal-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-xs cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-1.5 bg-teal-600 hover:bg-teal-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-sm cursor-pointer disabled:opacity-50"
                 >
                   {downloadingCohortPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
                   Download PDF (.pdf)
@@ -1129,7 +1130,7 @@ export default function ExportPage() {
                 <button
                   onClick={handleExportCohortExcel}
                   disabled={downloadingCohortExcel}
-                  className="inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-xs cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-sm cursor-pointer disabled:opacity-50"
                 >
                   {downloadingCohortExcel ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5" />}
                   Download Excel (.xlsx)
@@ -1139,7 +1140,7 @@ export default function ExportPage() {
           </div>
 
           {/* Minors & Honors Banner */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <div className="p-2.5 bg-amber-50 dark:bg-amber-950/60 rounded-xl border border-amber-200 dark:border-amber-800 text-amber-600 dark:text-amber-400 shrink-0">
                 <Award className="w-5 h-5" />
@@ -1155,7 +1156,7 @@ export default function ExportPage() {
             <button
               onClick={handleExportMinorsHonors}
               disabled={downloadingMinorsHonors}
-              className="inline-flex items-center justify-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-4 py-2 rounded-xl text-xs transition-colors shadow-xs cursor-pointer disabled:opacity-50 shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-4 py-2 rounded-xl text-xs transition-colors shadow-sm cursor-pointer disabled:opacity-50 shrink-0"
             >
               {downloadingMinorsHonors ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
               Download Excel (.xlsx)
@@ -1181,7 +1182,7 @@ export default function ExportPage() {
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
             {/* Left: All Faculty Consolidated (5 cols) */}
-            <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
+            <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
@@ -1207,7 +1208,7 @@ export default function ExportPage() {
                 <button
                   onClick={handleExportAllFacultyPdf}
                   disabled={downloadingAllFacultyPdf}
-                  className="inline-flex items-center justify-center gap-1.5 bg-purple-600 hover:bg-purple-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-xs cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-1.5 bg-purple-600 hover:bg-purple-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-sm cursor-pointer disabled:opacity-50"
                 >
                   {downloadingAllFacultyPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
                   Download PDF (.pdf)
@@ -1216,7 +1217,7 @@ export default function ExportPage() {
                 <button
                   onClick={handleExportAllFacultyExcel}
                   disabled={downloadingAllFacultyExcel}
-                  className="inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-xs cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-sm cursor-pointer disabled:opacity-50"
                 >
                   {downloadingAllFacultyExcel ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5" />}
                   Download Excel (.xlsx)
@@ -1225,7 +1226,7 @@ export default function ExportPage() {
             </div>
 
             {/* Right: Separate Single Faculty Exporter (7 cols) */}
-            <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
+            <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-violet-50 dark:bg-violet-950/50 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800">
@@ -1277,7 +1278,7 @@ export default function ExportPage() {
                 <button
                   onClick={handleExportSingleFacultyPdf}
                   disabled={downloadingSingleFacultyPdf || !selectedFacultyId}
-                  className="inline-flex items-center justify-center gap-1.5 bg-violet-600 hover:bg-violet-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-xs cursor-pointer disabled:opacity-50 truncate"
+                  className="inline-flex items-center justify-center gap-1.5 bg-violet-600 hover:bg-violet-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-sm cursor-pointer disabled:opacity-50 truncate"
                 >
                   {downloadingSingleFacultyPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
                   Download PDF (.pdf)
@@ -1286,7 +1287,7 @@ export default function ExportPage() {
                 <button
                   onClick={handleExportSingleFacultyExcel}
                   disabled={downloadingSingleFacultyExcel || !selectedFacultyId}
-                  className="inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-xs cursor-pointer disabled:opacity-50 truncate"
+                  className="inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-sm cursor-pointer disabled:opacity-50 truncate"
                 >
                   {downloadingSingleFacultyExcel ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5" />}
                   Download Excel (.xlsx)
@@ -1328,7 +1329,7 @@ export default function ExportPage() {
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
             {/* Left: All Rooms Consolidated (5 cols) */}
-            <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
+            <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
@@ -1357,7 +1358,7 @@ export default function ExportPage() {
                 <button
                   onClick={handleExportAllRoomsPdf}
                   disabled={downloadingAllRoomsPdf}
-                  className="inline-flex items-center justify-center gap-1 bg-amber-600 hover:bg-amber-500 text-white font-bold px-2 py-2 rounded-xl text-xs transition-colors shadow-xs cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-1 bg-amber-600 hover:bg-amber-500 text-white font-bold px-2 py-2 rounded-xl text-xs transition-colors shadow-sm cursor-pointer disabled:opacity-50"
                 >
                   {downloadingAllRoomsPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
                   All Rooms PDF
@@ -1366,7 +1367,7 @@ export default function ExportPage() {
                 <button
                   onClick={handleExportAllRoomsExcel}
                   disabled={downloadingAllRoomsExcel}
-                  className="inline-flex items-center justify-center gap-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-2 py-2 rounded-xl text-xs transition-colors shadow-xs cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-2 py-2 rounded-xl text-xs transition-colors shadow-sm cursor-pointer disabled:opacity-50"
                 >
                   {downloadingAllRoomsExcel ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5" />}
                   All Rooms Excel
@@ -1375,7 +1376,7 @@ export default function ExportPage() {
                 <button
                   onClick={handleExportRoomUtilization}
                   disabled={downloadingRoomUtilization}
-                  className="inline-flex items-center justify-center gap-1 bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-2 py-2 rounded-xl text-xs transition-colors shadow-xs cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-1 bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-2 py-2 rounded-xl text-xs transition-colors shadow-sm cursor-pointer disabled:opacity-50"
                   title="Export Room Utilization Matrix Report"
                 >
                   {downloadingRoomUtilization ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Building2 className="w-3.5 h-3.5" />}
@@ -1385,7 +1386,7 @@ export default function ExportPage() {
             </div>
 
             {/* Right: Separate Single Room Exporter (7 cols) */}
-            <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
+            <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
@@ -1434,7 +1435,7 @@ export default function ExportPage() {
                 <button
                   onClick={handleExportSingleRoomPdf}
                   disabled={downloadingSingleRoomPdf || !selectedRoomCode}
-                  className="inline-flex items-center justify-center gap-1.5 bg-amber-600 hover:bg-amber-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-xs cursor-pointer disabled:opacity-50 truncate"
+                  className="inline-flex items-center justify-center gap-1.5 bg-amber-600 hover:bg-amber-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-sm cursor-pointer disabled:opacity-50 truncate"
                 >
                   {downloadingSingleRoomPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileText className="w-3.5 h-3.5" />}
                   Download PDF (.pdf)
@@ -1443,7 +1444,7 @@ export default function ExportPage() {
                 <button
                   onClick={handleExportSingleRoomExcel}
                   disabled={downloadingSingleRoomExcel || !selectedRoomCode}
-                  className="inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-xs cursor-pointer disabled:opacity-50 truncate"
+                  className="inline-flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-3 py-2 rounded-xl text-xs transition-colors shadow-sm cursor-pointer disabled:opacity-50 truncate"
                 >
                   {downloadingSingleRoomExcel ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5" />}
                   Download Excel (.xlsx)
@@ -1485,7 +1486,7 @@ export default function ExportPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {/* Feed 1: Master Department */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-xs flex flex-col justify-between hover:border-blue-300 dark:hover:border-blue-700 transition-all">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-sm flex flex-col justify-between hover:border-blue-300 dark:hover:border-blue-700 transition-all">
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">Department Master</span>
@@ -1502,7 +1503,7 @@ export default function ExportPage() {
                     title: `Master Department Timetable (V${selectedVersionId})`,
                     subtitle: 'Full academic schedule across all 44 sections and laboratory rooms.'
                   })}
-                  className="w-full inline-flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold px-2.5 py-1.5 rounded-xl text-xs transition-all shadow-xs cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold px-2.5 py-1.5 rounded-xl text-xs transition-all shadow-sm cursor-pointer"
                 >
                   <Share2 className="w-3.5 h-3.5" /> 1-Click Connect
                 </button>
@@ -1551,7 +1552,7 @@ export default function ExportPage() {
             </div>
 
             {/* Feed 2: Branch Stream */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-xs flex flex-col justify-between hover:border-teal-300 dark:hover:border-teal-700 transition-all">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-sm flex flex-col justify-between hover:border-teal-300 dark:hover:border-teal-700 transition-all">
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-teal-600 dark:text-teal-400">Branch Stream</span>
@@ -1568,7 +1569,7 @@ export default function ExportPage() {
                     title: `${selectedCohortObj?.label || selectedCohortKey} Cohort Timetable`,
                     subtitle: 'Aggregated academic timetable for selected cohort group.'
                   })}
-                  className="w-full inline-flex items-center justify-center gap-1.5 bg-teal-600 hover:bg-teal-700 text-white font-bold px-2.5 py-1.5 rounded-xl text-xs transition-all shadow-xs cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-1.5 bg-teal-600 hover:bg-teal-700 text-white font-bold px-2.5 py-1.5 rounded-xl text-xs transition-all shadow-sm cursor-pointer"
                 >
                   <Share2 className="w-3.5 h-3.5" /> 1-Click Connect
                 </button>
@@ -1613,7 +1614,7 @@ export default function ExportPage() {
             </div>
 
             {/* Feed 3: Student Section */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-xs flex flex-col justify-between hover:border-indigo-300 dark:hover:border-indigo-700 transition-all">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-sm flex flex-col justify-between hover:border-indigo-300 dark:hover:border-indigo-700 transition-all">
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">Section Feed</span>
@@ -1630,7 +1631,7 @@ export default function ExportPage() {
                     title: `${selectedSectionName} Student Class Schedule`,
                     subtitle: `Weekly class schedule with classroom venues for ${selectedSectionName}.`
                   })}
-                  className="w-full inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-2.5 py-1.5 rounded-xl text-xs transition-all shadow-xs cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-2.5 py-1.5 rounded-xl text-xs transition-all shadow-sm cursor-pointer"
                 >
                   <Share2 className="w-3.5 h-3.5" /> 1-Click Connect
                 </button>
@@ -1675,7 +1676,7 @@ export default function ExportPage() {
             </div>
 
             {/* Feed 4: Faculty Schedule */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-xs flex flex-col justify-between hover:border-purple-300 dark:hover:border-purple-700 transition-all">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-sm flex flex-col justify-between hover:border-purple-300 dark:hover:border-purple-700 transition-all">
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-purple-600 dark:text-purple-400">Faculty Schedule</span>
@@ -1692,7 +1693,7 @@ export default function ExportPage() {
                     title: `${selectedFacultyObj?.name || 'Faculty'} Weekly Schedule`,
                     subtitle: `Teaching timetable and room assignments for ${selectedFacultyObj?.name || 'Faculty'}.`
                   })}
-                  className="w-full inline-flex items-center justify-center gap-1.5 bg-purple-600 hover:bg-purple-700 text-white font-bold px-2.5 py-1.5 rounded-xl text-xs transition-all shadow-xs cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-1.5 bg-purple-600 hover:bg-purple-700 text-white font-bold px-2.5 py-1.5 rounded-xl text-xs transition-all shadow-sm cursor-pointer"
                 >
                   <Share2 className="w-3.5 h-3.5" /> 1-Click Connect
                 </button>
@@ -1744,13 +1745,13 @@ export default function ExportPage() {
         <div className="space-y-3">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {/* Master Timetable CSV */}
-            <div className="bg-card border border-border rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3">
+            <div className="bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-2xl p-4 shadow-sm flex items-center justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2 mb-1">
-                  <FileSpreadsheet className="w-4 h-4 text-primary" aria-hidden="true" />
-                  <h4 className="font-bold text-xs text-foreground">Master Timetable CSV</h4>
+                  <FileSpreadsheet className="w-4 h-4 text-[#533afd]" aria-hidden="true" />
+                  <h4 className="font-bold text-xs text-[#0d253d] dark:text-[#f7f8f8]">Master Timetable CSV</h4>
                 </div>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-[11px] text-[#64748d] dark:text-[#8a8f98]">
                   Flat RFC-4180 CSV of every scheduled slot in Version V{selectedVersionId} for spreadsheets &amp; BI.
                 </p>
               </div>
@@ -1758,7 +1759,7 @@ export default function ExportPage() {
                 type="button"
                 onClick={handleExportCsv}
                 disabled={downloadingCsv}
-                className="inline-flex items-center gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90 font-bold px-3 py-1.5 rounded-xl text-xs transition-colors active:scale-[0.98] cursor-pointer disabled:opacity-50 shrink-0"
+                className="inline-flex items-center gap-1.5 bg-[#533afd] text-white hover:bg-[#442be0] font-semibold px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
               >
                 {downloadingCsv ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
                 Download CSV
@@ -1766,13 +1767,13 @@ export default function ExportPage() {
             </div>
 
             {/* Sections ZIP Bundle */}
-            <div className="bg-card border border-border rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3">
+            <div className="bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-2xl p-4 shadow-sm flex items-center justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2 mb-1">
-                  <Layers className="w-4 h-4 text-primary" aria-hidden="true" />
-                  <h4 className="font-bold text-xs text-foreground">Sections PDF ZIP Archive</h4>
+                  <Layers className="w-4 h-4 text-[#533afd]" aria-hidden="true" />
+                  <h4 className="font-bold text-xs text-[#0d253d] dark:text-[#f7f8f8]">Sections PDF ZIP Archive</h4>
                 </div>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-[11px] text-[#64748d] dark:text-[#8a8f98]">
                   Compressed ZIP bundle of all section notice-board timetables for Version V{selectedVersionId}.
                 </p>
               </div>
@@ -1780,7 +1781,7 @@ export default function ExportPage() {
                 type="button"
                 onClick={handleExportSectionsZip}
                 disabled={downloadingZip}
-                className="inline-flex items-center gap-1.5 bg-muted hover:bg-muted/80 text-foreground font-bold px-3 py-1.5 rounded-xl text-xs transition-colors active:scale-[0.98] cursor-pointer disabled:opacity-50 shrink-0"
+                className="inline-flex items-center gap-1.5 bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] hover:border-[#cbd5e1] dark:hover:border-[#34373e] text-[#0d253d] dark:text-[#f7f8f8] font-semibold px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
               >
                 {downloadingZip ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
                 Download ZIP
@@ -1788,13 +1789,13 @@ export default function ExportPage() {
             </div>
 
             {/* Raw Timetable JSON */}
-            <div className="bg-card border border-border rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3">
+            <div className="bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-2xl p-4 shadow-sm flex items-center justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2 mb-1">
-                  <Code2 className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
-                  <h4 className="font-bold text-xs text-foreground">Raw Timetable JSON (ERP / API)</h4>
+                  <Code2 className="w-4 h-4 text-[#64748d] dark:text-[#8a8f98]" aria-hidden="true" />
+                  <h4 className="font-bold text-xs text-[#0d253d] dark:text-[#f7f8f8]">Raw Timetable JSON (ERP / API)</h4>
                 </div>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-[11px] text-[#64748d] dark:text-[#8a8f98]">
                   Complete JSON payload of Version V{selectedVersionId} for ERP, mobile, or attendance integrations.
                 </p>
               </div>
@@ -1802,7 +1803,7 @@ export default function ExportPage() {
                 type="button"
                 onClick={handleExportJson}
                 disabled={downloadingJson}
-                className="inline-flex items-center gap-1.5 bg-muted hover:bg-muted/80 text-foreground font-bold px-3 py-1.5 rounded-xl text-xs transition-colors active:scale-[0.98] cursor-pointer disabled:opacity-50 shrink-0"
+                className="inline-flex items-center gap-1.5 bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] hover:border-[#cbd5e1] dark:hover:border-[#34373e] text-[#0d253d] dark:text-[#f7f8f8] font-semibold px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
               >
                 {downloadingJson ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
                 Timetable JSON
@@ -1810,13 +1811,13 @@ export default function ExportPage() {
             </div>
 
             {/* Master Data & Analytics Snapshots */}
-            <div className="bg-card border border-border rounded-2xl p-4 shadow-xs flex flex-col justify-between gap-3">
+            <div className="bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-2xl p-4 shadow-sm flex flex-col justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2 mb-1">
-                  <BookOpen className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
-                  <h4 className="font-bold text-xs text-foreground">Master Data &amp; Analytics Snapshots</h4>
+                  <BookOpen className="w-4 h-4 text-[#64748d] dark:text-[#8a8f98]" aria-hidden="true" />
+                  <h4 className="font-bold text-xs text-[#0d253d] dark:text-[#f7f8f8]">Master Data &amp; Analytics Snapshots</h4>
                 </div>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-[11px] text-[#64748d] dark:text-[#8a8f98]">
                   Consolidated JSON backups from Master Configure &amp; Analytics Intelligence.
                 </p>
               </div>
@@ -1825,7 +1826,7 @@ export default function ExportPage() {
                   type="button"
                   onClick={handleExportMasterDataSnapshot}
                   disabled={downloadingMasterDataJson}
-                  className="inline-flex items-center gap-1.5 bg-muted hover:bg-muted/80 text-foreground font-bold px-3 py-1.5 rounded-xl text-xs transition-colors active:scale-[0.98] cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] hover:border-[#cbd5e1] dark:hover:border-[#34373e] text-[#0d253d] dark:text-[#f7f8f8] font-semibold px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                 >
                   {downloadingMasterDataJson ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
                   Master Data JSON
@@ -1834,7 +1835,7 @@ export default function ExportPage() {
                   type="button"
                   onClick={handleExportAnalyticsJson}
                   disabled={downloadingAnalyticsJson}
-                  className="inline-flex items-center gap-1.5 bg-muted hover:bg-muted/80 text-foreground font-bold px-3 py-1.5 rounded-xl text-xs transition-colors active:scale-[0.98] cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] hover:border-[#cbd5e1] dark:hover:border-[#34373e] text-[#0d253d] dark:text-[#f7f8f8] font-semibold px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                 >
                   {downloadingAnalyticsJson ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
                   Analytics JSON
@@ -1844,11 +1845,11 @@ export default function ExportPage() {
           </div>
 
           {/* Master Data CSV Import Templates */}
-          <div className="bg-card border border-border rounded-2xl p-4 shadow-xs space-y-2.5">
+          <div className="bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-2xl p-4 shadow-sm space-y-2.5">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div>
-                <h4 className="font-bold text-xs text-foreground">Master Data CSV Import Templates</h4>
-                <p className="text-[11px] text-muted-foreground">
+                <h4 className="font-bold text-xs text-[#0d253d] dark:text-[#f7f8f8]">Master Data CSV Import Templates</h4>
+                <p className="text-[11px] text-[#64748d] dark:text-[#8a8f98]">
                   Download official CSV column templates for bulk-importing master records in Configure.
                 </p>
               </div>
@@ -1860,9 +1861,9 @@ export default function ExportPage() {
                   type="button"
                   onClick={() => handleDownloadCsvTemplate(entity)}
                   disabled={downloadingTemplate !== null}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border bg-muted/50 hover:bg-muted text-foreground text-xs font-semibold capitalize transition-colors active:scale-[0.98] cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a] bg-[#f6f9fc] dark:bg-[#141516] hover:border-[#533afd]/60 text-[#0d253d] dark:text-[#f7f8f8] text-xs font-semibold capitalize transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                 >
-                  {downloadingTemplate === entity ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5 text-primary" />}
+                  {downloadingTemplate === entity ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5 text-[#533afd]" />}
                   {entity}.csv
                 </button>
               ))}
@@ -1873,141 +1874,153 @@ export default function ExportPage() {
 
       {/* 5. ADD TO CALENDAR MODAL */}
       {activeCalendarModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200">
+        <div
+          onClick={() => setActiveCalendarModal(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+        >
           <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="calendar-modal-title"
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-5 max-w-lg w-full shadow-2xl space-y-4 animate-in zoom-in-95 duration-200"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-2xl p-5 max-w-lg w-full shadow-2xl space-y-4 animate-in zoom-in-95 duration-200 overscroll-contain"
           >
             {/* Modal Header */}
-            <div className="flex items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+            <div className="flex items-start justify-between gap-3 border-b border-[#e3e8ee] dark:border-[#23252a] pb-3">
               <div className="flex items-center gap-3">
-                <div className="p-2 bg-gradient-to-br from-blue-600 to-indigo-600 text-white rounded-xl shadow-xs">
-                  <Calendar className="w-5 h-5" />
+                <div className="p-2 bg-[#533afd] text-white rounded-xl shrink-0">
+                  <Calendar className="w-5 h-5" aria-hidden="true" />
                 </div>
                 <div>
-                  <h3 id="calendar-modal-title" className="font-bold text-sm text-slate-900 dark:text-white">
+                  <h3 id="calendar-modal-title" className="font-bold text-sm text-[#0d253d] dark:text-[#f7f8f8]">
                     Add to Calendar
                   </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="text-xs text-[#64748d] dark:text-[#8a8f98]">
                     {activeCalendarModal.title}
                   </p>
                 </div>
               </div>
               <button
+                type="button"
+                aria-label="Close calendar modal"
                 onClick={() => setActiveCalendarModal(null)}
-                className="p-1.5 rounded-xl text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                className="p-1.5 rounded-xl text-[#64748d] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8] hover:bg-[#f6f9fc] dark:hover:bg-[#141516] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                 title="Close"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
 
             {/* 1-Click Launch Options */}
             <div className="space-y-2">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#64748d] dark:text-[#8a8f98]">
                 1-Click Calendar Add
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <button
+                  type="button"
                   onClick={() => {
                     handleOpenGoogleCalendar(activeCalendarModal.type);
                     setActiveCalendarModal(null);
                   }}
-                  className="flex items-center justify-between p-2.5 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/60 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-all text-left cursor-pointer group"
+                  className="flex items-center justify-between p-2.5 rounded-xl border border-[#e3e8ee] dark:border-[#23252a] bg-[#f6f9fc] dark:bg-[#141516] hover:border-[#533afd]/60 transition-colors text-left cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                 >
                   <div className="flex items-center gap-2.5">
-                    <div className="w-7 h-7 rounded-lg bg-white dark:bg-slate-800 shadow-2xs border border-blue-200/60 dark:border-blue-800 flex items-center justify-center text-blue-600 font-extrabold text-sm">
+                    <div className="w-7 h-7 rounded-lg bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] flex items-center justify-center text-[#533afd] font-extrabold text-sm">
                       G
                     </div>
                     <div>
-                      <div className="font-bold text-xs text-slate-900 dark:text-white group-hover:text-blue-600">Google Calendar</div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">Web &amp; Android</div>
+                      <div className="font-bold text-xs text-[#0d253d] dark:text-[#f7f8f8]">Google Calendar</div>
+                      <div className="text-[11px] text-[#64748d] dark:text-[#8a8f98]">Web &amp; Android</div>
                     </div>
                   </div>
-                  <ExternalLink className="w-3.5 h-3.5 text-blue-500 opacity-70 group-hover:opacity-100" />
+                  <ExternalLink className="w-3.5 h-3.5 text-[#64748d] group-hover:text-[#533afd]" aria-hidden="true" />
                 </button>
 
                 <button
+                  type="button"
                   onClick={() => {
                     handleOpenAppleCalendar(activeCalendarModal.type);
                     setActiveCalendarModal(null);
                   }}
-                  className="flex items-center justify-between p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all text-left cursor-pointer group"
+                  className="flex items-center justify-between p-2.5 rounded-xl border border-[#e3e8ee] dark:border-[#23252a] bg-[#f6f9fc] dark:bg-[#141516] hover:border-[#533afd]/60 transition-colors text-left cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                 >
                   <div className="flex items-center gap-2.5">
-                    <div className="w-7 h-7 rounded-lg bg-white dark:bg-slate-800 shadow-2xs border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-900 dark:text-white">
-                      <Laptop className="w-3.5 h-3.5" />
+                    <div className="w-7 h-7 rounded-lg bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] flex items-center justify-center text-[#0d253d] dark:text-[#f7f8f8]">
+                      <Laptop className="w-3.5 h-3.5" aria-hidden="true" />
                     </div>
                     <div>
-                      <div className="font-bold text-xs text-slate-900 dark:text-white">Apple Calendar</div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">iPhone &amp; Mac</div>
+                      <div className="font-bold text-xs text-[#0d253d] dark:text-[#f7f8f8]">Apple Calendar</div>
+                      <div className="text-[11px] text-[#64748d] dark:text-[#8a8f98]">iPhone &amp; Mac</div>
                     </div>
                   </div>
-                  <ExternalLink className="w-3.5 h-3.5 text-slate-500 opacity-70 group-hover:opacity-100" />
+                  <ExternalLink className="w-3.5 h-3.5 text-[#64748d] group-hover:text-[#533afd]" aria-hidden="true" />
                 </button>
 
                 <button
+                  type="button"
                   onClick={() => {
                     handleOpenOutlook(activeCalendarModal.type, false);
                     setActiveCalendarModal(null);
                   }}
-                  className="flex items-center justify-between p-2.5 rounded-xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/60 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-all text-left cursor-pointer group"
+                  className="flex items-center justify-between p-2.5 rounded-xl border border-[#e3e8ee] dark:border-[#23252a] bg-[#f6f9fc] dark:bg-[#141516] hover:border-[#533afd]/60 transition-colors text-left cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                 >
                   <div className="flex items-center gap-2.5">
-                    <div className="w-7 h-7 rounded-lg bg-white dark:bg-slate-800 shadow-2xs border border-indigo-200/60 dark:border-indigo-800 flex items-center justify-center text-indigo-600 font-extrabold text-sm">
+                    <div className="w-7 h-7 rounded-lg bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] flex items-center justify-center text-[#533afd] font-extrabold text-sm">
                       O
                     </div>
                     <div>
-                      <div className="font-bold text-xs text-slate-900 dark:text-white group-hover:text-indigo-600">Outlook Personal</div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">Outlook.com / Live</div>
+                      <div className="font-bold text-xs text-[#0d253d] dark:text-[#f7f8f8]">Outlook Personal</div>
+                      <div className="text-[11px] text-[#64748d] dark:text-[#8a8f98]">Outlook.com / Live</div>
                     </div>
                   </div>
-                  <ExternalLink className="w-3.5 h-3.5 text-indigo-500 opacity-70 group-hover:opacity-100" />
+                  <ExternalLink className="w-3.5 h-3.5 text-[#64748d] group-hover:text-[#533afd]" aria-hidden="true" />
                 </button>
 
                 <button
+                  type="button"
                   onClick={() => {
                     handleOpenOutlook(activeCalendarModal.type, true);
                     setActiveCalendarModal(null);
                   }}
-                  className="flex items-center justify-between p-2.5 rounded-xl border border-purple-200 dark:border-purple-900/60 bg-purple-50/60 dark:bg-purple-950/40 hover:bg-purple-100 dark:hover:bg-purple-900/50 transition-all text-left cursor-pointer group"
+                  className="flex items-center justify-between p-2.5 rounded-xl border border-[#e3e8ee] dark:border-[#23252a] bg-[#f6f9fc] dark:bg-[#141516] hover:border-[#533afd]/60 transition-colors text-left cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                 >
                   <div className="flex items-center gap-2.5">
-                    <div className="w-7 h-7 rounded-lg bg-white dark:bg-slate-800 shadow-2xs border border-purple-200/60 dark:border-purple-800 flex items-center justify-center text-purple-600 font-extrabold text-sm">
+                    <div className="w-7 h-7 rounded-lg bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] flex items-center justify-center text-[#533afd] font-extrabold text-xs">
                       365
                     </div>
                     <div>
-                      <div className="font-bold text-xs text-slate-900 dark:text-white group-hover:text-purple-600">Microsoft 365</div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">University Account</div>
+                      <div className="font-bold text-xs text-[#0d253d] dark:text-[#f7f8f8]">Microsoft 365</div>
+                      <div className="text-[11px] text-[#64748d] dark:text-[#8a8f98]">University Account</div>
                     </div>
                   </div>
-                  <ExternalLink className="w-3.5 h-3.5 text-purple-500 opacity-70 group-hover:opacity-100" />
+                  <ExternalLink className="w-3.5 h-3.5 text-[#64748d] group-hover:text-[#533afd]" aria-hidden="true" />
                 </button>
               </div>
             </div>
 
             {/* Offline .ics & Copy URL Rows */}
-            <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div className="space-y-2 pt-2 border-t border-[#e3e8ee] dark:border-[#23252a]">
               <button
+                type="button"
                 onClick={() => {
                   handleDownloadIcal(activeCalendarModal.type);
                 }}
                 disabled={downloadingIcal}
-                className="w-full inline-flex items-center justify-center gap-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-900 dark:text-white font-bold py-2 rounded-xl text-xs transition-colors cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-1.5 bg-[#533afd] hover:bg-[#442be0] text-white font-semibold py-2 rounded-lg text-xs transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
               >
-                {downloadingIcal ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5 text-emerald-600" />}
+                {downloadingIcal ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
                 Download Offline .ics File
               </button>
 
-              <div className="space-y-1.5 bg-slate-50 dark:bg-slate-800/60 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700/80">
+              <div className="space-y-1.5 bg-[#f6f9fc] dark:bg-[#141516] p-2.5 rounded-xl border border-[#e3e8ee] dark:border-[#23252a]">
                 <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-semibold text-slate-600 dark:text-slate-300">Subscription Link:</span>
+                  <span className="font-semibold text-[#64748d] dark:text-[#8a8f98]">Subscription Link:</span>
                   <button
+                    type="button"
                     onClick={() => handleCopyFeedUrl(activeCalendarModal.type)}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#533afd] dark:text-indigo-300 hover:underline cursor-pointer"
                   >
                     {copiedFeedUrl === activeCalendarModal.type ? (
                       <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
@@ -2020,7 +2033,7 @@ export default function ExportPage() {
                     )}
                   </button>
                 </div>
-                <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-800 truncate select-all">
+                <div className="font-mono text-[11px] text-[#64748d] dark:text-[#8a8f98] bg-white dark:bg-[#0f1011] px-2.5 py-1 rounded-lg border border-[#e3e8ee] dark:border-[#23252a] truncate select-all">
                   {getFeedDetails(activeCalendarModal.type).httpUrl}
                 </div>
               </div>

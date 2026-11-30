@@ -296,3 +296,146 @@ async def test_p03_authenticated_postgres_preview_is_tenant_scoped_and_read_only
         await redis.aclose()
         await restricted.dispose()
         await admin.dispose()
+
+
+async def test_p03_activation_requires_exact_demand_and_preserves_current_until_valid(monkeypatch):
+    """The direct activation endpoint enforces L/T/P parity without promoting a mismatch."""
+    from alembic import command
+    from alembic.config import Config
+    from datetime import time
+    from fastapi import HTTPException
+    from sqlalchemy.ext.asyncio import AsyncSession
+    from app.services.version_lifecycle_service import VersionLifecycleService
+
+    raw_url = os.environ["MASTER_TEST_POSTGRES_URL"]
+    parsed = make_url(raw_url)
+    assert (parsed.host in {"127.0.0.1", "localhost"} and parsed.port == 15433
+            and parsed.database == "master_test" and parsed.username == "codex"), \
+        "Activation gate regression may only use the disposable master PostgreSQL database"
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    config.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
+    monkeypatch.setattr(settings, "DATABASE_URL", raw_url)
+    await asyncio.to_thread(command.upgrade, config, "head")
+    admin = create_async_engine(raw_url)
+    restricted = create_async_engine(parsed.set(username="timetable_app"))
+    sessions = async_sessionmaker(restricted, class_=AsyncSession, expire_on_commit=False, autoflush=False)
+    prefix = f"P03PUB{uuid.uuid4().hex[:8].upper()}"
+    fixture: dict[str, int] = {}
+    try:
+        async with admin.begin() as conn:
+            for table in ("institutions", "academic_years", "departments", "branches", "sections",
+                          "subjects", "faculty", "rooms", "section_subjects", "time_slots",
+                          "timetable_versions", "timetable_entries"):
+                await conn.execute(text(
+                    f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "
+                    f"GREATEST(COALESCE((SELECT max(id) FROM {table}),0),1),true)"
+                ))
+            tenant = (await conn.execute(text("""INSERT INTO institutions
+                (name,short_name,working_days,daily_periods,period_duration_minutes,morning_start,is_active,created_at,updated_at)
+                VALUES (:name,:short,'[\"MON\"]',8,50,'08:15',true,now(),now()) RETURNING id"""),
+                {"name": f"P03 activation {prefix}", "short": prefix})).scalar_one()
+            year = (await conn.execute(text("""INSERT INTO academic_years
+                (institution_id,year,semester,is_current,created_at,updated_at)
+                VALUES (:tenant,2099,1,true,now(),now()) RETURNING id"""), {"tenant": tenant})).scalar_one()
+            dept = (await conn.execute(text("""INSERT INTO departments
+                (institution_id,code,name,created_at,updated_at)
+                VALUES (:tenant,:code,'Synthetic activation gate',now(),now()) RETURNING id"""),
+                {"tenant": tenant, "code": prefix})).scalar_one()
+            branch = (await conn.execute(text("""INSERT INTO branches
+                (institution_id,dept_id,code,name,created_at,updated_at)
+                VALUES (:tenant,:dept,:code,'Synthetic activation gate',now(),now()) RETURNING id"""),
+                {"tenant": tenant, "dept": dept, "code": prefix})).scalar_one()
+            section = (await conn.execute(text("""INSERT INTO sections
+                (institution_id,branch_id,year_level,label,name,strength,academic_year_id,is_active,created_at,updated_at)
+                VALUES (:tenant,:branch,2,'A',:name,30,:year,true,now(),now()) RETURNING id"""),
+                {"tenant": tenant, "branch": branch, "name": f"II {prefix}-A", "year": year})).scalar_one()
+            subject = (await conn.execute(text("""INSERT INTO subjects
+                (institution_id,dept_id,code,full_name,lecture_hours,tutorial_hours,lab_hours,is_lab,gpu_required,slot_type,created_at,updated_at)
+                VALUES (:tenant,:dept,:code,'Synthetic lecture demand',1,0,0,false,false,'L',now(),now()) RETURNING id"""),
+                {"tenant": tenant, "dept": dept, "code": f"S{prefix}"})).scalar_one()
+            faculty = (await conn.execute(text("""INSERT INTO faculty
+                (institution_id,dept_id,employee_id,name,designation,relief_hours,max_hours_per_week,max_daily_classes,is_external,created_at,updated_at)
+                VALUES (:tenant,:dept,:employee,'Synthetic faculty','Assistant Professor',0,16,5,false,now(),now()) RETURNING id"""),
+                {"tenant": tenant, "dept": dept, "employee": f"E{prefix}"})).scalar_one()
+            room = (await conn.execute(text("""INSERT INTO rooms
+                (institution_id,dept_id,code,room_type,capacity,floor,block,gpu_capable,is_available,created_at,updated_at)
+                VALUES (:tenant,:dept,:code,'classroom',60,'1','P03',false,true,now(),now()) RETURNING id"""),
+                {"tenant": tenant, "dept": dept, "code": f"R{prefix}"})).scalar_one()
+            await conn.execute(text("""INSERT INTO section_subjects
+                (institution_id,section_id,subject_id,lecture_slots_needed,tutorial_slots_needed,lab_slots_needed,
+                 lecture_faculty_id,lab_co_faculty_ids,created_at,updated_at)
+                VALUES (:tenant,:section,:subject,1,0,0,:faculty,'[]'::json,now(),now())"""),
+                {"tenant": tenant, "section": section, "subject": subject, "faculty": faculty})
+            slot = (await conn.execute(text("""INSERT INTO time_slots
+                (institution_id,day,period,slot_label,start_time,end_time,is_blocked,created_at,updated_at)
+                VALUES (:tenant,'MON',1,'P1','08:15','09:05',false,now(),now()) RETURNING id"""),
+                {"tenant": tenant})).scalar_one()
+            old_version = (await conn.execute(text("""INSERT INTO timetable_versions
+                (institution_id,academic_year_id,version_label,is_current,source,period_config_snapshot,constraint_config_snapshot,created_at,updated_at)
+                VALUES (:tenant,:year,:old,true,'MANUAL',CAST(:period_snapshot AS json),CAST(:constraint_snapshot AS json),now(),now()) RETURNING id"""),
+                {"tenant": tenant, "year": year, "old": f"OLD-{prefix[-8:]}",
+                 "period_snapshot": json.dumps({"periods": 8}), "constraint_snapshot": json.dumps({"rules": True})})).scalar_one()
+            target_version = (await conn.execute(text("""INSERT INTO timetable_versions
+                (institution_id,academic_year_id,version_label,is_current,source,period_config_snapshot, constraint_config_snapshot,created_at,updated_at)
+                VALUES (:tenant,:year,:new,false,'MANUAL',CAST(:period_snapshot AS json),CAST(:constraint_snapshot AS json),now(),now()) RETURNING id"""),
+                {"tenant": tenant, "year": year, "new": f"NEW-{prefix[-8:]}",
+                 "period_snapshot": json.dumps({"periods": 8}), "constraint_snapshot": json.dumps({"rules": True})})).scalar_one()
+            # One source lecture exists, but the candidate labels it practical.
+            await conn.execute(text("""INSERT INTO timetable_entries
+                (institution_id,timetable_version_id,section_id,subject_id,room_id,time_slot_id,faculty_ids,entry_type,
+                 is_global_sync,span_periods,version_token,created_at,updated_at)
+                VALUES (:tenant,:version,:section,:subject,:room,:slot,CAST(:faculty AS jsonb),'P',false,1,1,now(),now())"""),
+                {"tenant": tenant, "version": target_version, "section": section, "subject": subject,
+                 "room": room, "slot": slot, "faculty": json.dumps([faculty])})
+            fixture = {"tenant": tenant, "year": year, "old_version": old_version,
+                       "target_version": target_version}
+
+        from app.core.tenant_context import set_current_institution_id, reset_current_institution_id
+        token = set_current_institution_id(fixture["tenant"])
+        try:
+            async with sessions() as db:
+                db.info["institution_id"] = fixture["tenant"]
+                with pytest.raises(HTTPException) as exc_info:
+                    await VersionLifecycleService.publish_version(
+                        db=db, version_id=fixture["target_version"],
+                        enforce_section_coverage=True, enforce_snapshots=True,
+                        enforce_room_completeness=True,
+                    )
+                assert exc_info.value.status_code == 422
+                assert "EXACT_CURRICULUM_DEMAND_MISMATCH" in exc_info.value.detail
+        finally:
+            reset_current_institution_id(token)
+
+        async with admin.connect() as conn:
+            assert await conn.scalar(text("SELECT is_current FROM timetable_versions WHERE id=:id"),
+                                     {"id": fixture["old_version"]}) is True
+            assert await conn.scalar(text("SELECT is_current FROM timetable_versions WHERE id=:id"),
+                                     {"id": fixture["target_version"]}) is False
+
+        # The same otherwise-valid candidate can activate after its component
+        # label matches the exact source demand. This also proves that no fixed
+        # weekly quota or workload estimate became an accidental gate.
+        async with admin.begin() as conn:
+            await conn.execute(text("""UPDATE timetable_entries SET entry_type='L'
+                WHERE institution_id=:tenant AND timetable_version_id=:version"""),
+                {"tenant": fixture["tenant"], "version": fixture["target_version"]})
+        token = set_current_institution_id(fixture["tenant"])
+        try:
+            async with sessions() as db:
+                db.info["institution_id"] = fixture["tenant"]
+                result = await VersionLifecycleService.publish_version(
+                    db=db, version_id=fixture["target_version"],
+                    enforce_section_coverage=True, enforce_snapshots=True,
+                    enforce_room_completeness=True,
+                )
+                assert result["status"] == "PUBLISHED"
+        finally:
+            reset_current_institution_id(token)
+        async with admin.connect() as conn:
+            assert await conn.scalar(text("SELECT is_current FROM timetable_versions WHERE id=:id"),
+                                     {"id": fixture["old_version"]}) is False
+            assert await conn.scalar(text("SELECT is_current FROM timetable_versions WHERE id=:id"),
+                                     {"id": fixture["target_version"]}) is True
+    finally:
+        await restricted.dispose()
+        await admin.dispose()

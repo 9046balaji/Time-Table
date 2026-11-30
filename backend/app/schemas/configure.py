@@ -195,7 +195,7 @@ class SubjectCreate(BaseModel):
     is_lab: bool = Field(False, description="Requires practical lab room")
     gpu_required: bool = Field(False, description="Requires High-GPU lab")
     slot_type: str = Field("L", description="L | T | P | LIBRARY | IIC | SL_EL | OE | CRT | IDP | M_H")
-    requires_consecutive: Optional[int] = Field(None, ge=1, le=3, description="Consecutive period demand; 1 for single-period components")
+    requires_consecutive: Optional[int] = Field(None, ge=1, le=2, description="Maximum consecutive practical periods (1 or 2)")
 
     @field_validator("code", "full_name")
     @classmethod
@@ -215,7 +215,7 @@ class SubjectUpdate(BaseModel):
     is_lab: Optional[bool] = None
     gpu_required: Optional[bool] = None
     slot_type: Optional[str] = None
-    requires_consecutive: Optional[int] = Field(None, ge=1, le=3)
+    requires_consecutive: Optional[int] = Field(None, ge=1, le=2)
 
     @field_validator("code", "full_name")
     @classmethod
@@ -235,6 +235,10 @@ class SubjectUpdate(BaseModel):
 class SubjectResponse(SubjectCreate):
     id: int
     updated_at: Optional[datetime] = None
+    # Existing catalog rows can contain historical values above the current
+    # two-period write limit. Keep them readable so readiness review and edits
+    # can surface the legacy value instead of failing the entire list endpoint.
+    requires_consecutive: Optional[int] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -305,7 +309,12 @@ class SectionSubjectMapRequest(BaseModel):
     lecture_slots_needed: int = Field(3, ge=0, le=48)
     tutorial_slots_needed: int = Field(0, ge=0, le=48)
     lab_slots_needed: int = Field(0, ge=0, le=48)
-    lab_consecutive_override: Optional[int] = Field(default=None, ge=1, le=3)
+    lab_consecutive_override: Optional[int] = Field(
+        default=None,
+        ge=1,
+        le=3,
+        description="Practical block length in periods; legacy values above 2 may only be retained unchanged",
+    )
 
 
 class SectionSubjectMapResponse(BaseModel):

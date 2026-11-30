@@ -115,7 +115,7 @@ export function FacultyEditModal({
         aria-labelledby="faculty-edit-title"
         onClick={(e) => e.stopPropagation()}
         tabIndex={-1}
-        className="relative w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 rounded-2xl shadow-2xl p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto focus:outline-none"
+        className="relative w-full max-w-2xl bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-2xl shadow-2xl p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
       >
         {/* Modal Header Bar with Live Avatar Preview */}
         <div className="flex justify-between items-start pb-5 border-b border-slate-200 dark:border-slate-800">
@@ -180,7 +180,7 @@ export function FacultyEditModal({
                     placeholder="e.g. Dr. K. Venkata Reddy"
                     value={formData.name}
                     onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 transition-all"
+                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] transition-colors motion-reduce:transition-none"
                   />
                 </div>
               </div>
@@ -196,7 +196,7 @@ export function FacultyEditModal({
                     placeholder="e.g. VF-ACSE-105"
                     value={formData.employee_id}
                     onChange={(e) => setFormData({ ...formData, employee_id: e.target.value })}
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 transition-all"
+                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold text-slate-900 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] transition-colors motion-reduce:transition-none"
                   />
                 </div>
               </div>
@@ -211,7 +211,7 @@ export function FacultyEditModal({
                   id="faculty-cadre"
                   value={formData.cadre}
                   onChange={(e) => setFormData({ ...formData, cadre: e.target.value })}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30 dark:border-slate-700 dark:bg-slate-800/90 dark:text-white"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-bold text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:border-slate-700 dark:bg-slate-800/90 dark:text-white"
                 >
                   {CADRE_OPTIONS.map(([value, label]) => (
                     <option key={value} value={value}>{label}</option>
@@ -230,7 +230,7 @@ export function FacultyEditModal({
                   max={20}
                   value={formData.relief_hours}
                   onChange={(e) => setFormData({ ...formData, relief_hours: Number(e.target.value) })}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30 dark:border-slate-700 dark:bg-slate-800/90 dark:text-white"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-bold text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:border-slate-700 dark:bg-slate-800/90 dark:text-white"
                 />
               </div>
             </div>
@@ -245,7 +245,7 @@ export function FacultyEditModal({
                 placeholder="e.g. Dean, HoD, Academic Lead, or leave blank"
                 value={formData.admin_role}
                 onChange={(e) => setFormData({ ...formData, admin_role: e.target.value })}
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/30 dark:border-slate-700 dark:bg-slate-800/90 dark:text-white"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-semibold text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:border-slate-700 dark:bg-slate-800/90 dark:text-white"
               />
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Relief hours reduce the effective teaching cap used by workload and substitution checks.
@@ -315,7 +315,7 @@ export function FacultyEditModal({
                     placeholder="e.g. faculty@vignan.ac.in"
                     value={formData.email}
                     onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 transition-all"
+                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] transition-colors motion-reduce:transition-none"
                   />
                 </div>
               </div>
@@ -331,7 +331,7 @@ export function FacultyEditModal({
                     placeholder="e.g. +91 98765 43210"
                     value={formData.phone}
                     onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 transition-all"
+                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] transition-colors motion-reduce:transition-none"
                   />
                 </div>
               </div>
@@ -394,9 +394,9 @@ export function FacultyEditModal({
                       key={num}
                       type="button"
                       onClick={() => setFormData({ ...formData, max_daily_classes: num })}
-                      className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-colors motion-reduce:transition-none cursor-pointer ${
                         formData.max_daily_classes === num
-                          ? 'bg-purple-600 text-white shadow-xs'
+                          ? 'bg-purple-600 text-white shadow-sm'
                           : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
                       }`}
                     >
@@ -502,7 +502,7 @@ export function FacultyEditModal({
               <button
                 type="submit"
                 disabled={isSaving || isDeleting}
-                className="px-6 py-2.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 hover:from-blue-700 hover:via-indigo-700 hover:to-purple-700 text-white rounded-2xl text-xs font-semibold shadow-lg shadow-blue-500/25 hover:shadow-xl hover:shadow-blue-500/35 cursor-pointer transition-all inline-flex items-center gap-2  active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0"
+                className="it-button it-button-primary"
               >
                 {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
                 <span>{isSaving ? 'Saving…' : editingFaculty ? 'Save Faculty Dossier' : 'Register Instructor'}</span>

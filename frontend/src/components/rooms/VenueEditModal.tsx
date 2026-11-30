@@ -127,13 +127,13 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
         aria-labelledby="venue-edit-title"
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 rounded-2xl shadow-2xl p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto focus:outline-none"
+        className="relative w-full max-w-2xl bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-2xl shadow-2xl p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
       >
         {/* MODAL HEADER WITH LIVE PREVIEW */}
         <div className="flex items-start justify-between pb-5 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-4">
             {/* Live Venue Code Avatar */}
-            <div className={`w-14 h-14 rounded-2xl flex flex-col items-center justify-center font-semibold shadow-md border transition-all ${
+            <div className={`w-14 h-14 rounded-2xl flex flex-col items-center justify-center font-semibold shadow-md border transition-colors motion-reduce:transition-none ${
               formData.gpu_capable || formData.room_type === "gpu_lab"
                 ? "bg-gradient-to-br from-purple-600 to-indigo-700 text-white border-purple-400/40 shadow-purple-500/20"
                 : formData.room_type === "computer_lab"
@@ -212,7 +212,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
                     placeholder="e.g. 601, 604, AFTF-12"
                     value={formData.code}
                     onChange={(e) => setFormData({ ...formData, code: e.target.value.toUpperCase() })}
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 transition-all uppercase tracking-wider"
+                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] transition-colors motion-reduce:transition-none uppercase tracking-wider"
                   />
                 </div>
               </div>
@@ -230,7 +230,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
                     placeholder="e.g. Aryabhatta Bhavan / U-Block"
                     value={formData.block}
                     onChange={(e) => setFormData({ ...formData, block: e.target.value })}
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 transition-all"
+                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] transition-colors motion-reduce:transition-none"
                   />
                 </div>
               </div>
@@ -249,7 +249,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
                   key={blk}
                   type="button"
                   onClick={() => setFormData({ ...formData, block: blk })}
-                  className={`text-xs font-semibold px-2 py-0.5 rounded-lg border transition-all cursor-pointer ${
+                  className={`text-xs font-semibold px-2 py-0.5 rounded-lg border transition-colors motion-reduce:transition-none cursor-pointer ${
                     formData.block === blk
                       ? "bg-emerald-50 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800"
                       : "bg-slate-50 dark:bg-slate-800 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 border-slate-200 dark:border-slate-700"
@@ -270,7 +270,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
                 value={formData.aliases}
                 onChange={(e) => setFormData({ ...formData, aliases: e.target.value })}
                 placeholder="Comma-separated, e.g. 607, NB607"
-                className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
               />
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Aliases are used to reconcile imported schedules and solver room references.
@@ -343,7 +343,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
                         handleSelectRoomType(item.type);
                       }
                     }}
-                    className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between ${
+                    className={`p-3.5 rounded-2xl border transition-colors motion-reduce:transition-none cursor-pointer flex flex-col justify-between ${
                       isSelected
                         ? item.type === "gpu_lab"
                           ? "bg-purple-50/90 dark:bg-purple-950/60 border-purple-600 dark:border-purple-500 ring-2 ring-purple-500/20 shadow-sm"
@@ -436,9 +436,9 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
                       key={preset.val}
                       type="button"
                       onClick={() => setFormData({ ...formData, capacity: preset.val })}
-                      className={`text-xs font-bold px-2.5 py-1 rounded-lg border transition-all cursor-pointer ${
+                      className={`text-xs font-bold px-2.5 py-1 rounded-lg border transition-colors motion-reduce:transition-none cursor-pointer ${
                         formData.capacity === preset.val
-                          ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                          ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
                           : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700"
                       }`}
                     >
@@ -471,7 +471,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
                   placeholder="e.g. 6, 2, AFTF, Ground"
                   value={formData.floor}
                   onChange={(e) => setFormData({ ...formData, floor: e.target.value })}
-                  className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 transition-all"
+                  className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] transition-colors motion-reduce:transition-none"
                 />
               </div>
 
@@ -481,9 +481,9 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
                     key={fl}
                     type="button"
                     onClick={() => setFormData({ ...formData, floor: fl })}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors motion-reduce:transition-none cursor-pointer ${
                       formData.floor === fl
-                        ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                        ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
                         : "bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700"
                     }`}
                   >
@@ -500,7 +500,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
             role="switch"
             aria-checked={formData.gpu_capable}
             onClick={() => setFormData({ ...formData, gpu_capable: !formData.gpu_capable })}
-            className={`w-full text-left p-4 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${
+            className={`w-full text-left p-4 rounded-2xl border transition-colors motion-reduce:transition-none cursor-pointer flex items-center justify-between ${
               formData.gpu_capable
                 ? "bg-purple-50/90 dark:bg-purple-950/60 border-purple-400 dark:border-purple-600 ring-2 ring-purple-500/20"
                 : "bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600"
@@ -536,7 +536,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
             role="switch"
             aria-checked={formData.is_available}
             onClick={() => setFormData({ ...formData, is_available: !formData.is_available })}
-            className={`w-full text-left p-4 rounded-2xl border transition-all cursor-pointer flex items-center justify-between ${
+            className={`w-full text-left p-4 rounded-2xl border transition-colors motion-reduce:transition-none cursor-pointer flex items-center justify-between ${
               formData.is_available
                 ? "bg-emerald-50/90 dark:bg-emerald-950/60 border-emerald-400 dark:border-emerald-700"
                 : "bg-amber-50/90 dark:bg-amber-950/50 border-amber-300 dark:border-amber-800"
@@ -598,7 +598,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
               <button
                 type="submit"
                 disabled={isSaving || isDeleting}
-                className="px-6 py-2.5 bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 hover:from-emerald-700 hover:via-teal-700 hover:to-cyan-700 text-white rounded-2xl text-xs font-semibold shadow-lg shadow-emerald-500/25 cursor-pointer transition-all inline-flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
+                className="it-button it-button-primary"
               >
                 {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
                 <span>{isSaving ? "Saving venue…" : editingRoom ? "Update Venue Specifications" : "Register Master Venue"}</span>

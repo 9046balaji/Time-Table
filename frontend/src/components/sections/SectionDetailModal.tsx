@@ -113,27 +113,27 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
         aria-labelledby="section-detail-title"
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-4xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[90vh] overflow-y-auto focus:outline-none"
+        className="relative w-full max-w-4xl bg-white dark:bg-[#0f1011] rounded-2xl shadow-2xl border border-[#e3e8ee] dark:border-[#23252a] p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[90vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
       >
         {/* Modal Header Bar with Prev/Next Navigator & Prominent Edit Button */}
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-5 border-b border-slate-200 dark:border-slate-800">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-5 border-b border-[#e3e8ee] dark:border-[#23252a]">
           <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-amber-600 to-orange-600 flex items-center justify-center text-white font-extrabold text-base shadow-md shadow-amber-500/20 shrink-0">
-              <Users className="w-6 h-6" />
+            <div className="w-12 h-12 rounded-xl bg-[#533afd] flex items-center justify-center text-white font-bold text-base shrink-0">
+              <Users className="w-6 h-6" aria-hidden="true" />
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs text-amber-600 dark:text-amber-400 font-bold bg-amber-50 dark:bg-amber-950/80 px-2.5 py-0.5 rounded-lg border border-amber-200 dark:border-amber-800 font-mono">
+                <span className="text-xs text-[#533afd] dark:text-indigo-300 font-bold bg-indigo-50/70 dark:bg-indigo-950/60 px-2.5 py-0.5 rounded-lg border border-indigo-200/80 dark:border-indigo-800/70 font-mono">
                   SECTION {selectedSection.name}
                 </span>
-                <span className="text-xs text-slate-500 dark:text-slate-400 font-semibold">
+                <span className="text-xs text-[#64748d] dark:text-[#8a8f98] font-semibold">
                   Year {selectedSection.year_level || 2} B.Tech ACSE Cohort • {activeVersionLabel || "Active Schedule"}
                 </span>
               </div>
-              <h2 id="section-detail-title" className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white mt-1">
+              <h2 id="section-detail-title" className="text-xl sm:text-2xl font-bold text-[#0d253d] dark:text-[#f7f8f8] mt-1">
                 {selectedSection.name} Master Dossier
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-[#64748d] dark:text-[#8a8f98]">
                 {selectedSection.strength || 66} Enrolled Students • ACSE Department • {activeVersionLabel || "Current Version"}
               </p>
             </div>
@@ -142,76 +142,83 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
           {/* Action Buttons in Modal Header */}
           <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
             {/* Fast Section Switcher */}
-            <div className="flex items-center bg-slate-100 dark:bg-slate-800 rounded-xl p-1 border border-slate-200 dark:border-slate-700">
+            <div className="flex items-center bg-[#f6f9fc] dark:bg-[#141516] rounded-xl p-1 border border-[#e3e8ee] dark:border-[#23252a]">
               <button
+                type="button"
                 disabled={currentModalIndex <= 0}
                 onClick={onPrevSection}
-                className="p-1 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 disabled:opacity-30 cursor-pointer"
+                aria-label="Previous section"
+                className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-[#18191a] text-[#64748d] dark:text-[#8a8f98] disabled:opacity-30 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                 title="Previous Section"
               >
-                <ChevronLeft className="w-4 h-4" />
+                <ChevronLeft className="w-4 h-4" aria-hidden="true" />
               </button>
-              <span className="px-2 text-[10px] font-bold text-slate-500 dark:text-slate-400">
+              <span className="px-2 text-[10px] font-bold tabular-nums text-[#64748d] dark:text-[#8a8f98]">
                 {currentModalIndex + 1}/{totalSections}
               </span>
               <button
+                type="button"
                 disabled={currentModalIndex >= totalSections - 1}
                 onClick={onNextSection}
-                className="p-1 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 disabled:opacity-30 cursor-pointer"
+                aria-label="Next section"
+                className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-[#18191a] text-[#64748d] dark:text-[#8a8f98] disabled:opacity-30 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                 title="Next Section"
               >
-                <ChevronRight className="w-4 h-4" />
+                <ChevronRight className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
 
             <button
+              type="button"
               onClick={handleCopySchedule}
-              className="p-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-bold transition-all cursor-pointer"
+              aria-label="Copy section timetable"
+              className="p-2.5 bg-[#f6f9fc] dark:bg-[#141516] hover:bg-[#eef2f7] dark:hover:bg-[#18191a] text-[#0d253d] dark:text-[#f7f8f8] border border-[#e3e8ee] dark:border-[#23252a] rounded-xl text-xs font-bold transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
               title="Copy Section Timetable"
             >
-              {copiedSchedule ? <Check className="w-4 h-4 text-amber-500" /> : <Copy className="w-4 h-4" />}
+              {copiedSchedule ? <Check className="w-4 h-4 text-[#533afd]" aria-hidden="true" /> : <Copy className="w-4 h-4" aria-hidden="true" />}
             </button>
 
             {/* Prominent Edit Profile Button */}
             <button
               onClick={() => onOpenEdit(selectedSection)}
-              className="inline-flex items-center gap-2 bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 text-white px-4 py-2 rounded-xl font-bold text-xs shadow-md shadow-amber-500/25 hover:shadow-lg transition-all cursor-pointer"
+              className="it-button it-button-primary"
             >
               <Edit className="w-3.5 h-3.5" /> Edit Section Specs
             </button>
 
             <button
+              type="button"
               onClick={onClose}
               aria-label="Close section details"
-              className="p-2 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              className="p-2 text-[#64748d] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8] rounded-xl hover:bg-[#f6f9fc] dark:hover:bg-[#141516] transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
             >
-              <X className="w-5 h-5" />
+              <X className="w-5 h-5" aria-hidden="true" />
             </button>
           </div>
         </div>
 
         {/* Quick Section Specs Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-800">
-            <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Cohort Strength</span>
-            <p className="text-lg font-black text-slate-900 dark:text-white">{selectedSection.strength || 66} Students</p>
+          <div className="p-3 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a]">
+            <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase">Cohort Strength</span>
+            <p className="text-lg font-bold tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">{selectedSection.strength || 66} Students</p>
           </div>
-          <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-800">
-            <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Year Cohort</span>
-            <p className="text-lg font-black text-slate-900 dark:text-white">Year {selectedSection.year_level || 2}</p>
+          <div className="p-3 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a]">
+            <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase">Year Cohort</span>
+            <p className="text-lg font-bold tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">Year {selectedSection.year_level || 2}</p>
           </div>
-          <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-800">
-            <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Scheduled Load</span>
-            <p className="text-lg font-black text-amber-600 dark:text-amber-400">
+          <div className="p-3 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a]">
+            <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase">Scheduled Load</span>
+            <p className="text-lg font-bold tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">
               {sectionSchedule.length} / 48 Slots
             </p>
           </div>
-          <div className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-800">
-            <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase">Solver HC-03 Status</span>
-            <p className={`text-lg font-black flex items-center gap-1 ${
-              scheduleError ? 'text-slate-600 dark:text-slate-300' : overlapCount > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'
+          <div className="p-3 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a]">
+            <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase">Solver HC-03 Status</span>
+            <p className={`text-lg font-bold flex items-center gap-1 ${
+              scheduleError ? 'text-[#64748d] dark:text-[#8a8f98]' : overlapCount > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'
             }`}>
-              <CheckCircle2 className="w-4 h-4" />
+              <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
               {scheduleError ? 'Not evaluated' : overlapCount > 0 ? `${overlapCount} Overlap(s)` : 'Zero Clashes'}
             </p>
           </div>
@@ -424,7 +431,7 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
             </button>
             <button
               onClick={() => onOpenEdit(selectedSection)}
-              className="px-5 py-2.5 bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 text-white rounded-xl text-xs font-bold shadow-md cursor-pointer inline-flex items-center gap-2 transition-all"
+              className="it-button it-button-primary"
             >
               <Edit className="w-3.5 h-3.5" /> Edit Section Specs
             </button>

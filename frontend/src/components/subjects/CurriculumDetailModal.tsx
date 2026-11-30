@@ -68,28 +68,28 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
         aria-labelledby="curriculum-detail-title"
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-4xl bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[90vh] overflow-y-auto focus:outline-none"
+        className="relative w-full max-w-4xl bg-white dark:bg-[#0f1011] rounded-2xl shadow-2xl border border-[#e3e8ee] dark:border-[#23252a] p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[90vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
       >
         {/* Modal Header Bar with Prev/Next Navigator & Prominent Edit Button */}
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-5 border-b border-slate-200 dark:border-slate-800">
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-5 border-b border-[#e3e8ee] dark:border-[#23252a]">
           <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-purple-600 to-indigo-600 flex items-center justify-center text-white font-extrabold text-base shadow-md shadow-purple-500/20 shrink-0">
-              <BookOpen className="w-6 h-6" />
+            <div className="w-12 h-12 rounded-xl bg-[#533afd] flex items-center justify-center text-white font-bold text-base shrink-0">
+              <BookOpen className="w-6 h-6" aria-hidden="true" />
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs text-purple-600 dark:text-purple-400 font-bold bg-purple-50 dark:bg-purple-950/80 px-2.5 py-0.5 rounded-lg border border-purple-200 dark:border-purple-800 font-mono">
+                <span className="text-xs text-[#533afd] dark:text-indigo-300 font-bold bg-indigo-50/70 dark:bg-indigo-950/60 px-2.5 py-0.5 rounded-lg border border-indigo-200/80 dark:border-indigo-800/70 font-mono">
                   COURSE {selectedSubject.code}
                 </span>
-                <span className="text-xs text-slate-500 dark:text-slate-400 font-semibold">
+                <span className="text-xs text-[#64748d] dark:text-[#8a8f98] font-semibold">
                   {selectedSubject.slot_type === "P" ? "Practical Lab" : selectedSubject.slot_type === "T" ? "Tutorial" : "Lecture Course"} • {activeVersionLabel || "Current Curriculum"}
                 </span>
               </div>
-              <h2 id="curriculum-detail-title" className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white mt-1">
+              <h2 id="curriculum-detail-title" className="text-xl sm:text-2xl font-bold text-[#0d253d] dark:text-[#f7f8f8] mt-1">
                 {selectedSubject.full_name || (selectedSubject as any).name}
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                B.Tech ACSE Core & Specialization Curriculum Track • {activeVersionLabel || "V14"}
+              <p className="text-xs text-[#64748d] dark:text-[#8a8f98]">
+                B.Tech ACSE Core &amp; Specialization Curriculum Track • {activeVersionLabel || "V14"}
               </p>
             </div>
           </div>
@@ -97,40 +97,46 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
           {/* Action Buttons in Modal Header */}
           <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
             {/* Fast Course Switcher */}
-            <div className="flex items-center bg-slate-100 dark:bg-slate-800 rounded-xl p-1 border border-slate-200 dark:border-slate-700">
+            <div className="flex items-center bg-[#f6f9fc] dark:bg-[#141516] rounded-xl p-1 border border-[#e3e8ee] dark:border-[#23252a]">
               <button
+                type="button"
                 disabled={currentModalIndex <= 0}
                 onClick={onPrevSubject}
-                className="p-1 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 disabled:opacity-30 cursor-pointer"
+                aria-label="Previous course"
+                className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-[#18191a] text-[#64748d] dark:text-[#8a8f98] disabled:opacity-30 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                 title="Previous Course"
               >
-                <ChevronLeft className="w-4 h-4" />
+                <ChevronLeft className="w-4 h-4" aria-hidden="true" />
               </button>
-              <span className="px-2 text-[10px] font-bold text-slate-500 dark:text-slate-400">
+              <span className="px-2 text-[10px] font-bold tabular-nums text-[#64748d] dark:text-[#8a8f98]">
                 {currentModalIndex + 1}/{totalSubjects}
               </span>
               <button
+                type="button"
                 disabled={currentModalIndex >= totalSubjects - 1}
                 onClick={onNextSubject}
-                className="p-1 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 disabled:opacity-30 cursor-pointer"
+                aria-label="Next course"
+                className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-[#18191a] text-[#64748d] dark:text-[#8a8f98] disabled:opacity-30 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                 title="Next Course"
               >
-                <ChevronRight className="w-4 h-4" />
+                <ChevronRight className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
 
             <button
+              type="button"
               onClick={handleCopySummary}
-              className="p-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-bold transition-all cursor-pointer"
+              aria-label="Copy course syllabus specs"
+              className="p-2.5 bg-[#f6f9fc] dark:bg-[#141516] hover:bg-[#eef2f7] dark:hover:bg-[#18191a] text-[#0d253d] dark:text-[#f7f8f8] border border-[#e3e8ee] dark:border-[#23252a] rounded-xl text-xs font-bold transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
               title="Copy Course Syllabus Specs"
             >
-              {copiedSummary ? <Check className="w-4 h-4 text-purple-500" /> : <Copy className="w-4 h-4" />}
+              {copiedSummary ? <Check className="w-4 h-4 text-[#533afd]" aria-hidden="true" /> : <Copy className="w-4 h-4" aria-hidden="true" />}
             </button>
 
             {/* Prominent Edit Profile Button */}
             <button
               onClick={() => onOpenEdit(selectedSubject)}
-              className="inline-flex items-center gap-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white px-4 py-2 rounded-xl font-bold text-xs shadow-md shadow-purple-500/25 hover:shadow-lg transition-all cursor-pointer"
+              className="it-button it-button-primary"
             >
               <Edit className="w-3.5 h-3.5" /> Edit Course Specs
             </button>
@@ -138,97 +144,97 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
             <button
               onClick={onClose}
               aria-label="Close course details"
-              className="p-2 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              className="p-2 text-[#64748d] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8] rounded-xl hover:bg-[#f6f9fc] dark:hover:bg-[#141516] transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
             >
-              <X className="w-5 h-5" />
+              <X className="w-5 h-5" aria-hidden="true" />
             </button>
           </div>
         </div>
 
         {/* Teaching Hours Breakdown (L-T-P) Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-          <div className="p-4 bg-blue-50/60 dark:bg-blue-950/30 rounded-2xl border border-blue-100 dark:border-blue-900/50 text-center">
-            <span className="text-[11px] text-blue-700 dark:text-blue-300 font-bold uppercase tracking-wider">Lecture (L)</span>
-            <p className="text-2xl font-black text-blue-950 dark:text-blue-100 mt-1">
-              {selectedSubject.lecture_hours || 0} <span className="text-xs font-semibold">Hours</span>
+          <div className="p-4 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a] text-center">
+            <span className="text-[11px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase tracking-wider">Lecture (L)</span>
+            <p className="text-2xl font-bold tabular-nums text-[#0d253d] dark:text-[#f7f8f8] mt-1">
+              {selectedSubject.lecture_hours || 0} <span className="text-xs font-semibold text-[#64748d] dark:text-[#8a8f98]">Hours</span>
             </p>
-            <span className="text-[10px] text-blue-500 block mt-0.5">Theory Concepts & Whiteboard</span>
+            <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] block mt-0.5">Theory Concepts &amp; Whiteboard</span>
           </div>
 
-          <div className="p-4 bg-emerald-50/60 dark:bg-emerald-950/30 rounded-2xl border border-emerald-100 dark:border-emerald-900/50 text-center">
-            <span className="text-[11px] text-emerald-700 dark:text-emerald-300 font-bold uppercase tracking-wider">Tutorial (T)</span>
-            <p className="text-2xl font-black text-emerald-950 dark:text-emerald-100 mt-1">
-              {selectedSubject.tutorial_hours || 0} <span className="text-xs font-semibold">Hours</span>
+          <div className="p-4 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a] text-center">
+            <span className="text-[11px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase tracking-wider">Tutorial (T)</span>
+            <p className="text-2xl font-bold tabular-nums text-[#0d253d] dark:text-[#f7f8f8] mt-1">
+              {selectedSubject.tutorial_hours || 0} <span className="text-xs font-semibold text-[#64748d] dark:text-[#8a8f98]">Hours</span>
             </p>
-            <span className="text-[10px] text-emerald-500 block mt-0.5">Problem Solving & Quizzes</span>
+            <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] block mt-0.5">Problem Solving &amp; Quizzes</span>
           </div>
 
-          <div className="p-4 bg-purple-50/60 dark:bg-purple-950/30 rounded-2xl border border-purple-100 dark:border-purple-900/50 text-center">
-            <span className="text-[11px] text-purple-700 dark:text-purple-300 font-bold uppercase tracking-wider">Practical (P)</span>
-            <p className="text-2xl font-black text-purple-950 dark:text-purple-100 mt-1">
-              {selectedSubject.lab_hours || 0} <span className="text-xs font-semibold">Hours</span>
+          <div className="p-4 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a] text-center">
+            <span className="text-[11px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase tracking-wider">Practical (P)</span>
+            <p className="text-2xl font-bold tabular-nums text-[#0d253d] dark:text-[#f7f8f8] mt-1">
+              {selectedSubject.lab_hours || 0} <span className="text-xs font-semibold text-[#64748d] dark:text-[#8a8f98]">Hours</span>
             </p>
-            <span className="text-[10px] text-purple-500 block mt-0.5">Hands-on Lab Experiments</span>
+            <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] block mt-0.5">Hands-on Lab Experiments</span>
           </div>
         </div>
 
         {/* Internal Modal Navigation Tabs */}
-        <div role="tablist" aria-label="Course dossier sections" className="flex border-b border-slate-200 dark:border-slate-800 gap-6 text-xs font-bold">
+        <div role="tablist" aria-label="Course dossier sections" className="flex flex-wrap border-b border-[#e3e8ee] dark:border-[#23252a] gap-6 text-xs font-semibold">
           <button
             type="button"
             role="tab"
             aria-selected={modalTab === "credits"}
             onClick={() => setModalTab("credits")}
-            className={`pb-3 transition-colors cursor-pointer ${
+            className={`pb-3 transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               modalTab === "credits"
-                ? "border-b-2 border-purple-600 text-purple-600 dark:text-purple-400"
-                : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                ? "border-b-2 border-[#533afd] text-[#533afd] dark:text-indigo-300 font-bold"
+                : "text-[#64748d] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
-            Curriculum Structure & Credits
+            Curriculum Structure &amp; Credits
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={modalTab === "solver"}
             onClick={() => setModalTab("solver")}
-            className={`pb-3 transition-colors cursor-pointer ${
+            className={`pb-3 transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               modalTab === "solver"
-                ? "border-b-2 border-purple-600 text-purple-600 dark:text-purple-400"
-                : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                ? "border-b-2 border-[#533afd] text-[#533afd] dark:text-indigo-300 font-bold"
+                : "text-[#64748d] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
-            Solver Rules & Consecutiveness (HC-08)
+            Solver Rules &amp; Consecutiveness (HC-08)
           </button>
           <button
             type="button"
             role="tab"
             aria-selected={modalTab === "venues"}
             onClick={() => setModalTab("venues")}
-            className={`pb-3 transition-colors cursor-pointer ${
+            className={`pb-3 transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               modalTab === "venues"
-                ? "border-b-2 border-purple-600 text-purple-600 dark:text-purple-400"
-                : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                ? "border-b-2 border-[#533afd] text-[#533afd] dark:text-indigo-300 font-bold"
+                : "text-[#64748d] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
-            Hardware & Eligible Venues
+            Hardware &amp; Eligible Venues
           </button>
         </div>
 
         {/* TAB CONTENT 1: CREDITS & STRUCTURE */}
         {modalTab === "credits" && (
           <div className="space-y-4">
-            <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
-              <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">Total Weekly Contact Load</h4>
-              <div className="flex items-center justify-between text-xs py-1 border-b border-slate-200/60 dark:border-slate-700/60">
-                <span className="text-slate-500 dark:text-slate-400">Total Weekly Contact Hours:</span>
-                <span className="font-extrabold text-slate-900 dark:text-white">
+            <div className="p-4 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a] space-y-3">
+              <h4 className="text-xs font-bold text-[#0d253d] dark:text-[#f7f8f8] uppercase tracking-wider">Total Weekly Contact Load</h4>
+              <div className="flex items-center justify-between text-xs py-1 border-b border-[#e3e8ee] dark:border-[#23252a]">
+                <span className="text-[#64748d] dark:text-[#8a8f98]">Total Weekly Contact Hours:</span>
+                <span className="font-bold tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">
                   {(selectedSubject.lecture_hours || 0) + (selectedSubject.tutorial_hours || 0) + (selectedSubject.lab_hours || 0)} Contact Hours / Week
                 </span>
               </div>
-              <div className="flex items-center justify-between text-xs py-1 border-b border-slate-200/60 dark:border-slate-700/60">
-                <span className="text-slate-500 dark:text-slate-400">Academic Slot Code:</span>
-                <span className="font-bold text-purple-600 dark:text-purple-400 font-mono">
+              <div className="flex items-center justify-between text-xs py-1 border-b border-[#e3e8ee] dark:border-[#23252a]">
+                <span className="text-[#64748d] dark:text-[#8a8f98]">Academic Slot Code:</span>
+                <span className="font-bold text-[#533afd] dark:text-indigo-300 font-mono">
                   {selectedSubject.slot_type || (selectedSubject.is_lab ? "P" : "L")}
                 </span>
               </div>
@@ -299,7 +305,7 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
             </button>
             <button
               onClick={() => onOpenEdit(selectedSubject)}
-              className="px-5 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white rounded-xl text-xs font-bold shadow-md cursor-pointer inline-flex items-center gap-2 transition-all"
+              className="it-button it-button-primary"
             >
               <Edit className="w-3.5 h-3.5" /> Edit Course Specs
             </button>

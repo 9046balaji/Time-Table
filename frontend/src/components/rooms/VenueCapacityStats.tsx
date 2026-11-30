@@ -17,65 +17,64 @@ interface VenueCapacityStatsProps {
 
 export const VenueCapacityStats: React.FC<VenueCapacityStatsProps> = ({ stats }) => {
   return (
-    <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
-      <div className="bg-white dark:bg-slate-900 bg-gradient-to-br from-emerald-50/80 via-white to-white dark:from-emerald-950/40 dark:via-slate-900 dark:to-slate-900 border border-emerald-200 dark:border-emerald-800/40 rounded-2xl p-4 shadow-sm relative overflow-hidden">
+    <div className="grid grid-cols-1 min-[480px]:grid-cols-2 md:grid-cols-4 gap-3.5">
+      <div className="rounded-2xl border border-[#e3e8ee] bg-white p-4 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:border-[#23252a] dark:bg-[#0f1011] dark:shadow-none">
         <div className="flex items-center justify-between">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">Total Venues</span>
-          <div className="w-8 h-8 rounded-xl bg-emerald-100 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
-            <Building2 className="w-4 h-4" />
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748d] dark:text-[#8a8f98]">Total Venues</span>
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#e3e8ee] bg-[#f6f9fc] text-[#533afd] dark:border-[#23252a] dark:bg-[#141516] dark:text-indigo-400">
+            <Building2 className="w-4 h-4" aria-hidden="true" />
           </div>
         </div>
         <div className="mt-2 flex items-baseline gap-2">
-          <span className="text-2xl font-black text-slate-900 dark:text-white">{stats.totalVenues}</span>
-          <span className="text-xs text-slate-600 dark:text-slate-400 font-medium">registered</span>
+          <span className="text-2xl font-bold tracking-tight tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">{stats.totalVenues}</span>
+          <span className="text-xs font-medium text-[#64748d] dark:text-[#8a8f98]">registered</span>
         </div>
-        <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">
-          {stats.classVenues} Classrooms • {stats.labVenues} Labs
+        <p className="mt-1 text-[11px] text-[#64748d] dark:text-[#8a8f98] tabular-nums">
+          {stats.classVenues} Classrooms · {stats.labVenues} Labs
         </p>
       </div>
 
-      <div className="bg-white dark:bg-slate-900 bg-gradient-to-br from-teal-50/80 via-white to-white dark:from-teal-950/40 dark:via-slate-900 dark:to-slate-900 border border-teal-200 dark:border-teal-800/40 rounded-2xl p-4 shadow-sm relative overflow-hidden">
+      <div className="rounded-2xl border border-[#e3e8ee] bg-white p-4 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:border-[#23252a] dark:bg-[#0f1011] dark:shadow-none">
         <div className="flex items-center justify-between">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400">Total Seating</span>
-          <div className="w-8 h-8 rounded-xl bg-teal-100 dark:bg-teal-500/10 text-teal-600 dark:text-teal-400 flex items-center justify-center">
-            <Users className="w-4 h-4" />
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748d] dark:text-[#8a8f98]">Total Seating</span>
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#e3e8ee] bg-[#f6f9fc] text-teal-600 dark:border-[#23252a] dark:bg-[#141516] dark:text-teal-400">
+            <Users className="w-4 h-4" aria-hidden="true" />
           </div>
         </div>
         <div className="mt-2 flex items-baseline gap-2">
-          <span className="text-2xl font-black text-slate-900 dark:text-white">{stats.totalCapacity.toLocaleString()}</span>
-          <span className="text-xs text-teal-700 dark:text-teal-300 font-medium">seats</span>
+          <span className="text-2xl font-bold tracking-tight tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">{stats.totalCapacity.toLocaleString()}</span>
+          <span className="text-xs font-medium text-[#64748d] dark:text-[#8a8f98]">seats</span>
         </div>
-        <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">
+        <p className="mt-1 text-[11px] text-[#64748d] dark:text-[#8a8f98] tabular-nums">
           Avg {Math.round(stats.totalCapacity / (stats.totalVenues || 1))} seats/venue
         </p>
       </div>
 
-      <div className="bg-white dark:bg-slate-900 bg-gradient-to-br from-amber-50/80 via-white to-white dark:from-amber-950/40 dark:via-slate-900 dark:to-slate-900 border border-amber-200 dark:border-amber-800/40 rounded-2xl p-4 shadow-sm relative overflow-hidden">
+      <div className="rounded-2xl border border-[#e3e8ee] bg-white p-4 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:border-[#23252a] dark:bg-[#0f1011] dark:shadow-none">
         <div className="flex items-center justify-between">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">GPU Compute Labs</span>
-          <div className="w-8 h-8 rounded-xl bg-amber-100 dark:bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center">
-            <Cpu className="w-4 h-4" />
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748d] dark:text-[#8a8f98]">GPU Compute Labs</span>
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#e3e8ee] bg-[#f6f9fc] text-amber-600 dark:border-[#23252a] dark:bg-[#141516] dark:text-amber-400">
+            <Cpu className="w-4 h-4" aria-hidden="true" />
           </div>
         </div>
         <div className="mt-2 flex items-baseline gap-2">
-          <span className="text-2xl font-black text-slate-900 dark:text-white">{stats.gpuVenues}</span>
-          <span className="text-xs text-amber-700 dark:text-amber-300 font-medium">AFTF Rigs</span>
+          <span className="text-2xl font-bold tracking-tight tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">{stats.gpuVenues}</span>
+          <span className="text-xs font-medium text-[#64748d] dark:text-[#8a8f98]">GPU venues</span>
         </div>
-        <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">AFTF-12, 13, 14 GPU clusters</p>
+        <p className="mt-1 text-[11px] text-[#64748d] dark:text-[#8a8f98]">Flagged for high-GPU practical labs</p>
       </div>
 
-      <div className="bg-white dark:bg-slate-900 bg-gradient-to-br from-blue-50/80 via-white to-white dark:from-blue-950/40 dark:via-slate-900 dark:to-slate-900 border border-blue-200 dark:border-blue-800/40 rounded-2xl p-4 shadow-sm relative overflow-hidden">
+      <div className="rounded-2xl border border-[#e3e8ee] bg-white p-4 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:border-[#23252a] dark:bg-[#0f1011] dark:shadow-none">
         <div className="flex items-center justify-between">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-400">Solver Shield (HC-01)</span>
-          <div className="w-8 h-8 rounded-xl bg-blue-100 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center">
-            <Shield className="w-4 h-4" />
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748d] dark:text-[#8a8f98]">Solver HC-01 Shield</span>
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#e3e8ee] bg-[#f6f9fc] text-emerald-600 dark:border-[#23252a] dark:bg-[#141516] dark:text-emerald-400">
+            <Shield className="w-4 h-4" aria-hidden="true" />
           </div>
         </div>
         <div className="mt-2 flex items-baseline gap-2">
-          <span className="text-2xl font-black text-emerald-700 dark:text-emerald-400">100%</span>
-          <span className="text-xs text-slate-600 dark:text-slate-400 font-medium">Zero Double-Booking</span>
+          <span className="text-lg font-bold tracking-tight text-[#0d253d] dark:text-[#f7f8f8]">Not evaluated</span>
         </div>
-        <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">OR-Tools hard room constraint active</p>
+        <p className="mt-1 text-[11px] text-[#64748d] dark:text-[#8a8f98]">Run a version-scoped compliance audit</p>
       </div>
     </div>
   );

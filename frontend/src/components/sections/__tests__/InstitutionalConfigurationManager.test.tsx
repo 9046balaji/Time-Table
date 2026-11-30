@@ -11,6 +11,7 @@ const apiMocks = vi.hoisted(() => ({
   createCombinedCohort: vi.fn(), updateCombinedCohort: vi.fn(), deleteCombinedCohort: vi.fn(),
   createSlotLock: vi.fn(), updateSlotLock: vi.fn(), deleteSlotLock: vi.fn(),
   createConfiguredTimeSlot: vi.fn(), updateConfiguredTimeSlot: vi.fn(), deleteConfiguredTimeSlot: vi.fn(),
+  generateTimeGridFromPreset: vi.fn(),
 }));
 
 vi.mock('@/lib/api', () => ({ timetableApi: apiMocks }));
@@ -61,6 +62,65 @@ describe('InstitutionalConfigurationManager', () => {
     expect(await screen.findByText('54 records')).toBeInTheDocument();
     expect(screen.getByText('48 teaching periods')).toBeInTheDocument();
     expect(screen.getByText(/MON · TEA BREAK · 09:55:00–10:10:00/)).toBeInTheDocument();
+  });
+
+  it('requires explicit confirmation before replacing the teaching grid with a preset', async () => {
+    apiMocks.generateTimeGridFromPreset.mockResolvedValue({ data: { created_period_configs: 48 } });
+    render(<InstitutionalConfigurationManager facultyList={[]} roomList={[]} sectionList={[]} />);
+    await screen.findByText(/ACSE · Advanced/);
+    fireEvent.click(screen.getByRole('button', { name: /Time slots/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add time slot' }));
+    fireEvent.click(screen.getByRole('button', { name: 'India 6×8 (MON–SAT)' }));
+
+    expect(await screen.findByRole('group', { name: 'Review teaching-grid replacement' })).toHaveTextContent('54 legacy time slots');
+    expect(apiMocks.generateTimeGridFromPreset).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep current grid' }));
+    expect(screen.queryByRole('group', { name: 'Review teaching-grid replacement' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'India 6×8 (MON–SAT)' }));
+    expect(screen.getByRole('group', { name: 'Review teaching-grid replacement' })).toHaveTextContent('Monday–Saturday, 8 teaching periods per day, REGULAR shift');
+    expect(screen.getByRole('group', { name: 'Review teaching-grid replacement' })).toHaveTextContent('does not check whether existing protected times fit the new grid');
+    expect(screen.getByRole('group', { name: 'Review teaching-grid replacement' })).toHaveTextContent('Legacy time slots are added only when none exist; existing legacy slots are left as-is.');
+    fireEvent.click(screen.getByRole('button', { name: 'Replace existing grid' }));
+    await waitFor(() => expect(apiMocks.generateTimeGridFromPreset).toHaveBeenCalledWith({
+      preset_key: 'INDIAN_AICTE_6X8', replace_existing_shift: true, sync_legacy_time_slots: true,
+    }));
+  });
+
+  it('filters large reference selectors while retaining the selected option', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const facultyList = Array.from({ length: 163 }, (_, index) => ({ id: index + 1, name: `Faculty ${index + 1}`, designation: 'Professor' }));
+    const roomList = Array.from({ length: 45 }, (_, index) => ({ id: index + 1, code: `ROOM-${index + 1}`, capacity: 60 }));
+    const sectionList = Array.from({ length: 44 }, (_, index) => ({ id: index + 1, name: `Section ${index + 1}`, strength: 60 }));
+    const subjectList = Array.from({ length: 108 }, (_, index) => ({ id: index + 1, code: `COURSE-${index + 1}`, full_name: `Course ${index + 1}`, lecture_hours: 3, tutorial_hours: 0, lab_hours: 0, is_lab: false, gpu_required: false, slot_type: 'L' }));
+    render(<InstitutionalConfigurationManager facultyList={facultyList} roomList={roomList} sectionList={sectionList} subjectList={subjectList} />);
+    await screen.findByText(/ACSE · Advanced/);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add department' }));
+    const facultySearch = screen.getByRole('searchbox', { name: 'Search Department head' });
+    fireEvent.change(facultySearch, { target: { value: 'Faculty 163' } });
+    const facultySelect = screen.getByRole('combobox', { name: 'Department head' });
+    fireEvent.change(facultySelect, { target: { value: '163' } });
+    fireEvent.change(facultySearch, { target: { value: 'no match' } });
+    expect(facultySelect).toHaveValue('163');
+    expect(screen.getByRole('option', { name: 'Faculty 163' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Faculty 162' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Combined cohorts/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add combined cohort' }));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search Primary section' }), { target: { value: 'Section 44' } });
+    const sectionSelect = screen.getByRole('combobox', { name: 'Primary section' });
+    fireEvent.change(sectionSelect, { target: { value: '44' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search Primary section' }), { target: { value: 'Section 1' } });
+    expect(sectionSelect).toHaveValue('44');
+    expect(screen.getByRole('option', { name: 'Section 44' })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search Shared course' }), { target: { value: 'COURSE-108' } });
+    expect(screen.getByRole('option', { name: 'COURSE-108 · Course 108' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'COURSE-107 · Course 107' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search Designated venue' }), { target: { value: 'ROOM-45' } });
+    expect(screen.getByRole('option', { name: 'ROOM-45 · 60 seats' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'ROOM-44 · 60 seats' })).not.toBeInTheDocument();
   });
 
   it('keeps an edited draft open when saving fails', async () => {

@@ -188,8 +188,8 @@ export function MultiCampusHierarchyDrawer({
         <span className="it-badge">{campuses.length} campuses · {shifts.length} shifts</span>
         <ChevronDown className="it-chevron" aria-hidden="true" />
       </summary>
-      <div className="it-calendar-body space-y-3">
-        <div className="it-toolbar" style={{ flexWrap: 'wrap', gap: '0.375rem' }}>
+      <div className="it-calendar-body space-y-4">
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--color-border)] pb-3">
           {([
             ['campuses', 'Campuses', Globe2],
             ['buildings', 'Buildings', Building2],
@@ -202,7 +202,8 @@ export function MultiCampusHierarchyDrawer({
             <button
               key={k}
               type="button"
-              className={`it-button ${tab === k ? 'it-button-primary' : 'it-button-quiet'}`}
+              aria-pressed={tab === k}
+              className={`it-button !min-h-8 !px-3 !py-1 text-xs ${tab === k ? 'it-button-primary' : 'bg-[var(--color-surface)] text-[var(--color-text-muted)]'}`}
               onClick={() => {
                 setTab(k);
                 setErrorMsg(null);
@@ -219,9 +220,9 @@ export function MultiCampusHierarchyDrawer({
         {errorMsg && <div role="alert" className="it-notice it-notice-error">{errorMsg}</div>}
         {successMsg && <div role="status" className="it-notice it-notice-success">{successMsg}</div>}
 
-        <form onSubmit={handleQuickCreate} className="it-form-grid">
-          <label className="it-field">
-            Code / Batch
+        <form onSubmit={handleQuickCreate} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-end">
+          <label className="it-field lg:min-w-[160px] lg:flex-1">
+            {tab === 'batches' ? 'Batch name' : 'Code'}
             <input
               type="text"
               required
@@ -231,7 +232,7 @@ export function MultiCampusHierarchyDrawer({
             />
           </label>
           {tab !== 'batches' && (
-            <label className="it-field">
+            <label className="it-field lg:min-w-[200px] lg:flex-[1.5]">
               Name
               <input
                 type="text"
@@ -243,7 +244,7 @@ export function MultiCampusHierarchyDrawer({
             </label>
           )}
           {(tab === 'buildings' || tab === 'programs' || tab === 'regulations' || tab === 'baskets' || tab === 'batches') && (
-            <label className="it-field">
+            <label className="it-field lg:min-w-[180px] lg:flex-1">
               {tab === 'buildings'
                 ? 'Campus'
                 : tab === 'programs'
@@ -264,7 +265,7 @@ export function MultiCampusHierarchyDrawer({
             </label>
           )}
           {tab !== 'campuses' && tab !== 'shifts' && (
-            <label className="it-field">
+            <label className="it-field sm:max-w-[140px]">
               {tab === 'buildings'
                 ? 'Floors'
                 : tab === 'programs'
@@ -277,10 +278,18 @@ export function MultiCampusHierarchyDrawer({
               <input type="number" min={1} value={extraNumber} onChange={(e) => setExtraNumber(e.target.value)} />
             </label>
           )}
-          <div className="it-field" style={{ alignSelf: 'end' }}>
-            <button type="submit" disabled={busy} className="it-button it-button-primary">
+          <div className="flex items-end">
+            <button type="submit" disabled={busy} className="it-button it-button-primary !min-h-[40px] whitespace-nowrap">
               <Plus size={14} aria-hidden="true" />
-              <span>Add {tab}</span>
+              <span>{({
+                campuses: 'Add campus',
+                buildings: 'Add building',
+                programs: 'Add program',
+                regulations: 'Add regulation',
+                shifts: 'Add shift',
+                baskets: 'Add elective basket',
+                batches: 'Add sub-batch',
+              } as const)[tab]}</span>
             </button>
           </div>
         </form>

@@ -72,8 +72,8 @@ export default function ImportPage() {
     <div className="space-y-6 w-full max-w-full">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground">Excel Timetable Ingestion &amp; Clash Inspector</h1>
-          <p className="text-xs text-muted-foreground mt-1">
+          <h1 className="text-xl font-bold tracking-tight text-[#0d253d] dark:text-[#f7f8f8]">Excel Timetable Ingestion &amp; Clash Inspector</h1>
+          <p className="text-xs text-[#64748d] dark:text-[#8a8f98] mt-1">
             Upload any VFSTR university timetable spreadsheet (.xlsx or .xls) for real-time conflict inspection, section audits, faculty workload dossiers, and venue capacity reporting.
           </p>
         </div>
@@ -81,7 +81,7 @@ export default function ImportPage() {
           <button
             type="button"
             onClick={() => { setImportResult(null); setError(null); }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card text-xs font-semibold text-foreground hover:bg-muted transition-colors active:scale-[0.98] cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a] bg-white dark:bg-[#0f1011] text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] hover:bg-[#f6f9fc] dark:hover:bg-[#141516] transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
           >
             Clear Report
           </button>
@@ -94,12 +94,12 @@ export default function ImportPage() {
         onDragOver={(e) => { e.preventDefault(); if (!loading && !isDragging) setIsDragging(true); }}
         onDragLeave={(e) => { e.preventDefault(); setIsDragging(false); }}
         onDrop={handleDrop}
-        className={`border-2 border-dashed rounded-2xl p-8 text-center transition-colors shadow-xs relative ${
+        className={`border-2 border-dashed rounded-2xl p-8 text-center transition-colors shadow-sm relative ${
           loading
-            ? 'border-border bg-muted/40 cursor-wait'
+            ? 'border-[#e3e8ee] dark:border-[#23252a] bg-[#f6f9fc] dark:bg-[#141516] cursor-wait'
             : isDragging
-              ? 'border-primary bg-primary/5 cursor-copy'
-              : 'border-border bg-card hover:border-primary focus-within:ring-2 focus-within:ring-ring focus-within:border-primary cursor-pointer'
+              ? 'border-[#533afd] bg-[#533afd]/5 cursor-copy'
+              : 'border-[#e3e8ee] dark:border-[#23252a] bg-white dark:bg-[#0f1011] hover:border-[#533afd] focus-within:ring-2 focus-within:ring-[#533afd] cursor-pointer'
         }`}
       >
         <input
@@ -113,21 +113,21 @@ export default function ImportPage() {
 
         {loading ? (
           <div className="flex flex-col items-center justify-center py-4 space-y-3" role="status" aria-live="polite">
-            <Loader2 className="w-10 h-10 text-primary animate-spin" aria-hidden="true" />
-            <div className="font-bold text-foreground text-sm">Parsing Timetable Sheets &amp; Generating Full Report...</div>
-            <div className="text-xs text-muted-foreground">Extracting sections, faculty dossiers, venue rooms, and scheduled slots</div>
+            <Loader2 className="w-10 h-10 text-[#533afd] animate-spin" aria-hidden="true" />
+            <div className="font-bold text-[#0d253d] dark:text-[#f7f8f8] text-sm">Parsing Timetable Sheets &amp; Generating Full Report...</div>
+            <div className="text-xs text-[#64748d] dark:text-[#8a8f98]">Extracting sections, faculty dossiers, venue rooms, and scheduled slots</div>
           </div>
         ) : (
           <div className="flex flex-col items-center justify-center space-y-3">
-            <div className="w-14 h-14 bg-primary/10 text-primary rounded-2xl flex items-center justify-center border border-primary/20 shadow-sm">
+            <div className="w-14 h-14 bg-[#533afd]/10 text-[#533afd] dark:text-indigo-300 rounded-2xl flex items-center justify-center border border-[#533afd]/20 shadow-sm">
               <Upload className="w-7 h-7" aria-hidden="true" />
             </div>
             <div>
-              <h2 className="font-bold text-foreground text-base">Drag &amp; Drop Timetable Excel File Here</h2>
-              <p className="text-xs text-muted-foreground mt-1">Supports multi-tab `.xlsx` / `.xls` workbooks (up to 15 MB)</p>
+              <h2 className="font-bold text-[#0d253d] dark:text-[#f7f8f8] text-base">Drag &amp; Drop Timetable Excel File Here</h2>
+              <p className="text-xs text-[#64748d] dark:text-[#8a8f98] mt-1">Supports multi-tab `.xlsx` / `.xls` workbooks (up to 15 MB)</p>
             </div>
             <div className="pt-2">
-              <span className="inline-flex items-center gap-2 bg-primary hover:bg-primary/90 text-primary-foreground px-5 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition-colors cursor-pointer">
+              <span className="inline-flex items-center gap-2 bg-[#533afd] hover:bg-[#442be0] text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition-colors cursor-pointer">
                 <FileSpreadsheet className="w-4 h-4" aria-hidden="true" /> Browse Excel File
               </span>
             </div>
@@ -136,7 +136,7 @@ export default function ImportPage() {
       </div>
 
       {error && (
-        <div role="alert" className="p-4 bg-destructive/10 border border-destructive/30 rounded-xl text-destructive text-xs font-semibold flex items-center gap-2">
+        <div role="alert" className="p-4 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-xl text-red-700 dark:text-red-300 text-xs font-semibold flex items-center gap-2">
           <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
           <span>{error}</span>
         </div>

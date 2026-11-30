@@ -54,6 +54,10 @@ describe('BulkMasterDataTools', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Bulk changes', exact: true }));
     const record = await screen.findByRole('checkbox', { name: /R101/ });
     fireEvent.click(record);
+    const state = screen.getByLabelText('New state');
+    expect(state).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Review 1 selected records' })).toBeDisabled();
+    fireEvent.change(state, { target: { value: 'true' } });
     fireEvent.change(screen.getByLabelText('Reason for change'), { target: { value: 'Scheduled maintenance' } });
     fireEvent.click(screen.getByRole('button', { name: 'Review 1 selected records' }));
     const apply = screen.getByRole('button', { name: 'Apply reviewed batch' });

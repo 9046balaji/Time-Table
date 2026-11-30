@@ -102,7 +102,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
         tut = 0;
       } else if (type === "P") {
         lab = lab || 3;
-        consecutive = 3;
+        consecutive = 2;
       } else if (type === "T") {
         tut = tut || 1;
         lab = 0;
@@ -182,13 +182,13 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
         aria-labelledby="curriculum-edit-title"
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 rounded-2xl shadow-2xl p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto focus:outline-none"
+        className="relative w-full max-w-2xl bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-2xl shadow-2xl p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
       >
         {/* MODAL HEADER WITH LIVE PREVIEW */}
         <div className="flex items-start justify-between pb-5 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-4">
             {/* Dynamic Subject Monogram Avatar */}
-            <div className={`w-14 h-14 rounded-2xl flex flex-col items-center justify-center font-semibold shadow-md border transition-all ${
+            <div className={`w-14 h-14 rounded-2xl flex flex-col items-center justify-center font-semibold shadow-md border transition-colors motion-reduce:transition-none ${
               formData.gpu_required
                 ? "bg-gradient-to-br from-purple-600 to-indigo-700 text-white border-purple-400/40 shadow-purple-500/20"
                 : formData.slot_type === "P"
@@ -265,7 +265,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                     placeholder="e.g. DS, AI, WT"
                     value={formData.code}
                     onChange={(e) => setFormData({ ...formData, code: e.target.value.toUpperCase() })}
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500/30 transition-all uppercase tracking-wider"
+                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] transition-colors motion-reduce:transition-none uppercase tracking-wider"
                   />
                 </div>
               </div>
@@ -283,7 +283,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                     placeholder="e.g. Data Structures & Algorithms"
                     value={formData.full_name}
                     onChange={(e) => setFormData({ ...formData, full_name: e.target.value })}
-                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500/30 transition-all"
+                    className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] transition-colors motion-reduce:transition-none"
                   />
                 </div>
               </div>
@@ -306,7 +306,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                 {
                   type: "P",
                   title: "Practical Lab (P)",
-                  desc: "2-3 Consecutive Periods • Computer / GPU Lab",
+                  desc: "Up to 2 Consecutive Periods • Computer / GPU Lab",
                   badge: "Lab Block"
                 },
                 {
@@ -327,7 +327,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                   <div
                     key={item.type}
                     onClick={() => handleSelectSlotType(item.type as "L" | "P" | "T" | "T&P")}
-                    className={`p-3 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between ${
+                    className={`p-3 rounded-2xl border transition-colors motion-reduce:transition-none cursor-pointer flex flex-col justify-between ${
                       isSelected
                         ? "bg-purple-50/90 dark:bg-purple-950/60 border-purple-600 dark:border-purple-500 ring-2 ring-purple-500/20 shadow-sm"
                         : "bg-slate-50/70 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600"
@@ -455,8 +455,9 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                     aria-label="Practical hours per week"
                     min={0}
                     max={10}
+                    step={1}
                     value={formData.lab_hours}
-                    onChange={(e) => setFormData({ ...formData, lab_hours: Number(e.target.value) })}
+                    onChange={(e) => setFormData({ ...formData, lab_hours: Math.min(10, Math.max(0, Number(e.target.value) || 0)) })}
                     className="flex-1 text-center py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-900 dark:text-white"
                   />
                   <button
@@ -522,7 +523,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                 type="button"
                 onClick={handleDelete}
                 disabled={isSaving || isDeleting}
-                className="px-4 py-2.5 bg-red-50 hover:bg-red-100 dark:bg-red-950/50 dark:hover:bg-red-900/60 text-red-600 dark:text-red-400 rounded-2xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all border border-red-200 dark:border-red-900 shadow-2xs hover:shadow-sm"
+                className="px-4 py-2.5 bg-red-50 hover:bg-red-100 dark:bg-red-950/50 dark:hover:bg-red-900/60 text-red-600 dark:text-red-400 rounded-2xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors motion-reduce:transition-none border border-red-200 dark:border-red-900 shadow-sm hover:shadow-sm"
               >
                 <Trash2 className="w-4 h-4" />
                 <span>{isDeleting ? "Deleting…" : "Delete Course"}</span>
@@ -542,7 +543,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
               <button
                 type="submit"
                 disabled={isSaving || isDeleting}
-                className="px-6 py-2.5 bg-gradient-to-r from-purple-600 via-indigo-600 to-blue-600 hover:from-purple-700 hover:via-indigo-700 hover:to-blue-700 text-white rounded-2xl text-xs font-semibold shadow-lg shadow-purple-500/25 hover:shadow-xl hover:shadow-purple-500/35 cursor-pointer transition-colors inline-flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
+                className="it-button it-button-primary"
               >
                 {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
                 <span>{isSaving ? "Saving…" : editingSubject ? "Update Course Specification" : "Register Master Course"}</span>

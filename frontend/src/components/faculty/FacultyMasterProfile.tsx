@@ -3,7 +3,7 @@
 import { confirmMasterDeletion } from '@/lib/master-delete-review';
 import { useDirtyForm } from "@/hooks/useDirtyForm";
 import { formatApiError } from "@/lib/api-errors";
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
   Users,
   Search,
@@ -51,6 +51,7 @@ interface FacultyMasterProfileProps {
   subjectList?: Subject[];
   sectionList?: Section[];
   initialSearch?: string;
+  initialFacultyId?: number | null;
   activeVersionId?: number | string;
   activeVersionLabel?: string;
   loading?: boolean;
@@ -81,6 +82,7 @@ const PERIOD_TIMINGS: Record<number, { label: string; time: string; type: string
 export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   facultyList,
   initialSearch = "",
+  initialFacultyId = null,
   activeVersionId,
   activeVersionLabel,
   loading = false,
@@ -91,6 +93,8 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   onDeleteFaculty
 }) => {
 
+  const countLabel = (count: number) => loading ? '…' : loadError ? '—' : String(count);
+
   const [searchQuery, setSearchQuery] = useState(initialSearch || "");
 
   useEffect(() => {
@@ -98,19 +102,54 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   }, [initialSearch]);
 
   const [quickFilter, setQuickFilter] = useState<"ALL" | "PROF" | "ASSOC" | "ASST" | "CAP" | "OVERLOAD">("ALL");
+  const [scheduleFilter, setScheduleFilter] = useState<'ALL' | 'SCHEDULED' | 'ZERO' | 'UNKNOWN'>('ALL');
   const [sortBy, setSortBy] = useState<"NAME" | "NAME_DESC" | "LOAD_DESC" | "LOAD_ASC" | "CADRE">("NAME");
-  const [viewMode, setViewMode] = useState<"GRID" | "TABLE">("GRID");
+  const [viewMode, setViewMode] = useState<"GRID" | "TABLE">("TABLE");
 
   // Workload values must come from the selected timetable version. Never
   // estimate hours from the number of subjects because that can turn a true
   // zero-hour assignment into a misleading non-zero workload.
-  const getEffectiveHours = (fac: Faculty): number => {
+  const getEffectiveHours = (fac: Faculty): number | null => {
     const fromApi = fac.current_weekly_hours ?? fac.hours_this_week;
-    return typeof fromApi === "number" && Number.isFinite(fromApi) ? fromApi : 0;
+    return typeof fromApi === "number" && Number.isFinite(fromApi) ? fromApi : null;
+  };
+
+  // Do not invent a workload limit for display or overload filters. A missing
+  // configured cap is not equivalent to the edit form's default value.
+  const getRecordedMaxHours = (fac: Faculty): number | null => {
+    const value = fac.max_hours_per_week ?? fac.max_hours;
+    return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+  };
+
+  // A positive workload or non-empty section list proves that the selected
+  // version query returned schedule evidence. If every row is empty, treat
+  // every workload as unknown rather than presenting a query failure as zero.
+  const hasScheduleEvidence = useMemo(() => facultyList.some((faculty) => {
+    const hours = faculty.current_weekly_hours ?? faculty.hours_this_week;
+    return (typeof hours === 'number' && Number.isFinite(hours) && hours > 0) || Boolean(faculty.assigned_sections?.length);
+  }), [facultyList]);
+  const getScheduleState = useCallback((faculty: Faculty): 'SCHEDULED' | 'ZERO' | 'UNKNOWN' => {
+    if (!hasScheduleEvidence) return 'UNKNOWN';
+    const hours = getEffectiveHours(faculty);
+    if (hours === null) return 'UNKNOWN';
+    return hours > 0 || Boolean(faculty.assigned_sections?.length) ? 'SCHEDULED' : 'ZERO';
+  }, [hasScheduleEvidence]);
+  const scheduleCounts = {
+    scheduled: facultyList.filter((faculty) => getScheduleState(faculty) === 'SCHEDULED').length,
+    zero: facultyList.filter((faculty) => getScheduleState(faculty) === 'ZERO').length,
+    unknown: facultyList.filter((faculty) => getScheduleState(faculty) === 'UNKNOWN').length,
   };
 
   // Selected Faculty for Centered Master Dossier Modal
   const [selectedFacultyId, setSelectedFacultyId] = useState<number | null>(null);
+  const appliedInitialFacultyId = React.useRef<number | null>(null);
+  useEffect(() => {
+    if (initialFacultyId == null || appliedInitialFacultyId.current === initialFacultyId) return;
+    if (facultyList.some((faculty) => faculty.id === initialFacultyId)) {
+      setSelectedFacultyId(initialFacultyId);
+      appliedInitialFacultyId.current = initialFacultyId;
+    }
+  }, [initialFacultyId, facultyList]);
   const [facultySchedule, setFacultySchedule] = useState<FacultyScheduleEntry[]>([]);
   const [loadingSchedule, setLoadingSchedule] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
@@ -159,8 +198,8 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
         }
 
         const curHours = getEffectiveHours(fac);
-        const maxHours = fac.max_hours_per_week ?? fac.max_hours ?? 16;
-        const loadPct = maxHours > 0 ? (curHours / maxHours) * 100 : 0;
+        const maxHours = getRecordedMaxHours(fac);
+        const loadPct = curHours !== null && maxHours !== null ? (curHours / maxHours) * 100 : null;
 
         // Normalize designation for robust case-insensitive matching
         const normDesig = (fac.designation || '').toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ').trim();
@@ -168,8 +207,9 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
         if (quickFilter === "PROF" && !isProf) return false;
         if (quickFilter === "ASSOC" && !normDesig.includes('associate')) return false;
         if (quickFilter === "ASST" && !normDesig.includes('assistant')) return false;
-        if (quickFilter === "CAP" && (loadPct < 75 || loadPct > 100)) return false;
-        if (quickFilter === "OVERLOAD" && curHours <= maxHours) return false;
+        if (quickFilter === "CAP" && (loadPct === null || loadPct < 75 || loadPct > 100)) return false;
+        if (quickFilter === "OVERLOAD" && (curHours === null || maxHours === null || curHours <= maxHours)) return false;
+        if (scheduleFilter !== 'ALL' && getScheduleState(fac) !== scheduleFilter) return false;
 
         return true;
       })
@@ -193,18 +233,18 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
         const loadA = getEffectiveHours(a);
         const loadB = getEffectiveHours(b);
         if (sortBy === "LOAD_DESC") {
-          const diff = loadB - loadA;
+          const diff = (loadB ?? -1) - (loadA ?? -1);
           if (diff !== 0) return diff;
           return (a.name || "").localeCompare(b.name || "");
         }
         if (sortBy === "LOAD_ASC") {
-          const diff = loadA - loadB;
+          const diff = (loadA ?? Number.POSITIVE_INFINITY) - (loadB ?? Number.POSITIVE_INFINITY);
           if (diff !== 0) return diff;
           return (a.name || "").localeCompare(b.name || "");
         }
         return (a.name || "").localeCompare(b.name || "");
       });
-  }, [facultyList, searchQuery, quickFilter, sortBy]);
+  }, [facultyList, searchQuery, quickFilter, sortBy, scheduleFilter, getScheduleState]);
 
   // Pagination State for Decreasing Scroll & Side-by-Side Next-Next Navigation
   const [currentPage, setCurrentPage] = useState(1);
@@ -213,7 +253,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   // Reset page when filters, search, or view changes
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, quickFilter, sortBy, viewMode]);
+  }, [searchQuery, quickFilter, scheduleFilter, sortBy, viewMode]);
 
   const paginatedFaculty = useMemo(() => {
     const start = (currentPage - 1) * itemsPerPage;
@@ -221,6 +261,9 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   }, [filteredFaculty, currentPage, itemsPerPage]);
 
   const totalPages = Math.ceil(filteredFaculty.length / itemsPerPage) || 1;
+  const scheduleScopeCount = scheduleFilter === 'ALL'
+    ? facultyList.length
+    : facultyList.filter((faculty) => getScheduleState(faculty) === scheduleFilter).length;
 
   const selectedFacultyIndex = useMemo(
     () => selectedFacultyId === null ? null : filteredFaculty.findIndex((faculty) => faculty.id === selectedFacultyId),
@@ -413,139 +456,172 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   return (
     <div className="space-y-3.5">
       {/* 2. HEADER ACTION & SEARCH TOOLBAR */}
-      <div className="bg-white dark:bg-slate-900 p-2.5 sm:p-3 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5">
-        <div className="relative w-full sm:w-72 shrink-0">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
-          <input
-            type="text"
-            placeholder="Search instructor name, employee ID, subjects..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-blue-500 text-slate-900 dark:text-white"
-          />
+      <div data-testid="faculty-toolbar" className="bg-white dark:bg-[#0f1011] p-3.5 rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none grid grid-cols-1 gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="relative w-full sm:flex-1 sm:max-w-sm">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#64748d] dark:text-[#8a8f98]" aria-hidden="true" />
+            <input
+              type="text"
+              aria-label="Search faculty"
+              placeholder="Search instructor name, employee ID, subjects…"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full h-9 pl-8 pr-3 bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] rounded-lg text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] text-[#0d253d] dark:text-[#f7f8f8] placeholder:text-[#64748d] dark:placeholder:text-[#8a8f98]"
+            />
+          </div>
+
+          <div data-testid="faculty-toolbar-actions" className="flex flex-wrap items-center gap-2 sm:ml-auto">
+            <label className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#e3e8ee] bg-[#f6f9fc] px-2.5 text-[11px] font-semibold text-[#64748d] dark:border-[#23252a] dark:bg-[#141516] dark:text-[#8a8f98]">
+              <span className="whitespace-nowrap">Schedule scope · {activeVersionLabel || 'selected'}</span>
+              <select
+                aria-label="Filter faculty by selected schedule workload"
+                value={scheduleFilter}
+                onChange={(event) => setScheduleFilter(event.target.value as typeof scheduleFilter)}
+                disabled={loading || Boolean(loadError)}
+                className="bg-transparent pr-1 text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] focus-visible:outline-none cursor-pointer"
+              >
+                <option value="ALL" className="bg-white dark:bg-[#0f1011]">All records ({countLabel(facultyList.length)})</option>
+                <option value="SCHEDULED" className="bg-white dark:bg-[#0f1011]">Scheduled ({countLabel(scheduleCounts.scheduled)})</option>
+                <option value="ZERO" className="bg-white dark:bg-[#0f1011]">No schedule workload ({countLabel(scheduleCounts.zero)})</option>
+                <option value="UNKNOWN" className="bg-white dark:bg-[#0f1011]">Unknown status ({countLabel(scheduleCounts.unknown)})</option>
+              </select>
+            </label>
+
+            <select
+              aria-label="Sort faculty"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+              className="h-9 px-2.5 rounded-lg bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] cursor-pointer"
+            >
+              <option value="NAME">Sort: Name A–Z</option>
+              <option value="NAME_DESC">Sort: Name Z–A</option>
+              <option value="CADRE">Sort: Seniority / Cadre</option>
+              <option value="LOAD_DESC">Sort: Workload ↓</option>
+              <option value="LOAD_ASC">Sort: Workload ↑</option>
+            </select>
+
+            <div className="flex h-9 items-center bg-[#f6f9fc] dark:bg-[#141516] p-0.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a]">
+              <button
+                type="button"
+                onClick={() => setViewMode("GRID")}
+                title="Grid View"
+                aria-label="Show faculty as cards"
+                aria-pressed={viewMode === "GRID"}
+                className={`p-1.5 rounded-md transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
+                  viewMode === "GRID"
+                    ? "bg-white dark:bg-[#0f1011] text-[#533afd] dark:text-indigo-300 shadow-sm font-bold"
+                    : "text-[#64748d] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("TABLE")}
+                title="Table View"
+                aria-label="Show faculty as a table"
+                aria-pressed={viewMode === "TABLE"}
+                className={`p-1.5 rounded-md transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
+                  viewMode === "TABLE"
+                    ? "bg-white dark:bg-[#0f1011] text-[#533afd] dark:text-indigo-300 shadow-sm font-bold"
+                    : "text-[#64748d] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
+                }`}
+              >
+                <List className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <button
+              onClick={handleOpenAddModal}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#533afd] hover:bg-[#442be0] px-3.5 text-xs font-semibold text-white transition-colors motion-reduce:transition-none whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] focus-visible:ring-offset-2"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Add Instructor
+            </button>
+          </div>
         </div>
 
         {/* Quick Roster Filters */}
-        <div className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto no-scrollbar">
+        <div data-testid="faculty-roster-filters" className="flex flex-wrap items-center gap-1.5 border-t border-[#e3e8ee] dark:border-[#23252a] pt-2.5">
           <button
+            type="button"
             onClick={() => setQuickFilter("ALL")}
             aria-pressed={quickFilter === "ALL"}
-            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "ALL"
-                ? "bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs"
-                : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                ? "bg-[#0d253d] dark:bg-[#f7f8f8] text-white dark:text-[#0d253d] shadow-sm"
+                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
-            All ({facultyList.length})
+            All ({countLabel(facultyList.length)})
           </button>
           <button
+            type="button"
             onClick={() => setQuickFilter("PROF")}
             aria-pressed={quickFilter === "PROF"}
-            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "PROF"
-                ? "bg-purple-600 text-white shadow-xs"
-                : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                ? "bg-[#533afd] text-white shadow-sm"
+                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
             Professors
           </button>
           <button
+            type="button"
             onClick={() => setQuickFilter("ASSOC")}
             aria-pressed={quickFilter === "ASSOC"}
-            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "ASSOC"
-                ? "bg-blue-600 text-white shadow-xs"
-                : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                ? "bg-[#533afd] text-white shadow-sm"
+                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
             Associate Profs
           </button>
           <button
+            type="button"
             onClick={() => setQuickFilter("ASST")}
             aria-pressed={quickFilter === "ASST"}
-            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "ASST"
-                ? "bg-indigo-600 text-white shadow-xs"
-                : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                ? "bg-[#533afd] text-white shadow-sm"
+                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
             Assistant Profs
           </button>
           <button
+            type="button"
             onClick={() => setQuickFilter("CAP")}
             aria-pressed={quickFilter === "CAP"}
-            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "CAP"
-                ? "bg-amber-600 text-white shadow-xs"
-                : "bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
+                ? "bg-amber-600 text-white shadow-sm"
+                : "bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70"
             }`}
           >
             Near Cap
           </button>
           <button
+            type="button"
             onClick={() => setQuickFilter("OVERLOAD")}
             aria-pressed={quickFilter === "OVERLOAD"}
-            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "OVERLOAD"
-                ? "bg-red-600 text-white shadow-xs"
-                : "bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800"
+                ? "bg-red-600 text-white shadow-sm"
+                : "bg-red-50 dark:bg-red-950/50 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800/70"
             }`}
           >
             Overloaded
           </button>
         </div>
-
-        {/* Sort + View Toggle & Add Button */}
-        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-          {/* Sort control */}
-          <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-            className="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
-          >
-            <option value="NAME">Sort: Name A–Z</option>
-            <option value="NAME_DESC">Sort: Name Z–A</option>
-            <option value="CADRE">Sort: Seniority / Cadre</option>
-            <option value="LOAD_DESC">Sort: Workload ↓</option>
-            <option value="LOAD_ASC">Sort: Workload ↑</option>
-          </select>
-          <div className="flex bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700">
-            <button
-              onClick={() => setViewMode("GRID")}
-              title="Grid View"
-              aria-label="Show faculty as cards"
-              aria-pressed={viewMode === "GRID"}
-              className={`p-1 rounded-md transition-all ${
-                viewMode === "GRID"
-                  ? "bg-white dark:bg-slate-900 text-blue-600 shadow-2xs font-bold"
-                  : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
-              }`}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={() => setViewMode("TABLE")}
-              title="Table View"
-              aria-label="Show faculty as a table"
-              aria-pressed={viewMode === "TABLE"}
-              className={`p-1 rounded-md transition-all ${
-                viewMode === "TABLE"
-                  ? "bg-white dark:bg-slate-900 text-blue-600 shadow-2xs font-bold"
-                  : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
-              }`}
-            >
-              <List className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <button
-            onClick={handleOpenAddModal}
-            className="inline-flex items-center gap-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white px-3 py-1.5 rounded-xl font-bold text-xs shadow-sm hover:shadow-md transition-all cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" /> Add Instructor
-          </button>
-        </div>
       </div>
+
+      {!loading && !loadError && scheduleFilter !== 'ALL' && (
+        <p role="status" className="px-1 text-xs text-slate-600 dark:text-slate-300">
+          Showing {filteredFaculty.length} matching of {scheduleScopeCount} faculty in this schedule scope; {facultyList.length - scheduleScopeCount} outside it. All records remain available under “All records”.
+        </p>
+      )}
 
       {/* 3. PRESENTATION LAYER (GRID CARDS OR MATRIX TABLE) */}
       {loadError && (
@@ -588,66 +664,53 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
           {paginatedFaculty.map((fac) => {
             const empId = fac.employee_id || `VF-ACSE-${fac.id}`;
-            const curHours = getEffectiveHours(fac);
-            const maxHours = fac.max_hours_per_week ?? fac.max_hours ?? 16;
-            const loadPercentage = maxHours > 0 ? Math.round((curHours / maxHours) * 100) : 0;
-            const isOverloaded = curHours > maxHours;
-            const isNearCap = loadPercentage >= 75 && !isOverloaded;
+            const curHours = hasScheduleEvidence ? getEffectiveHours(fac) : null;
+            const maxHours = getRecordedMaxHours(fac);
+            const loadPercentage = curHours !== null && maxHours !== null ? Math.round((curHours / maxHours) * 100) : null;
+            const isOverloaded = curHours !== null && maxHours !== null && curHours > maxHours;
+            const isNearCap = loadPercentage !== null && loadPercentage >= 75 && !isOverloaded;
 
-            const coursesList = fac.subjects_taught && fac.subjects_taught.length > 0
-              ? fac.subjects_taught
-              : [];
+            const coursesList = hasScheduleEvidence ? fac.subjects_taught || [] : null;
 
             return (
               <div
                 key={fac.id}
-                role="button"
-                tabIndex={0}
-                aria-label={`Open schedule dossier for ${fac.name}`}
-                onClick={() => {
-                  setSelectedFacultyId(fac.id);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    setSelectedFacultyId(fac.id);
-                  }
-                }}
-                className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-blue-500/60 dark:hover:border-blue-500/60 hover:shadow-md  transition-all duration-200 cursor-pointer relative flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                className="group bg-white dark:bg-[#0f1011] p-4 rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] hover:border-[#533afd]/60 dark:hover:border-indigo-400/60 hover:shadow-md transition-[border-color,box-shadow] duration-200 motion-reduce:transition-none relative flex flex-col justify-between"
               >
                 <div>
                   <div className="flex justify-between items-start mb-2">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-xs font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/80 px-2 py-0.5 rounded-md border border-blue-200 dark:border-blue-800 font-mono">
+                      <span className="text-xs font-bold text-[#533afd] dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/60 px-2 py-0.5 rounded-md border border-indigo-200/80 dark:border-indigo-800/70 font-mono">
                         {empId}
                       </span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+                      <span className="text-xs text-[#64748d] dark:text-[#8a8f98] font-medium">
                         {fac.designation}
                       </span>
                     </div>
 
                     <button
+                      type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         handleOpenEditModal(fac);
                       }}
                       title="Quick Edit Profile"
                       aria-label={`Edit ${fac.name}`}
-                      className="opacity-0 group-hover:opacity-100 p-1 rounded-md text-slate-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/50 transition-all cursor-pointer"
+                      className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1.5 rounded-md text-[#64748d] hover:text-[#533afd] hover:bg-indigo-50 dark:text-[#8a8f98] dark:hover:text-indigo-300 dark:hover:bg-indigo-950/50 transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                     >
-                      <Edit className="w-3 h-3" />
+                      <Edit className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                   </div>
 
                   <div className="flex items-center gap-2.5 mb-2">
-                    <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-bold text-xs flex items-center justify-center shadow-xs shrink-0">
+                    <div className="w-8 h-8 rounded-lg bg-[#533afd] text-white font-bold text-xs flex items-center justify-center shrink-0">
                       {fac.name.slice(0, 2).toUpperCase()}
                     </div>
                     <div className="min-w-0">
-                      <h3 className="font-bold text-slate-900 dark:text-white text-xs sm:text-sm group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors truncate">
+                      <h3 className="font-bold text-[#0d253d] dark:text-[#f7f8f8] text-xs sm:text-sm group-hover:text-[#533afd] dark:group-hover:text-indigo-300 transition-colors motion-reduce:transition-none truncate">
                         {fac.name}
                       </h3>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                      <p className="text-xs text-[#64748d] dark:text-[#8a8f98] truncate">
                         {fac.email || "Department of ACSE"}
                       </p>
                     </div>
@@ -655,25 +718,29 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
 
                   <div className="mt-2.5 space-y-1">
                     <div className="flex justify-between text-xs font-semibold">
-                      <span className="text-slate-500 dark:text-slate-400">Weekly Workload</span>
-                      <span className={isOverloaded ? "text-red-600 dark:text-red-400 font-bold" : isNearCap ? "text-amber-600 dark:text-amber-400 font-bold" : "text-slate-800 dark:text-slate-200 font-medium"}>
-                        {curHours} / {maxHours}h ({loadPercentage}%)
+                      <span className="text-[#64748d] dark:text-[#8a8f98]">Scheduled this week</span>
+                      <span className={`tabular-nums ${isOverloaded ? "text-red-600 dark:text-red-400 font-bold" : isNearCap ? "text-amber-600 dark:text-amber-400 font-bold" : "text-[#0d253d] dark:text-[#f7f8f8] font-medium"}`}>
+                        {curHours === null
+                          ? 'Unknown · schedule metrics unavailable'
+                          : `${curHours}h scheduled${maxHours === null ? ' · cap not recorded' : ` / ${maxHours}h configured cap${loadPercentage === null ? '' : ` (${loadPercentage}%)`}`}`}
                       </span>
                     </div>
 
-                    <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden border border-slate-200/70 dark:border-slate-700/70">
+                    {loadPercentage !== null && <div className="w-full h-1.5 bg-[#f6f9fc] dark:bg-[#141516] rounded-full overflow-hidden border border-[#e3e8ee] dark:border-[#23252a]">
                       <div
-                        className={`h-full rounded-full transition-all duration-300 ${
-                          isOverloaded ? "bg-red-500" : isNearCap ? "bg-amber-500" : "bg-blue-600"
+                        className={`h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none ${
+                          isOverloaded ? "bg-red-500" : isNearCap ? "bg-amber-500" : "bg-[#533afd]"
                         }`}
                         style={{ width: `${Math.min(loadPercentage, 100)}%` }}
                       />
-                    </div>
+                    </div>}
                   </div>
 
                   <div className="mt-2.5 flex flex-wrap gap-1">
-                    {coursesList.length === 0 ? (
-                      <span className="text-xs text-slate-500 dark:text-slate-400 italic">No subjects assigned</span>
+                    {coursesList === null ? (
+                      <span className="text-xs text-slate-500 dark:text-slate-400 italic">Schedule subjects unknown</span>
+                    ) : coursesList.length === 0 ? (
+                      <span className="text-xs text-slate-500 dark:text-slate-400 italic">No subjects in selected schedule</span>
                     ) : (
                       <>
                         {coursesList.slice(0, 4).map((course, cIdx) => (
@@ -691,34 +758,39 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                   </div>
                 </div>
 
-                <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-blue-600 dark:text-blue-400 font-semibold group-hover:translate-x-0.5 transition-transform">
+                <button
+                  type="button"
+                  onClick={() => setSelectedFacultyId(fac.id)}
+                  aria-label={`Inspect schedule dossier for ${fac.name}`}
+                  className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-blue-600 dark:text-blue-400 font-semibold group-hover:translate-x-0.5 transition-transform cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                >
                   <span>Inspect Schedule Dossier</span>
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </div>
+                  <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
               </div>
             );
           })}
         </div>
       ) : !loadError ? (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs overflow-hidden">
+        <div className="bg-white dark:bg-[#0f1011] rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider border-b border-slate-200 dark:border-slate-800">
+              <thead className="bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase tracking-wider border-b border-[#e3e8ee] dark:border-[#23252a]">
                 <tr>
                   <th className="py-3.5 px-4">Instructor</th>
                   <th className="py-3.5 px-4">Employee ID</th>
                   <th className="py-3.5 px-4">Designation</th>
-                  <th className="py-3.5 px-4">Weekly Workload</th>
-                  <th className="py-3.5 px-4">Mapped Subjects</th>
+                  <th className="py-3.5 px-4">Scheduled this week / configured cap</th>
+                  <th className="py-3.5 px-4">Subjects in selected schedule</th>
                   <th className="py-3.5 px-4 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-200 font-medium">
+              <tbody className="divide-y divide-[#e3e8ee] dark:divide-[#23252a] text-[#0d253d] dark:text-[#f7f8f8] font-medium">
                 {paginatedFaculty.map((fac) => {
                   const empId = fac.employee_id || `VF-ACSE-${fac.id}`;
-                  const curHours = getEffectiveHours(fac);
-                  const maxHours = fac.max_hours_per_week ?? fac.max_hours ?? 16;
-                  const loadPercentage = maxHours > 0 ? Math.round((curHours / maxHours) * 100) : 0;
+                  const curHours = hasScheduleEvidence ? getEffectiveHours(fac) : null;
+                  const maxHours = getRecordedMaxHours(fac);
+                  const loadPercentage = curHours !== null && maxHours !== null ? Math.round((curHours / maxHours) * 100) : null;
 
                   return (
                     <tr
@@ -734,41 +806,48 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                           setSelectedFacultyId(fac.id);
                         }
                       }}
-                      className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500"
+                      className="hover:bg-[#f6f9fc] dark:hover:bg-[#141516] transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#533afd]"
                     >
-                      <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white flex items-center gap-2.5">
-                        <div className="w-7 h-7 rounded-lg bg-blue-600 text-white font-semibold text-xs flex items-center justify-center">
+                      <td className="py-3.5 px-4 font-bold text-[#0d253d] dark:text-[#f7f8f8] flex items-center gap-2.5">
+                        <div className="w-7 h-7 rounded-lg bg-[#533afd] text-white font-semibold text-xs flex items-center justify-center shrink-0">
                           {fac.name.slice(0, 2).toUpperCase()}
                         </div>
                         <span>{fac.name}</span>
                       </td>
-                      <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400 font-mono text-xs">
+                      <td className="py-3.5 px-4 text-[#64748d] dark:text-[#8a8f98] font-mono text-xs tabular-nums">
                         {empId}
                       </td>
                       <td className="py-3.5 px-4">
-                        <span className="px-2 py-0.5 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 rounded-md font-bold text-xs border border-blue-200 dark:border-blue-800">
+                        <span className="px-2 py-0.5 bg-[#f6f9fc] dark:bg-[#141516] text-[#0d253d] dark:text-[#f7f8f8] rounded-md font-semibold text-xs border border-[#e3e8ee] dark:border-[#23252a]">
                           {fac.designation}
                         </span>
                       </td>
-                      <td className="py-3.5 px-4 font-semibold">
-                        {curHours} / {maxHours}h ({loadPercentage}%)
+                      <td className="py-3.5 px-4 font-semibold tabular-nums">
+                        {curHours === null
+                          ? <span className="text-[#64748d] dark:text-[#8a8f98]">Unknown · schedule metrics unavailable</span>
+                          : maxHours === null
+                            ? `${curHours}h scheduled · cap not recorded`
+                            : `${curHours}h scheduled / ${maxHours}h configured cap (${loadPercentage}%)`}
                       </td>
-                      <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400">
-                        {(fac.subjects_taught && fac.subjects_taught.length > 0)
-                          ? fac.subjects_taught.join(", ")
-                          : <span className="italic text-slate-500 dark:text-slate-400">—</span>
+                      <td className="py-3.5 px-4 text-[#64748d] dark:text-[#8a8f98]">
+                        {!hasScheduleEvidence
+                          ? <span className="italic text-[#64748d] dark:text-[#8a8f98]">Unknown</span>
+                          : (fac.subjects_taught && fac.subjects_taught.length > 0)
+                            ? fac.subjects_taught.join(", ")
+                            : <span className="italic text-[#64748d] dark:text-[#8a8f98]">None recorded</span>
                         }
                       </td>
                       <td className="py-3.5 px-4 text-right">
                         <button
+                          type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             handleOpenEditModal(fac);
                           }}
-                          className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-slate-500 dark:text-slate-400 hover:text-blue-600"
+                          className="p-2 hover:bg-[#f6f9fc] dark:hover:bg-[#18191a] rounded-lg text-[#64748d] dark:text-[#8a8f98] hover:text-[#533afd] dark:hover:text-indigo-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                           aria-label={`Edit ${fac.name}`}
                         >
-                          <Edit className="w-4 h-4" />
+                          <Edit className="w-4 h-4" aria-hidden="true" />
                         </button>
                       </td>
                     </tr>
@@ -782,18 +861,19 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
 
       {/* Pagination Controller (Eliminates long scrolling and adds side-by-side Next navigation) */}
       {!loading && !loadError && totalPages > 1 && (
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm text-xs font-medium">
-          <span className="text-slate-500 dark:text-slate-400">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white dark:bg-[#0f1011] p-4 rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] shadow-sm text-xs font-medium">
+          <span className="text-[#64748d] dark:text-[#8a8f98] tabular-nums">
             Showing <strong>{(currentPage - 1) * itemsPerPage + 1}</strong> to <strong>{Math.min(currentPage * itemsPerPage, filteredFaculty.length)}</strong> of <strong>{filteredFaculty.length}</strong> active faculty members
           </span>
 
           <div className="flex items-center gap-1.5">
             <button
+              type="button"
               disabled={currentPage === 1}
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-              className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 disabled:opacity-40 font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition-all cursor-pointer flex items-center gap-1"
+              className="px-3 py-1.5 rounded-xl bg-[#f6f9fc] dark:bg-[#141516] text-[#0d253d] dark:text-[#f7f8f8] border border-[#e3e8ee] dark:border-[#23252a] disabled:opacity-40 font-bold hover:bg-[#eef2f7] dark:hover:bg-[#18191a] transition-colors motion-reduce:transition-none cursor-pointer flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
             >
-              <ChevronLeft className="w-4 h-4" />
+              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
               <span>Prev</span>
             </button>
 
@@ -806,14 +886,15 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                   return (
                     <React.Fragment key={page}>
                       {prev && page - prev > 1 && (
-                        <span className="px-1 text-slate-500 dark:text-slate-400">...</span>
+                        <span className="px-1 text-[#64748d] dark:text-[#8a8f98]">…</span>
                       )}
                       <button
+                        type="button"
                         onClick={() => setCurrentPage(page)}
-                        className={`w-8 h-8 rounded-xl font-bold text-xs transition-all cursor-pointer ${
+                        className={`w-8 h-8 rounded-xl font-bold text-xs tabular-nums transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
                           currentPage === page
-                            ? "bg-blue-600 text-white shadow-sm"
-                            : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                            ? "bg-[#533afd] text-white shadow-sm"
+                            : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
                         }`}
                       >
                         {page}
@@ -824,12 +905,13 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
             </div>
 
             <button
+              type="button"
               disabled={currentPage === totalPages}
               onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-              className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 disabled:opacity-40 font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition-all cursor-pointer flex items-center gap-1"
+              className="px-3 py-1.5 rounded-xl bg-[#f6f9fc] dark:bg-[#141516] text-[#0d253d] dark:text-[#f7f8f8] border border-[#e3e8ee] dark:border-[#23252a] disabled:opacity-40 font-bold hover:bg-[#eef2f7] dark:hover:bg-[#18191a] transition-colors motion-reduce:transition-none cursor-pointer flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
             >
               <span>Next</span>
-              <ChevronRight className="w-4 h-4" />
+              <ChevronRight className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
         </div>

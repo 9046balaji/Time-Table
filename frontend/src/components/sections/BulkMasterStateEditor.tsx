@@ -22,7 +22,7 @@ export function BulkMasterStateEditor({ embedded = false, active = true }: { emb
   const [rows, setRows] = useState<Row[]>([]);
   const [selected, setSelected] = useState<number[]>([]);
   const [query, setQuery] = useState('');
-  const [value, setValue] = useState(false);
+  const [value, setValue] = useState<boolean | null>(null);
   const [reason, setReason] = useState('');
   const [preview, setPreview] = useState<string[] | null>(null);
   const [undo, setUndo] = useState<BulkMasterStateResult | null>(null);
@@ -49,7 +49,7 @@ export function BulkMasterStateEditor({ embedded = false, active = true }: { emb
   const chosen = rows.filter((row) => selected.includes(row.id));
   const visible = rows.filter((row) => row.label.toLowerCase().includes(query.toLowerCase()));
   const review = async () => {
-    if (busy || !chosen.length) return;
+    if (busy || !chosen.length || value === null) return;
     setBusy(true); setError(null);
     try {
       const results = await Promise.all(chosen.map((row) => timetableApi.getMasterImpact(resource, row.id)));
@@ -58,7 +58,7 @@ export function BulkMasterStateEditor({ embedded = false, active = true }: { emb
     finally { setBusy(false); }
   };
   const commit = async () => {
-    if (busy || preview === null || !chosen.length || !reason.trim() || chosen.some((row) => !row.updated_at)) return;
+    if (busy || preview === null || value === null || !chosen.length || !reason.trim() || chosen.some((row) => !row.updated_at)) return;
     setBusy(true); setError(null);
     try {
       const result = await timetableApi.bulkMasterState(resource, chosen.map((row) => ({ id: row.id, value, expected_updated_at: row.updated_at || '' })), reason.trim());
@@ -77,20 +77,21 @@ export function BulkMasterStateEditor({ embedded = false, active = true }: { emb
     finally { setBusy(false); }
   };
   return <section className="it-workspace it-panel it-content" aria-label="Bulk availability and activation">
-    <div className="it-header"><div><h3 className="it-heading">Bulk availability and activation</h3><p className="it-description">Update multiple records together. Review the impact before applying changes.</p></div>{!embedded && <button type="button" disabled={busy} onClick={() => { if (confirmDiscardMasterChanges()) setOpen(!open); }} className="it-button">{open ? 'Close bulk editor' : 'Open bulk editor'}</button>}</div>
+    <div className="it-header"><div><h3 className="it-heading !text-base">Bulk availability and activation</h3><p className="it-description">Update multiple records together. Review the impact before applying changes.</p></div>{!embedded && <button type="button" disabled={busy} onClick={() => { if (confirmDiscardMasterChanges()) setOpen(!open); }} className="it-button">{open ? 'Close bulk editor' : 'Open bulk editor'}</button>}</div>
     {open && <>
       {error && <div role="alert" className="it-notice it-notice-error">{error}</div>}{notice && <div role="status" className="it-notice it-notice-success"><CheckCircle2 aria-hidden="true" />{notice}</div>}
-      <fieldset disabled={busy} className="border-0 p-0 m-0 min-w-0"><div className="it-bulk-grid"><div>
-        <label className="it-field">Record type<select value={resource} onChange={(event) => { if (!confirmDiscardMasterChanges()) return; setResource(event.target.value as Resource); setPreview(null); setReason(''); setQuery(''); }}><option value="rooms">Venue availability</option><option value="sections">Student section activation</option><option value="combined_cohorts">Combined cohort activation</option></select></label>
-        <label className="it-field mt-4">Search records<input type="search" placeholder="Search by name or code…" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-        <div className="it-actions mt-3"><span className="it-record-meta">{selected.length} selected · {visible.length} shown</span><button type="button" className="it-button it-button-quiet" disabled={!visible.length} onClick={() => { setSelected([...new Set([...selected, ...visible.map((row) => row.id)])]); setPreview(null); }}>Select shown</button>{selected.length > 0 && <button type="button" className="it-button it-button-quiet" onClick={() => { setSelected([]); setPreview(null); }}>Clear</button>}</div>
-        <div className="it-selection">{busy && rows.length === 0 ? <p role="status" className="it-note">Loading records…</p> : visible.length === 0 ? <p className="it-note">No matching records. Try a different search.</p> : visible.map((row) => <label key={row.id} className="it-checkbox"><input type="checkbox" checked={selected.includes(row.id)} onChange={(event) => { setSelected(event.target.checked ? [...selected, row.id] : selected.filter((id) => id !== row.id)); setPreview(null); }} /><span className="flex-1 break-words">{row.label}</span><span className="it-badge">{row.active ? resource === 'rooms' ? 'Available' : 'Active' : resource === 'rooms' ? 'Unavailable' : 'Inactive'}</span></label>)}</div>
-      </div><div className="it-bulk-controls"><label className="it-field">New state<select value={String(value)} onChange={(event) => { setValue(event.target.value === 'true'); setPreview(null); }}><option value="false">{resource === 'rooms' ? 'Unavailable' : 'Inactive'}</option><option value="true">{resource === 'rooms' ? 'Available' : 'Active'}</option></select></label>
+      <fieldset disabled={busy} className="border-0 p-0 m-0 min-w-0"><div className="it-bulk-grid"><div className="space-y-3">
+        <span className="it-kicker block">1. Select records</span>
+        <label className="it-field">Record type<select value={resource} onChange={(event) => { if (!confirmDiscardMasterChanges()) return; setResource(event.target.value as Resource); setPreview(null); setValue(null); setReason(''); setQuery(''); }}><option value="rooms">Venue availability</option><option value="sections">Student section activation</option><option value="combined_cohorts">Combined cohort activation</option></select></label>
+        <label className="it-field">Search records<input type="search" placeholder="Search by name or code…" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1"><span className="it-record-meta m-0 tabular-nums">{selected.length} selected · {visible.length} shown</span><div className="flex items-center gap-1.5"><button type="button" className="it-button !min-h-8 !px-2.5 text-xs" disabled={!visible.length} onClick={() => { setSelected([...new Set([...selected, ...visible.map((row) => row.id)])]); setPreview(null); }}>Select shown</button>{selected.length > 0 && <button type="button" className="it-button it-button-quiet !min-h-8 !px-2.5 text-xs" onClick={() => { setSelected([]); setPreview(null); }}>Clear</button>}</div></div>
+        <div className="it-selection divide-y divide-[var(--color-border-subtle)] bg-[var(--color-surface)]">{busy && rows.length === 0 ? <p role="status" className="it-note">Loading records…</p> : visible.length === 0 ? <p className="it-note">No matching records. Try a different search.</p> : visible.map((row) => <label key={row.id} className="it-checkbox cursor-pointer py-1"><input type="checkbox" checked={selected.includes(row.id)} onChange={(event) => { setSelected(event.target.checked ? [...selected, row.id] : selected.filter((id) => id !== row.id)); setPreview(null); }} /><span className="flex-1 break-words">{row.label}</span><span className="it-badge">{row.active ? resource === 'rooms' ? 'Available' : 'Active' : resource === 'rooms' ? 'Unavailable' : 'Inactive'}</span></label>)}</div>
+      </div><div className="it-bulk-controls"><span className="it-kicker block">2. Target state &amp; confirmation</span><label className="it-field">New state<select value={value === null ? '' : String(value)} onChange={(event) => { setValue(event.target.value === '' ? null : event.target.value === 'true'); setPreview(null); }}><option value="" disabled>Select a state</option><option value="false">{resource === 'rooms' ? 'Unavailable' : 'Inactive'}</option><option value="true">{resource === 'rooms' ? 'Available' : 'Active'}</option></select></label>
         <label className="it-field">Reason for change<textarea required maxLength={200} rows={3} placeholder="Explain why these records are changing…" value={reason} onChange={(event) => setReason(event.target.value)} /></label>
         <p className="it-note m-0">The reason is saved in change history. Existing timetable entries are retained.</p>
-        <button type="button" disabled={!chosen.length} onClick={() => void review()} className="it-button"><ShieldCheck aria-hidden="true" />{busy ? 'Working…' : `Review ${chosen.length} selected records`}</button>
-        {preview !== null && <div className="it-preview m-0"><strong className="text-sm">Review this change</strong><p className="it-description">{chosen.length} records will become {value ? resource === 'rooms' ? 'available' : 'active' : resource === 'rooms' ? 'unavailable' : 'inactive'}.</p><p className="it-note">Potentially affected timetable versions: {preview.length ? preview.join(', ') : 'none recorded'}.</p></div>}
-        <button type="button" disabled={preview === null || !reason.trim() || !chosen.length || chosen.some((row) => !row.updated_at)} onClick={() => void commit()} className="it-button it-button-primary"><CheckCircle2 aria-hidden="true" />Apply reviewed batch</button>
+        <button type="button" disabled={!chosen.length || value === null} onClick={() => void review()} className="it-button"><ShieldCheck aria-hidden="true" />{busy ? 'Working…' : `Review ${chosen.length} selected records`}</button>
+        {preview !== null && <div className="it-preview !m-0 space-y-1.5"><strong className="text-sm text-[var(--color-text-primary)]">Review this change</strong><p className="it-description m-0">{chosen.length} records will become {value === null ? 'a selected state' : value ? resource === 'rooms' ? 'available' : 'active' : resource === 'rooms' ? 'unavailable' : 'inactive'}.</p><p className="it-note m-0">Potentially affected timetable versions: <strong>{preview.length ? preview.join(', ') : 'none recorded'}</strong>.</p></div>}
+        <button type="button" disabled={preview === null || value === null || !reason.trim() || !chosen.length || chosen.some((row) => !row.updated_at)} onClick={() => void commit()} className="it-button it-button-primary"><CheckCircle2 aria-hidden="true" />Apply reviewed batch</button>
         {undo && <button type="button" onClick={() => void undoLast()} className="it-button"><RotateCcw aria-hidden="true" />Undo last batch</button>}
       </div></div></fieldset>
       <p className="it-note">Undo is available for the last batch in this session while those records remain unchanged.</p>

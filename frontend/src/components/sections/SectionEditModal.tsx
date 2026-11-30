@@ -187,13 +187,13 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
         aria-labelledby="section-edit-title"
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800/80 rounded-2xl shadow-2xl p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto focus:outline-none"
+        className="relative w-full max-w-2xl bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-2xl shadow-2xl p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
       >
         {/* MODAL HEADER WITH LIVE PREVIEW */}
         <div className="flex items-start justify-between pb-5 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-4">
             {/* Dynamic Cohort Avatar */}
-            <div className={`w-14 h-14 rounded-2xl flex flex-col items-center justify-center font-semibold shadow-md border transition-all ${
+            <div className={`w-14 h-14 rounded-2xl flex flex-col items-center justify-center font-semibold shadow-md border transition-colors motion-reduce:transition-none ${
               formData.year_level === 4
                 ? "bg-gradient-to-br from-purple-600 to-indigo-700 text-white border-purple-400/40 shadow-purple-500/20"
                 : formData.year_level === 3
@@ -281,7 +281,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
                   placeholder="e.g. II AIML-A, III AIML-B, IV AIML-C"
                   value={formData.name}
                   onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                  className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-amber-500/30 transition-all"
+                  className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] transition-colors motion-reduce:transition-none"
                 />
               </div>
             </div>
@@ -299,7 +299,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
                   key={presetName}
                   type="button"
                   onClick={() => setFormData({ ...formData, name: presetName })}
-                  className={`text-xs font-semibold px-2.5 py-0.5 rounded-lg border transition-all cursor-pointer ${
+                  className={`text-xs font-semibold px-2.5 py-0.5 rounded-lg border transition-colors motion-reduce:transition-none cursor-pointer ${
                     formData.name === presetName
                       ? "bg-amber-50 dark:bg-amber-950/80 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-800"
                       : "bg-slate-50 dark:bg-slate-800 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 border-slate-200 dark:border-slate-700"
@@ -350,7 +350,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
                     type="button"
                     aria-pressed={isSelected}
                     onClick={() => handleSelectYearLevel(item.year)}
-                    className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
+                    className={`p-3.5 rounded-2xl border text-left transition-colors motion-reduce:transition-none cursor-pointer flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
                       isSelected
                         ? "bg-amber-50/90 dark:bg-amber-950/60 border-amber-600 dark:border-amber-500 ring-2 ring-amber-500/20 shadow-sm"
                         : "bg-slate-50/70 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600"
@@ -429,9 +429,9 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
                       key={preset.val}
                       type="button"
                       onClick={() => setFormData({ ...formData, strength: preset.val })}
-                      className={`text-xs font-bold px-2.5 py-1 rounded-lg border transition-all cursor-pointer ${
+                      className={`text-xs font-bold px-2.5 py-1 rounded-lg border transition-colors motion-reduce:transition-none cursor-pointer ${
                         formData.strength === preset.val
-                          ? "bg-amber-600 text-white border-amber-600 shadow-xs"
+                          ? "bg-amber-600 text-white border-amber-600 shadow-sm"
                           : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700"
                       }`}
                     >
@@ -477,7 +477,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
                 type="button"
                 onClick={handleDelete}
                 disabled={isSaving || isDeleting}
-                className="px-4 py-2.5 bg-red-50 hover:bg-red-100 dark:bg-red-950/50 dark:hover:bg-red-900/60 text-red-600 dark:text-red-400 rounded-2xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-all border border-red-200 dark:border-red-900 shadow-2xs hover:shadow-sm"
+                className="px-4 py-2.5 bg-red-50 hover:bg-red-100 dark:bg-red-950/50 dark:hover:bg-red-900/60 text-red-600 dark:text-red-400 rounded-2xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors motion-reduce:transition-none border border-red-200 dark:border-red-900 shadow-sm hover:shadow-sm"
               >
                 <Trash2 className="w-4 h-4" />
                 <span>{isDeleting ? "Deleting…" : "Delete Section"}</span>
@@ -497,7 +497,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
               <button
                 type="submit"
                 disabled={isSaving || isDeleting || loadingReferences || branches.length === 0 || academicYears.length === 0}
-                className="px-6 py-2.5 bg-gradient-to-r from-amber-600 via-orange-600 to-rose-600 hover:from-amber-700 hover:via-orange-700 hover:to-rose-700 text-white rounded-2xl text-xs font-semibold shadow-lg shadow-amber-500/25 hover:shadow-xl hover:shadow-amber-500/35 cursor-pointer transition-colors inline-flex items-center gap-2 disabled:cursor-not-allowed disabled:opacity-60"
+                className="it-button it-button-primary"
               >
                 {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
                 <span>{isSaving ? "Saving…" : editingSection ? "Update Section Cohort" : "Register Student Section"}</span>

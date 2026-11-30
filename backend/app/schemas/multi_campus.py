@@ -212,6 +212,11 @@ class BreakWindowInput(BaseModel):
         return out
 
 
+# Backward-compatible name used by institution bootstrap payloads and services.
+# The multi-campus schema rename must not make the API router fail at import time.
+BreakDefinition = BreakWindowInput
+
+
 class TimeGridPresetRequest(BaseModel):
     preset_key: TIMEGRID_PRESETS = "CUSTOM"
     shift_code: str = Field(default="REGULAR", min_length=1, max_length=20)

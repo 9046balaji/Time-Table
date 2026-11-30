@@ -17,6 +17,19 @@ const subject = {
 };
 
 describe('CurriculumEditModal', () => {
+  it('caps practical courses at two consecutive periods and bounds hour entry', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(<CurriculumEditModal isOpen editingSubject={subject} onClose={vi.fn()} onSave={onSave} />);
+    expect(screen.getByText('Up to 2 Consecutive Periods • Computer / GPU Lab')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Practical Lab (P)'));
+    const hours = screen.getByRole('spinbutton', { name: 'Practical hours per week' });
+    expect(hours).toHaveAttribute('step', '1');
+    fireEvent.change(hours, { target: { value: '99' } });
+    expect(hours).toHaveValue(10);
+    fireEvent.click(screen.getByRole('button', { name: 'Update Course Specification' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ lab_hours: 10, requires_consecutive: 2 })));
+  });
+
   it('opens, closes and reopens the same mounted dialog without changing hook order', () => {
     const props = { editingSubject: subject, onClose: vi.fn(), onSave: vi.fn() };
     const { rerender } = render(<CurriculumEditModal {...props} isOpen={false} />);

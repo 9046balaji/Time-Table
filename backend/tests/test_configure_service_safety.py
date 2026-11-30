@@ -165,18 +165,17 @@ async def test_create_section_respects_explicit_branch_and_year():
 
 @pytest.mark.asyncio
 @pytest.mark.no_db
-async def test_failed_settings_write_does_not_update_process_cache(monkeypatch):
+async def test_unsupported_settings_write_does_not_update_process_cache(monkeypatch):
     initial_cache = deepcopy(ConfigureService._SETTINGS_CACHE_BY_TENANT)
     monkeypatch.setattr(ConfigureService, "_SETTINGS_CACHE_BY_TENANT", deepcopy(initial_cache))
     service, db = _service_with_db()
-    db.execute.return_value = _QueryResult()
-    db.commit.side_effect = RuntimeError("commit failed")
 
-    with pytest.raises(RuntimeError, match="commit failed"):
+    with pytest.raises(ValueError, match="Unsupported system settings categories: academic_policies"):
         await service.save_system_settings({"academic_policies": {"max_asst_prof_hours": 19}})
 
     assert ConfigureService._SETTINGS_CACHE_BY_TENANT == initial_cache
-    db.rollback.assert_awaited_once()
+    db.execute.assert_not_awaited()
+    db.commit.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -188,7 +187,7 @@ async def test_system_settings_fail_closed_without_authenticated_tenant(monkeypa
     with pytest.raises(ValueError, match="authenticated institution context"):
         await service.get_system_settings()
     with pytest.raises(ValueError, match="authenticated institution context"):
-        await service.save_system_settings({"theme": {"theme_mode": "dark"}})
+        await service.save_system_settings({"profile": {"name": "Coordinator"}})
     db.execute.assert_not_awaited()
     db.commit.assert_not_awaited()
 
@@ -226,6 +225,84 @@ async def test_assignment_demand_uses_year_specific_section_capacity():
     )
 
     with pytest.raises(CapacityExceededException, match="2nd-year section limit of 36"):
+        await service.batch_assign_section_subject(payload)
+
+    db.commit.assert_not_awaited()
+
+
+def test_assignment_request_can_round_trip_legacy_practical_override():
+    payload = SectionSubjectMapRequest(
+        section_id=7,
+        subject_id=21,
+        lecture_slots_needed=0,
+        tutorial_slots_needed=0,
+        lab_slots_needed=4,
+        lab_consecutive_override=3,
+    )
+    assert payload.lab_consecutive_override == 3
+
+
+@pytest.mark.asyncio
+async def test_assignment_update_preserves_unchanged_legacy_practical_override():
+    service, db = _service_with_db()
+    section = SimpleNamespace(id=7, year_level=2, institution_id=1)
+    assignment = SimpleNamespace(
+        id=55,
+        section_id=7,
+        subject_id=21,
+        lecture_faculty_id=None,
+        tutorial_faculty_id=None,
+        lab_lead_faculty_id=None,
+        lab_co_faculty_ids=[],
+        lecture_slots_needed=0,
+        tutorial_slots_needed=0,
+        lab_slots_needed=4,
+        lab_consecutive_override=3,
+        updated_at=None,
+    )
+    service.section_repo.get_by_id = AsyncMock(return_value=section)
+    db.get.return_value = SimpleNamespace(id=21, institution_id=1)
+    db.execute.side_effect = [
+        _QueryResult(rows=[]),
+        _QueryResult(scalar_one_or_none_value=assignment),
+    ]
+    service._invalidate_entity_caches = AsyncMock()
+    payload = SectionSubjectMapRequest(
+        section_id=7,
+        subject_id=21,
+        lecture_slots_needed=0,
+        tutorial_slots_needed=0,
+        lab_slots_needed=4,
+        lab_consecutive_override=3,
+    )
+
+    result = await service.batch_assign_section_subject(payload)
+
+    assert assignment.lab_consecutive_override == 3
+    assert result.lab_consecutive_override == 3
+    db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_assignment_update_cannot_change_override_to_legacy_value():
+    service, db = _service_with_db()
+    service.section_repo.get_by_id = AsyncMock(return_value=SimpleNamespace(year_level=2, institution_id=1))
+    db.get.return_value = SimpleNamespace(id=21, institution_id=1)
+    assignment = SimpleNamespace(lab_consecutive_override=2)
+    db.execute.side_effect = [
+        _QueryResult(rows=[]),
+        _QueryResult(scalar_one_or_none_value=assignment),
+    ]
+    payload = SectionSubjectMapRequest(
+        section_id=7,
+        subject_id=21,
+        lecture_slots_needed=0,
+        tutorial_slots_needed=0,
+        lab_slots_needed=4,
+        lab_consecutive_override=3,
+    )
+
+    with pytest.raises(ConflictException, match="legacy values"):
         await service.batch_assign_section_subject(payload)
 
     db.commit.assert_not_awaited()

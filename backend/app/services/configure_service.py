@@ -70,6 +70,22 @@ class ConfigureService:
         return stmt
 
     @staticmethod
+    def _validate_lab_consecutive_override(value: Any) -> None:
+        """Reject override values outside the hard two-period practical limit."""
+        if value is not None and (type(value) is not int or value < 1 or value > 2):
+            raise ConflictException(
+                "Practical consecutive-period override (lab_consecutive_override) must be 1 or 2 periods."
+            )
+
+    @staticmethod
+    def _validate_subject_consecutive(value: Any) -> None:
+        """Keep course-level practical defaults within the HC-08 limit."""
+        if value is not None and (type(value) is not int or value < 1 or value > 2):
+            raise ConflictException(
+                "Subject practical consecutive-period default must be 1 or 2 periods."
+            )
+
+    @staticmethod
     async def _invalidate_entity_caches(entity_type: str, institution_id: Optional[int] = None) -> None:
         """Invalidate both solver context and API entity caches across workers after mutations."""
         from app.services.constraint_context_service import ConstraintContextService
@@ -547,6 +563,7 @@ class ConfigureService:
         return []
 
     async def create_subject(self, payload: SubjectCreate) -> SubjectResponse:
+        self._validate_subject_consecutive(getattr(payload, "requires_consecutive", None))
         existing = await self.db.execute(
             self._scope_inst(
                 select(Subject.id).where(func.upper(Subject.code) == payload.code.strip().upper()),
@@ -561,6 +578,7 @@ class ConfigureService:
         return SubjectResponse.model_validate(created)
 
     async def update_subject(self, subject_id: int, payload: SubjectUpdate) -> SubjectResponse:
+        self._validate_subject_consecutive(getattr(payload, "requires_consecutive", None))
         current = await self.subject_repo.get_by_id(subject_id, lock_for_update=True)
         if current is None:
             raise ResourceNotFoundException("Subject curriculum", subject_id)
@@ -898,6 +916,9 @@ class ConfigureService:
     # SECTION-SUBJECT TEAM MAPPING
     # ---------------------------------------------------------
     async def batch_assign_section_subject(self, payload: SectionSubjectMapRequest) -> SectionSubjectMapResponse:
+        requested_override = getattr(payload, "lab_consecutive_override", None)
+        if requested_override is not None and (type(requested_override) is not int or requested_override < 1 or requested_override > 3):
+            self._validate_lab_consecutive_override(requested_override)
         section = await self.section_repo.get_by_id(payload.section_id, lock_for_update=True)
         if not section:
             raise ResourceNotFoundException("Section", payload.section_id)
@@ -946,6 +967,17 @@ class ConfigureService:
                 SectionSubject,
             )
         )).scalar_one_or_none()
+        requested_override = getattr(payload, "lab_consecutive_override", None)
+        if requested_override is not None and requested_override > 2:
+            # Preserve legacy rows through read/edit/no-op workflows, while
+            # preventing creation or mutation of an above-policy value.
+            if sec_sub is None or sec_sub.lab_consecutive_override != requested_override:
+                raise ConflictException(
+                    "Practical overrides above 2 periods are legacy values and can only be retained unchanged. "
+                    "Set the override to 1 or 2 periods to revise it."
+                )
+        else:
+            self._validate_lab_consecutive_override(requested_override)
         previous_slots = 0 if sec_sub is None else (
             sec_sub.lecture_slots_needed + sec_sub.tutorial_slots_needed + sec_sub.lab_slots_needed
         )
@@ -1012,6 +1044,21 @@ class ConfigureService:
         source_rows = source_result.scalars().all()
         if not source_rows:
             raise ConflictException("The selected template section has no curriculum assignments to copy.")
+        invalid_overrides = [
+            row.id for row in source_rows
+            if getattr(row, "lab_consecutive_override", None) is not None
+            and (
+                type(row.lab_consecutive_override) is not int
+                or row.lab_consecutive_override < 1
+                or row.lab_consecutive_override > 2
+            )
+        ]
+        if invalid_overrides:
+            raise ConflictException(
+                "The selected curriculum template contains practical overrides above the two-period limit "
+                f"or otherwise invalid (assignment IDs: {', '.join(map(str, invalid_overrides))}). "
+                "Correct those assignments before cloning the template."
+            )
 
         target_count = (await self.db.execute(
             self._scope_inst(select(func.count()).select_from(SectionSubject).where(SectionSubject.section_id == payload.target_section_id), SectionSubject)
@@ -1272,6 +1319,7 @@ class ConfigureService:
                         "slot_type": row.get("slot_type") or "L",
                         "requires_consecutive": int(row["requires_consecutive"]) if row.get("requires_consecutive") else None,
                     })
+                    self._validate_subject_consecutive(payload.requires_consecutive)
                     if payload.code.upper() in existing_codes or payload.code.upper() in seen_codes:
                         raise ValueError(f"Course code '{payload.code}' already exists in the database or this file.")
                     if payload.dept_id is not None and payload.dept_id not in department_ids:
@@ -1375,6 +1423,9 @@ class ConfigureService:
                     "lab_co_faculty_ids": co_faculty_ids,
                     "lab_consecutive_override": int(row["lab_consecutive_override"]) if row.get("lab_consecutive_override") else None,
                 })
+                # CSV import creates ORM rows directly, so keep the service guard
+                # even though the request schema also validates this field.
+                self._validate_lab_consecutive_override(payload.lab_consecutive_override)
                 if payload.section_id not in section_years:
                     raise ValueError(f"Section ID {payload.section_id} does not exist.")
                 if payload.subject_id not in subject_ids:
@@ -1442,7 +1493,7 @@ class ConfigureService:
                 imported_count=0,
                 valid_count=len(accepted_rows),
                 total_rows=total_rows,
-                errors=[f"Import transaction failed: {error}"],
+                errors=["Import transaction failed. No records were imported; please retry or contact support."],
                 message="Nothing was imported because the database transaction failed.",
             )
         inst_id = self._tenant_id()

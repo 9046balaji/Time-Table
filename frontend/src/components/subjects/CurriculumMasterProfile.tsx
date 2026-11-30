@@ -19,6 +19,7 @@ import { CurriculumEditModal } from "./CurriculumEditModal";
 interface CurriculumMasterProfileProps {
   subjectList: Subject[];
   initialSearch?: string;
+  initialSubjectId?: number | null;
   activeVersionId?: number | string;
   activeVersionLabel?: string;
   onAddSubject?: (newSub: Partial<Subject>) => Promise<void>;
@@ -29,6 +30,7 @@ interface CurriculumMasterProfileProps {
 export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = ({
   subjectList,
   initialSearch = "",
+  initialSubjectId = null,
   activeVersionId,
   activeVersionLabel,
   onAddSubject,
@@ -36,7 +38,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
   onDeleteSubject
 }) => {
   const [searchQuery, setSearchQuery] = useState(initialSearch || "");
-  const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
+  const [viewMode, setViewMode] = useState<"grid" | "table">("table");
   const [quickFilter, setQuickFilter] = useState<"ALL" | "LEC" | "LAB" | "GPU">("ALL");
   const [sortBy, setSortBy] = useState<"CODE_ASC" | "CODE_DESC" | "NAME_ASC" | "NAME_DESC" | "HOURS_DESC" | "HOURS_ASC">("CODE_ASC");
 
@@ -48,6 +50,15 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
 
   // Selected Subject for Centered Master Dossier Modal
   const [selectedSubject, setSelectedSubject] = useState<Subject | null>(null);
+  const appliedInitialSubjectId = React.useRef<number | null>(null);
+  useEffect(() => {
+    if (initialSubjectId == null || appliedInitialSubjectId.current === initialSubjectId) return;
+    const targetSubject = subjectList.find((subject) => subject.id === initialSubjectId);
+    if (targetSubject) {
+      setSelectedSubject(targetSubject);
+      appliedInitialSubjectId.current = initialSubjectId;
+    }
+  }, [initialSubjectId, subjectList]);
 
   // Edit Modal State
   const [showEditModal, setShowEditModal] = useState(false);
@@ -199,116 +210,127 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
         </div>
       )}
       {/* HEADER ACTION & SEARCH TOOLBAR */}
-      <div className="bg-white dark:bg-slate-900 p-2.5 sm:p-3 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5">
-        <div className="relative w-full sm:w-72 shrink-0">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
-          <input
-            type="text"
-            placeholder="Search course code, full title..."
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setCurrentPage(1);
-            }}
-            className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-purple-500 text-slate-900 dark:text-white"
-          />
+      <div className="bg-white dark:bg-[#0f1011] p-3.5 rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="relative w-full sm:flex-1 sm:max-w-sm">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#64748d] dark:text-[#8a8f98]" aria-hidden="true" />
+            <input
+              type="text"
+              aria-label="Search courses"
+              placeholder="Search course code, full title…"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="w-full h-9 pl-8 pr-3 bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] rounded-lg text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] text-[#0d253d] dark:text-[#f7f8f8] placeholder:text-[#64748d] dark:placeholder:text-[#8a8f98]"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+            <select
+              aria-label="Sort courses"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+              className="h-9 px-2.5 rounded-lg bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] cursor-pointer"
+            >
+              <option value="CODE_ASC">Sort: Code A–Z</option>
+              <option value="CODE_DESC">Sort: Code Z–A</option>
+              <option value="NAME_ASC">Sort: Title A–Z</option>
+              <option value="NAME_DESC">Sort: Title Z–A</option>
+              <option value="HOURS_DESC">Sort: Weekly periods ↓</option>
+              <option value="HOURS_ASC">Sort: Weekly periods ↑</option>
+            </select>
+
+            <div className="flex h-9 items-center bg-[#f6f9fc] dark:bg-[#141516] p-0.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a]">
+              <button
+                type="button"
+                onClick={() => setViewMode("grid")}
+                title="Grid View"
+                aria-label="Show courses as cards"
+                aria-pressed={viewMode === "grid"}
+                className={`p-1.5 rounded-md transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
+                  viewMode === "grid"
+                    ? "bg-white dark:bg-[#0f1011] text-[#533afd] dark:text-indigo-300 shadow-sm font-bold"
+                    : "text-[#64748d] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("table")}
+                title="Table View"
+                aria-label="Show courses as a table"
+                aria-pressed={viewMode === "table"}
+                className={`p-1.5 rounded-md transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
+                  viewMode === "table"
+                    ? "bg-white dark:bg-[#0f1011] text-[#533afd] dark:text-indigo-300 shadow-sm font-bold"
+                    : "text-[#64748d] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
+                }`}
+              >
+                <List className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <button
+              onClick={handleOpenAddModal}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#533afd] hover:bg-[#442be0] px-3.5 text-xs font-semibold text-white transition-colors motion-reduce:transition-none whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] focus-visible:ring-offset-2"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Add Course
+            </button>
+          </div>
         </div>
 
         {/* Quick Category Filters */}
-        <div className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto no-scrollbar">
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-[#e3e8ee] dark:border-[#23252a] pt-2.5">
           <button
+            type="button"
             onClick={() => { setQuickFilter("ALL"); setCurrentPage(1); }}
-            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            aria-pressed={quickFilter === "ALL"}
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "ALL"
-                ? "bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs"
-                : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                ? "bg-[#0d253d] dark:bg-[#f7f8f8] text-white dark:text-[#0d253d] shadow-sm"
+                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
             All ({subjectList.length})
           </button>
           <button
+            type="button"
             onClick={() => { setQuickFilter("LEC"); setCurrentPage(1); }}
-            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            aria-pressed={quickFilter === "LEC"}
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "LEC"
-                ? "bg-blue-600 text-white shadow-xs"
-                : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                ? "bg-[#533afd] text-white shadow-sm"
+                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
             Theory Lectures
           </button>
           <button
+            type="button"
             onClick={() => { setQuickFilter("LAB"); setCurrentPage(1); }}
-            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            aria-pressed={quickFilter === "LAB"}
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "LAB"
-                ? "bg-emerald-600 text-white shadow-xs"
-                : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                ? "bg-[#533afd] text-white shadow-sm"
+                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
             Practical Labs
           </button>
           <button
+            type="button"
             onClick={() => { setQuickFilter("GPU"); setCurrentPage(1); }}
-            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            aria-pressed={quickFilter === "GPU"}
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "GPU"
-                ? "bg-amber-600 text-white shadow-xs"
-                : "bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
+                ? "bg-amber-600 text-white shadow-sm"
+                : "bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70"
             }`}
           >
-            <Cpu className="w-3 h-3 inline mr-1" /> GPU AI/ML
-          </button>
-        </div>
-
-        {/* Sort + View Toggle & Add Button */}
-        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-          <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-            className="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-purple-500 cursor-pointer"
-          >
-            <option value="CODE_ASC">Sort: Code A–Z</option>
-            <option value="CODE_DESC">Sort: Code Z–A</option>
-            <option value="NAME_ASC">Sort: Title A–Z</option>
-            <option value="NAME_DESC">Sort: Title Z–A</option>
-            <option value="HOURS_DESC">Sort: Weekly periods ↓</option>
-            <option value="HOURS_ASC">Sort: Weekly periods ↑</option>
-          </select>
-
-          <div className="flex bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700">
-            <button
-              type="button"
-              onClick={() => setViewMode("grid")}
-              title="Grid View"
-              aria-label="Show courses as cards"
-              aria-pressed={viewMode === "grid"}
-              className={`p-1 rounded-md transition-colors cursor-pointer ${
-                viewMode === "grid"
-                  ? "bg-white dark:bg-slate-900 text-purple-600 shadow-2xs font-bold"
-                  : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
-              }`}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("table")}
-              title="Table View"
-              aria-label="Show courses as a table"
-              aria-pressed={viewMode === "table"}
-              className={`p-1 rounded-md transition-colors cursor-pointer ${
-                viewMode === "table"
-                  ? "bg-white dark:bg-slate-900 text-purple-600 shadow-2xs font-bold"
-                  : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
-              }`}
-            >
-              <List className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <button
-            onClick={handleOpenAddModal}
-            className="inline-flex items-center gap-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white px-3 py-1.5 rounded-xl font-bold text-xs shadow-sm hover:shadow-md transition-all cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" /> Add Course
+            <Cpu className="w-3 h-3 inline mr-1" aria-hidden="true" /> GPU AI/ML
           </button>
         </div>
       </div>
@@ -323,28 +345,37 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
             return (
               <div
                 key={sub.id || sub.code}
+                role="button"
+                tabIndex={0}
+                aria-label={`Inspect course ${sub.code}: ${sub.full_name || sub.name}`}
                 onClick={() => setSelectedSubject(sub)}
-                className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-purple-500/60 dark:hover:border-purple-500/60 hover:shadow-md  transition-all duration-200 cursor-pointer relative flex flex-col justify-between min-h-[190px]"
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    setSelectedSubject(sub);
+                  }
+                }}
+                className="group bg-white dark:bg-[#0f1011] p-4 rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] hover:border-[#533afd]/60 dark:hover:border-indigo-400/60 hover:shadow-md transition-[border-color,box-shadow] duration-200 motion-reduce:transition-none cursor-pointer relative flex flex-col justify-between min-h-[190px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] focus-visible:ring-offset-2"
               >
                 <div>
                   {/* Header Tag */}
                   <div className="flex justify-between items-start mb-2">
-                    <span className="text-xs font-semibold text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/80 px-2.5 py-0.5 rounded-lg border border-purple-200 dark:border-purple-800 font-mono">
+                    <span className="text-xs font-semibold text-[#533afd] dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/60 px-2.5 py-0.5 rounded-lg border border-indigo-200/80 dark:border-indigo-800/70 font-mono">
                       {sub.code}
                     </span>
 
                     {sub.gpu_required ? (
                       <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 px-2 py-0.5 rounded-md border border-amber-200 dark:border-amber-800">
-                        <Cpu className="w-3 h-3 text-amber-600" /> GPU Required
+                        <Cpu className="w-3 h-3 text-amber-600" aria-hidden="true" /> GPU Required
                       </span>
                     ) : (
-                      <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      <span className="text-xs font-semibold text-[#64748d] dark:text-[#8a8f98]">
                         {isLab ? "Practical Lab" : "Lecture Subject"}
                       </span>
                     )}
                   </div>
 
-                  <h3 className="font-semibold text-slate-900 dark:text-white text-base group-hover:text-purple-600 dark:group-hover:text-purple-400 transition-colors">
+                  <h3 className="font-semibold text-[#0d253d] dark:text-[#f7f8f8] text-base group-hover:text-[#533afd] dark:group-hover:text-indigo-300 transition-colors motion-reduce:transition-none">
                     {sub.full_name || sub.name}
                   </h3>
 
@@ -375,10 +406,10 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
           })}
         </div>
       ) : (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
+        <div className="bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-2xl shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase text-xs font-bold tracking-wider">
+              <thead className="bg-[#f6f9fc] dark:bg-[#141516] border-b border-[#e3e8ee] dark:border-[#23252a] text-[#64748d] dark:text-[#8a8f98] uppercase text-xs font-bold tracking-wider">
                 <tr>
                   <th className="py-3.5 px-4">Course Code</th>
                   <th className="py-3.5 px-4">Course Full Name</th>
@@ -440,21 +471,23 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
                       <td className="py-3.5 px-4 text-right">
                         <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
                           <button
+                            type="button"
                             onClick={() => handleOpenEditModal(sub)}
-                            className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-purple-600 hover:bg-purple-50 dark:hover:bg-purple-950/40 rounded-lg transition-colors cursor-pointer"
+                            className="p-2 text-[#64748d] dark:text-[#8a8f98] hover:text-[#533afd] dark:hover:text-indigo-300 hover:bg-[#f6f9fc] dark:hover:bg-[#18191a] rounded-lg transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+                            aria-label={`Edit course ${sub.code}`}
                             title="Edit Course"
                           >
-                            <Edit className="w-3.5 h-3.5" />
+                            <Edit className="w-3.5 h-3.5" aria-hidden="true" />
                           </button>
                           {onDeleteSubject && (
                             <button
                               type="button"
                               onClick={() => void handleDeleteTableSubject(sub)}
-                              className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors cursor-pointer"
+                              className="p-2 text-[#64748d] dark:text-[#8a8f98] hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                               aria-label={`Delete course ${sub.code}`}
                               title="Delete Course"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
                           )}
                         </div>
@@ -470,15 +503,16 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
 
       {/* Pagination Controls */}
       {totalPages > 1 && (
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm text-xs font-medium">
-          <span className="text-slate-500 dark:text-slate-400">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white dark:bg-[#0f1011] p-4 rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] shadow-sm text-xs font-medium">
+          <span className="text-[#64748d] dark:text-[#8a8f98] tabular-nums">
             Showing <strong>{(currentPage - 1) * itemsPerPage + 1}</strong> to <strong>{Math.min(currentPage * itemsPerPage, filteredSubjects.length)}</strong> of <strong>{filteredSubjects.length}</strong> active curriculum courses
           </span>
           <div className="flex items-center gap-1.5">
             <button
+              type="button"
               disabled={currentPage === 1}
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-              className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 disabled:opacity-40 font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition-all cursor-pointer flex items-center gap-1"
+              className="px-3 py-1.5 rounded-xl bg-[#f6f9fc] dark:bg-[#141516] text-[#0d253d] dark:text-[#f7f8f8] border border-[#e3e8ee] dark:border-[#23252a] disabled:opacity-40 font-bold hover:bg-[#eef2f7] dark:hover:bg-[#18191a] transition-colors motion-reduce:transition-none cursor-pointer flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
             >
               ← <span>Prev</span>
             </button>
@@ -491,14 +525,15 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
                   return (
                     <React.Fragment key={page}>
                       {prev && page - prev > 1 && (
-                        <span className="px-1 text-slate-500 dark:text-slate-400">...</span>
+                        <span className="px-1 text-[#64748d] dark:text-[#8a8f98]">…</span>
                       )}
                       <button
+                        type="button"
                         onClick={() => setCurrentPage(page)}
-                        className={`w-8 h-8 rounded-xl font-bold text-xs transition-all cursor-pointer ${
+                        className={`w-8 h-8 rounded-xl font-bold text-xs tabular-nums transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
                           currentPage === page
-                            ? "bg-purple-600 text-white shadow-sm"
-                            : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                            ? "bg-[#533afd] text-white shadow-sm"
+                            : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
                         }`}
                       >
                         {page}
@@ -509,9 +544,10 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
             </div>
 
             <button
+              type="button"
               disabled={currentPage === totalPages}
               onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-              className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 disabled:opacity-40 font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition-all cursor-pointer flex items-center gap-1"
+              className="px-3 py-1.5 rounded-xl bg-[#f6f9fc] dark:bg-[#141516] text-[#0d253d] dark:text-[#f7f8f8] border border-[#e3e8ee] dark:border-[#23252a] disabled:opacity-40 font-bold hover:bg-[#eef2f7] dark:hover:bg-[#18191a] transition-colors motion-reduce:transition-none cursor-pointer flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
             >
               <span>Next</span> →
             </button>

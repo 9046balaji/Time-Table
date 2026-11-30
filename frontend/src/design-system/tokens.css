@@ -1,22 +1,22 @@
 /* design-system/tokens.css — VFSTR Timetable Scheduler Design Tokens */
 
 :root {
-  /* Brand & Core Palette */
-  --color-primary:        #1E40AF;   /* Deep university blue */
-  --color-primary-light:  #3B82F6;
-  --color-primary-dark:   #1E3A8A;
+  /* Brand & Core Palette (aligned with Stripe/Linear surface system) */
+  --color-primary:        #533afd;   /* Signature indigo CTA */
+  --color-primary-light:  #665efd;
+  --color-primary-dark:   #4434d4;
   --color-on-primary:     #FFFFFF;
   --color-secondary:      #7C3AED;   /* AI/ML violet accent */
   --color-secondary-light:#8B5CF6;
   --color-success:        #059669;   /* No-clash green */
   --color-warning:        #D97706;   /* Soft constraint amber */
   --color-danger:         #DC2626;   /* Hard constraint clash red */
-  --color-surface:        #F8FAFC;   /* Page background */
+  --color-surface:        #F6F9FC;   /* Page background */
   --color-card:           #FFFFFF;
-  --color-border:         #E2E8F0;
-  --color-border-subtle:  #F1F5F9;
-  --color-text-primary:   #0F172A;
-  --color-text-muted:     #64748B;
+  --color-border:         #E3E8EE;
+  --color-border-subtle:  #EEF2F7;
+  --color-text-primary:   #0D253D;
+  --color-text-muted:     #64748D;
   --color-outcome-surface: var(--color-surface);
   --color-outcome-border:  var(--color-border);
   --color-outcome-text:    var(--color-text-primary);
@@ -67,12 +67,12 @@
 
 [data-theme="dark"],
 .dark {
-  --color-surface:        #1E293B;
-  --color-card:           #0F172A;
-  --color-border:         #334155;
-  --color-border-subtle:  #161E2E;
-  --color-text-primary:   #F8FAFC;
-  --color-text-muted:     #94A3B8;
+  --color-surface:        #07080A;
+  --color-card:           #0F1011;
+  --color-border:         #23252A;
+  --color-border-subtle:  #18191B;
+  --color-text-primary:   #F7F8F8;
+  --color-text-muted:     #8A8F98;
   --color-outcome-surface: var(--color-surface);
   --color-outcome-border:  var(--color-border);
   --color-outcome-text:    var(--color-text-primary);

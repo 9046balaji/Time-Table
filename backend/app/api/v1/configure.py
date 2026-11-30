@@ -30,11 +30,14 @@ from app.schemas.institutional_configure import (
     BulkMasterStateRequest,
 )
 from app.services.institutional_configure_service import InstitutionalConfigureService
-from app.core.auth import get_current_user
+from app.core.auth import get_current_user, require_roles
 from app.services.master_data_audit import MASTER_TABLES
 from app.models.audit_log import AuditLog
 from app.services.master_data_revision import check_master_revision, guard_master_write
-from app.services.master_data_readiness import master_data_readiness
+from app.services.master_data_readiness import (
+    master_data_readiness,
+    master_data_reconciliation_preview,
+)
 from app.services.master_data_impact import master_data_impact
 from app.services.master_data_bulk import bulk_master_state
 
@@ -44,6 +47,12 @@ router = APIRouter()
 @router.get("/readiness")
 async def get_master_data_readiness(db: AsyncSession = Depends(get_db)):
     return await master_data_readiness(db)
+
+
+@router.get("/reconciliation-preview")
+async def get_master_data_reconciliation_preview(db: AsyncSession = Depends(get_db)):
+    """Return a tenant-scoped proposal report; this endpoint never writes rows."""
+    return await master_data_reconciliation_preview(db)
 
 
 @router.get("/impact")

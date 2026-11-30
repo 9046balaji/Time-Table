@@ -25,6 +25,7 @@ import { VenueEditModal } from "./VenueEditModal";
 interface VenueMasterProfileProps {
   roomList: Room[];
   initialSearch?: string;
+  initialVenueId?: number | null;
   activeVersionId?: number | string;
   activeVersionLabel?: string;
   loading?: boolean;
@@ -40,6 +41,7 @@ interface VenueMasterProfileProps {
 export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
   roomList,
   initialSearch = "",
+  initialVenueId = null,
   activeVersionId,
   activeVersionLabel,
   loading = false,
@@ -51,8 +53,9 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
   onImportRooms,
   onExportRooms
 }) => {
+  const countLabel = (count: number) => loading ? '…' : loadError ? '—' : String(count);
   const [searchQuery, setSearchQuery] = useState(initialSearch || "");
-  const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
+  const [viewMode, setViewMode] = useState<"grid" | "table">("table");
   const [quickFilter, setQuickFilter] = useState<"ALL" | "CLASS" | "LAB" | "GPU" | "SPECIAL">("ALL");
   const [sortBy, setSortBy] = useState<"CODE_ASC" | "CAPACITY_DESC" | "CAPACITY_ASC" | "BLOCK_ASC">("CODE_ASC");
 
@@ -64,6 +67,15 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
 
   // Selected Room for Centered Master Dossier Modal
   const [selectedRoom, setSelectedRoom] = useState<Room | null>(null);
+  const appliedInitialVenueId = React.useRef<number | null>(null);
+  useEffect(() => {
+    if (initialVenueId == null || appliedInitialVenueId.current === initialVenueId) return;
+    const targetRoom = roomList.find((room) => room.id === initialVenueId);
+    if (targetRoom) {
+      setSelectedRoom(targetRoom);
+      appliedInitialVenueId.current = initialVenueId;
+    }
+  }, [initialVenueId, roomList]);
   const [roomSchedule, setRoomSchedule] = useState<RoomScheduleEntry[]>([]);
   const [loadingSchedule, setLoadingSchedule] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
@@ -275,154 +287,164 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
   return (
     <div className="space-y-3.5">
       {/* HEADER ACTION & SEARCH TOOLBAR */}
-      <div className="bg-white dark:bg-slate-900 p-2.5 sm:p-3 rounded-xl border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5">
-        <div className="relative w-full sm:w-72 shrink-0">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
-          <input
-            type="text"
-            placeholder="Search venue code, block, floor..."
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setCurrentPage(1);
-            }}
-            className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-emerald-500 text-slate-900 dark:text-white"
-          />
+      <div className="bg-white dark:bg-[#0f1011] p-3.5 rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="relative w-full sm:flex-1 sm:max-w-sm">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#64748d] dark:text-[#8a8f98]" aria-hidden="true" />
+            <input
+              type="text"
+              aria-label="Search venues"
+              placeholder="Search venue code, block, floor…"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="w-full h-9 pl-8 pr-3 bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] rounded-lg text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] text-[#0d253d] dark:text-[#f7f8f8] placeholder:text-[#64748d] dark:placeholder:text-[#8a8f98]"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+            <input
+              ref={importInputRef}
+              type="file"
+              accept=".csv,text/csv"
+              className="sr-only"
+              onChange={(event) => void handleImportFile(event.target.files?.[0])}
+            />
+            {onImportRooms && (
+              <button
+                type="button"
+                disabled={bulkActionPending}
+                onClick={() => importInputRef.current?.click()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a] bg-[#f6f9fc] dark:bg-[#141516] px-2.5 text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] hover:border-[#cbd5e1] dark:hover:border-[#34373e] disabled:opacity-50 transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] cursor-pointer"
+              >
+                <Upload className="h-3.5 w-3.5" aria-hidden="true" /> Import CSV
+              </button>
+            )}
+            {onExportRooms && (
+              <button
+                type="button"
+                disabled={bulkActionPending}
+                onClick={() => void handleExport()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a] bg-[#f6f9fc] dark:bg-[#141516] px-2.5 text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] hover:border-[#cbd5e1] dark:hover:border-[#34373e] disabled:opacity-50 transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" /> Export utilization
+              </button>
+            )}
+            <select
+              aria-label="Sort venues"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+              className="h-9 px-2.5 rounded-lg bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] cursor-pointer"
+            >
+              <option value="CODE_ASC">Sort: Code A–Z</option>
+              <option value="CAPACITY_DESC">Sort: Capacity ↓</option>
+              <option value="CAPACITY_ASC">Sort: Capacity ↑</option>
+              <option value="BLOCK_ASC">Sort: Block A–Z</option>
+            </select>
+
+            <div className="flex h-9 items-center bg-[#f6f9fc] dark:bg-[#141516] p-0.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a]">
+              <button
+                type="button"
+                onClick={() => setViewMode("grid")}
+                title="Grid View"
+                aria-label="Show venues as cards"
+                aria-pressed={viewMode === "grid"}
+                className={`p-1.5 rounded-md transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
+                  viewMode === "grid"
+                    ? "bg-white dark:bg-[#0f1011] text-[#533afd] dark:text-indigo-300 shadow-sm font-bold"
+                    : "text-[#64748d] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("table")}
+                title="Table View"
+                aria-label="Show venues as a table"
+                aria-pressed={viewMode === "table"}
+                className={`p-1.5 rounded-md transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
+                  viewMode === "table"
+                    ? "bg-white dark:bg-[#0f1011] text-[#533afd] dark:text-indigo-300 shadow-sm font-bold"
+                    : "text-[#64748d] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
+                }`}
+              >
+                <List className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <button
+              onClick={handleOpenAddModal}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#533afd] hover:bg-[#442be0] px-3.5 text-xs font-semibold text-white transition-colors motion-reduce:transition-none whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] focus-visible:ring-offset-2"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Add Venue
+            </button>
+          </div>
         </div>
 
         {/* Quick Category Filters */}
-        <div className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto no-scrollbar">
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-[#e3e8ee] dark:border-[#23252a] pt-2.5">
           <button
+            type="button"
             onClick={() => { setQuickFilter("ALL"); setCurrentPage(1); }}
             aria-pressed={quickFilter === "ALL"}
-            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "ALL"
-                ? "bg-slate-900 dark:bg-white text-white dark:text-slate-900 shadow-xs"
-                : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                ? "bg-[#0d253d] dark:bg-[#f7f8f8] text-white dark:text-[#0d253d] shadow-sm"
+                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
-            All ({roomList.length})
+            All ({countLabel(roomList.length)})
           </button>
           <button
+            type="button"
             onClick={() => { setQuickFilter("CLASS"); setCurrentPage(1); }}
             aria-pressed={quickFilter === "CLASS"}
-            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "CLASS"
-                ? "bg-blue-600 text-white shadow-xs"
-                : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                ? "bg-[#533afd] text-white shadow-sm"
+                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
-            Classrooms ({roomList.filter((r) => (r.room_type || "").toLowerCase().includes("class") && !r.gpu_capable).length})
+            Classrooms ({countLabel(roomList.filter((r) => (r.room_type || "").toLowerCase().includes("class") && !r.gpu_capable).length)})
           </button>
           <button
+            type="button"
             onClick={() => { setQuickFilter("LAB"); setCurrentPage(1); }}
             aria-pressed={quickFilter === "LAB"}
-            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "LAB"
-                ? "bg-emerald-600 text-white shadow-xs"
-                : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                ? "bg-[#533afd] text-white shadow-sm"
+                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
-            Computer Labs ({roomList.filter((r) => ((r.room_type || "").toLowerCase().includes("lab") || (r.room_type || "").toLowerCase().includes("computer")) && !r.gpu_capable && !(r.room_type || "").toLowerCase().includes("gpu")).length})
+            Computer Labs ({countLabel(roomList.filter((r) => ((r.room_type || "").toLowerCase().includes("lab") || (r.room_type || "").toLowerCase().includes("computer")) && !r.gpu_capable && !(r.room_type || "").toLowerCase().includes("gpu")).length)})
           </button>
           <button
+            type="button"
             onClick={() => { setQuickFilter("GPU"); setCurrentPage(1); }}
             aria-pressed={quickFilter === "GPU"}
-            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "GPU"
-                ? "bg-amber-600 text-white shadow-xs"
-                : "bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
+                ? "bg-amber-600 text-white shadow-sm"
+                : "bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70"
             }`}
           >
-            <Cpu className="w-3 h-3 inline mr-1" /> GPU Labs ({roomList.filter((r) => r.gpu_capable || (r.room_type || "").toLowerCase().includes("gpu")).length})
+            <Cpu className="w-3 h-3 inline mr-1" aria-hidden="true" /> GPU Labs ({countLabel(roomList.filter((r) => r.gpu_capable || (r.room_type || "").toLowerCase().includes("gpu")).length)})
           </button>
           <button
+            type="button"
             onClick={() => { setQuickFilter("SPECIAL"); setCurrentPage(1); }}
             aria-pressed={quickFilter === "SPECIAL"}
-            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer ${
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "SPECIAL"
-                ? "bg-purple-600 text-white shadow-xs"
-                : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                ? "bg-[#533afd] text-white shadow-sm"
+                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
-            Special / Virtual ({roomList.filter((r) => ["virtual", "project", "activity", "seminar"].some((k) => (r.room_type || "").toLowerCase().includes(k))).length})
-          </button>
-        </div>
-
-        {/* Sort + View Toggle & Add Button */}
-        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-          <input
-            ref={importInputRef}
-            type="file"
-            accept=".csv,text/csv"
-            className="sr-only"
-            onChange={(event) => void handleImportFile(event.target.files?.[0])}
-          />
-          {onImportRooms && (
-            <button
-              type="button"
-              disabled={bulkActionPending}
-              onClick={() => importInputRef.current?.click()}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300"
-            >
-              <Upload className="h-3.5 w-3.5" /> Import CSV
-            </button>
-          )}
-          {onExportRooms && (
-            <button
-              type="button"
-              disabled={bulkActionPending}
-              onClick={() => void handleExport()}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300"
-            >
-              <Download className="h-3.5 w-3.5" /> Export utilization
-            </button>
-          )}
-          <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-            className="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-emerald-500 cursor-pointer"
-          >
-            <option value="CODE_ASC">Sort: Code A–Z</option>
-            <option value="CAPACITY_DESC">Sort: Capacity ↓</option>
-            <option value="CAPACITY_ASC">Sort: Capacity ↑</option>
-            <option value="BLOCK_ASC">Sort: Block A–Z</option>
-          </select>
-
-          <div className="flex bg-slate-100 dark:bg-slate-800 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700">
-            <button
-              onClick={() => setViewMode("grid")}
-              title="Grid View"
-              aria-label="Show venues as cards"
-              aria-pressed={viewMode === "grid"}
-              className={`p-1 rounded-md transition-all ${
-                viewMode === "grid"
-                  ? "bg-white dark:bg-slate-900 text-emerald-600 shadow-2xs font-bold"
-                  : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
-              }`}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={() => setViewMode("table")}
-              title="Table View"
-              aria-label="Show venues as a table"
-              aria-pressed={viewMode === "table"}
-              className={`p-1 rounded-md transition-all ${
-                viewMode === "table"
-                  ? "bg-white dark:bg-slate-900 text-emerald-600 shadow-2xs font-bold"
-                  : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200"
-              }`}
-            >
-              <List className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <button
-            onClick={handleOpenAddModal}
-            className="inline-flex items-center gap-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white px-3 py-1.5 rounded-xl font-bold text-xs shadow-sm hover:shadow-md transition-all cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" /> Add Venue
+            Special / Virtual ({countLabel(roomList.filter((r) => ["virtual", "project", "activity", "seminar"].some((k) => (r.room_type || "").toLowerCase().includes(k))).length)})
           </button>
         </div>
       </div>
@@ -486,27 +508,27 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                     setSelectedRoom(rm);
                   }
                 }}
-                className="group bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200/80 dark:border-slate-800 hover:border-emerald-500/60 dark:hover:border-emerald-500/60 hover:shadow-md  transition-all duration-200 cursor-pointer relative flex flex-col justify-between min-h-[200px]"
+                className="group bg-white dark:bg-[#0f1011] p-4 rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] hover:border-[#533afd]/60 dark:hover:border-indigo-400/60 hover:shadow-md transition-[border-color,box-shadow] duration-200 motion-reduce:transition-none cursor-pointer relative flex flex-col justify-between min-h-[200px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
               >
                 <div>
                   {/* Header Tag */}
                   <div className="flex justify-between items-start mb-2">
-                    <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/80 px-2.5 py-0.5 rounded-lg border border-emerald-200 dark:border-emerald-800">
+                    <span className="text-xs font-semibold text-[#533afd] dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/60 px-2.5 py-0.5 rounded-lg border border-indigo-200/80 dark:border-indigo-800/70 font-mono">
                       ROOM {rm.code}
                     </span>
 
                     {isGpu ? (
                       <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 px-2 py-0.5 rounded-md border border-amber-200 dark:border-amber-800">
-                        <Cpu className="w-3 h-3 text-amber-600" /> GPU Compute Rig
+                        <Cpu className="w-3 h-3 text-amber-600" aria-hidden="true" /> GPU Compute Rig
                       </span>
                     ) : (
-                      <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      <span className="text-xs font-semibold text-[#64748d] dark:text-[#8a8f98]">
                         {venueTypeLabel}
                       </span>
                     )}
                   </div>
 
-                  <h3 className="font-semibold text-slate-900 dark:text-white text-base group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
+                  <h3 className="font-semibold text-[#0d253d] dark:text-[#f7f8f8] text-base group-hover:text-[#533afd] dark:group-hover:text-indigo-300 transition-colors motion-reduce:transition-none">
                     {rm.block || "Block not recorded"}
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -539,7 +561,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                     {rm.occupied_slots !== undefined && (
                       <div className="w-full bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
                         <div
-                          className={`h-full rounded-full transition-all ${
+                          className={`h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none ${
                             rm.occupied_slots > 48
                               ? 'bg-amber-500'
                               : rm.occupied_slots >= 40
@@ -565,10 +587,10 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
           })}
         </div>
       ) : (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
+        <div className="bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-2xl shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase text-xs font-bold tracking-wider">
+              <thead className="bg-[#f6f9fc] dark:bg-[#141516] border-b border-[#e3e8ee] dark:border-[#23252a] text-[#64748d] dark:text-[#8a8f98] uppercase text-xs font-bold tracking-wider">
                 <tr>
                   <th className="py-3.5 px-4">Room Code</th>
                   <th className="py-3.5 px-4">Venue Type</th>
@@ -650,19 +672,23 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                       <td className="py-3.5 px-4 text-right">
                         <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
                           <button
+                            type="button"
                             onClick={() => handleOpenEditModal(rm)}
-                            className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 rounded-lg transition-colors cursor-pointer"
+                            className="p-2 text-[#64748d] dark:text-[#8a8f98] hover:text-[#533afd] dark:hover:text-indigo-300 hover:bg-[#f6f9fc] dark:hover:bg-[#18191a] rounded-lg transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+                            aria-label={`Edit venue ${rm.code}`}
                             title="Edit Venue"
                           >
-                            <Edit className="w-3.5 h-3.5" />
+                            <Edit className="w-3.5 h-3.5" aria-hidden="true" />
                           </button>
                           {onDeleteRoom && (
                             <button
+                              type="button"
                               onClick={() => handleOpenEditModal(rm)}
-                              className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors cursor-pointer"
+                              className="p-2 text-[#64748d] dark:text-[#8a8f98] hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+                              aria-label={`Delete venue ${rm.code}`}
                               title="Delete Venue"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>
                           )}
                         </div>
@@ -678,15 +704,16 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
 
       {/* Pagination Controls */}
       {!loading && !loadError && totalPages > 1 && (
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm text-xs font-medium">
-          <span className="text-slate-500 dark:text-slate-400">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white dark:bg-[#0f1011] p-4 rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] shadow-sm text-xs font-medium">
+          <span className="text-[#64748d] dark:text-[#8a8f98] tabular-nums">
             Showing <strong>{(currentPage - 1) * itemsPerPage + 1}</strong> to <strong>{Math.min(currentPage * itemsPerPage, filteredRooms.length)}</strong> of <strong>{filteredRooms.length}</strong> active department venues
           </span>
           <div className="flex items-center gap-1.5">
             <button
+              type="button"
               disabled={currentPage === 1}
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-              className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 disabled:opacity-40 font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition-all cursor-pointer flex items-center gap-1"
+              className="px-3 py-1.5 rounded-xl bg-[#f6f9fc] dark:bg-[#141516] text-[#0d253d] dark:text-[#f7f8f8] border border-[#e3e8ee] dark:border-[#23252a] disabled:opacity-40 font-bold hover:bg-[#eef2f7] dark:hover:bg-[#18191a] transition-colors motion-reduce:transition-none cursor-pointer flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
             >
               ← <span>Prev</span>
             </button>
@@ -699,14 +726,15 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                   return (
                     <React.Fragment key={page}>
                       {prev && page - prev > 1 && (
-                        <span className="px-1 text-slate-500 dark:text-slate-400">...</span>
+                        <span className="px-1 text-[#64748d] dark:text-[#8a8f98]">…</span>
                       )}
                       <button
+                        type="button"
                         onClick={() => setCurrentPage(page)}
-                        className={`w-8 h-8 rounded-xl font-bold text-xs transition-all cursor-pointer ${
+                        className={`w-8 h-8 rounded-xl font-bold text-xs tabular-nums transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
                           currentPage === page
-                            ? "bg-emerald-600 text-white shadow-sm"
-                            : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
+                            ? "bg-[#533afd] text-white shadow-sm"
+                            : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
                         }`}
                       >
                         {page}
@@ -717,9 +745,10 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
             </div>
 
             <button
+              type="button"
               disabled={currentPage === totalPages}
               onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-              className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 disabled:opacity-40 font-bold hover:bg-slate-200 dark:hover:bg-slate-700 transition-all cursor-pointer flex items-center gap-1"
+              className="px-3 py-1.5 rounded-xl bg-[#f6f9fc] dark:bg-[#141516] text-[#0d253d] dark:text-[#f7f8f8] border border-[#e3e8ee] dark:border-[#23252a] disabled:opacity-40 font-bold hover:bg-[#eef2f7] dark:hover:bg-[#18191a] transition-colors motion-reduce:transition-none cursor-pointer flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
             >
               <span>Next</span> →
             </button>

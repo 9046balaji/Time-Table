@@ -5,7 +5,32 @@ export interface MasterVersionedRecord {
 
 export interface MasterReadiness {
   counts: Record<string, number>;
-  issues: Array<{ code: string; message: string; tab: string; entity_id: number | null; severity: string }>;
+  issues: Array<{
+    code: string;
+    message: string;
+    tab: string;
+    entity_id: number | null;
+    severity: string;
+    current_values?: Record<string, unknown> | null;
+    reference_ids?: Record<string, unknown> | null;
+    proposed_action?: string | null;
+    entity_type?: 'section' | 'course' | 'faculty' | 'venue' | 'assignment' | 'cohort' | 'institution' | string;
+    target?: {
+      tab?: string;
+      entity_type?: string;
+      entity_id?: number | null;
+      section_id?: number | null;
+      course_id?: number | null;
+      field?: string | null;
+    } | null;
+    expected_values?: Record<string, unknown> | null;
+    source_evidence?: {
+      source?: string;
+      rule_code?: string | null;
+      compared_fields?: string[];
+    } | null;
+    decision_status?: 'ACTION_REQUIRED' | 'REVIEW_REQUIRED' | 'UNRESOLVED_SOURCE_APPROVAL_REQUIRED' | string;
+  }>;
 }
 
 export interface MasterImpact {
