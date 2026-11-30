@@ -88,7 +88,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [keySequence, router]);
 
   return (
-    <div className="flex min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
+    <div className="flex min-h-screen bg-[#f6f9fc] dark:bg-[#07080a] text-[#0d253d] dark:text-[#f4f4f6] transition-colors">
       <Suspense fallback={null}>
         <RouteProgressBar />
       </Suspense>

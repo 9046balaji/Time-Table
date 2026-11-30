@@ -1,0 +1,274 @@
+"""Compact, read-only, tenant/version-scoped evidence for the main dashboard.
+
+This service deliberately returns counts and bounded findings, not timetable rows.
+Curriculum reconciliation uses the same canonical ledger as publication.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+
+from fastapi import HTTPException
+from sqlalchemy import and_, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.faculty import Faculty
+from app.models.room import Room
+from app.models.section import Section
+from app.models.section_subject import SectionSubject
+from app.models.subject import Subject
+from app.models.time_slot import TimeSlot
+from app.models.timetable import TimetableEntry, TimetableVersion
+from app.services.version_lifecycle_service import VersionLifecycleService
+from backend.solver.demand_ledger import CurriculumDemandLedger
+
+
+class DashboardService:
+    @staticmethod
+    def _booked_room_periods(entry_rows, calendar_coordinates) -> int:
+        """Count physical room coordinates, expanding only unprojected spans."""
+        explicit = {
+            (int(section.id), str(slot.day).upper(), int(slot.period), entry.subject_id)
+            for entry, section, _, slot, _ in entry_rows if slot.period is not None
+        }
+        booked = set()
+        for entry, section, _, slot, room in entry_rows:
+            if room is None or not room.is_available or "virtual" in str(room.room_type).lower() or slot.period is None:
+                continue
+            day = str(slot.day).upper()
+            period = int(slot.period)
+            span = max(1, int(entry.span_periods or 1))
+            sibling = span > 1 and any(
+                (int(section.id), day, period + offset, entry.subject_id) in explicit
+                for offset in (-1, 1)
+            )
+            for offset in range(1 if sibling else span):
+                if (day, period + offset) in calendar_coordinates:
+                    booked.add((int(room.id), day, period + offset))
+        return len(booked)
+
+    @staticmethod
+    async def summary(db: AsyncSession, institution_id: int, version_id: int | None = None) -> dict:
+        if type(institution_id) is not int or institution_id < 1:
+            raise HTTPException(status_code=403, detail="Institution scope is required")
+
+        versions = select(TimetableVersion).where(TimetableVersion.institution_id == institution_id)
+        if version_id is not None:
+            version = (await db.execute(versions.where(TimetableVersion.id == version_id))).scalar_one_or_none()
+            if version is None:
+                raise HTTPException(status_code=404, detail="Timetable version not found")
+            selection_basis = "EXPLICIT"
+        else:
+            version = (await db.execute(
+                versions.where(TimetableVersion.is_current.is_(True)).order_by(TimetableVersion.id.desc()).limit(1)
+            )).scalar_one_or_none()
+            selection_basis = "CURRENT"
+            if version is None:
+                version = (await db.execute(versions.order_by(TimetableVersion.id.desc()).limit(1))).scalar_one_or_none()
+                selection_basis = "LATEST_FALLBACK" if version else "NONE"
+
+        active_sections = []
+        entry_rows = []
+        if version is not None:
+            active_sections = (await db.execute(select(Section).where(
+                Section.institution_id == institution_id,
+                Section.academic_year_id == version.academic_year_id,
+                Section.is_active.is_(True),
+            ).order_by(Section.id))).scalars().all()
+            entry_rows = (await db.execute(
+                select(TimetableEntry, Section, Subject, TimeSlot, Room)
+                .join(Section, Section.id == TimetableEntry.section_id)
+                .outerjoin(Subject, and_(Subject.id == TimetableEntry.subject_id,
+                                         Subject.institution_id == institution_id))
+                .join(TimeSlot, TimeSlot.id == TimetableEntry.time_slot_id)
+                .outerjoin(Room, and_(Room.id == TimetableEntry.room_id,
+                                      Room.institution_id == institution_id))
+                .where(
+                    TimetableEntry.institution_id == institution_id,
+                    TimetableEntry.timetable_version_id == version.id,
+                    Section.institution_id == institution_id,
+                    TimeSlot.institution_id == institution_id,
+                )
+                .order_by(TimetableEntry.id)
+            )).all()
+
+        if len(entry_rows) > 20000:
+            raise HTTPException(status_code=422, detail="Version exceeds the bounded dashboard summary size")
+
+        active_section_ids = {int(section.id) for section in active_sections}
+        represented = {int(section.id) for _, section, _, _, _ in entry_rows
+                       if int(section.id) in active_section_ids}
+        roomless = sum(entry.room_id is None for entry, _, _, _, _ in entry_rows)
+        unresolved_room_refs = sum(entry.room_id is not None and room is None
+                                   for entry, _, _, _, room in entry_rows)
+        unavailable_rooms = sum(
+            room is not None and room.is_available is False for _, _, _, _, room in entry_rows
+        )
+        capacity_shortfalls = sum(
+            room is not None and room.capacity < section.strength
+            for _, section, _, _, room in entry_rows
+        )
+
+        # Persisted practical periods can be projected as one row per coordinate
+        # while retaining span_periods=2 metadata on both rows. Expand a span
+        # only when its sibling coordinate is absent.
+        calendar_rows = (await db.execute(select(TimeSlot.day, TimeSlot.period).where(
+            TimeSlot.institution_id == institution_id,
+            TimeSlot.period.is_not(None),
+        ))).all()
+        calendar_coordinates = {(str(day).upper(), int(period)) for day, period in calendar_rows}
+        booked_count = DashboardService._booked_room_periods(entry_rows, calendar_coordinates)
+
+        room_count = await db.scalar(select(func.count(Room.id)).where(Room.institution_id == institution_id))
+        available_room_count = await db.scalar(select(func.count(Room.id)).where(
+            Room.institution_id == institution_id, Room.is_available.is_(True)
+        ))
+        faculty_count = await db.scalar(select(func.count(Faculty.id)).where(Faculty.institution_id == institution_id))
+        subject_count = await db.scalar(select(func.count(Subject.id)).where(Subject.institution_id == institution_id))
+
+        curriculum = await DashboardService._curriculum(db, institution_id, version, active_sections, entry_rows)
+        version_summary = None
+        if version is not None:
+            classification = VersionLifecycleService.classify_version_state(
+                slots_count=len(entry_rows),
+                sections_covered=len(represented),
+                total_active_sections=len(active_sections),
+                hard_violations_count=getattr(version, "hard_violations_count", 0) or 0,
+                is_current=bool(version.is_current),
+                source=getattr(version, "source", None),
+                notes=getattr(version, "notes", None),
+                period_config_snapshot=version.period_config_snapshot,
+                constraint_config_snapshot=version.constraint_config_snapshot,
+                session_contract_snapshot=version.session_contract_snapshot,
+                blank_rooms_count=roomless,
+                blank_faculty_count=0,
+            )
+            publish_block_reasons = list(classification["publish_block_reasons"])
+            if curriculum["status"] != "MEASURED":
+                publish_block_reasons.append("Exact curriculum demand could not be evaluated.")
+            elif not curriculum["is_complete"]:
+                publish_block_reasons.append(
+                    f"Exact curriculum demand is incomplete ({curriculum['missing_periods']} missing, "
+                    f"{curriculum['unmapped_periods']} unmapped)."
+                )
+            version_summary = {
+                "id": version.id,
+                "label": version.version_label,
+                "academic_year_id": version.academic_year_id,
+                "is_current": bool(version.is_current),
+                "selection_basis": selection_basis,
+                "publication_status": classification["publication_status"],
+                "can_publish": len(publish_block_reasons) == 0,
+                "publish_block_reasons": publish_block_reasons,
+                "publication_readiness_scope": "CLASSIFICATION_AND_EXACT_DEMAND_PRECHECK",
+                "sections_covered": len(represented),
+                "total_active_sections": len(active_sections),
+            }
+
+        source_as_of = max(
+            (entry.updated_at for entry, _, _, _, _ in entry_rows if entry.updated_at is not None),
+            default=None,
+        )
+        return {
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "source_as_of": source_as_of.isoformat() if source_as_of else None,
+            "source_as_of_scope": "TIMETABLE_ENTRIES_ONLY",
+            "version": version_summary,
+            "inventory": {
+                "active_sections": len(active_sections) if version else None,
+                "students": sum(int(section.strength or 0) for section in active_sections) if version else None,
+                "faculty": int(faculty_count or 0),
+                "subjects": int(subject_count or 0),
+                "rooms": int(room_count or 0),
+                "available_rooms": int(available_room_count or 0),
+            },
+            "schedule": {
+                "entries": len(entry_rows) if version else None,
+                "sections_represented": len(represented) if version else None,
+                "roomless_entries": roomless if version else None,
+                "unresolved_room_references": unresolved_room_refs if version else None,
+                "booked_physical_room_periods": booked_count if version else None,
+                "assignments_in_unavailable_rooms": unavailable_rooms if version else None,
+                "individual_section_capacity_shortfalls": capacity_shortfalls if version else None,
+                "capacity_fit_status": "PARTIAL_COMBINED_COHORTS_NOT_AGGREGATED" if version else "NOT_MEASURED",
+            },
+            "curriculum": curriculum,
+        }
+
+    @staticmethod
+    async def _curriculum(db, institution_id, version, sections, entry_rows):
+        if version is None or not sections:
+            return {"status": "NOT_MEASURED", "reason": "No selected version or active sections"}
+        section_by_id = {int(section.id): section for section in sections}
+        mappings = (await db.execute(
+            select(SectionSubject, Subject)
+            .join(Subject, Subject.id == SectionSubject.subject_id)
+            .where(
+                SectionSubject.institution_id == institution_id,
+                Subject.institution_id == institution_id,
+                SectionSubject.section_id.in_(list(section_by_id)),
+            ).order_by(SectionSubject.id)
+        )).all()
+        source_demand = []
+        for mapping, subject in mappings:
+            section = section_by_id.get(int(mapping.section_id))
+            if section is None:
+                continue
+            for activity, quantity in (("L", mapping.lecture_slots_needed),
+                                       ("T", mapping.tutorial_slots_needed),
+                                       ("P", mapping.lab_slots_needed)):
+                if int(quantity or 0) > 0:
+                    source_demand.append({
+                        "institution_id": institution_id,
+                        "academic_year": str(version.academic_year_id),
+                        "section_id": int(section.id), "section_name": section.name,
+                        "subject_id": int(subject.id), "subject_code": subject.code,
+                        "subject_name": subject.full_name, "subject_type": activity,
+                        "slots_needed": int(quantity),
+                        "continuous_slots": int(mapping.lab_consecutive_override)
+                        if activity == "P" and mapping.lab_consecutive_override else 1,
+                    })
+        if not source_demand:
+            return {"status": "NOT_MEASURED", "reason": "No positive L/T/P source demand"}
+        ledger = CurriculumDemandLedger.build_from_section_subjects(
+            sections=[{
+                "id": int(section.id), "name": section.name,
+                "year_level": int(section.year_level),
+                "academic_year": str(section.academic_year_id),
+            } for section in sections],
+            section_subjects=source_demand,
+            institution_id=institution_id,
+        )
+        candidate = [{
+            "id": int(entry.id), "institution_id": institution_id,
+            "academic_year": str(section.academic_year_id),
+            "section_id": int(section.id), "section": section.name,
+            "subject_id": entry.subject_id,
+            "subject_code": subject.code if subject else "",
+            "subject": subject.code if subject else "",
+            "entry_type": entry.entry_type or "L",
+            "day": slot.day, "period": slot.period, "time_slot_id": slot.id,
+        } for entry, section, subject, slot, _ in entry_rows]
+        # Exact demand matching is CPU-heavy for full-year drafts. Keep the
+        # FastAPI event loop responsive while retaining the publication ledger.
+        report = await asyncio.to_thread(ledger.reconcile_solution, candidate)
+        details = report.to_dict()
+        return {
+            "status": "MEASURED",
+            "required_periods": report.total_normalized_demand,
+            "valid_covered_periods": report.total_valid_covered_periods,
+            "missing_periods": report.total_unscheduled_periods,
+            "excess_periods": report.total_excess_periods,
+            "unmapped_periods": report.total_unmapped_periods,
+            "duplicate_periods": report.total_duplicate_periods,
+            "complete_sections": report.complete_sections_count,
+            "incomplete_sections": report.incomplete_sections_count,
+            "is_complete": report.is_complete,
+            "section_findings": [
+                {"section_name": row["section_name"], "missing_periods": row["missing_periods"],
+                 "valid_covered_periods": row["valid_covered_periods"],
+                 "required_periods": row["normalized_required_periods"]}
+                for row in details["section_details"] if not row["is_complete"]
+            ][:8],
+        }

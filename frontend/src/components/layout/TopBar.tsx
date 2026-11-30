@@ -206,10 +206,10 @@ export function TopBar({
             </button>
           )}
 
-          <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white tracking-tight truncate">
+          <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white tracking-tight truncate">
             Department of ACSE Timetable Management
           </h2>
-          <span className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-xs font-bold rounded-full border border-blue-200 dark:border-blue-800/60">
+          <span className="hidden 2xl:inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 px-2.5 py-1 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-xs font-semibold rounded-full border border-blue-200 dark:border-blue-800/60">
             <span className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400"></span>
             AY 2026-27 • Semester I
           </span>
@@ -232,24 +232,25 @@ export function TopBar({
           )}
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-2.5">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* Command Palette Trigger */}
           <button
             onClick={onOpenCommandPalette}
-            className="hidden sm:flex items-center gap-2.5 text-xs text-slate-500 dark:text-slate-400 bg-slate-100/90 dark:bg-slate-800/90 hover:bg-slate-200/90 dark:hover:bg-slate-700/90 px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 transition-all cursor-pointer shadow-2xs"
+            className="hidden sm:flex items-center gap-2 whitespace-nowrap shrink-0 text-xs text-slate-500 dark:text-slate-400 bg-slate-100/90 dark:bg-slate-800/90 hover:bg-slate-200/90 dark:hover:bg-slate-700/90 px-2.5 lg:px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
             title="Search & Quick Actions (Ctrl + K)"
+            aria-label="Search and quick actions, Ctrl+K"
           >
-            <Search className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-            <span className="font-medium">Quick Search...</span>
-            <kbd className="px-1.5 py-0.5 font-mono text-[10px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded text-slate-600 dark:text-slate-300 font-bold shadow-xs">
+            <Search className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
+            <span className="hidden lg:inline font-medium">Quick Search…</span>
+            <kbd className="hidden lg:inline px-1.5 py-0.5 font-mono text-[10px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded text-slate-600 dark:text-slate-300 font-semibold">
               Ctrl+K
             </kbd>
           </button>
 
           {/* Engine Ready Badge */}
-          <div className="hidden xl:flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 bg-purple-50 dark:bg-purple-950/40 px-3 py-1.5 rounded-xl border border-purple-200/80 dark:border-purple-800/60 font-semibold">
-            <Sparkles className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
-            <span>CP-SAT Engine Ready</span>
+          <div className="hidden 2xl:flex items-center gap-1.5 whitespace-nowrap shrink-0 text-xs text-slate-600 dark:text-slate-300 bg-purple-50 dark:bg-purple-950/40 px-2.5 py-1.5 rounded-xl border border-purple-200/80 dark:border-purple-800/60 font-semibold">
+            <Sparkles className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 shrink-0" />
+            <span>CP-SAT Ready</span>
           </div>
 
           {/* Notification Bell with Badge */}
@@ -307,10 +308,10 @@ export function TopBar({
               <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center font-black text-xs shadow-xs shrink-0">
                 {currentRole.badge.substring(0, 2).toUpperCase()}
               </div>
-              <div className="text-xs hidden md:block">
-                <div className="flex items-center gap-1 font-extrabold text-slate-900 dark:text-slate-100 leading-tight">
-                  <span className="truncate max-w-[110px]">{currentRole.label}</span>
-                  <ChevronDown className="w-3 h-3 text-slate-500 dark:text-slate-400" />
+              <div className="text-xs hidden xl:block whitespace-nowrap">
+                <div className="flex items-center gap-1 font-bold text-slate-900 dark:text-slate-100 leading-tight">
+                  <span className="truncate max-w-[140px]">{currentRole.label}</span>
+                  <ChevronDown className="w-3 h-3 text-slate-500 dark:text-slate-400 shrink-0" />
                 </div>
                 <div className="text-slate-500 dark:text-slate-400 text-[10px] font-medium">
                   {currentRole.sub}

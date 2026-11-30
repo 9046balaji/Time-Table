@@ -12,6 +12,7 @@
     background-color: var(--color-surface);
     color: var(--color-text-primary);
     font-family: var(--font-sans);
+    font-feature-settings: "calt", "kern", "liga", "ss03";
     margin: 0;
     padding: 0;
     -webkit-font-smoothing: antialiased;
@@ -48,7 +49,9 @@
   border-radius: var(--radius-sm);
   font-size: 12px;
   padding: 6px;
-  transition: all 180ms cubic-bezier(0.4, 0, 0.2, 1);
+  transition-property: transform, box-shadow, background-color, border-color;
+  transition-duration: 180ms;
+  transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .slot-cell:hover {
@@ -151,8 +154,18 @@ html {
   -moz-osx-font-smoothing: grayscale;
 }
 
+::selection {
+  background-color: rgba(59, 130, 246, 0.18);
+  color: inherit;
+}
+
 h1, h2, h3 {
   text-wrap: balance;
+}
+
+.master-data-work-surface :is(button, input, select, textarea, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-primary-light);
+  outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -161,5 +174,23 @@ h1, h2, h3 {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+@media print {
+  .analytics-no-print {
+    display: none;
+  }
+
+  .analytics-report-root {
+    width: 100%;
+    max-width: 100%;
+    padding: 0;
+  }
+
+  .analytics-report-root section,
+  .analytics-report-root article,
+  .analytics-report-root [role="region"] {
+    break-inside: avoid;
   }
 }

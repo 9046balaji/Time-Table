@@ -1,11 +1,22 @@
 import React from 'react';
 import type { Metadata, Viewport } from 'next';
+import { Inter, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 import { AppShell } from '@/components/layout/AppShell';
 import { AuthGate } from '@/components/auth/AuthGate';
+import { MotionConfig } from 'motion/react';
 
-const inter = { variable: 'font-sans' };
-const jetbrainsMono = { variable: 'font-mono' };
+const inter = Inter({
+  subsets: ['latin'],
+  display: 'swap',
+  variable: '--font-sans',
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ['latin'],
+  display: 'swap',
+  variable: '--font-mono',
+});
 
 export const metadata: Metadata = {
   title: {
@@ -68,9 +79,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         />
       </head>
       <body>
-        <AuthGate>
-          <AppShell>{children}</AppShell>
-        </AuthGate>
+        <MotionConfig reducedMotion="user">
+          <AuthGate>
+            <AppShell>{children}</AppShell>
+          </AuthGate>
+        </MotionConfig>
       </body>
     </html>
   );
