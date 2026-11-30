@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { motion } from 'motion/react';
 import {
   Users,
   GraduationCap,
@@ -97,40 +98,43 @@ export function MetricRibbon({ data, loading = false }: MetricRibbonProps) {
   ];
 
   return (
-    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2.5">
+    <section aria-label="Selected timetable overview metrics" className="grid grid-cols-1 min-[420px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
       {cards.map((card, idx) => (
-        <div
+        <motion.div
           key={idx}
-          className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-xl p-3 shadow-2xs relative overflow-hidden flex flex-col justify-between"
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.24, delay: Math.min(idx, 4) * 0.045, ease: 'easeOut' }}
+          className="group relative flex min-h-32 flex-col justify-between overflow-hidden rounded-2xl border border-[#e3e8ee] bg-white p-3.5 shadow-[0_8px_24px_rgba(0,55,112,0.06)] transition-[transform,border-color,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-[0_13px_27px_-5px_rgba(50,50,93,0.12)] motion-reduce:transition-none motion-reduce:hover:transform-none dark:border-[#23252a] dark:bg-[#0f1011] dark:shadow-none"
         >
           <div className={`absolute top-0 right-0 w-20 h-20 bg-gradient-to-bl ${card.color} rounded-bl-full pointer-events-none`} />
 
           <div className="flex items-center justify-between z-10">
-            <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+            <span className="text-[10px] font-bold text-[#64748d] dark:text-[#8a8f98] uppercase tracking-wider">
               {card.label}
             </span>
-            <div className="p-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+            <div className="p-1.5 rounded-lg bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] transition-transform duration-200 group-hover:scale-105 motion-reduce:transition-none motion-reduce:transform-none">
               {card.icon}
             </div>
           </div>
 
           <div className="my-1.5 z-10">
-            <div className={`text-xl font-black tracking-tight text-slate-900 dark:text-white ${card.highlight || ''}`}>
+            <div className={`text-xl font-bold tracking-tight tabular-nums text-[#0d253d] dark:text-[#f7f8f8] ${card.highlight || ''}`}>
               {card.value}
             </div>
-            <div className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+            <div className="text-[11px] font-medium text-[#64748d] dark:text-[#8a8f98] mt-0.5 truncate">
               {card.sub}
             </div>
           </div>
 
-          <div className="z-10 flex items-center justify-between border-t border-slate-100 dark:border-slate-800/80 pt-1.5">
-            <span className="text-[9.5px] font-bold px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+          <div className="z-10 flex items-center justify-between border-t border-[#e3e8ee] dark:border-[#23252a] pt-2">
+            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98]">
               {card.badge}
             </span>
-            <span className="text-[9.5px] text-slate-500 dark:text-slate-400 font-medium">Reported</span>
+            <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] font-medium">Reported</span>
           </div>
-        </div>
+        </motion.div>
       ))}
-    </div>
+    </section>
   );
 }

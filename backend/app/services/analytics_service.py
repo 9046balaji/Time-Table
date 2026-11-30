@@ -13,6 +13,7 @@ an absent audit is not treated as a clean audit.
 """
 
 import logging
+import math
 from typing import Dict, Any, List, Optional, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, or_
@@ -26,6 +27,7 @@ from app.models.subject import Subject
 from app.models.time_slot import TimeSlot
 from app.models.clash_report import ClashReport
 from app.models.solver_run import SolverRun
+from app.models.solve_job import SolveJob, SolveJobEvent
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +95,11 @@ class AnalyticsService:
             room_q = room_q.filter(Room.institution_id == tenant_id)
         room_res = await db.execute(room_q)
         total_rooms = room_res.scalar() or 0
+        available_room_q = select(func.count(Room.id)).filter(Room.is_available == True)
+        if tenant_id is not None:
+            available_room_q = available_room_q.filter(Room.institution_id == tenant_id)
+        available_room_res = await db.execute(available_room_q)
+        available_rooms = int(available_room_res.scalar() or 0)
 
         # 4. Total Curriculum Subjects
         sub_q = select(func.count(Subject.id))
@@ -112,14 +119,14 @@ class AnalyticsService:
         clash_audit_recorded = False
 
         if vid:
-            v_res = await db.execute(select(TimetableVersion).filter(TimetableVersion.id == vid))
+            v_res = await db.execute(select(TimetableVersion).filter(TimetableVersion.id == vid, TimetableVersion.institution_id == tenant_id))
             v_obj = v_res.scalar_one_or_none()
             if v_obj:
                 version_label = v_obj.version_label or f"Version {vid}"
 
             clash_counts_res = await db.execute(
                 select(ClashReport.clash_type, func.count(ClashReport.id))
-                .filter(ClashReport.timetable_version_id == vid)
+                .filter(ClashReport.timetable_version_id == vid, ClashReport.institution_id == tenant_id)
                 .group_by(ClashReport.clash_type)
             )
             clash_dict = dict(clash_counts_res.all())
@@ -131,11 +138,11 @@ class AnalyticsService:
 
             # Count total scheduled slots for this version
             slots_res = await db.execute(
-                select(func.count(TimetableEntry.id)).filter(TimetableEntry.timetable_version_id == vid)
+                select(func.count(TimetableEntry.id)).filter(TimetableEntry.timetable_version_id == vid, TimetableEntry.institution_id == tenant_id)
             )
             scheduled_slots = slots_res.scalar() or 0
             period_total_res = await db.execute(
-                select(func.sum(TimetableEntry.span_periods)).filter(TimetableEntry.timetable_version_id == vid)
+                select(func.sum(TimetableEntry.span_periods)).filter(TimetableEntry.timetable_version_id == vid, TimetableEntry.institution_id == tenant_id)
             )
             period_total = period_total_res.scalar()
             scheduled_periods = period_total if period_total is not None else 0
@@ -143,7 +150,13 @@ class AnalyticsService:
                 select(Room.id, TimeSlot.day, TimeSlot.period, TimetableEntry.span_periods)
                 .join(TimetableEntry, TimetableEntry.room_id == Room.id)
                 .join(TimeSlot, TimetableEntry.time_slot_id == TimeSlot.id)
-                .filter(TimetableEntry.timetable_version_id == vid, TimeSlot.period.is_not(None))
+                .filter(
+                    TimetableEntry.timetable_version_id == vid,
+                    TimetableEntry.institution_id == tenant_id,
+                    TimeSlot.institution_id == tenant_id,
+                    TimeSlot.period.is_not(None),
+                    Room.is_available == True,
+                )
             )
             occupied_room_period_keys: set[Tuple[int, str, int]] = set()
             for room_id, day, period, span in occupied_res.all():
@@ -156,9 +169,9 @@ class AnalyticsService:
 
         # 6. Room utilization against the actual persisted tenant calendar.
         calendar_slot_count = await db.scalar(
-            select(func.count(TimeSlot.id)).filter(TimeSlot.period.is_not(None), TimeSlot.is_blocked == False)
+            select(func.count(TimeSlot.id)).filter(TimeSlot.period.is_not(None), TimeSlot.is_blocked == False, TimeSlot.institution_id == tenant_id)
         )
-        max_possible_slots = total_rooms * (calendar_slot_count or 0)
+        max_possible_slots = available_rooms * (calendar_slot_count or 0)
         occupancy_rate = (
             round((occupied_room_periods / max_possible_slots) * 100, 1)
             if vid is not None and total_rooms > 0 and max_possible_slots > 0 and scheduled_slots is not None
@@ -172,6 +185,9 @@ class AnalyticsService:
             .join(TimeSlot, TimetableEntry.time_slot_id == TimeSlot.id)
             .filter(
                 TimetableEntry.timetable_version_id == vid,
+                TimetableEntry.institution_id == tenant_id,
+                Section.institution_id == tenant_id,
+                TimeSlot.institution_id == tenant_id,
                 Section.year_level == 4,
                 TimeSlot.period.in_([1, 2]),
                 TimetableEntry.entry_type == "SL_EL",
@@ -187,6 +203,7 @@ class AnalyticsService:
             "total_sections": total_sections,
             "total_faculty": total_faculty,
             "total_rooms": total_rooms,
+            "available_rooms": available_rooms,
             "total_subjects": total_subjects,
             "scheduled_slots": scheduled_slots,
             "scheduled_periods": scheduled_periods,
@@ -218,18 +235,25 @@ class AnalyticsService:
         """Domain 1: Physical Space, Venue Capacity Fit & 6x8 Period Heatmap."""
         vid = await cls._resolve_version_id(db, version_id)
 
-        # 1. Fetch all rooms
+        # Keep full inventory counts, but use only currently available rooms in
+        # occupancy denominators and occupied-room utilization.
         room_stmt = select(Room)
+        tenant_id = cls._tenant_id(db)
+        if tenant_id is not None:
+            room_stmt = room_stmt.filter(Room.institution_id == tenant_id)
         if block:
             room_stmt = room_stmt.filter(Room.block == block)
         rooms_res = await db.execute(room_stmt)
         rooms = rooms_res.scalars().all()
         total_rooms = len(rooms)
+        available_rooms = [room for room in rooms if room.is_available]
+        available_room_ids = {int(room.id) for room in available_rooms}
 
         # 2. Fetch timetable entries with section, subject, and time_slot
         entries_stmt = (
             select(TimetableEntry)
-            .filter(TimetableEntry.timetable_version_id == vid)
+            .filter(TimetableEntry.timetable_version_id == vid, TimetableEntry.institution_id == tenant_id)
+            .order_by(TimetableEntry.id.asc())
             .options(
                 selectinload(TimetableEntry.room),
                 selectinload(TimetableEntry.section),
@@ -243,6 +267,28 @@ class AnalyticsService:
         entries_res = await db.execute(entries_stmt)
         entries = entries_res.scalars().all()
 
+        coverage_stmt = select(
+            func.count(TimetableEntry.id),
+            func.count(TimetableEntry.room_id),
+        ).filter(TimetableEntry.timetable_version_id == vid)
+        if tenant_id is not None:
+            coverage_stmt = coverage_stmt.filter(TimetableEntry.institution_id == tenant_id)
+        coverage_result = await db.execute(coverage_stmt)
+        scheduled_entries, room_assigned_entries = coverage_result.one()
+        scheduled_entries = int(scheduled_entries or 0)
+        room_assigned_entries = int(room_assigned_entries or 0)
+        roomless_entries = max(0, scheduled_entries - room_assigned_entries)
+        coverage_rate = (
+            round(room_assigned_entries / scheduled_entries * 100, 1)
+            if scheduled_entries
+            else None
+        )
+        coverage_status = (
+            "NOT_MEASURED"
+            if scheduled_entries == 0
+            else "PARTIAL" if roomless_entries else "MEASURED"
+        )
+
         # Scatter Fit: Section Strength vs Room Capacity
         scatter_data = []
         occupied_rooms_by_slot: Dict[Tuple[str, int], set[int]] = {}
@@ -252,7 +298,7 @@ class AnalyticsService:
         gpu_hours: Dict[str, int] = {}
 
         # Initialize GPU rooms dynamically from database
-        for r in rooms:
+        for r in available_rooms:
             if r.gpu_capable or (r.room_type == "gpu_lab"):
                 gpu_hours[str(r.code)] = 0
 
@@ -285,8 +331,9 @@ class AnalyticsService:
                     key = (str(e.time_slot.day), int(e.time_slot.period) + offset)
                     if e.room_id is not None:
                         room_id = int(e.room_id)
-                        occupied_rooms_by_slot.setdefault(key, set()).add(room_id)
-                        if e.room is not None:
+                        if room_id in available_room_ids:
+                            occupied_rooms_by_slot.setdefault(key, set()).add(room_id)
+                        if e.room is not None and room_id in available_room_ids:
                             room_by_physical_period.setdefault((room_id, key[0], key[1]), e.room)
 
 
@@ -304,7 +351,7 @@ class AnalyticsService:
         # Build heatmap coordinates from this tenant's persisted calendar.
         calendar_res = await db.execute(
             select(TimeSlot.day, TimeSlot.period)
-            .filter(TimeSlot.period.is_not(None), TimeSlot.is_blocked == False)
+            .filter(TimeSlot.period.is_not(None), TimeSlot.is_blocked == False, TimeSlot.institution_id == tenant_id)
             .distinct()
             .order_by(TimeSlot.day, TimeSlot.period)
         )
@@ -318,11 +365,12 @@ class AnalyticsService:
             day_row = {"day": d, "slots": []}
             for p in periods_by_day[d]:
                 occ = len(occupied_rooms_by_slot.get((d, p), set()))
-                rate = round((occ / total_rooms) * 100, 1) if total_rooms else None
+                rate = round((occ / len(available_rooms)) * 100, 1) if available_rooms else None
                 day_row["slots"].append({
                     "period": p,
                     "occupied_rooms": occ,
                     "total_rooms": total_rooms,
+                    "available_rooms": len(available_rooms),
                     "rate": rate,
                     "status": "NOT_MEASURED" if rate is None else "MEASURED",
                 })
@@ -353,12 +401,13 @@ class AnalyticsService:
         building_blocks = []
         for b in distinct_blocks:
             b_rooms = [r for r in rooms if r.block == b]
+            b_available_rooms = [r for r in b_rooms if r.is_available]
             b_classrooms = sum(1 for r in b_rooms if "class" in (r.room_type or "").lower() or "lecture" in (r.room_type or "").lower() or ("room" in (r.room_type or "").lower() and "lab" not in (r.room_type or "").lower()))
             b_gpu = sum(1 for r in b_rooms if r.gpu_capable or (r.room_type == "gpu_lab"))
             b_labs = sum(1 for r in b_rooms if "lab" in (r.room_type or "").lower() and not (r.gpu_capable or r.room_type == "gpu_lab"))
             b_cap = sum(r.capacity for r in b_rooms) if all(r.capacity is not None for r in b_rooms) else None
             b_hours = block_hours.get(b, 0)
-            max_b_slots = len(b_rooms) * len(calendar_coordinates)
+            max_b_slots = len(b_available_rooms) * len(calendar_coordinates)
             b_occ = round((b_hours / max_b_slots) * 100, 1) if max_b_slots else None
 
             building_blocks.append({
@@ -380,7 +429,17 @@ class AnalyticsService:
 
         return {
             "total_venues": total_rooms,
-            "scatter_fit": scatter_data[:120],  # Sample top 120 points for high UI performance
+            "available_venues": len(available_rooms),
+            "unavailable_venues": total_rooms - len(available_rooms),
+            "room_assignment_coverage": {
+                "scheduled_entries": scheduled_entries,
+                "room_assigned_entries": room_assigned_entries,
+                "roomless_entries": roomless_entries,
+                "coverage_rate": coverage_rate,
+                "status": coverage_status,
+            },
+            "scatter_fit": scatter_data,
+            "scatter_fit_total": len(scatter_data),
             "occupancy_heatmap": heatmap_matrix,
             "room_types": formatted_room_types,
             "blocks": formatted_blocks,
@@ -394,13 +453,16 @@ class AnalyticsService:
     ) -> Dict[str, Any]:
         """Domain 2: Faculty Workload, AICTE Cadre Ceilings, Fatigue & Diurnal Curve."""
         vid = await cls._resolve_version_id(db, version_id)
+        tenant_id = cls._tenant_id(db)
         version_entry_count = (
-            (await db.scalar(select(func.count(TimetableEntry.id)).filter(TimetableEntry.timetable_version_id == vid)) or 0)
+            (await db.scalar(select(func.count(TimetableEntry.id)).filter(TimetableEntry.timetable_version_id == vid, TimetableEntry.institution_id == tenant_id)) or 0)
             if vid is not None else 0
         )
 
         # 1. Fetch Faculty list
         fac_stmt = select(Faculty)
+        if tenant_id is not None:
+            fac_stmt = fac_stmt.filter(Faculty.institution_id == tenant_id)
         if cadre:
             fac_stmt = fac_stmt.filter(Faculty.cadre == cadre)
         fac_res = await db.execute(fac_stmt)
@@ -409,10 +471,12 @@ class AnalyticsService:
 
         entries_stmt = (
             select(TimetableEntry)
-            .filter(TimetableEntry.timetable_version_id == vid)
+            .filter(TimetableEntry.timetable_version_id == vid, TimetableEntry.institution_id == tenant_id)
             .options(
                 selectinload(TimetableEntry.time_slot),
                 selectinload(TimetableEntry.subject),
+                selectinload(TimetableEntry.section),
+                selectinload(TimetableEntry.faculty_assignments),
             )
         )
         entries_res = await db.execute(entries_stmt)
@@ -421,11 +485,37 @@ class AnalyticsService:
         faculty_hours: Dict[int, int] = {}
         faculty_daily_hours = {}  # fac_id -> {day: hours}
         period_cadre_counts = {}  # period -> {Senior: X, Junior: Y}
+        normalized_assignment_entries = 0
+        legacy_assignment_entries = 0
+        unassigned_teaching_entries = 0
+        unassigned_teaching_rows: List[Dict[str, Any]] = []
 
         for e in entries:
-            f_ids = e.faculty_ids or []
-            if not f_ids and e.subject and hasattr(e.subject, 'lecture_faculty_id'):
-                f_ids = [e.subject.lecture_faculty_id]
+            normalized_ids = [a.faculty_id for a in (e.faculty_assignments or []) if a.faculty_id]
+            if normalized_ids:
+                normalized_assignment_entries += 1
+                f_ids = normalized_ids
+            else:
+                f_ids = e.faculty_ids or []
+                if f_ids:
+                    legacy_assignment_entries += 1
+                elif e.entry_type == "L" and e.subject and getattr(e.subject, "lecture_faculty_id", None):
+                    # Keep the lecture-only fallback for imported legacy rows;
+                    # never infer lab/tutorial staff from the lecture teacher.
+                    f_ids = [e.subject.lecture_faculty_id]
+                    legacy_assignment_entries += 1
+                elif e.entry_type in {"L", "T", "P"}:
+                    unassigned_teaching_entries += 1
+                    unassigned_teaching_rows.append({
+                        "entry_id": int(e.id),
+                        "section": e.section.name if e.section else f"Section {e.section_id}",
+                        "subject": (e.subject.code if e.subject else e.raw_subject_text) or "Unmapped subject",
+                        "entry_type": str(e.entry_type),
+                        "day": e.time_slot.day if e.time_slot else None,
+                        "period": int(e.time_slot.period) if e.time_slot and e.time_slot.period else None,
+                    })
+            # Duplicate JSON values or join rows must not inflate workload.
+            f_ids = list(dict.fromkeys(f_ids))
 
             span = int(e.span_periods or 1)
             day = e.time_slot.day if e.time_slot else None
@@ -526,7 +616,7 @@ class AnalyticsService:
 
         # Daily Fatigue Histogram (SC-02)
         fatigue_by_day = []
-        day_res = await db.execute(select(TimeSlot.day).distinct().order_by(TimeSlot.day))
+        day_res = await db.execute(select(TimeSlot.day).filter(TimeSlot.institution_id == tenant_id).distinct().order_by(TimeSlot.day))
         days_order = [str(row[0]) for row in day_res.all()]
         for d in days_order:
             light, moderate, heavy, overload = 0, 0, 0, 0
@@ -545,8 +635,8 @@ class AnalyticsService:
 
             fatigue_by_day.append({
                 "day": d,
-                "Light (1-2h)": light if version_entry_count else None,
-                "Moderate (3-4h)": moderate if version_entry_count else None,
+                "Observed 1-2h": light if version_entry_count else None,
+                "Observed 3-4h": moderate if version_entry_count else None,
                 "Observed exactly 5h": heavy if version_entry_count else None,
                 "Observed over 5h": overload if version_entry_count else None,
                 "fatigue_policy_status": "NOT_EVALUATED",
@@ -554,7 +644,7 @@ class AnalyticsService:
 
         # Diurnal Teaching Curve (HC-11 Verification)
         diurnal_curve = []
-        periods_res = await db.execute(select(TimeSlot.period).filter(TimeSlot.period.is_not(None)).distinct().order_by(TimeSlot.period))
+        periods_res = await db.execute(select(TimeSlot.period).filter(TimeSlot.period.is_not(None), TimeSlot.institution_id == tenant_id).distinct().order_by(TimeSlot.period))
         periods = [int(row[0]) for row in periods_res.all()]
         for p in periods:
             p_counts = period_cadre_counts.get(p, {"Senior Leadership": 0, "Faculty / Lab Instructors": 0})
@@ -591,6 +681,13 @@ class AnalyticsService:
             "top_faculty_leaderboard": leaderboard,
             "faculty_radar_scores": radar_scores,
             "faculty_radar_status": "NOT_EVALUATED_NO_APPROVED_TARGETS",
+            "faculty_assignment_coverage": {
+                "normalized_assignment_entries": normalized_assignment_entries,
+                "legacy_assignment_entries": legacy_assignment_entries,
+                "unassigned_teaching_entries": unassigned_teaching_entries,
+                "unassigned_teaching_rows": unassigned_teaching_rows,
+                "status": "MEASURED_WITH_UNASSIGNED_ENTRIES" if unassigned_teaching_entries else "MEASURED",
+            },
         }
 
     @classmethod
@@ -599,13 +696,16 @@ class AnalyticsService:
     ) -> Dict[str, Any]:
         """Domain 3: Curriculum L-T-P Composition, Section Quotas (HC-12), and Institutional Locks."""
         vid = await cls._resolve_version_id(db, version_id)
+        tenant_id = cls._tenant_id(db)
         version_entry_count = (
-            (await db.scalar(select(func.count(TimetableEntry.id)).filter(TimetableEntry.timetable_version_id == vid)) or 0)
+            (await db.scalar(select(func.count(TimetableEntry.id)).filter(TimetableEntry.timetable_version_id == vid, TimetableEntry.institution_id == tenant_id)) or 0)
             if vid is not None else 0
         )
 
         # 1. Fetch Subjects and compute L-T-P balance
         sub_stmt = select(Subject)
+        if tenant_id is not None:
+            sub_stmt = sub_stmt.filter(Subject.institution_id == tenant_id)
         sub_res = await db.execute(sub_stmt)
         subjects = sub_res.scalars().all()
 
@@ -618,6 +718,7 @@ class AnalyticsService:
             select(func.sum(TimetableEntry.span_periods))
             .filter(
                 TimetableEntry.timetable_version_id == vid,
+                TimetableEntry.institution_id == tenant_id,
                 TimetableEntry.entry_type == "SL_EL",
             )
         )
@@ -626,14 +727,14 @@ class AnalyticsService:
 
         minors_cnt_res = await db.execute(
             select(func.sum(TimetableEntry.span_periods))
-            .filter(TimetableEntry.timetable_version_id == vid, TimetableEntry.entry_type == "M_H")
+            .filter(TimetableEntry.timetable_version_id == vid, TimetableEntry.institution_id == tenant_id, TimetableEntry.entry_type == "M_H")
         )
         minors_value = minors_cnt_res.scalar()
         minors_hrs = (minors_value or 0) if vid is not None and version_entry_count else None
 
         lib_cnt_res = await db.execute(
             select(func.sum(TimetableEntry.span_periods))
-            .filter(TimetableEntry.timetable_version_id == vid, TimetableEntry.entry_type == "LIBRARY")
+            .filter(TimetableEntry.timetable_version_id == vid, TimetableEntry.institution_id == tenant_id, TimetableEntry.entry_type == "LIBRARY")
         )
         lib_value = lib_cnt_res.scalar()
         lib_hrs = (lib_value or 0) if vid is not None and version_entry_count else None
@@ -649,6 +750,8 @@ class AnalyticsService:
 
         # 2. Section Weekly Quota Compliance Tracker (HC-12)
         sec_stmt = select(Section).filter(Section.is_active == True)
+        if tenant_id is not None:
+            sec_stmt = sec_stmt.filter(Section.institution_id == tenant_id)
         if year:
             sec_stmt = sec_stmt.filter(Section.year_level == year)
         sec_res = await db.execute(sec_stmt)
@@ -656,13 +759,13 @@ class AnalyticsService:
 
         entry_counts_res = await db.execute(
             select(TimetableEntry.section_id, func.sum(TimetableEntry.span_periods))
-            .filter(TimetableEntry.timetable_version_id == vid)
+            .filter(TimetableEntry.timetable_version_id == vid, TimetableEntry.institution_id == tenant_id)
             .group_by(TimetableEntry.section_id)
         )
         sec_hour_map = dict(entry_counts_res.all())
 
         quota_tracker = []
-        for s in sections[:15]:
+        for s in sections:
             actual = sec_hour_map.get(s.id, 0)
             quota_tracker.append({
                 "section": s.name,
@@ -722,7 +825,7 @@ class AnalyticsService:
         rep_res = await db.execute(
             select(TimetableEntry.section_id, TimetableEntry.subject_id, TimeSlot.day)
             .join(TimeSlot, TimetableEntry.time_slot_id == TimeSlot.id)
-            .filter(TimetableEntry.timetable_version_id == vid, TimetableEntry.subject_id.is_not(None))
+            .filter(TimetableEntry.timetable_version_id == vid, TimetableEntry.institution_id == tenant_id, TimeSlot.institution_id == tenant_id, TimetableEntry.subject_id.is_not(None))
         )
         days_by_section_subject: Dict[Tuple[int, int], set[str]] = {}
         for section_id, subject_id, day in rep_res.all():
@@ -746,6 +849,7 @@ class AnalyticsService:
 
         return {
             "ltp_composition": ltp_treemap,
+            "ltp_source": "TENANT_MASTER_SUBJECT_DEMAND",
             "section_quota_tracker": quota_tracker,
             "protected_locks": protected_locks,
             "spaced_repetition": spaced_repetition,
@@ -755,8 +859,9 @@ class AnalyticsService:
     async def get_welfare_analytics(cls, db: AsyncSession, version_id: Optional[int] = None) -> Dict[str, Any]:
         """Domain 4: Student Diurnal Rhythm, Cognitive Load & Campus Transit."""
         vid = await cls._resolve_version_id(db, version_id)
+        tenant_id = cls._tenant_id(db)
         version_entry_count = (
-            (await db.scalar(select(func.count(TimetableEntry.id)).filter(TimetableEntry.timetable_version_id == vid)) or 0)
+            (await db.scalar(select(func.count(TimetableEntry.id)).filter(TimetableEntry.timetable_version_id == vid, TimetableEntry.institution_id == tenant_id)) or 0)
             if vid is not None else 0
         )
 
@@ -766,7 +871,7 @@ class AnalyticsService:
                    TimetableEntry.raw_subject_text, TimetableEntry.span_periods)
             .join(TimeSlot, TimetableEntry.time_slot_id == TimeSlot.id)
             .outerjoin(Room, TimetableEntry.room_id == Room.id)
-            .filter(TimetableEntry.timetable_version_id == vid, TimeSlot.period.is_not(None))
+            .filter(TimetableEntry.timetable_version_id == vid, TimetableEntry.institution_id == tenant_id, TimeSlot.institution_id == tenant_id, TimeSlot.period.is_not(None))
             .order_by(TimeSlot.period)
         )
         flow_by_period: Dict[int, Dict[str, int]] = {}
@@ -796,7 +901,7 @@ class AnalyticsService:
             select(Section.year_level, Section.id, TimeSlot.day, TimeSlot.period, TimetableEntry.span_periods)
             .join(TimetableEntry, TimetableEntry.section_id == Section.id)
             .join(TimeSlot, TimetableEntry.time_slot_id == TimeSlot.id)
-            .filter(TimetableEntry.timetable_version_id == vid, TimeSlot.period.is_not(None))
+            .filter(TimetableEntry.timetable_version_id == vid, TimetableEntry.institution_id == tenant_id, Section.institution_id == tenant_id, TimeSlot.institution_id == tenant_id, TimeSlot.period.is_not(None))
         )
         gaps_res = await db.execute(gap_stmt)
         gaps_by_year = {2: 0, 3: 0, 4: 0}
@@ -809,7 +914,7 @@ class AnalyticsService:
                 )
         calendar_days_result = await db.execute(
             select(TimeSlot.day, TimeSlot.period)
-            .filter(TimeSlot.period.is_not(None), TimeSlot.is_blocked == False)
+            .filter(TimeSlot.period.is_not(None), TimeSlot.is_blocked == False, TimeSlot.institution_id == tenant_id)
             .distinct()
         )
         available_by_day: Dict[str, set[int]] = {}
@@ -836,7 +941,7 @@ class AnalyticsService:
             .join(TimetableEntry, TimetableEntry.section_id == Section.id)
             .join(TimeSlot, TimetableEntry.time_slot_id == TimeSlot.id)
             .join(Room, TimetableEntry.room_id == Room.id)
-            .filter(TimetableEntry.timetable_version_id == vid, TimeSlot.period.is_not(None))
+            .filter(TimetableEntry.timetable_version_id == vid, TimetableEntry.institution_id == tenant_id, Section.institution_id == tenant_id, TimeSlot.institution_id == tenant_id, Room.institution_id == tenant_id, TimeSlot.period.is_not(None))
             .order_by(Section.id, TimeSlot.day, TimeSlot.period)
         )
         transitions = {}
@@ -863,10 +968,12 @@ class AnalyticsService:
     async def get_solver_analytics(cls, db: AsyncSession, version_id: Optional[int] = None) -> Dict[str, Any]:
         """Domain 5: Solver Convergence, Clash Reduction Trajectory & Multi-Agent Telemetry."""
         vid = await cls._resolve_version_id(db, version_id)
+        tenant_id = cls._tenant_id(db)
 
         # 1. Revision Clash Trajectory from live database versions
         v_res = await db.execute(
             select(TimetableVersion.id, TimetableVersion.version_label, TimetableVersion.source, TimetableVersion.solver_run_id)
+            .filter(TimetableVersion.institution_id == tenant_id)
             .order_by(TimetableVersion.id.asc())
         )
         versions = v_res.all()
@@ -879,6 +986,7 @@ class AnalyticsService:
                 func.count(ClashReport.id),
             )
             .group_by(ClashReport.timetable_version_id, ClashReport.clash_type)
+            .filter(ClashReport.institution_id == tenant_id)
         )
         clash_by_v: Dict[int, Dict[str, int]] = {}
         for row in clash_summary_res.all():
@@ -903,7 +1011,8 @@ class AnalyticsService:
         # 2. 15 Hard + 12 Soft Constraint Compliance Radar for active version
         curr_clashes_res = await db.execute(
             select(ClashReport.clash_type, func.count(ClashReport.id))
-            .filter(ClashReport.timetable_version_id == vid)
+            .filter(ClashReport.timetable_version_id == vid, ClashReport.institution_id == tenant_id)
+            .filter(ClashReport.institution_id == tenant_id)
             .group_by(ClashReport.clash_type)
         )
         curr_clash_dict = dict(curr_clashes_res.all())
@@ -939,20 +1048,78 @@ class AnalyticsService:
         solver_run_id = selected_version_row[3] if selected_version_row else None
         latest_run = None
         if solver_run_id is not None:
-            sr_res = await db.execute(select(SolverRun).filter(SolverRun.id == solver_run_id).limit(1))
+            sr_res = await db.execute(select(SolverRun).filter(
+                SolverRun.id == solver_run_id, SolverRun.institution_id == tenant_id,
+            ).limit(1))
             latest_run = sr_res.scalar_one_or_none()
+
+        solver_run_events: List[Dict[str, Any]] = []
+        if latest_run is not None:
+            job_res = await db.execute(
+                select(SolveJob).where(
+                    SolveJob.institution_id == tenant_id,
+                    SolveJob.solver_run_id == latest_run.id,
+                ).order_by(SolveJob.created_at.desc()).limit(1)
+            )
+            job = job_res.scalar_one_or_none()
+            if job is not None:
+                event_res = await db.execute(
+                    select(SolveJobEvent).where(
+                        SolveJobEvent.institution_id == tenant_id,
+                        SolveJobEvent.job_id == job.id,
+                    ).order_by(SolveJobEvent.sequence.desc()).limit(100)
+                )
+                ordered_events = list(reversed(event_res.scalars().all()))
+                solver_run_events = [{
+                    "sequence": event.sequence,
+                    "event_type": event.event_type,
+                    "status": event.status,
+                    "at": event.created_at.isoformat() if event.created_at else None,
+                    "payload": event.payload or {},
+                } for event in ordered_events]
 
         # AgentDecision/AgentRun are institution/session scoped and have no
         # version link or named-agent identity suitable for this chart.
         solver_convergence: List[Dict[str, Any]] = []
+        for event in solver_run_events:
+            payload = event.get("payload") or {}
+            if (event.get("event_type") != "solver_progress"
+                    or payload.get("metrics_source") != "CP_SAT_SOLUTION_CALLBACK"):
+                continue
+
+            def finite_number(value: Any) -> Optional[float]:
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    return None
+                number = float(value)
+                return number if math.isfinite(number) else None
+
+            elapsed = finite_number(payload.get("elapsed_seconds"))
+            objective = finite_number(payload.get("objective_value"))
+            bound = finite_number(payload.get("best_objective_bound"))
+            gap = finite_number(payload.get("relative_gap"))
+            if elapsed is None or (objective is None and bound is None):
+                continue
+            point: Dict[str, Any] = {"time_sec": elapsed}
+            if objective is not None:
+                point["integer_objective"] = objective
+            if bound is not None:
+                point["best_lp_bound"] = bound
+            if gap is not None:
+                point["relative_gap"] = gap
+            solver_convergence.append(point)
         agent_decisions: List[Dict[str, Any]] = []
 
         return {
             "revision_trajectory": revision_trajectory,
             "constraint_radar": constraint_radar,
             "solver_convergence": solver_convergence,
+            "solver_run_events": solver_run_events,
             "agent_decisions": agent_decisions,
-            "solver_convergence_status": "NOT_RECORDED_PER_ITERATION",
+            "solver_convergence_status": (
+                "MEASURED_CP_SAT_INCUMBENT_BOUND_SAMPLES" if solver_convergence
+                else "STATUS_EVENTS_ONLY_NO_ITERATION_METRICS" if solver_run_events
+                else "NOT_RECORDED_PER_ITERATION"
+            ),
             "agent_decisions_status": "NOT_VERSION_LINKED",
             "solver_run": ({
                 "id": latest_run.id,

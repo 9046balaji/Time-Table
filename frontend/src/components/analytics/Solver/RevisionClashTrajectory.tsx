@@ -15,9 +15,10 @@ import { History } from 'lucide-react';
 
 interface TrajectoryPoint {
   version: string;
-  room_clashes: number;
-  faculty_clashes: number;
-  total: number;
+  room_clashes: number | null;
+  faculty_clashes: number | null;
+  total: number | null;
+  audit_status: string;
 }
 
 interface RevisionClashTrajectoryProps {
@@ -27,7 +28,7 @@ interface RevisionClashTrajectoryProps {
 
 export function RevisionClashTrajectory({ data = [], className = '' }: RevisionClashTrajectoryProps) {
   return (
-    <div className={`bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-5 shadow-xs ${className}`}>
+    <div className={`bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none ${className}`}>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         <div>
           <div className="flex items-center gap-2">
@@ -83,18 +84,13 @@ export function RevisionClashTrajectory({ data = [], className = '' }: RevisionC
                       <div className="space-y-1">
                         <div className="flex justify-between text-rose-300">
                           <span>Room Clashes:</span>
-                          <span className="font-mono font-bold">{payload[0]?.value}</span>
+                          <span className="font-mono font-bold">{payload[0]?.value ?? 'Not recorded'}</span>
                         </div>
                         <div className="flex justify-between text-amber-300">
                           <span>Faculty Clashes:</span>
-                          <span className="font-mono font-bold">{payload[1]?.value}</span>
+                          <span className="font-mono font-bold">{payload[1]?.value ?? 'Not recorded'}</span>
                         </div>
-                        <div className="pt-1 border-t border-slate-800 flex justify-between font-bold text-white">
-                          <span>Total Reported Clashes:</span>
-                          <span className="font-mono text-emerald-400">
-                            {Number(payload[0]?.value || 0) + Number(payload[1]?.value || 0)}
-                          </span>
-                        </div>
+                        <div className="pt-1 border-t border-slate-800 text-slate-400">{data.find((item) => item.version === label)?.audit_status.replaceAll('_', ' ').toLowerCase()}</div>
                       </div>
                     </div>
                   );
@@ -132,7 +128,7 @@ export function RevisionClashTrajectory({ data = [], className = '' }: RevisionC
       <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500">
         <span>{data.length} version records</span>
         <span className="font-semibold text-slate-600 dark:text-slate-300">
-          {data.length ? `Latest recorded total: ${data[data.length - 1].total}` : 'Latest count not measured'}
+            {data.length && data[data.length - 1].total != null ? `Latest recorded report rows: ${data[data.length - 1].total}` : 'Latest count not measured'}
         </span>
       </div>
     </div>

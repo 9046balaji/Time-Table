@@ -65,7 +65,7 @@ export const ClashAnalyticsChart: React.FC<ClashAnalyticsChartProps> = ({
               </span>
               <div className="w-full bg-slate-100 dark:bg-slate-800 rounded-lg h-32 flex items-end p-1">
                 <div
-                  className={`w-full rounded-md transition-all duration-500 ${
+                  className={`w-full rounded-md transition-[width,height,background-color,border-color] duration-500 ${
                     d.total > 0
                       ? "bg-red-500 hover:bg-red-600"
                       : "bg-emerald-500/20 h-1"

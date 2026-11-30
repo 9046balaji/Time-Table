@@ -14,10 +14,11 @@ import {
 interface FacultyLeaderboardItem {
   id: number;
   name: string;
-  designation: string;
-  hours: number;
+  designation: string | null;
+  hours: number | null;
   relief: number;
-  max_cap: number;
+  max_cap: number | null;
+  recorded_max_hours_per_week?: number | null;
 }
 
 interface TopFacultyLeaderboardProps {
@@ -33,7 +34,7 @@ export function TopFacultyLeaderboard({ data = [], className = '' }: TopFacultyL
   }));
 
   return (
-    <div className={`bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-5 shadow-xs ${className}`}>
+    <div className={`bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none ${className}`}>
       <div className="mb-2">
         <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
           Top Faculty Teaching Load Allocations
@@ -57,10 +58,13 @@ export function TopFacultyLeaderboard({ data = [], className = '' }: TopFacultyL
                 color: '#fff',
                 fontSize: '11px',
               }}
-              formatter={(val: any, name: any, item: any) => [
-                `${val} hrs (Relief: ${item.payload.relief}h, Cap: ${item.payload.max_cap}h)`,
-                'Teaching Hours',
-              ]}
+              formatter={(val: any, name: any, item: any) => {
+                const cap = item.payload.max_cap ?? item.payload.recorded_max_hours_per_week;
+                return [
+                  `${val} hrs (Relief: ${item.payload.relief}h, Cap: ${cap != null ? `${cap}h` : 'Not configured'})`,
+                  'Teaching Hours',
+                ];
+              }}
             />
             <Bar dataKey="hours" name="Teaching Hours" fill="#7C3AED" radius={[0, 4, 4, 0]} />
           </BarChart>

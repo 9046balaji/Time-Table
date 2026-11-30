@@ -15,9 +15,9 @@ import { Brain, Sparkles } from 'lucide-react';
 
 interface CognitiveFlowItem {
   period: string;
-  core_theory: number;
-  active_lab: number;
-  sl_el_freshness: number;
+  core_theory: number | null;
+  active_lab: number | null;
+  sl_el_freshness: number | null;
 }
 
 interface DiurnalCognitiveFlowProps {
@@ -27,7 +27,7 @@ interface DiurnalCognitiveFlowProps {
 
 export function DiurnalCognitiveFlow({ data = [], className = '' }: DiurnalCognitiveFlowProps) {
   return (
-    <div className={`bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-5 shadow-xs ${className}`}>
+    <div className={`bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none ${className}`}>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         <div>
           <div className="flex items-center gap-2">

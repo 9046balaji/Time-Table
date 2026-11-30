@@ -15,8 +15,9 @@ import { Coffee } from 'lucide-react';
 
 interface IdleGapItem {
   cohort: string;
-  v5_manual_baseline: number;
-  v6_auto_solver: number;
+  reference_baseline: number | null;
+  observed_idle_gaps: number | null;
+  comparison_status: string;
 }
 
 interface SwissCheeseGapIndexProps {
@@ -26,7 +27,7 @@ interface SwissCheeseGapIndexProps {
 
 export function SwissCheeseGapIndex({ data = [], className = '' }: SwissCheeseGapIndexProps) {
   return (
-    <div className={`bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-5 shadow-xs ${className}`}>
+    <div className={`bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none ${className}`}>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         <div>
           <div className="flex items-center gap-2">
@@ -34,11 +35,11 @@ export function SwissCheeseGapIndex({ data = [], className = '' }: SwissCheeseGa
               Student &ldquo;Swiss-Cheese&rdquo; Idle Gap Index (SC-11)
             </h3>
             <span role="status" className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-              {data.length ? `${data.length} reported gap groups` : 'Gap data not measured'}
+              {data.filter((item) => item.observed_idle_gaps != null).length} groups measured
             </span>
           </div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-            Displays gaps computed from the entries returned for this timetable version; a missing report is shown as not measured.
+            Counts open timetable periods between a section’s first and last scheduled period. Reference baselines are not configured, so no improvement claim is made.
           </p>
         </div>
       </div>
@@ -61,7 +62,7 @@ export function SwissCheeseGapIndex({ data = [], className = '' }: SwissCheeseGa
               fontSize={11}
               tickLine={false}
               axisLine={false}
-              domain={[0, 45]}
+              domain={[0, 'auto']}
               unit=" gaps"
             />
             <Tooltip
@@ -74,13 +75,9 @@ export function SwissCheeseGapIndex({ data = [], className = '' }: SwissCheeseGa
                         <Coffee className="w-3.5 h-3.5 text-amber-400" />
                       </div>
                       <div className="space-y-1">
-                        <div className="flex justify-between text-rose-300">
-                          <span>V5 Manual Baseline:</span>
-                          <span className="font-mono font-bold">{payload[0]?.value} gaps</span>
-                        </div>
                         <div className="flex justify-between text-emerald-300">
-                          <span>V6 Auto CP-SAT:</span>
-                          <span className="font-mono font-bold">{payload[1]?.value} gaps</span>
+                          <span>Observed gaps:</span>
+                          <span className="font-mono font-bold">{payload[0]?.value ?? 'Not measured'}</span>
                         </div>
                       </div>
                     </div>
@@ -95,15 +92,8 @@ export function SwissCheeseGapIndex({ data = [], className = '' }: SwissCheeseGa
               wrapperStyle={{ paddingBottom: '10px', fontSize: '11px' }}
             />
             <Bar
-              dataKey="v5_manual_baseline"
-              name="Manual V5 Baseline"
-              fill="#F43F5E"
-              radius={[6, 6, 0, 0]}
-              maxBarSize={32}
-            />
-            <Bar
-              dataKey="v6_auto_solver"
-              name="V6 CP-SAT Optimizer"
+              dataKey="observed_idle_gaps"
+              name="Observed idle gaps"
               fill="#10B981"
               radius={[6, 6, 0, 0]}
               maxBarSize={32}
@@ -113,9 +103,13 @@ export function SwissCheeseGapIndex({ data = [], className = '' }: SwissCheeseGa
       </div>}
 
       <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500">
-        <span>Target: 0 student idle waiting gaps per section</span>
-        <span>{data.length ? 'Reported gap comparison' : 'Student compactness not measured'}</span>
+        <span>Reference baseline: not configured</span>
+        <span>{data.length ? 'Observed values are version scoped' : 'Student compactness not measured'}</span>
       </div>
+      {data.length > 0 && <details className="mt-2 text-xs text-slate-600 dark:text-slate-300">
+        <summary className="cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">View observed gap values</summary>
+        <ul className="mt-2 space-y-1">{data.map((item) => <li key={item.cohort} className="flex justify-between gap-3"><span>{item.cohort}</span><span>{item.observed_idle_gaps ?? 'Not measured'} · baseline {item.reference_baseline ?? 'not configured'}</span></li>)}</ul>
+      </details>}
     </div>
   );
 }

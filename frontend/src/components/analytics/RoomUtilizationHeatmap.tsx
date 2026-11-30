@@ -101,7 +101,7 @@ export const RoomUtilizationHeatmap: React.FC<RoomUtilizationHeatmapProps> = ({ 
 
   if (loading) {
     return (
-      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-xs space-y-4 animate-pulse">
+      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none space-y-4 animate-pulse">
         <div className="h-6 bg-slate-200 dark:bg-slate-800 rounded w-1/3" />
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-2">
           {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
@@ -113,7 +113,7 @@ export const RoomUtilizationHeatmap: React.FC<RoomUtilizationHeatmapProps> = ({ 
   }
 
   return (
-    <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-xs space-y-4">
+    <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none space-y-4">
       <div className="flex items-center justify-between">
         <div>
           <h3 className="text-base font-semibold text-slate-900 dark:text-white">

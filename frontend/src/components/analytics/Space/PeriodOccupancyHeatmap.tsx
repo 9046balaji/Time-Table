@@ -7,8 +7,9 @@ interface SlotDetail {
   period: number;
   occupied_rooms: number;
   total_rooms: number;
-  rate: number;
-  status: 'peak' | 'optimal' | 'moderate';
+  available_rooms: number;
+  rate: number | null;
+  status: 'MEASURED' | 'NOT_MEASURED';
 }
 
 interface HeatmapDay {
@@ -29,7 +30,8 @@ export function PeriodOccupancyHeatmap({
 }: PeriodOccupancyHeatmapProps) {
   const [selectedSlot, setSelectedSlot] = useState<{ day: string; slot: SlotDetail } | null>(null);
 
-  const getHeatmapColor = (rate: number) => {
+  const getHeatmapColor = (rate: number | null) => {
+    if (rate == null) return 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400';
     if (rate >= 90) return 'bg-red-500 text-white dark:bg-red-600';
     if (rate >= 75) return 'bg-amber-500 text-white dark:bg-amber-600';
     if (rate >= 50) return 'bg-blue-600 text-white dark:bg-blue-500';
@@ -39,7 +41,7 @@ export function PeriodOccupancyHeatmap({
   };
 
   return (
-    <div className={`bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-5 shadow-xs ${className}`}>
+    <div className={`bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none ${className}`}>
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         <div>
           <div className="flex items-center gap-2">
@@ -94,13 +96,14 @@ export function PeriodOccupancyHeatmap({
                     <button
                       key={slot.period}
                       onClick={() => setSelectedSlot({ day: dayItem.day, slot })}
-                      className={`h-11 rounded-xl flex flex-col items-center justify-center p-1 font-mono transition-all cursor-pointer border ${
+                      aria-label={`${dayItem.day} period ${slot.period}: ${slot.rate == null ? 'occupancy not measured' : `${slot.rate}% occupied`}`}
+                      className={`h-11 rounded-xl flex flex-col items-center justify-center p-1 font-mono transition-[width,height,background-color,border-color] cursor-pointer border ${
                         isSelected
                           ? 'ring-2 ring-blue-600 scale-105 z-10 shadow-md'
                           : 'hover:scale-102 border-transparent'
                       } ${getHeatmapColor(slot.rate)}`}
                     >
-                      <span className="text-[11px] font-extrabold">{slot.rate}%</span>
+                      <span className="text-[11px] font-extrabold">{slot.rate == null ? 'N/A' : `${slot.rate}%`}</span>
                       <span className="text-[9px] opacity-80">{slot.occupied_rooms} rms</span>
                     </button>
                   );
@@ -123,7 +126,7 @@ export function PeriodOccupancyHeatmap({
                 {selectedSlot.day} — Period {selectedSlot.slot.period} Detail
               </span>
               <div className="text-slate-500 dark:text-slate-400 text-[11px] mt-0.5">
-                Occupied: <strong>{selectedSlot.slot.occupied_rooms}</strong> of {selectedSlot.slot.total_rooms} rooms ({selectedSlot.slot.rate}%) • Free Venues Available: <strong>{selectedSlot.slot.total_rooms - selectedSlot.slot.occupied_rooms}</strong>
+                Occupied: <strong>{selectedSlot.slot.occupied_rooms}</strong> of {selectedSlot.slot.available_rooms} available rooms ({selectedSlot.slot.rate == null ? 'not measured' : `${selectedSlot.slot.rate}%`}) • Free available venues: <strong>{Math.max(0, selectedSlot.slot.available_rooms - selectedSlot.slot.occupied_rooms)}</strong>
               </div>
             </div>
           </div>

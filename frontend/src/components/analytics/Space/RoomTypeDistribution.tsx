@@ -43,7 +43,7 @@ export function RoomTypeDistribution({
   return (
     <div className={`grid grid-cols-1 lg:grid-cols-2 gap-4 ${className}`}>
       {/* Chart 1: Room Types */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-5 shadow-xs">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none">
         <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
           Instructional Hours by Venue Category
         </h4>
@@ -73,7 +73,7 @@ export function RoomTypeDistribution({
       </div>
 
       {/* Chart 2: Campus Building Blocks */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-3xl p-5 shadow-xs">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none">
         <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
           Campus Zone Allocation Distribution
         </h4>
@@ -82,6 +82,11 @@ export function RoomTypeDistribution({
         </p>
 
         <div className="h-56 w-full">
+          {blocks.every((b) => !b.hours) ? (
+            <div className="flex h-full items-center justify-center text-center text-xs text-slate-500 dark:text-slate-400">
+              No room-assigned teaching hours recorded for this version.
+            </div>
+          ) : (
           <ResponsiveContainer width="100%" height="100%">
             <PieChart>
               <Pie
@@ -110,6 +115,7 @@ export function RoomTypeDistribution({
               <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '10px' }} />
             </PieChart>
           </ResponsiveContainer>
+          )}
         </div>
       </div>
     </div>
