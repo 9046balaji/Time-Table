@@ -19,9 +19,21 @@ import {
 } from 'lucide-react';
 import { Faculty, FacultyScheduleEntry } from '@/lib/types';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
+import { facultyAvailabilityGlobalPolicy, facultyAvailabilityPolicyForScope, isFacultyAvailabilityEnvelope, type FacultyAvailabilityValue } from './facultyAvailabilityScope';
 
 const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+const AVAILABILITY_DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
 const PERIODS = [1, 2, 3, 4, 5, 6, 7, 8];
+
+function formatAvailabilityForDay(availability: Faculty['availability'], day: string, scopeId = 'global'): string {
+  const value = availability as FacultyAvailabilityValue | null | undefined;
+  const policy = (scopeId === 'global' ? facultyAvailabilityGlobalPolicy(value) : facultyAvailabilityPolicyForScope(value, scopeId))[day];
+  if (Array.isArray(policy)) return policy.length ? policy.map((period) => `P${period}`).join(', ') : 'Unavailable';
+  if (!policy || typeof policy !== 'object') return 'All periods available';
+  return Object.entries(policy)
+    .map(([period, status]) => `P${period} ${String(status).toLowerCase()}`)
+    .join(', ') || 'All periods available';
+}
 
 const PERIOD_TIMINGS: Record<number, { label: string; time: string; type: string }> = {
   1: { label: 'Period 1', time: '08:15 – 09:05', type: 'CORE' },
@@ -54,6 +66,27 @@ interface FacultyDetailModalProps {
   activeVersionLabel?: string;
   scheduleError?: string | null;
   onRetrySchedule?: () => void;
+}
+
+const FACULTY_MODAL_TABS = ['SCHEDULE', 'ANALYTICS', 'COURSES', 'PREFERENCES'] as const;
+
+function handleFacultyTabKeyDown(
+  event: React.KeyboardEvent<HTMLButtonElement>,
+  currentTab: (typeof FACULTY_MODAL_TABS)[number],
+  setActiveModalTab: FacultyDetailModalProps['setActiveModalTab'],
+) {
+  const currentIndex = FACULTY_MODAL_TABS.indexOf(currentTab);
+  let nextIndex: number | null = null;
+  if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % FACULTY_MODAL_TABS.length;
+  if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + FACULTY_MODAL_TABS.length) % FACULTY_MODAL_TABS.length;
+  if (event.key === 'Home') nextIndex = 0;
+  if (event.key === 'End') nextIndex = FACULTY_MODAL_TABS.length - 1;
+  if (nextIndex === null) return;
+
+  event.preventDefault();
+  const nextTab = FACULTY_MODAL_TABS[nextIndex];
+  setActiveModalTab(nextTab);
+  document.getElementById(`faculty-tab-${nextTab.toLowerCase()}`)?.focus();
 }
 
 export function FacultyDetailModal({
@@ -124,7 +157,7 @@ export function FacultyDetailModal({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200 motion-reduce:animate-none"
     >
       <div
         ref={dialogRef}
@@ -133,7 +166,7 @@ export function FacultyDetailModal({
         aria-labelledby="faculty-detail-title"
         onClick={(e) => e.stopPropagation()}
         tabIndex={-1}
-        className="relative w-full max-w-4xl bg-white dark:bg-[#0f1011] rounded-2xl shadow-2xl border border-[#e3e8ee] dark:border-[#23252a] p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+        className="relative w-full max-w-4xl bg-white dark:bg-[#0f1011] rounded-2xl shadow-2xl border border-[#e3e8ee] dark:border-[#23252a] p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 motion-reduce:animate-none my-auto max-h-[92vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
       >
         {/* Modal Top Header Bar */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-5 border-b border-[#e3e8ee] dark:border-[#23252a]">
@@ -272,10 +305,14 @@ export function FacultyDetailModal({
         {/* Modal Internal Navigation Tabs */}
         <div role="tablist" aria-label="Faculty dossier sections" className="flex border-b border-slate-200 dark:border-slate-800 gap-6 text-xs font-bold overflow-x-auto">
           <button
+            id="faculty-tab-schedule"
             role="tab"
             aria-selected={activeModalTab === 'SCHEDULE'}
+            aria-controls="faculty-panel-schedule"
+            tabIndex={activeModalTab === 'SCHEDULE' ? 0 : -1}
             onClick={() => setActiveModalTab('SCHEDULE')}
-            className={`pb-3 transition-colors cursor-pointer flex items-center gap-1.5 ${
+            onKeyDown={(event) => handleFacultyTabKeyDown(event, 'SCHEDULE', setActiveModalTab)}
+            className={`pb-3 transition-colors motion-reduce:transition-none cursor-pointer flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               activeModalTab === 'SCHEDULE'
                 ? 'border-b-2 border-blue-600 text-blue-600 dark:text-blue-400'
                 : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
@@ -286,10 +323,14 @@ export function FacultyDetailModal({
           </button>
 
           <button
+            id="faculty-tab-analytics"
             role="tab"
             aria-selected={activeModalTab === 'ANALYTICS'}
+            aria-controls="faculty-panel-analytics"
+            tabIndex={activeModalTab === 'ANALYTICS' ? 0 : -1}
             onClick={() => setActiveModalTab('ANALYTICS')}
-            className={`pb-3 transition-colors cursor-pointer flex items-center gap-1.5 ${
+            onKeyDown={(event) => handleFacultyTabKeyDown(event, 'ANALYTICS', setActiveModalTab)}
+            className={`pb-3 transition-colors motion-reduce:transition-none cursor-pointer flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               activeModalTab === 'ANALYTICS'
                 ? 'border-b-2 border-blue-600 text-blue-600 dark:text-blue-400'
                 : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
@@ -300,10 +341,14 @@ export function FacultyDetailModal({
           </button>
 
           <button
+            id="faculty-tab-courses"
             role="tab"
             aria-selected={activeModalTab === 'COURSES'}
+            aria-controls="faculty-panel-courses"
+            tabIndex={activeModalTab === 'COURSES' ? 0 : -1}
             onClick={() => setActiveModalTab('COURSES')}
-            className={`pb-3 transition-colors cursor-pointer flex items-center gap-1.5 ${
+            onKeyDown={(event) => handleFacultyTabKeyDown(event, 'COURSES', setActiveModalTab)}
+            className={`pb-3 transition-colors motion-reduce:transition-none cursor-pointer flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               activeModalTab === 'COURSES'
                 ? 'border-b-2 border-blue-600 text-blue-600 dark:text-blue-400'
                 : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
@@ -314,10 +359,14 @@ export function FacultyDetailModal({
           </button>
 
           <button
+            id="faculty-tab-preferences"
             role="tab"
             aria-selected={activeModalTab === 'PREFERENCES'}
+            aria-controls="faculty-panel-preferences"
+            tabIndex={activeModalTab === 'PREFERENCES' ? 0 : -1}
             onClick={() => setActiveModalTab('PREFERENCES')}
-            className={`pb-3 transition-colors cursor-pointer flex items-center gap-1.5 ${
+            onKeyDown={(event) => handleFacultyTabKeyDown(event, 'PREFERENCES', setActiveModalTab)}
+            className={`pb-3 transition-colors motion-reduce:transition-none cursor-pointer flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               activeModalTab === 'PREFERENCES'
                 ? 'border-b-2 border-blue-600 text-blue-600 dark:text-blue-400'
                 : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
@@ -329,8 +378,9 @@ export function FacultyDetailModal({
         </div>
 
         {/* TAB CONTENT 1: WEEKLY SCHEDULE MATRIX */}
-        {activeModalTab === 'SCHEDULE' && (
-          <div className="space-y-4 animate-in fade-in">
+        <div id="faculty-panel-schedule" role="tabpanel" aria-labelledby="faculty-tab-schedule" tabIndex={0} hidden={activeModalTab !== 'SCHEDULE'} className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]">
+          {activeModalTab === 'SCHEDULE' && (
+          <div className="space-y-4 animate-in fade-in motion-reduce:animate-none">
             <div className="flex items-center justify-between">
               <div>
                 <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">
@@ -342,7 +392,7 @@ export function FacultyDetailModal({
               </div>
               {loadingSchedule && (
                 <div className="flex items-center gap-1.5 text-xs text-blue-600 font-bold">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none" />
                   <span>Fetching schedule...</span>
                 </div>
               )}
@@ -368,7 +418,7 @@ export function FacultyDetailModal({
 
             {!loadingSchedule && !scheduleError && facultySchedule.length === 0 && (
               <div className="p-3.5 bg-amber-500/10 dark:bg-amber-500/15 border border-amber-500/30 rounded-2xl flex items-center gap-3">
-                <div className="p-2 bg-amber-500/20 text-amber-600 dark:text-amber-400 rounded-xl shrink-0">
+                <div className="p-2 bg-amber-500/20 text-amber-800 dark:text-amber-300 rounded-xl shrink-0">
                   <Info className="w-4 h-4" />
                 </div>
                 <div className="text-xs">
@@ -429,7 +479,7 @@ export function FacultyDetailModal({
 
             {/* Selected Slot Inspector Detail Card */}
             {selectedSlotDetail && (
-              <div className="p-4 bg-blue-50/80 dark:bg-blue-950/40 rounded-2xl border border-blue-200 dark:border-blue-900/60 animate-in fade-in flex items-center justify-between">
+              <div className="p-4 bg-blue-50/80 dark:bg-blue-950/40 rounded-2xl border border-blue-200 dark:border-blue-900/60 animate-in fade-in motion-reduce:animate-none flex items-center justify-between">
                 <div className="flex items-center gap-3">
                   <div className="p-3 bg-blue-600 text-white rounded-xl">
                     <CheckSquare className="w-5 h-5" />
@@ -461,11 +511,13 @@ export function FacultyDetailModal({
               </div>
             )}
           </div>
-        )}
+          )}
+        </div>
 
         {/* TAB CONTENT 2: ANALYTICS & COMPLIANCE */}
-        {activeModalTab === 'ANALYTICS' && (
-          <div className="space-y-4 animate-in fade-in">
+        <div id="faculty-panel-analytics" role="tabpanel" aria-labelledby="faculty-tab-analytics" tabIndex={0} hidden={activeModalTab !== 'ANALYTICS'} className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]">
+          {activeModalTab === 'ANALYTICS' && (
+          <div className="space-y-4 animate-in fade-in motion-reduce:animate-none">
             <div className="flex items-start gap-3 rounded-3xl border border-amber-300 bg-amber-50 p-5 dark:border-amber-900 dark:bg-amber-950/40">
               <Info className="mt-0.5 h-5 w-5 shrink-0 text-amber-600 dark:text-amber-400" />
               <div>
@@ -491,11 +543,13 @@ export function FacultyDetailModal({
               </div>
             </div>
           </div>
-        )}
+          )}
+        </div>
 
         {/* TAB CONTENT 3: ASSIGNED COURSES & LABS */}
-        {activeModalTab === 'COURSES' && (
-          <div className="space-y-4 animate-in fade-in">
+        <div id="faculty-panel-courses" role="tabpanel" aria-labelledby="faculty-tab-courses" tabIndex={0} hidden={activeModalTab !== 'COURSES'} className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]">
+          {activeModalTab === 'COURSES' && (
+          <div className="space-y-4 animate-in fade-in motion-reduce:animate-none">
             <div className="flex items-center justify-between">
               <div>
                 <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">
@@ -548,11 +602,13 @@ export function FacultyDetailModal({
             </div>
 
           </div>
-        )}
+          )}
+        </div>
 
         {/* TAB CONTENT 4: POLICY PREFERENCES */}
-        {activeModalTab === 'PREFERENCES' && (
-          <div className="space-y-4 animate-in fade-in">
+        <div id="faculty-panel-preferences" role="tabpanel" aria-labelledby="faculty-tab-preferences" tabIndex={0} hidden={activeModalTab !== 'PREFERENCES'} className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]">
+          {activeModalTab === 'PREFERENCES' && (
+          <div className="space-y-4 animate-in fade-in motion-reduce:animate-none">
             <div className="p-5 bg-slate-50 dark:bg-slate-800/60 rounded-3xl border border-slate-200 dark:border-slate-800 space-y-4">
               <div className="flex items-center gap-3">
                 <div className="p-3 bg-indigo-600 text-white rounded-2xl">
@@ -563,20 +619,20 @@ export function FacultyDetailModal({
                     Instructor Availability Policy
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Availability saved on the faculty master record
+                    {isFacultyAvailabilityEnvelope(selectedFaculty.availability)
+                      ? `Showing global fallback policy. ${Object.keys(selectedFaculty.availability.scoped).length} year/shift override(s) are saved.`
+                      : 'Showing the legacy global policy for weekday and period numbers.'}
                   </p>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 gap-3 pt-2 text-xs sm:grid-cols-2">
                 {selectedFaculty.availability && Object.keys(selectedFaculty.availability).length > 0 ? (
-                  DAYS.map((day) => (
+                  AVAILABILITY_DAYS.map((day) => (
                     <div key={day} className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-3.5 dark:border-slate-700 dark:bg-slate-900">
                       <span className="font-bold text-slate-900 dark:text-white">{day}</span>
                       <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                        {(selectedFaculty.availability?.[day] || []).length > 0
-                          ? (selectedFaculty.availability?.[day] || []).map((period) => `P${period}`).join(', ')
-                          : 'Unavailable'}
+                        {formatAvailabilityForDay(selectedFaculty.availability, day)}
                       </span>
                     </div>
                   ))
@@ -586,9 +642,23 @@ export function FacultyDetailModal({
                   </div>
                 )}
               </div>
+              {isFacultyAvailabilityEnvelope(selectedFaculty.availability) && Object.entries(selectedFaculty.availability.scoped).length > 0 && (
+                <div className="mt-3 space-y-2 rounded-xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-700 dark:bg-slate-900">
+                  <h5 className="font-bold text-slate-800 dark:text-slate-200">Year/shift overrides</h5>
+                  {Object.entries(selectedFaculty.availability.scoped).map(([scopeId]) => (
+                    <div key={scopeId} className="border-t border-slate-100 pt-2 first:border-0 first:pt-0 dark:border-slate-800">
+                      <p className="font-semibold text-slate-700 dark:text-slate-300">{scopeId.replace(':', ' · ')}</p>
+                      <p className="mt-1 text-slate-600 dark:text-slate-400">
+                        {AVAILABILITY_DAYS.map((day) => `${day}: ${formatAvailabilityForDay(selectedFaculty.availability, day, scopeId)}`).join(' · ')}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
-        )}
+          )}
+        </div>
 
         {/* Modal Bottom Actions */}
         <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">

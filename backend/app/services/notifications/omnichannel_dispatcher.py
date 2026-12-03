@@ -24,6 +24,16 @@ from .blast_radius_resolver import NotificationTarget
 logger = logging.getLogger(__name__)
 
 
+def _provider_failure_status(exc: Exception) -> str:
+    """Classify only an explicit provider 4xx as a definite rejection."""
+    response = getattr(exc, "response", None)
+    status_code = getattr(response, "status_code", None)
+    if isinstance(status_code, int) and 400 <= status_code < 500 and status_code != 408:
+        return "failed"
+    # A 5xx or transport/protocol failure can occur after provider acceptance.
+    return "outcome_unknown"
+
+
 class WhatsAppChannel:
     """
     WhatsApp Business API dispatcher.
@@ -76,8 +86,9 @@ class WhatsAppChannel:
                     "contact": target.contact,
                 }
         except Exception as exc:  # noqa: BLE001
-            logger.error("[WhatsApp] Dispatch failed for %s: %s", target.contact, exc)
-            return {"status": "failed", "channel": "WHATSAPP", "error": str(exc)}
+            status = _provider_failure_status(exc)
+            logger.error("[WhatsApp] Dispatch %s for %s (%s)", status, target.contact, type(exc).__name__)
+            return {"status": status, "channel": "WHATSAPP", "error": str(exc)}
 
 
 class EmailChannel:
@@ -126,8 +137,9 @@ class EmailChannel:
                     "sendgrid_message_id": resp.headers.get("X-Message-Id", ""),
                 }
         except Exception as exc:  # noqa: BLE001
-            logger.error("[Email] Dispatch failed for %s: %s", target.contact, exc)
-            return {"status": "failed", "channel": "EMAIL", "error": str(exc)}
+            status = _provider_failure_status(exc)
+            logger.error("[Email] Dispatch %s for %s (%s)", status, target.contact, type(exc).__name__)
+            return {"status": status, "channel": "EMAIL", "error": str(exc)}
 
 
 class WebSocketChannel:

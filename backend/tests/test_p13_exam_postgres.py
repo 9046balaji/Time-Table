@@ -36,13 +36,15 @@ def _master_url():
     raw = os.environ.get("MASTER_TEST_POSTGRES_URL")
     assert raw, "P13 PostgreSQL acceptance requires the disposable master lane"
     parsed = make_url(raw)
-    assert (parsed.host in {"127.0.0.1", "localhost"} and parsed.port == 15433
+    assert (parsed.host in {"127.0.0.1", "localhost"}
+            and parsed.port == int(os.getenv("TIMETABLE_TEST_POSTGRES_PORT", "15433"))
             and parsed.database == "master_test" and parsed.username == "codex"), \
         "P13 may only use the router-labelled disposable master database"
     redis_url = os.environ.get("REDIS_URL", "")
     redis_parts = urlsplit(redis_url)
     assert (redis_parts.hostname in {"127.0.0.1", "localhost"}
-            and redis_parts.port == 16379 and redis_parts.path == "/0"), \
+            and redis_parts.port == int(os.getenv("TIMETABLE_TEST_REDIS_PORT", "16379"))
+            and redis_parts.path == "/0"), \
         "P13 authentication must use the router-labelled disposable Redis database"
     return raw, parsed, redis_url
 
@@ -203,7 +205,7 @@ async def test_exam_route_and_worker_persist_tenant_scoped_result(monkeypatch, t
             [sys.executable, "-m", "celery", "-A", "backend.tasks.celery_app:celery_app",
              "worker", "--pool=solo", "--concurrency=1", "--loglevel=INFO",
              f"--hostname=p13-{uuid.uuid4().hex[:8]}@%h", "--without-gossip", "--without-mingle",
-             "--without-heartbeat", "-Q", "celery"],
+             "--without-heartbeat", "-Q", "celery,solver"],
             cwd=repo_root, env=worker_env, stdout=worker_log, stderr=subprocess.STDOUT,
         )
         ready_deadline = asyncio.get_running_loop().time() + 30

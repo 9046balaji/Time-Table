@@ -31,6 +31,9 @@ class ExamSchedulerAgent:
                        exam_mode=exam_mode, papers_per_section=papers_per_section, max_exams_per_day=max_exams_per_day, excluded_dates=excluded_dates or [],
                        practical_batch_size=practical_batch_size, practical_minutes=practical_minutes)
         validate_options(options)
+        inst_id = _exam_tenant_id(db)
+        if session_id and inst_id is None:
+            raise ValueError("Authenticated institution context is required to update an exam agent session.")
         started = time.monotonic()
         tasks, sections, by_section, faculty = await ExamSchedulerAgent.prepare_papers(
             db, target_sections, exam_mode, papers_per_section, selected_subjects)
@@ -43,10 +46,8 @@ class ExamSchedulerAgent:
                       invigilator_duties_summary=result.get("invigilator_duty_summary", {}))
         result["sections_without_matching_papers"] = [s["name"] for s in sections if s["name"] not in by_section]
         if session_id:
-            inst_id = _exam_tenant_id(db)
             sess_stmt = select(AgentSession).where(AgentSession.id == session_id)
-            if inst_id is not None:
-                sess_stmt = sess_stmt.where(AgentSession.institution_id == inst_id)
+            sess_stmt = sess_stmt.where(AgentSession.institution_id == inst_id)
             session = (await db.execute(sess_stmt)).scalar_one_or_none()
             if session:
                 summary = f"Exam planning {result['status']}: {result['total_exams_scheduled']} of {result['requested_papers']} papers allocated."
@@ -121,12 +122,25 @@ class ExamSchedulerAgent:
         if not isinstance(approved, list) or len(approved) > 5000:
             raise ValueError("Examiner approvals must be a list of at most 5000 records")
         by_id = {f["id"]: f["name"] for f in faculty}
+        faculty_ids_by_name = {}
+        for member in faculty:
+            name_key = str(member.get("name") or "").strip().casefold()
+            faculty_id = member.get("id")
+            if name_key and type(faculty_id) is int and faculty_id > 0:
+                faculty_ids_by_name.setdefault(name_key, set()).add(faculty_id)
         by_paper = {}
         for item in approved:
             if (not isinstance(item, dict) or type(item.get("faculty_id")) is not int
-                    or item["faculty_id"] not in by_id or not isinstance(item.get("subject"), str)
+                    or item["faculty_id"] < 1 or item["faculty_id"] not in by_id
+                    or not isinstance(item.get("subject"), str)
                     or not item["subject"].strip()):
                 raise ValueError("Each examiner approval requires a known faculty_id and subject code")
+            name_key = str(by_id[item["faculty_id"]] or "").strip().casefold()
+            if faculty_ids_by_name.get(name_key, set()) != {item["faculty_id"]}:
+                raise ValueError(
+                    "Examiner approval cannot be bound to a unique faculty identity; "
+                    "the selected faculty shares a normalized name with another faculty record"
+                )
             by_paper.setdefault(item["subject"].strip(), set()).add(by_id[item["faculty_id"]])
         for task in tasks:
             if task["component"] == "PRACTICAL":
@@ -152,16 +166,11 @@ class ExamSchedulerAgent:
         all_sections = await ToolRegistry.get_sections(db)
         all_faculty = await ToolRegistry.get_faculty(db)
         
-        all_subjects_objs = []
-        if db is not None:
-            try:
-                inst_id = _exam_tenant_id(db)
-                subj_stmt = select(Subject).order_by(Subject.code)
-                if inst_id is not None:
-                    subj_stmt = subj_stmt.where(Subject.institution_id == inst_id)
-                all_subjects_objs = (await db.execute(subj_stmt)).scalars().all()
-            except Exception:
-                all_subjects_objs = []
+        inst_id = _exam_tenant_id(db)
+        subj_stmt = select(Subject).order_by(Subject.code)
+        if inst_id is not None:
+            subj_stmt = subj_stmt.where(Subject.institution_id == inst_id)
+        all_subjects_objs = (await db.execute(subj_stmt)).scalars().all()
         all_subjects = [
             {
                 "id": s.id,
@@ -175,7 +184,7 @@ class ExamSchedulerAgent:
             }
             for s in all_subjects_objs
         ]
-        if not all_subjects:
+        if not all_subjects and inst_id is None:
             from app.core.seed_cache import get_seed_data
             all_subjects = get_seed_data().get("subjects", [])
 

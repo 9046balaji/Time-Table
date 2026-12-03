@@ -8,6 +8,7 @@ interface ModalHarnessProps {
   onClose?: () => void;
   options?: Partial<FocusTrapOptions>;
   hasHiddenElements?: boolean;
+  hasHiddenPanel?: boolean;
   onlyOneElement?: boolean;
   noElements?: boolean;
 }
@@ -17,6 +18,7 @@ function ModalHarness({
   onClose,
   options,
   hasHiddenElements = false,
+  hasHiddenPanel = false,
   onlyOneElement = false,
   noElements = false,
 }: ModalHarnessProps) {
@@ -58,6 +60,11 @@ function ModalHarness({
             Link
           </a>
           <button data-testid="last-btn">Last Button</button>
+          {hasHiddenPanel && (
+            <div data-testid="hidden-panel" hidden tabIndex={0}>
+              <button data-testid="hidden-panel-btn">Hidden Panel Action</button>
+            </div>
+          )}
         </>
       )}
     </div>
@@ -140,6 +147,23 @@ describe('useFocusTrap Comprehensive Stress & Edge-Case Suite', () => {
     firstBtn.focus();
     expect(document.activeElement).toBe(firstBtn);
 
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(lastBtn);
+  });
+
+  it('ignores focusable descendants of inactive hidden tab panels', () => {
+    render(<ModalHarness isOpen hasHiddenPanel />);
+
+    const firstBtn = screen.getByTestId('first-btn');
+    const lastBtn = screen.getByTestId('last-btn');
+    const hiddenPanelButton = screen.getByTestId('hidden-panel-btn');
+    expect(hiddenPanelButton.closest('[hidden]')).toBeInTheDocument();
+
+    lastBtn.focus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(document.activeElement).toBe(firstBtn);
+
+    firstBtn.focus();
     fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
     expect(document.activeElement).toBe(lastBtn);
   });

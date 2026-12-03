@@ -63,11 +63,16 @@ async def test_retry_clears_previous_completion_timestamp_without_database(monke
     retry_completion = datetime(2026, 11, 18, 10, tzinfo=timezone.utc)
     job = SimpleNamespace(
         id="p06-retry-timestamp", institution_id=1, status="failed",
+        request_kind="solve_config", input_sha256="input", policy_sha256="policy",
+        source_sha256="source", policy_snapshot_status="CAPTURED_NOT_COMPILED",
         attempt_count=1, max_attempts=3, cancel_requested=False,
         lease_expires_at=None, error_code="SOLVER_ERROR", error_message="failed",
         dispatch_attempts=1, dispatch_next_at=None, dispatch_lease_expires_at=None,
         dispatch_sent_at=None, dispatch_error=None, celery_task_id="p06-retry-timestamp",
-        completed_at=previous_completion, event_sequence=0, updated_at=previous_completion,
+        completed_at=previous_completion, outcome_json={"status": "FAILED_CANDIDATE"},
+        solver_run_id=None, committed_version_id=None, created_at=previous_completion,
+        started_at=previous_completion,
+        event_sequence=0, updated_at=previous_completion,
     )
 
     class FakeSession:
@@ -84,11 +89,53 @@ async def test_retry_clears_previous_completion_timestamp_without_database(monke
     assert retried.status == "queued"
     assert retried.completed_at is None
     assert retried.error_code is None and retried.error_message is None
+    assert retried.outcome_json is None
+    assert jobs.job_payload(retried)["outcome"] is None
 
     completed = await jobs.transition_job(session, 1, job.id, "running")
     completed = await jobs.transition_job(session, 1, job.id, "failed")
     assert completed is not None
     assert completed.completed_at == retry_completion
+
+
+@pytest.mark.no_db
+@pytest.mark.asyncio
+async def test_retry_cannot_clear_an_active_dispatch_lease_without_database(monkeypatch):
+    from fastapi import HTTPException
+
+    now = datetime(2026, 11, 18, 10, tzinfo=timezone.utc)
+    lease_expiry = now + timedelta(seconds=10)
+    job = SimpleNamespace(
+        id="p06-retry-active-dispatch", institution_id=1, status="queued",
+        dispatch_attempts=1, dispatch_lease_expires_at=lease_expiry,
+        dispatch_next_at=now, dispatch_sent_at=None, dispatch_error=None,
+        celery_task_id=None, lease_expires_at=None, attempt_count=0,
+        max_attempts=3, cancel_requested=False,
+    )
+
+    class FakeSession:
+        commits = 0
+
+        async def commit(self):
+            self.commits += 1
+
+    session = FakeSession()
+
+    async def get_job(_db, _institution_id, _job_id, *, for_update=False):
+        assert for_update is True
+        return job
+
+    monkeypatch.setattr(jobs, "get_job", get_job)
+    monkeypatch.setattr(jobs, "_now", lambda: now)
+
+    with pytest.raises(HTTPException) as error:
+        await jobs.retry_job(session, 1, job.id)
+
+    assert error.value.status_code == 409
+    assert job.status == "queued"
+    assert job.dispatch_attempts == 1
+    assert job.dispatch_lease_expires_at == lease_expiry
+    assert session.commits == 0
 
 
 @pytest.mark.no_db
@@ -745,17 +792,31 @@ async def _available_noop():
 
 
 def test_authenticated_api_queues_and_replays_status(monkeypatch):
+    from fastapi import HTTPException
+
     async def no_dispatch(_job):
         return None
 
     monkeypatch.setattr(jobs, "dispatch_job", no_dispatch)
     from app.api.v1 import solve_jobs as solve_jobs_api
     monkeypatch.setattr(solve_jobs_api, "dispatch_job", no_dispatch)
+
+    readiness_calls = 0
+
+    async def ready(_db, _institution_id, _config):
+        nonlocal readiness_calls
+        readiness_calls += 1
+        if readiness_calls > 1:
+            raise HTTPException(status_code=409, detail="Readiness changed after the first request")
+        return None
+
+    monkeypatch.setattr(solve_jobs_api, "_require_solve_config_readiness", ready)
     client = TestClient(app)
     response = client.post(
         "/api/v1/solve/jobs",
         headers={"Idempotency-Key": "p06-api-key"},
-        json={"algorithm": "CP-SAT", "scope": "ALL", "timeout_seconds": 5},
+        json={"algorithm": "CP-SAT", "scope": "ALL", "timeout_seconds": 5,
+              "academic_year_id": 2026, "shift_code": "REGULAR"},
     )
     assert response.status_code == 202, response.text
     queued = response.json()
@@ -783,11 +844,70 @@ def test_authenticated_api_queues_and_replays_status(monkeypatch):
     repeated = client.post(
         "/api/v1/solve/jobs",
         headers={"Idempotency-Key": "p06-api-key"},
-        json={"scope": "ALL", "timeout_seconds": 5, "algorithm": "CP-SAT"},
+        json={"scope": "ALL", "timeout_seconds": 5, "algorithm": "CP-SAT",
+              "academic_year_id": 2026, "shift_code": "REGULAR"},
     )
     assert repeated.status_code == 202
     assert repeated.json()["run_id"] == queued["run_id"]
     assert repeated.json()["created"] is False
+    assert readiness_calls == 1
+
+    changed_payload = client.post(
+        "/api/v1/solve/jobs",
+        headers={"Idempotency-Key": "p06-api-key"},
+        json={"algorithm": "CP-SAT", "scope": "ALL", "timeout_seconds": 6,
+              "academic_year_id": 2026, "shift_code": "REGULAR"},
+    )
+    assert changed_payload.status_code == 409
+    assert readiness_calls == 1
+
+
+@pytest.mark.no_db
+@pytest.mark.asyncio
+async def test_wizard_idempotent_replay_skips_changed_readiness(monkeypatch):
+    from app.api.v1 import solve_jobs as solve_jobs_api
+    from app.services.durable_solve_jobs import canonical_hash
+
+    snapshot = {"sections": ["II CSE-A"], "institution_id": 91}
+    existing = SimpleNamespace(
+        id="p06-wizard-replay", institution_id=91, request_kind="wizard",
+        input_sha256=canonical_hash(snapshot), source_sha256="source", status="queued",
+    )
+
+    class Result:
+        def scalar_one_or_none(self):
+            return existing
+
+    class FakeDB:
+        info = {"institution_id": 91}
+
+        async def execute(self, _statement):
+            return Result()
+
+    async def readiness_must_not_run(*_args, **_kwargs):
+        raise AssertionError("matching idempotency replay must precede mutable readiness")
+
+    async def create_replay(_db, **kwargs):
+        assert kwargs["request_snapshot"] == snapshot
+        return existing, False
+
+    async def no_dispatch(_db, _institution_id, job_id, *, sender=None):
+        assert job_id == existing.id
+        return existing, None
+
+    monkeypatch.setattr(solve_jobs_api, "_require_wizard_readiness", readiness_must_not_run)
+    monkeypatch.setattr(solve_jobs_api, "create_job", create_replay)
+    monkeypatch.setattr(solve_jobs_api, "ensure_job_dispatched", no_dispatch)
+    monkeypatch.setattr(solve_jobs_api, "job_payload", lambda _job: {"run_id": existing.id, "status": "queued"})
+
+    class Request:
+        def model_dump(self, *, mode):
+            assert mode == "json"
+            return {"sections": ["II CSE-A"]}
+
+    result = await solve_jobs_api.enqueue_wizard_job(Request(), FakeDB(), "p06-wizard-key")
+    assert result["run_id"] == existing.id
+    assert result["created"] is False
 
 
 def test_sqlite_legacy_wizard_fallback_keeps_http_200(monkeypatch):

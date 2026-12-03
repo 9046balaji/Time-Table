@@ -15,6 +15,85 @@ from collections import defaultdict
 from typing import Dict, Any, List, Optional, Tuple, Set
 
 logger = logging.getLogger(__name__)
+
+
+def _compile_faculty_subject_preferences(records: List[Tuple[int, str, Any]]) -> Dict[str, List[str]]:
+    """Index stored ranked preferences by stable faculty ID and unique name.
+
+    Names are only included when unique within the institution. The solver
+    can then use its existing ID fallback without applying one person's
+    preferences to another faculty member with a duplicate display name.
+    """
+    cleaned: List[Tuple[int, str, List[str]]] = []
+    name_counts: Dict[str, int] = defaultdict(int)
+    for faculty_id, raw_name, raw_preferences in records:
+        name = str(raw_name or "").strip()
+        if not name:
+            continue
+        identity = name.casefold()
+        name_counts[identity] += 1
+        if raw_preferences is None:
+            continue
+        if not isinstance(raw_preferences, list) or len(raw_preferences) > 5:
+            logger.warning("Ignoring invalid persisted subject preferences for faculty_id=%s", faculty_id)
+            continue
+        preferences = [str(code).strip().upper() for code in raw_preferences]
+        if any(not code for code in preferences) or len(set(preferences)) != len(preferences):
+            logger.warning("Ignoring invalid persisted subject preferences for faculty_id=%s", faculty_id)
+            continue
+        cleaned.append((int(faculty_id), name, preferences))
+
+    result: Dict[str, List[str]] = {}
+    for faculty_id, name, preferences in cleaned:
+        result[str(faculty_id)] = preferences
+        if name_counts.get(name.casefold()) == 1:
+            result[name] = preferences
+    return result
+
+
+def _canonical_faculty_availability(policy: Any) -> Any:
+    """Normalize stored availability through the faculty schema authority."""
+    from app.schemas.faculty import FacultyUpdate as FacultyAvailabilityUpdate
+
+    try:
+        return FacultyAvailabilityUpdate.validate_availability(policy if isinstance(policy, dict) else {}) or {}
+    except Exception as exc:
+        raise ValueError("Persisted faculty availability is invalid and cannot be safely compared") from exc
+
+
+def _compile_faculty_availability(records: List[Tuple[int, str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """Index availability by solver-visible name, rejecting ambiguous policies.
+
+    The wizard solver currently identifies assigned faculty by display name.
+    Multiple database rows that normalize to the same solver key therefore
+    cannot safely carry different availability policies: silently keeping the
+    last row would apply one person's restrictions to another.
+    """
+    result: Dict[str, Dict[str, Any]] = {}
+    policy_by_solver_key: Dict[str, Any] = {}
+    display_name_by_solver_key: Dict[str, str] = {}
+    for _faculty_id, raw_name, raw_policy in records:
+        name = str(raw_name or "").strip()
+        if not name:
+            continue
+        solver_key = re.sub(r"[^A-Z0-9]", "", name.upper())
+        if not solver_key:
+            continue
+        policy = raw_policy if isinstance(raw_policy, dict) else {}
+        signature = _canonical_faculty_availability(policy)
+        previous = policy_by_solver_key.get(solver_key)
+        if previous is not None and previous != signature:
+            previous_name = display_name_by_solver_key[solver_key]
+            raise ValueError(
+                "Faculty availability is ambiguous for solver-equivalent names "
+                f"{previous_name!r} and {name!r}; give each faculty member a distinct name "
+                "or align their availability policies."
+            )
+        policy_by_solver_key[solver_key] = signature
+        display_name_by_solver_key.setdefault(solver_key, name)
+        if policy:
+            result[name] = policy
+    return result
 _MAX_SOLVER_PROGRESS_SAMPLES = 24
 _SOLVER_PROGRESS_SAMPLE_INTERVAL_SECONDS = 2.0
 
@@ -24,6 +103,46 @@ def _finite_metric(value: Any) -> Optional[float]:
         return None
     result = float(value)
     return result if math.isfinite(result) else None
+
+
+def _index_version_slot_ids_by_shift(scoped_maps: Dict[str, Dict[Tuple[str, int], Any]]) -> Dict[Tuple[str, str, int], Any]:
+    """Index persisted slot IDs without collapsing matching coordinates in other shifts."""
+    indexed: Dict[Tuple[str, str, int], Any] = {}
+    seen_shifts: Set[str] = set()
+    for raw_shift, coordinate_map in scoped_maps.items():
+        shift = str(raw_shift or "").strip().upper()
+        if not shift or len(shift) > 20 or shift in seen_shifts:
+            raise ValueError(f"Invalid or duplicate persisted calendar shift {raw_shift!r}")
+        if not isinstance(coordinate_map, dict):
+            raise ValueError(f"Persisted calendar slot map for {shift} must be a mapping")
+        seen_shifts.add(shift)
+        for raw_coord, slot_id in coordinate_map.items():
+            if not isinstance(raw_coord, tuple) or len(raw_coord) != 2:
+                raise ValueError(f"Invalid persisted calendar coordinate {raw_coord!r} for {shift}")
+            day = str(raw_coord[0] or "").strip().upper()[:3]
+            period = raw_coord[1]
+            if not day or isinstance(period, bool) or not isinstance(period, int) or period < 1:
+                raise ValueError(f"Invalid persisted calendar coordinate {raw_coord!r} for {shift}")
+            key = (shift, day, period)
+            if key in indexed:
+                raise ValueError(f"Duplicate persisted version calendar slot key {key}")
+            indexed[key] = slot_id
+    return indexed
+
+
+def _working_days_by_shift_from_calendar_rows(
+    rows: List[Any], shift_codes: Set[str], fallback_days: List[str]
+) -> Dict[str, List[str]]:
+    """Keep each shift's configured weekdays separate when building solver domains."""
+    result: Dict[str, List[str]] = {}
+    for shift in sorted({str(code or "").strip().upper() for code in shift_codes}):
+        scoped_days = list(dict.fromkeys(
+            str(row.day or "").strip().upper()[:3]
+            for row in rows
+            if str(getattr(row, "shift_id", None) or "REGULAR").strip().upper() == shift
+        ))
+        result[shift] = scoped_days or list(fallback_days)
+    return result
 
 
 class _BoundedSolverProgressCollector:
@@ -106,7 +225,7 @@ from app.models.time_slot import TimeSlot
 from app.models.institution import Institution
 from app.models.solver_run import SolverRun
 from app.models.timetable_entry_faculty import TimetableEntryFaculty
-from sqlalchemy import select, delete, update, func, text
+from sqlalchemy import select, delete, update, func, text, null
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from app.services.advisory_lock_manager import AdvisoryLockManager
@@ -116,6 +235,124 @@ if TYPE_CHECKING:
     from backend.app.services.multi_agent_scheduler import AgentVote
 
 router = APIRouter()
+
+
+def _assert_incremental_calendar_matches_version(
+    target_version: TimetableVersion,
+    *,
+    institution_id: int,
+    academic_year_id: int,
+    calendar_status: str,
+    calendar_inputs_by_shift: Dict[str, Any],
+) -> None:
+    """Allow incremental writes only when each selected calendar matches the immutable version.
+
+    Mixed-shift updates are safe when generated slots are resolved against the
+    same calendars already bound to the version. This rejects calendar drift
+    and adding an unbound shift; those operations need a separate version
+    migration contract.
+    """
+    from app.services.wizard_generation_provenance import (
+        build_multi_shift_period_config_snapshot,
+        build_period_config_snapshot,
+        verify_period_config_snapshot,
+    )
+
+    if int(target_version.academic_year_id) != int(academic_year_id):
+        raise HTTPException(
+            status_code=409,
+            detail="Incremental generation must use the academic year bound to its target version.",
+        )
+    snapshot = target_version.period_config_snapshot
+    if not isinstance(snapshot, dict) or not verify_period_config_snapshot(snapshot):
+        if len(calendar_inputs_by_shift) > 1:
+            raise HTTPException(
+                status_code=409,
+                detail="Mixed-shift incremental generation requires an intact version calendar snapshot.",
+            )
+        # Preserve the legacy single-shift path; it cannot prove or merge a
+        # second shift because no immutable calendar contract exists.
+        return
+
+    if snapshot.get("schema_version") == 2:
+        existing_calendars = snapshot.get("shift_calendars")
+        if not isinstance(existing_calendars, dict):
+            raise HTTPException(status_code=409, detail="Target version has no usable shift calendar map.")
+        if int(snapshot.get("institution_id") or 0) != int(institution_id) or int(
+            snapshot.get("academic_year_id") or 0
+        ) != int(academic_year_id):
+            raise HTTPException(status_code=409, detail="Target version calendar belongs to a different institution or academic year.")
+        missing = sorted(set(calendar_inputs_by_shift) - set(existing_calendars))
+        if missing:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Incremental generation cannot add shifts absent from the target version snapshot: {missing}.",
+            )
+        candidate = build_multi_shift_period_config_snapshot(
+            institution_id=int(institution_id),
+            academic_year_id=int(academic_year_id),
+            calendar_status=str(calendar_status),
+            shift_calendars={
+                shift: {
+                    "teaching_slots": calendar.teaching_slots,
+                    "blocked_intervals": calendar.blocked_intervals,
+                }
+                for shift, calendar in calendar_inputs_by_shift.items()
+            },
+        )
+        changed = sorted(
+            shift for shift in calendar_inputs_by_shift
+            if candidate["shift_calendars"][shift] != existing_calendars[shift]
+        )
+        if changed:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Incremental generation calendar differs from the immutable target version for shifts: {changed}.",
+            )
+        return
+
+    if len(calendar_inputs_by_shift) != 1:
+        raise HTTPException(
+            status_code=409,
+            detail="Mixed-shift incremental generation requires a v2 target version calendar snapshot.",
+        )
+    shift, calendar = next(iter(calendar_inputs_by_shift.items()))
+    candidate = build_period_config_snapshot(
+        institution_id=int(institution_id),
+        academic_year_id=int(academic_year_id),
+        shift_code=str(shift),
+        calendar_status=str(calendar_status),
+        teaching_slots=calendar.teaching_slots,
+        blocked_intervals=calendar.blocked_intervals,
+    )
+    if candidate != snapshot:
+        raise HTTPException(
+            status_code=409,
+            detail="Incremental generation calendar differs from the immutable target version.",
+        )
+
+
+def _assert_incremental_target_is_draft(target_version: Optional[TimetableVersion]) -> None:
+    """Reject a target that disappeared or was published during solver execution."""
+    if target_version is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "INCREMENTAL_TARGET_MISSING",
+                "message": "Incremental target version disappeared before commit; retry the solve.",
+            },
+        )
+    if target_version.is_current:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "INCREMENTAL_TARGET_PUBLISHED",
+                "message": (
+                    "Incremental target was published while the solve was running. "
+                    "Retry against a draft so the published version can be branched."
+                ),
+            },
+        )
 
 
 def _validate_selected_sections(requested: list[str], sections: list, provisional: bool) -> None:
@@ -229,6 +466,7 @@ def _bind_solver_diagnostic_provenance(
     time_slots: List[Dict[str, Any]],
     blocked_calendar_intervals: List[Dict[str, Any]],
     solver_source_snapshot: Dict[str, Any],
+    job_id: Optional[str] = None,
 ) -> None:
     """Bind verified request context to solver telemetry without changing acceptance."""
     diagnostics = result.get("solver_diagnostics")
@@ -293,6 +531,11 @@ def _bind_solver_diagnostic_provenance(
         if tenant_context_id is None
         else "unavailable_tenant_context_mismatch"
     )
+    source_revision = (
+        os.environ.get("TIMETABLE_SOLVER_SOURCE_REVISION")
+        or os.environ.get("GIT_COMMIT")
+        or None
+    )
     provenance: Dict[str, Any] = {
         "schema_version": 1,
         "tenant": {
@@ -325,8 +568,8 @@ def _bind_solver_diagnostic_provenance(
             "derived_solver_input_hash_status": "available" if source_hash else "unavailable",
             "snapshot_id": None,
             "snapshot_id_status": "unavailable_no_immutable_master_data_snapshot_id",
-            "repository_revision": None,
-            "repository_revision_status": "unavailable_not_resolved_by_generation_request",
+            "repository_revision": source_revision,
+            "repository_revision_status": "available_from_build_environment" if source_revision else "unavailable_not_resolved_by_generation_request",
         },
     }
     provenance_hash = canonical_snapshot_sha256(provenance)
@@ -335,6 +578,22 @@ def _bind_solver_diagnostic_provenance(
     # Preserve the solver's exact telemetry and add a digest link to the
     # verified API/request provenance. This metadata never changes gate inputs.
     diagnostics["api_provenance"] = provenance
+    try:
+        from app.services.wizard_generation_provenance import build_master_data_snapshot
+
+        diagnostics["master_data_snapshot_v1"] = build_master_data_snapshot(
+            solver_source_snapshot,
+            job_id=job_id,
+            solver_certificate_sha256=solver_input_hash,
+            source_revision=source_revision,
+        )
+    except Exception:
+        # Provenance is observational. A hash-manifest failure must be visible,
+        # but must not change independent timetable acceptance.
+        diagnostics["master_data_snapshot_v1"] = build_master_data_snapshot(
+            {}, job_id=job_id, solver_certificate_sha256=solver_input_hash,
+            source_revision=source_revision,
+        ) if "build_master_data_snapshot" in locals() else None
     reproducibility = diagnostics.get("reproducibility")
     if not isinstance(reproducibility, dict):
         reproducibility = {}
@@ -915,6 +1174,11 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
 
     async with async_session_factory() as db_session:
         await _safe_set_tenant_session(db_session, active_inst_id)
+        # Read the source ledger before the first solver master-data read. The
+        # same tenant context and READ COMMITTED transaction then loads all
+        # source inputs; a post-load read below detects intervening commits.
+        from app.services.institution_source_revision_service import get_institution_source_revision
+        input_revision_before = await get_institution_source_revision(db_session, int(active_inst_id))
         # Fetch target sections
         sec_q = await db_session.execute(select(Section).where(
             Section.institution_id == active_inst_id, Section.is_active.is_(True),
@@ -929,6 +1193,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 "section_record_id": int(s.id),
                 "name": s.name,
                 "year_level": s.year_level,
+                "academic_year_id": int(s.academic_year_id) if s.academic_year_id is not None else None,
                 "student_count": s.strength,
                 "strength": s.strength,
                 "anchor_room_id": s.anchor_room_id,
@@ -996,7 +1261,8 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
         fac_q = await db_session.execute(
             select(
                 Faculty.id, Faculty.name, Faculty.max_hours_per_week, Faculty.designation,
-                Faculty.cadre, Faculty.max_daily_classes, Faculty.relief_hours,
+                Faculty.cadre, Faculty.max_daily_classes, Faculty.relief_hours, Faculty.availability,
+                Faculty.subject_preferences,
             )
             .where(Faculty.institution_id == active_inst_id, Faculty.name.isnot(None))
             .order_by(Faculty.name)
@@ -1006,7 +1272,21 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
         fac_cadres: Dict[str, str] = {}
         fac_id_to_name: Dict[int, str] = {}
         fac_relief_by_id: Dict[int, int] = {}
-        for fid, fn, max_h, desig, cadre, max_daily, relief_hours in fac_q.all():
+        faculty_rows = fac_q.all()
+        try:
+            fac_availability_by_name = _compile_faculty_availability([
+                (int(fid), str(fn or ""), availability)
+                for fid, fn, _max_h, _desig, _cadre, _max_daily, _relief_hours, availability, _preferences
+                in faculty_rows
+            ])
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        fac_subject_preferences = _compile_faculty_subject_preferences([
+            (int(fid), str(fn or ""), preferences)
+            for fid, fn, _max_h, _desig, _cadre, _max_daily, _relief_hours, _availability, preferences
+            in faculty_rows
+        ])
+        for fid, fn, max_h, desig, cadre, max_daily, relief_hours, availability, _preferences in faculty_rows:
             fn_clean = str(fn).strip()
             if fn_clean and ":" not in fn_clean and not fn_clean[0].isdigit() and fn_clean not in ["***", "-", "NONE"]:
                 fac_id_to_name[fid] = fn_clean
@@ -1187,7 +1467,18 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                     SectionSubject.section_id.in_(sec_ids),
                 )
             )
+            from app.services.assignment_demand_validation import invalid_assignment_demand_components
             for ss_row, sub_row in ss_q.all():
+                invalid_demand = invalid_assignment_demand_components(ss_row)
+                if invalid_demand:
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "message": "Persisted curriculum demand is invalid; correct it before timetable generation.",
+                            "assignment_id": int(ss_row.id),
+                            "invalid_components": invalid_demand,
+                        },
+                    )
                 is_self_d = False
                 self_d_type = "L"
                 is_idp = False
@@ -1543,14 +1834,14 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
 
             if is_fourth_sec and not provisional_class_coverage_mode:
                 # 4th Year SL_EL follows its explicit institutional exception:
-                # exactly 12 morning slots (P1-P2 MON-SAT, 2 continuous slots per day).
+                # exactly 12 individual morning periods (P1 and P2 MON-SAT).
                 # Preserve every other positive source L/T/P component, including
                 # 22AM201; course-code heuristics must not erase curriculum demand.
                 # 3. Core academic subjects allow up to 25-27 slots/week (excluding 4h Minors/Honors and 12h SL_EL).
                 sl_c = next((it for it in clean_c_items if is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", "")))), None)
                 if sl_c:
                     sl_c["slots_needed"] = 12
-                    sl_c["continuous_slots"] = 2
+                    sl_c["continuous_slots"] = 1
                     sl_c["subject_code"] = "SL_EL"
                     sl_c["subject_type"] = "SL_EL"
                 else:
@@ -1558,7 +1849,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                         "subject_code": "SL_EL",
                         "subject_type": "SL_EL",
                         "slots_needed": 12,
-                        "continuous_slots": 2,
+                        "continuous_slots": 1,
                         "faculty_name": f"MENTOR ({sec})",
                         "co_faculty": []
                     })
@@ -1703,7 +1994,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
         if is_fourth and not provisional_class_coverage_mode:
             is_cs_ds = any(k in sec_str for k in ("IV DS", "IV CS")) and "CSBS" not in sec_str
             target_quota = approved_quota if approved_quota is not None else sec_total
-            # In 4th Year, SL_EL is strictly 12 morning slots (P1-P2 MON-SAT, HC-10)
+            # In 4th Year, SL_EL is 12 individual slots at P1-P2 MON-SAT (HC-10)
             sl_item = next(
                 (it for it in sec_items if is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", "")))),
                 None
@@ -1711,7 +2002,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
             if sl_item:
                 sl_item["total_slots_needed"] = 12
                 sl_item["slots_needed"] = 12
-                sl_item["continuous_slots"] = 2
+                sl_item["continuous_slots"] = 1
                 sl_item["is_self_directed"] = True
             else:
                 mentor_name = f"MENTOR ({sec_name})"
@@ -1727,7 +2018,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                     "faculty_name": mentor_name,
                     "co_faculty": [],
                     "total_slots_needed": 12,
-                    "continuous_slots": 2,
+                    "continuous_slots": 1,
                     "is_self_directed": True
                 }
                 section_subjects.append(new_sl)
@@ -1925,6 +2216,9 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
     use_dynamic_calendar_mode = False
     dynamic_operating_days = None
     dynamic_max_period = 8
+    version_calendar_rows_for_validation: List[Dict[str, Any]] = []
+    version_calendar_slot_ids: Dict[Tuple[str, str, int], int] = {}
+    version_section_shift_codes: Dict[str, str] = {}
     async with async_session_factory() as calendar_session:
         await _safe_set_tenant_session(calendar_session, active_inst_id)
         calendar_result = await calendar_session.execute(
@@ -1938,13 +2232,70 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
         )
         persisted_slots = slot_result.scalars().all()
         from app.models.institution_config import InstitutionPeriodConfig
+        from app.models.campus import SectionProfile
+        selected_academic_year_ids = {
+            int(section.academic_year_id)
+            for section in section_db_map.values()
+            if getattr(section, "academic_year_id", None) is not None
+        }
+        if len(selected_academic_year_ids) != 1:
+            raise HTTPException(status_code=422, detail="Selected sections must belong to one academic period to load its timetable calendar.")
+        selected_calendar_year_id = next(iter(selected_academic_year_ids))
+        selected_profile_rows = (await calendar_session.execute(
+            select(SectionProfile.section_id, SectionProfile.shift_code).where(
+                SectionProfile.institution_id == active_inst_id,
+                SectionProfile.section_id.in_(sec_ids),
+            )
+        )).all() if sec_ids else []
+        section_shift_codes = {int(row.section_id): str(row.shift_code or "REGULAR").strip().upper() for row in selected_profile_rows}
+        selected_shift_codes = {section_shift_codes.get(int(section.id), "REGULAR") for section in section_db_map.values()}
+        selected_shift_codes = selected_shift_codes or {"REGULAR"}
+        selected_calendar_shift = next(iter(selected_shift_codes)) if len(selected_shift_codes) == 1 else None
+        section_shift_codes_by_name = {
+            str(section.name): section_shift_codes.get(int(section.id), "REGULAR")
+            for section in section_db_map.values()
+        }
+        for section_item in sections_list:
+            section_item["shift_code"] = section_shift_codes_by_name.get(str(section_item.get("name")), "REGULAR")
+        # Keep each calendar scoped to its year and shift. The per-shift map is
+        # also the basis for version snapshots and TimeSlot persistence below;
+        # flattening by (day, period) would alias shifts with different clocks.
+        persisted_slots_by_shift = {}
+        for shift in sorted(selected_shift_codes):
+            exact_persisted_slots = [
+                slot for slot in persisted_slots
+                if slot.academic_year_id == selected_calendar_year_id
+                and str(slot.shift_code or "").strip().upper() == shift
+            ]
+            persisted_slots_by_shift[shift] = exact_persisted_slots or (
+                [slot for slot in persisted_slots
+                 if slot.academic_year_id is None
+                 and str(slot.shift_code or "REGULAR").strip().upper() == "REGULAR"]
+                if shift == "REGULAR" else []
+            )
+        persisted_slots = [slot for rows in persisted_slots_by_shift.values() for slot in rows]
         pc_rows = (
             await calendar_session.execute(
                 select(InstitutionPeriodConfig)
-                .where(InstitutionPeriodConfig.institution_id == active_inst_id)
+                .where(
+                    InstitutionPeriodConfig.institution_id == active_inst_id,
+                    InstitutionPeriodConfig.shift_id.in_(sorted(selected_shift_codes)),
+                    (InstitutionPeriodConfig.academic_year_id == selected_calendar_year_id)
+                    | InstitutionPeriodConfig.academic_year_id.is_(None),
+                )
                 .order_by(InstitutionPeriodConfig.day, InstitutionPeriodConfig.period, InstitutionPeriodConfig.id)
             )
         ).scalars().all()
+        configured_year_shifts = {
+            str(row.shift_id or "REGULAR").strip().upper() for row in pc_rows
+            if row.academic_year_id == selected_calendar_year_id
+        }
+        pc_rows = [
+            row for row in pc_rows
+            if row.academic_year_id == selected_calendar_year_id
+            or str(row.shift_id or "REGULAR").strip().upper() not in configured_year_shifts
+        ]
+        calendar_inputs_by_shift = {}
         dialect_name = getattr(getattr(calendar_session.get_bind(), "dialect", None), "name", "")
         if institution_calendar is not None:
             calendar_source_status = "persisted_tenant_institution_and_time_slot_rows"
@@ -1952,37 +2303,90 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 ALL_WEEKDAYS,
                 InvalidSolverCalendar,
                 SOLVER_DAY_ORDER,
-                build_dynamic_timegrid_inputs,
+                build_dynamic_multi_shift_timegrid_inputs,
                 build_solver_calendar_inputs,
                 normalize_working_days,
             )
             try:
                 raw_working_days = getattr(institution_calendar, "working_days", None)
                 inst_daily_periods = getattr(institution_calendar, "daily_periods", None)
-                if isinstance(raw_working_days, list) and raw_working_days:
-                    norm_days = [str(d).strip().upper()[:3] for d in raw_working_days]
-                else:
-                    norm_days = list(SOLVER_DAY_ORDER)
-                days_valid = all(d in ALL_WEEKDAYS for d in norm_days)
+                if isinstance(raw_working_days, str):
+                    try:
+                        raw_working_days = json.loads(raw_working_days)
+                    except (TypeError, ValueError):
+                        raw_working_days = None
+                calendar_rows_by_shift = {
+                    shift: (
+                        [row for row in pc_rows
+                         if str(row.shift_id or "REGULAR").strip().upper() == shift]
+                        or list(persisted_slots_by_shift.get(shift, []))
+                    )
+                    for shift in selected_shift_codes
+                }
+                dynamic_calendar_rows = [
+                    row for shift in sorted(calendar_rows_by_shift)
+                    for row in calendar_rows_by_shift[shift]
+                ]
+                fallback_days = (
+                    [str(day).strip().upper()[:3] for day in raw_working_days]
+                    if isinstance(raw_working_days, list) and raw_working_days
+                    else list(SOLVER_DAY_ORDER)
+                )
+                working_days_by_shift = _working_days_by_shift_from_calendar_rows(
+                    dynamic_calendar_rows, selected_shift_codes, fallback_days
+                )
+                dynamic_operating_days = list(dict.fromkeys(
+                    day for shift in sorted(working_days_by_shift)
+                    for day in working_days_by_shift[shift]
+                ))
+                days_valid = all(
+                    day in ALL_WEEKDAYS
+                    for days in working_days_by_shift.values()
+                    for day in days
+                )
                 needs_dynamic = days_valid and (
                     bool(pc_rows)
-                    or "SUN" in norm_days
-                    or len(norm_days) != 6
+                    or len(selected_shift_codes) > 1
+                    or any("SUN" in days for days in working_days_by_shift.values())
+                    or any(len(days) != 6 for days in working_days_by_shift.values())
                     or (inst_daily_periods is not None and int(inst_daily_periods) != 8)
                 )
                 if needs_dynamic:
                     use_dynamic_calendar_mode = True
-                    calendar_inputs = build_dynamic_timegrid_inputs(
+                    calendar_inputs = build_dynamic_multi_shift_timegrid_inputs(
                         institution_calendar,
-                        pc_rows if pc_rows else persisted_slots,
+                        dynamic_calendar_rows,
+                        shift_codes=sorted(selected_shift_codes),
+                        working_days_by_shift=working_days_by_shift,
                     )
-                    dynamic_operating_days = list(norm_days)
+                    from app.services.solver_calendar_inputs import SolverCalendarInputs
+                    calendar_inputs_by_shift = {
+                        shift: SolverCalendarInputs(
+                            teaching_slots=[
+                                row for row in calendar_inputs.teaching_slots
+                                if str(row.get("shift_id") or "REGULAR").strip().upper() == shift
+                            ],
+                            blocked_intervals=[
+                                row for row in calendar_inputs.blocked_intervals
+                                if str(row.get("shift_id") or "REGULAR").strip().upper() == shift
+                            ],
+                        )
+                        for shift in selected_shift_codes
+                    }
+                    if any(not value.teaching_slots for value in calendar_inputs_by_shift.values()):
+                        missing_shifts = sorted(
+                            shift for shift, value in calendar_inputs_by_shift.items()
+                            if not value.teaching_slots
+                        )
+                        raise InvalidSolverCalendar(f"Selected shifts have no teaching slots: {missing_shifts}")
                     dynamic_max_period = max(
                         [int(s.get("period") or 0) for s in calendar_inputs.teaching_slots]
                         or [int(inst_daily_periods or 8)]
                     )
                 else:
                     calendar_inputs = build_solver_calendar_inputs(institution_calendar, persisted_slots)
+                    single_shift = next(iter(selected_shift_codes))
+                    calendar_inputs_by_shift = {single_shift: calendar_inputs}
                 # NULL-period break/lunch rows are preserved and validated in
                 # the calendar contract, but cannot enter the legacy solver's
                 # period-indexed domain (it would coerce NULL to P1).
@@ -1991,26 +2395,67 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 bell_record = approved_policy_snapshot.get("BELL_TIMES") if approved_policy_snapshot else None
                 if bell_record is not None:
                     bell_policy = bell_record.get("parameters", {})
-                    approved_grid = {
-                        (str(item["day"]).strip().upper()[:3], int(item["period"]))
-                        for item in bell_policy.get("periods", [])
-                    }
-                    persisted_grid = {
-                        (str(item["day"]).strip().upper()[:3], int(item["period"]))
-                        for item in time_slots
-                    }
-                    persisted_days = (
-                        set(dynamic_operating_days)
-                        if dynamic_operating_days is not None
-                        else (set(normalize_working_days(raw_working_days)) if raw_working_days is not None else set())
-                    )
-                    approved_days = {str(day).strip().upper()[:3] for day in bell_policy.get("working_days", [])}
-                    if (approved_grid != persisted_grid or approved_days != persisted_days
-                            or (inst_daily_periods is not None and int(inst_daily_periods) != int(bell_policy.get("daily_periods", -1)))):
-                        raise HTTPException(
-                            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                            detail="Persisted tenant calendar does not match its approved BELL_TIMES policy.",
+                    shift_policies = bell_policy.get("shift_calendars")
+                    if shift_policies is not None:
+                        missing_policy_shifts = sorted(set(selected_shift_codes) - set(shift_policies))
+                        if missing_policy_shifts:
+                            raise HTTPException(
+                                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                detail=f"Approved BELL_TIMES policy has no calendar for shifts: {missing_policy_shifts}",
+                            )
+                        for shift in sorted(selected_shift_codes):
+                            shift_policy = shift_policies[shift]
+                            shift_inputs = calendar_inputs_by_shift[shift]
+                            shift_grid = {
+                                (str(item["day"]).strip().upper()[:3], int(item["period"]))
+                                for item in [*shift_inputs.teaching_slots, *shift_inputs.blocked_intervals]
+                                if item.get("period") is not None
+                            }
+                            approved_grid = {
+                                (str(item["day"]).strip().upper()[:3], int(item["period"]))
+                                for item in shift_policy.get("periods", [])
+                            }
+                            approved_days = {
+                                str(day).strip().upper()[:3]
+                                for day in shift_policy.get("working_days", [])
+                            }
+                            actual_days = set(working_days_by_shift[shift])
+                            actual_max_period = max((period for _day, period in shift_grid), default=0)
+                            if (approved_grid != shift_grid or approved_days != actual_days
+                                    or actual_max_period != int(shift_policy.get("daily_periods", -1))):
+                                raise HTTPException(
+                                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                    detail=f"Persisted tenant calendar for shift {shift} does not match its approved BELL_TIMES policy.",
+                                )
+                    else:
+                        if len(selected_shift_codes) > 1:
+                            raise HTTPException(
+                                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                detail=(
+                                    "Mixed-shift generation requires BELL_TIMES.shift_calendars; "
+                                    "the legacy policy contains only one shared calendar."
+                                ),
+                            )
+                        approved_grid = {
+                            (str(item["day"]).strip().upper()[:3], int(item["period"]))
+                            for item in bell_policy.get("periods", [])
+                        }
+                        persisted_grid = {
+                            (str(item["day"]).strip().upper()[:3], int(item["period"]))
+                            for item in time_slots
+                        }
+                        persisted_days = (
+                            set(dynamic_operating_days)
+                            if dynamic_operating_days is not None
+                            else (set(normalize_working_days(raw_working_days)) if raw_working_days is not None else set())
                         )
+                        approved_days = {str(day).strip().upper()[:3] for day in bell_policy.get("working_days", [])}
+                        if (approved_grid != persisted_grid or approved_days != persisted_days
+                                or (inst_daily_periods is not None and int(inst_daily_periods) != int(bell_policy.get("daily_periods", -1)))):
+                            raise HTTPException(
+                                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                detail="Persisted tenant calendar does not match its approved BELL_TIMES policy.",
+                            )
             except InvalidSolverCalendar as exc:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -2024,6 +2469,10 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT")
                 for period in range(1, 9)
             ]
+            from app.services.solver_calendar_inputs import SolverCalendarInputs
+            calendar_inputs_by_shift = {
+                "REGULAR": SolverCalendarInputs(teaching_slots=time_slots, blocked_intervals=[])
+            }
         else:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -2054,6 +2503,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
     from app.services.academic_policy_solver_bridge import (
         annotate_solver_subjects,
         apply_sat_p8_policy_to_calendar,
+        build_policy_execution_inputs_snapshot,
         policy_topic_execution_coverage,
     )
     # Subject rows are keyed by the user-facing section name throughout
@@ -2242,6 +2692,11 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
     blocked_faculty_slots = set()
     locked_sections = set()
     target_version_obj = None
+    incremental_baseline_context: Dict[str, Any] = {
+        "status": "NOT_APPLICABLE",
+        "target_version_id": None,
+        "sha256": None,
+    }
 
     try:
         from app.observability import record_quota_and_normalization
@@ -2295,6 +2750,53 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                         break
 
             if target_version_obj:
+                _assert_incremental_calendar_matches_version(
+                    target_version_obj,
+                    institution_id=int(active_inst_id),
+                    academic_year_id=int(selected_calendar_year_id),
+                    calendar_status=str(calendar_source_status),
+                    calendar_inputs_by_shift=calendar_inputs_by_shift,
+                )
+                target_period_snapshot = target_version_obj.period_config_snapshot
+                if (
+                    isinstance(target_period_snapshot, dict)
+                    and target_period_snapshot.get("schema_version") == 2
+                ):
+                    from app.services.version_calendar_slots import resolve_version_calendar_time_slots
+
+                    target_shift_calendars = target_period_snapshot.get("shift_calendars", {})
+                    for shift, calendar in sorted(target_shift_calendars.items()):
+                        resolved_slots = await resolve_version_calendar_time_slots(
+                            db_session,
+                            institution_id=int(active_inst_id),
+                            version_id=int(target_version_obj.id),
+                            shift_code=str(shift),
+                        )
+                        version_calendar_rows_for_validation.extend({
+                            "id": int(slot.id),
+                            "shift_id": str(shift),
+                            "day": str(slot.day),
+                            "period": int(slot.period) if slot.period is not None else None,
+                            "start_time": slot.start_time,
+                            "end_time": slot.end_time,
+                            "is_blocked": False,
+                        } for slot in resolved_slots)
+                        version_calendar_slot_ids.update({
+                            (
+                                str(shift).strip().upper(),
+                                str(slot.day or "").strip().upper()[:3],
+                                int(slot.period),
+                            ): int(slot.id)
+                            for slot in resolved_slots
+                            if slot.period is not None
+                        })
+                        version_calendar_rows_for_validation.extend(
+                            {key: value for key, value in row.items() if key != "id"}
+                            for row in calendar.get("blocked_intervals", [])
+                            if isinstance(row, dict)
+                        )
+
+            if target_version_obj:
                 existing_entries_q = await db_session.execute(
                     select(TimetableEntry)
                     .options(
@@ -2309,6 +2811,66 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                     )
                 )
                 existing_entries = existing_entries_q.scalars().all()
+                version_section_shift_codes = {
+                    str(ent.section.name): str(ent.time_slot.shift_code or "REGULAR").strip().upper()
+                    for ent in existing_entries
+                    if ent.section is not None and ent.time_slot is not None
+                }
+
+                # Bind the exact incremental baseline read by this solve,
+                # including the target version contract and resolved room,
+                # period, and faculty links. Raw rows stay in this transient
+                # source payload; only its digest is retained in the manifest.
+                baseline_entries = []
+                for ent in existing_entries:
+                    faculty_links = sorted((
+                        {
+                            "faculty_id": int(fa.faculty_id) if fa.faculty_id is not None else None,
+                            "role_type": str(fa.role_type or "LEAD"),
+                            "faculty_name": str(fa.faculty.name) if fa.faculty and fa.faculty.name else None,
+                        }
+                        for fa in (ent.faculty_assignments or [])
+                    ), key=lambda item: (item["faculty_id"] or 0, item["role_type"], item["faculty_name"] or ""))
+                    slot = ent.time_slot
+                    room = ent.room
+                    section = ent.section
+                    baseline_entries.append({
+                        "entry_id": int(ent.id),
+                        "section_id": int(ent.section_id) if ent.section_id is not None else None,
+                        "section_name": str(section.name) if section and section.name else None,
+                        "subject_id": int(ent.subject_id) if ent.subject_id is not None else None,
+                        "room_id": int(ent.room_id) if ent.room_id is not None else None,
+                        "room_code": str(room.code) if room and room.code else ent.raw_room_text,
+                        "time_slot_id": int(ent.time_slot_id) if ent.time_slot_id is not None else None,
+                        "day": str(slot.day) if slot and slot.day else None,
+                        "period": int(slot.period) if slot and slot.period is not None else None,
+                        "entry_type": str(ent.entry_type or "L"),
+                        "is_global_sync": bool(ent.is_global_sync),
+                        "span_periods": int(ent.span_periods or 1),
+                        "version_token": int(ent.version_token or 1),
+                        "raw_subject_text": ent.raw_subject_text,
+                        "raw_room_text": ent.raw_room_text,
+                        "faculty_ids": sorted(int(value) for value in (ent.faculty_ids or []) if str(value).isdigit())
+                            if isinstance(ent.faculty_ids, list) else [],
+                        "faculty_links": faculty_links,
+                    })
+                baseline_entries.sort(key=lambda item: (item["entry_id"], item["section_id"] or 0))
+                baseline_material = {
+                    "target_version": {
+                        "id": int(target_version_obj.id),
+                        "institution_id": int(target_version_obj.institution_id),
+                        "academic_year_id": int(target_version_obj.academic_year_id),
+                        "version_label": str(target_version_obj.version_label),
+                        "is_current": bool(target_version_obj.is_current),
+                        "session_contract_snapshot": target_version_obj.session_contract_snapshot,
+                    },
+                    "entries": baseline_entries,
+                }
+                incremental_baseline_context = {
+                    "status": "HASHED",
+                    "target_version_id": int(target_version_obj.id),
+                    "sha256": canonical_snapshot_sha256(baseline_material),
+                }
 
                 combined_directives: list[dict] = list(topic_coverage.get("combined_groups") or [])
                 req_section_ids = {int(s.id) for s in db_secs}
@@ -2402,6 +2964,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
         minors_honors_scope_mode=minors_honors_scope_mode,
         provisional_class_coverage=provisional_class_coverage_mode,
         allow_dynamic_calendar=use_dynamic_calendar_mode,
+        external_input_context_sha256=incremental_baseline_context.get("sha256"),
     )
     # FIX (stop-start): Propagate total section count so per-stage configs can tune
     # num_search_workers (caps 16 → 4 for large runs) and disable log_search_progress
@@ -2442,6 +3005,59 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
     # not feed solver or acceptance calculations.
     wizard_solver_input_snapshot = deepcopy(section_subjects)
     provisional_source_demand = wizard_solver_input_snapshot if provisional_class_coverage_mode else None
+    async with async_session_factory() as revision_session:
+        await _safe_set_tenant_session(revision_session, active_inst_id)
+        input_revision_after = await get_institution_source_revision(revision_session, int(active_inst_id))
+    if input_revision_after != input_revision_before:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "SOLVER_SOURCE_CHANGED_DURING_INPUT_LOAD",
+                "message": "Solver input data changed while the timetable request was loading. Retry generation to use one consistent configuration.",
+                "revision_before": input_revision_before,
+                "revision_after": input_revision_after,
+            },
+        )
+    policy_sha256 = getattr(approved_policy_snapshot, "policy_sha256", None)
+    try:
+        # Capture exactly the wizard-owned input material before CP-SAT can
+        # normalize its dictionaries in place. Internal profile/rule inputs
+        # loaded by the solver are separately covered by its own certificate.
+        solver_source_snapshot = deepcopy({
+            "institution_id": active_inst_id,
+            "institution_input_revision": input_revision_before,
+            "incremental_baseline_status": incremental_baseline_context["status"],
+            "incremental_target_version_id": incremental_baseline_context["target_version_id"],
+            "incremental_baseline_sha256": incremental_baseline_context["sha256"],
+            "section_record_ids": sorted(int(row.id) for row in section_db_map.values()),
+            "academic_year_ids": sorted({int(row.academic_year_id) for row in section_db_map.values()
+                                          if row.academic_year_id is not None}),
+            "section_inputs": sections_list,
+            "course_inputs": wizard_solver_input_snapshot,
+            "room_inputs": rooms_list,
+            "calendar_inputs_sha256": canonical_snapshot_sha256({
+                "teaching_slots": time_slots,
+                "blocked_intervals": blocked_calendar_intervals,
+            }),
+            "faculty_subject_map": faculty_map,
+            "faculty_weekly_caps": fac_caps,
+            "faculty_daily_caps": fac_daily_caps,
+            "faculty_availability": fac_availability_by_name,
+            "faculty_subject_preferences": fac_subject_preferences,
+            "faculty_cadres": fac_cadres,
+            "blocked_room_slots": blocked_room_slots,
+            "blocked_faculty_slots": blocked_faculty_slots,
+            "blocked_calendar_intervals": blocked_calendar_intervals,
+            "combined_groups": topic_coverage["combined_groups"],
+            "max_classes_per_teacher_per_day": max_cap,
+            "warm_start_hints": warm_start_hints,
+            "locked_sections": sorted(locked_sections),
+            "approved_policy_sha256": policy_sha256,
+            "solver_config": solver_cfg.model_dump(),
+        })
+    except Exception:
+        solver_source_snapshot = {}
+        calendar_source_status = f"{calendar_source_status}; solver_input_provenance_incomplete"
     await _p06_event("solver_started", "running", {"phase": "solving", "metrics_status": "NOT_MEASURED"})
     # Use solve-relative elapsed time; input loading and policy preflight are
     # not part of the CP-SAT convergence timeline.
@@ -2457,11 +3073,15 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
             faculty_cadres=fac_cadres,
             faculty_weekly_caps=fac_caps,
             faculty_daily_caps=fac_daily_caps,
+            faculty_availability=fac_availability_by_name,
+            faculty_subject_preferences=fac_subject_preferences,
             combined_groups=topic_coverage["combined_groups"],
             max_classes_per_teacher_per_day=max_cap,
             warm_start_hints=warm_start_hints,
             blocked_room_slots=blocked_room_slots,
             blocked_faculty_slots=blocked_faculty_slots,
+            blocked_calendar_intervals=blocked_calendar_intervals,
+            minors_honors_policy=minors_policy,
             config=solver_cfg,
             progress_callback=capture_solver_progress,
         )
@@ -2476,11 +3096,15 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
             faculty_cadres=fac_cadres,
             faculty_weekly_caps=fac_caps,
             faculty_daily_caps=fac_daily_caps,
+            faculty_availability=fac_availability_by_name,
+            faculty_subject_preferences=fac_subject_preferences,
             combined_groups=topic_coverage["combined_groups"],
             max_classes_per_teacher_per_day=max_cap,
             warm_start_hints=warm_start_hints,
             blocked_room_slots=blocked_room_slots,
             blocked_faculty_slots=blocked_faculty_slots,
+            blocked_calendar_intervals=blocked_calendar_intervals,
+            minors_honors_policy=minors_policy,
             progress_callback=capture_solver_progress,
         )
 
@@ -2491,37 +3115,8 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
         # otherwise valid candidate or publication path.
         logger.warning("Could not persist bounded solver progress samples (%s)", type(telemetry_exc).__name__)
 
-    policy_sha256 = getattr(approved_policy_snapshot, "policy_sha256", None)
-    try:
-        solver_source_snapshot = {
-            "institution_id": active_inst_id,
-            "section_record_ids": sorted(int(row.id) for row in section_db_map.values()),
-            "academic_year_ids": sorted({int(row.academic_year_id) for row in section_db_map.values()
-                                          if row.academic_year_id is not None}),
-            "section_inputs": sections_list,
-            # CP-SAT may normalize these dictionaries in place. Fingerprint
-            # the exact pre-solver inputs that were passed into the solve.
-            "course_inputs": wizard_solver_input_snapshot,
-            "room_inputs": rooms_list,
-            "calendar_inputs_sha256": canonical_snapshot_sha256({
-                "teaching_slots": time_slots,
-                "blocked_intervals": blocked_calendar_intervals,
-            }),
-            "faculty_subject_map": faculty_map,
-            "faculty_weekly_caps": fac_caps,
-            "faculty_daily_caps": fac_daily_caps,
-            "faculty_cadres": fac_cadres,
-            "blocked_room_slots": blocked_room_slots,
-            "blocked_faculty_slots": blocked_faculty_slots,
-            "locked_sections": sorted(locked_sections),
-            "approved_policy_sha256": policy_sha256,
-            "solver_config": solver_cfg.model_dump(),
-        }
-    except Exception:
-        # A failed provenance fingerprint is represented as unavailable below;
-        # it must never change the independent acceptance/persistence decision.
-        solver_source_snapshot = {}
-        calendar_source_status = f"{calendar_source_status}; solver_input_provenance_incomplete"
+    # The full wizard source snapshot was deep-copied before CP-SAT execution,
+    # so diagnostics and persisted versions bind original values, not solver mutations.
     _bind_solver_diagnostic_provenance(
         result,
         request=req,
@@ -2533,6 +3128,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
         time_slots=time_slots,
         blocked_calendar_intervals=blocked_calendar_intervals,
         solver_source_snapshot=solver_source_snapshot,
+        job_id=durable_job_id,
     )
 
     raw_status = result.get("status")
@@ -2705,6 +3301,15 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 s_name = e.get("section") or e.get("section_id") or ""
                 day = e.get("day") or "MON"
                 period = e.get("period") or 1
+                candidate_shift = section_shift_codes_by_name.get(str(s_name), "REGULAR")
+                try:
+                    canonical_version_slot_id = version_calendar_slot_ids.get((
+                        str(candidate_shift).strip().upper(),
+                        str(day).strip().upper()[:3],
+                        int(period),
+                    ))
+                except (TypeError, ValueError):
+                    canonical_version_slot_id = None
                 sub_code = e.get("subject_code") or e.get("subjectCode") or e.get("subject") or ""
                 room_code = "" if room_pending_mode else (e.get("room") or "")
                 fac_names_val = e.get("facultyNames")
@@ -2724,6 +3329,8 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                     "section": s_name,
                     "section_id": section_db_map[s_name].id if s_name in section_db_map else None,
                     "section_record_id": section_db_map[s_name].id if s_name in section_db_map else None,
+                    "shift_code": candidate_shift,
+                    "time_slot_id": canonical_version_slot_id or e.get("time_slot_id") or e.get("slot_id"),
                     "subject_id": e.get("subject_id"),
                     "day": day,
                     "period": period,
@@ -2761,6 +3368,9 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                         locked_candidate_slots.append({
                             "section": oe.section.name if oe.section else "",
                             "section_id": oe.section_id,
+                            "shift_code": str(oe.time_slot.shift_code or "REGULAR").strip().upper()
+                                if oe.time_slot else "REGULAR",
+                            "time_slot_id": int(oe.time_slot_id) if oe.time_slot_id is not None else None,
                             "day": oe.time_slot.day if oe.time_slot else "MON",
                             "period": oe.time_slot.period if oe.time_slot else 1,
                             "room": oe.room.code if oe.room else oe.raw_room_text or "",
@@ -2812,15 +3422,32 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
             # -------------------------------------------------------------
             # PHASE 2: PRE-COMMIT AUTHORITATIVE VALIDATION & MULTI-AGENT GATE
             # -------------------------------------------------------------
+            validation_days = dynamic_operating_days
+            validation_max_period = dynamic_max_period
+            if version_calendar_rows_for_validation:
+                validation_days = list(dict.fromkeys(
+                    str(row.get("day") or "").strip().upper()[:3]
+                    for row in version_calendar_rows_for_validation
+                    if row.get("period") is not None and int(row.get("period") or 0) > 0
+                ))
+                validation_max_period = max((
+                    int(row.get("period") or 0)
+                    for row in version_calendar_rows_for_validation
+                    if row.get("period") is not None and int(row.get("period") or 0) > 0
+                ), default=dynamic_max_period)
             checker = ConflictChecker(
-                operating_days=dynamic_operating_days,
-                max_period=dynamic_max_period,
-                time_slots=(time_slots + blocked_calendar_intervals) if use_dynamic_calendar_mode else None,
+                operating_days=validation_days,
+                max_period=validation_max_period,
+                time_slots=(
+                    version_calendar_rows_for_validation
+                    or ((time_slots + blocked_calendar_intervals) if use_dynamic_calendar_mode else None)
+                ),
                 allow_dynamic_calendar=use_dynamic_calendar_mode,
             )
             combined_checker_context = {
                 "verified_solver_combined_groups": result.get("verified_solver_combined_groups", []),
                 "rooms_deferred": room_pending_mode,
+                "section_shift_codes_by_name": {**version_section_shift_codes, **section_shift_codes_by_name},
             }
             c_report = checker.detect(all_candidate_slots, context=combined_checker_context)
             from backend.solver.acceptance_metrics import apply_independent_hard_constraint_count
@@ -3015,7 +3642,16 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                     asyncio.to_thread(_safe_agent_cast_vote, TemporalFlowAgent, "TemporalFlowAgent", all_candidate_slots),
                     asyncio.to_thread(_safe_agent_cast_vote, StudentWelfareAgent, "StudentWelfareAgent", all_candidate_slots),
                     asyncio.to_thread(_safe_agent_cast_vote, LabTechInfraAgent, "LabTechInfraAgent", all_candidate_slots),
-                    asyncio.to_thread(_safe_agent_cast_vote, ValidatorAgent, "ValidatorAgent", all_candidate_slots),
+                    asyncio.to_thread(
+                        _safe_agent_cast_vote,
+                        ValidatorAgent,
+                        "ValidatorAgent",
+                        all_candidate_slots,
+                        time_slots=(
+                            version_calendar_rows_for_validation
+                            or (time_slots + blocked_calendar_intervals)
+                        ),
+                    ),
                 )
             all_agent_votes = list(_vote_results)
             passed_agents = sum(1 for v in all_agent_votes if v.vote == "APPROVE")
@@ -3314,10 +3950,34 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 lock_ctx = (
                     AdvisoryLockManager.acquire_version_lock(db_session, target_version_obj.id)
                     if (is_incremental and target_version_obj and not branch_new)
-                    else AdvisoryLockManager.acquire_timetable_generation_lock(db_session, academic_year_id=1)
+                    else AdvisoryLockManager.acquire_timetable_generation_lock(
+                        db_session,
+                        academic_year_id=selected_calendar_year_id,
+                    )
                 )
                 async with lock_ctx:
                     async with AdvisoryLockManager.acquire_multi_section_lock(db_session, req.sections):
+                        from app.services.timetable_output_integrity import lock_timetable_output_version
+                        if is_incremental and target_version_obj and not branch_new:
+                            # Fence deletes/updates for an existing draft before
+                            # touching any rows. Published versions are branched
+                            # above and are never edited in place.
+                            await lock_timetable_output_version(
+                                db_session,
+                                institution_id=int(active_inst_id),
+                                version_id=int(target_version_obj.id),
+                            )
+                            # The target object was loaded before persistence
+                            # began. Publication may have promoted it while
+                            # the solver was running, so re-read under the same
+                            # output lock before deciding it is safe to edit.
+                            locked_target = (await db_session.execute(
+                                select(TimetableVersion).where(
+                                    TimetableVersion.id == int(target_version_obj.id),
+                                    TimetableVersion.institution_id == int(active_inst_id),
+                                ).with_for_update()
+                            )).scalar_one_or_none()
+                            _assert_incremental_target_is_draft(locked_target)
                         run_rec = SolverRun(
                             scope_json={"scope": req.year_level or "WIZARD_SECTIONS"},
                             algorithm="CP-SAT",
@@ -3374,44 +4034,110 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                                 )
                             t_ver = await db_session.get(TimetableVersion, db_version_id)
                             if t_ver:
-                                if should_demote and is_current_val:
-                                    await db_session.execute(
-                                        update(TimetableVersion)
-                                        .where(
-                                            TimetableVersion.institution_id == active_inst_id,
-                                            TimetableVersion.id != db_version_id,
-                                        )
-                                        .values(is_current=False)
-                                    )
                                 t_ver.notes = f"AI Generated: {sec_note}" if is_current_val else f"Draft Scoped Solve: {sec_note}"
                                 t_ver.solver_run_id = run_rec.id
-                                t_ver.is_current = is_current_val
+                                # Stay a draft while entry and faculty-link
+                                # triggers run; promotion happens after output
+                                # snapshot binding under the same output lock.
+                                t_ver.is_current = False
                                 if approved_policy_snapshot is not None:
-                                    t_ver.constraint_config_snapshot = {
-                                        "approved_policy_sha256": approved_policy_snapshot.policy_sha256,
-                                        "approved_policy_provenance": approved_policy_snapshot.provenance,
-                                        "institution_id": active_inst_id,
-                                        "academic_year_id": approved_policy_snapshot.academic_year_id,
-                                    }
-                        else:
-                            if should_demote:
-                                await db_session.execute(
-                                    update(TimetableVersion)
-                                    .where(TimetableVersion.institution_id == active_inst_id)
-                                    .values(is_current=False)
+                                    from app.services.wizard_generation_provenance import (
+                                        MASTER_DATA_SNAPSHOT_KEY,
+                                        add_incremental_policy_update,
+                                        append_master_data_snapshot_history,
+                                        build_master_data_snapshot,
+                                    )
+                                    t_ver.constraint_config_snapshot = add_incremental_policy_update(
+                                        t_ver.constraint_config_snapshot,
+                                        solver_run_id=int(run_rec.id),
+                                        policy_sha256=approved_policy_snapshot.policy_sha256,
+                                        policy_provenance=approved_policy_snapshot.provenance,
+                                        academic_year_id=int(approved_policy_snapshot.academic_year_id),
+                                    )
+                                solver_diagnostics = result.get("solver_diagnostics")
+                                reproducibility = (
+                                    solver_diagnostics.get("reproducibility", {})
+                                    if isinstance(solver_diagnostics, dict) else {}
                                 )
+                                master_data_snapshot = build_master_data_snapshot(
+                                    solver_source_snapshot,
+                                    job_id=durable_job_id,
+                                    version_id=int(t_ver.id),
+                                    solver_certificate_sha256=(
+                                        reproducibility.get("input_snapshot_sha256")
+                                        if isinstance(reproducibility, dict) else None
+                                    ),
+                                    source_revision=(
+                                        os.environ.get("TIMETABLE_SOLVER_SOURCE_REVISION")
+                                        or os.environ.get("GIT_COMMIT")
+                                        or None
+                                    ),
+                                )
+                                t_ver.constraint_config_snapshot = append_master_data_snapshot_history(
+                                    t_ver.constraint_config_snapshot,
+                                    master_data_snapshot,
+                                )
+                                if isinstance(solver_diagnostics, dict):
+                                    solver_diagnostics[MASTER_DATA_SNAPSHOT_KEY] = master_data_snapshot
+                        else:
                             next_v_label = await _determine_next_version_label(db_session)
+                            from app.services.wizard_generation_provenance import (
+                                build_multi_shift_period_config_snapshot,
+                                build_period_config_snapshot,
+                            )
+                            if (
+                                is_incremental
+                                and target_version_obj
+                                and isinstance(target_version_obj.period_config_snapshot, dict)
+                                and target_version_obj.period_config_snapshot.get("schema_version") == 2
+                            ):
+                                # A branch clones untouched entries with their original
+                                # shift slot IDs. Keep the full immutable calendar map,
+                                # including shifts not selected by this incremental pass.
+                                period_config_snapshot = deepcopy(target_version_obj.period_config_snapshot)
+                            elif len(calendar_inputs_by_shift) > 1:
+                                period_config_snapshot = build_multi_shift_period_config_snapshot(
+                                    institution_id=int(active_inst_id),
+                                    academic_year_id=int(selected_calendar_year_id),
+                                    calendar_status=str(calendar_source_status),
+                                    shift_calendars={
+                                        shift: {
+                                            "teaching_slots": calendar.teaching_slots,
+                                            "blocked_intervals": calendar.blocked_intervals,
+                                        }
+                                        for shift, calendar in calendar_inputs_by_shift.items()
+                                    },
+                                )
+                            else:
+                                period_config_snapshot = build_period_config_snapshot(
+                                    institution_id=int(active_inst_id),
+                                    academic_year_id=int(selected_calendar_year_id),
+                                    shift_code=str(selected_calendar_shift or "REGULAR"),
+                                    calendar_status=str(calendar_source_status),
+                                    teaching_slots=time_slots,
+                                    blocked_intervals=blocked_calendar_intervals,
+                                )
+                            new_version_constraint_snapshot = (
+                                {
+                                    "approved_policy_sha256": approved_policy_snapshot.policy_sha256,
+                                    "approved_policy_provenance": approved_policy_snapshot.provenance,
+                                    "institution_id": active_inst_id,
+                                    "academic_year_id": approved_policy_snapshot.academic_year_id,
+                                    "policy_execution_inputs_v1": build_policy_execution_inputs_snapshot(
+                                        approved_policy_sha256=approved_policy_snapshot.policy_sha256,
+                                        relief_source_manifest=topic_coverage.get("relief_source_manifest") or [],
+                                    ),
+                                }
+                                if approved_policy_snapshot is not None else {}
+                            )
                             new_ver = TimetableVersion(
                                 institution_id=active_inst_id,
-                                constraint_config_snapshot=(
-                                    {
-                                        "approved_policy_sha256": approved_policy_snapshot.policy_sha256,
-                                        "approved_policy_provenance": approved_policy_snapshot.provenance,
-                                        "institution_id": active_inst_id,
-                                        "academic_year_id": approved_policy_snapshot.academic_year_id,
-                                    }
-                                    if approved_policy_snapshot is not None else None
-                                ),
+                                # JSON columns serialize Python None as JSON null, which
+                                # is still SQL NOT NULL and prematurely activates the
+                                # immutable-snapshot trigger. Use SQL NULL until all
+                                # persisted evidence is ready for one final binding.
+                                period_config_snapshot=null(),
+                                constraint_config_snapshot=null(),
                                 academic_year_id=(
                                     approved_policy_snapshot.academic_year_id
                                     if approved_policy_snapshot is not None
@@ -3421,7 +4147,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                                 version_label=next_v_label,
                                 source="WIZARD",
                                 valid_from=date.today(),
-                                is_current=is_current_val,
+                                is_current=False,
                                 solver_run_id=run_rec.id,
                                 notes=(
                                     f"{ROOM_PENDING_PROFILE}: {sec_note}"
@@ -3430,11 +4156,9 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                                 )
                             )
                             if room_pending_mode:
-                                new_ver.constraint_config_snapshot = dict(new_ver.constraint_config_snapshot or {})
-                                new_ver.constraint_config_snapshot["acceptance_profile"] = ROOM_PENDING_PROFILE
+                                new_version_constraint_snapshot["acceptance_profile"] = ROOM_PENDING_PROFILE
                             if provisional_class_coverage_mode:
-                                new_ver.constraint_config_snapshot = dict(new_ver.constraint_config_snapshot or {})
-                                new_ver.constraint_config_snapshot.update({
+                                new_version_constraint_snapshot.update({
                                     "acceptance_profile": "PROVISIONAL_CLASS_COVERAGE_ONLY",
                                     "provisional_class_coverage": True,
                                     "class_coverage_acceptance_profile": "PROVISIONAL_CLASS_COVERAGE_ONLY",
@@ -3445,13 +4169,52 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                                     "provisional_persist_known_faculty": provisional_persist_known_faculty,
                                 })
                             from app.services.wizard_generation_provenance import add_wizard_generation_provenance
-                            new_ver.constraint_config_snapshot = add_wizard_generation_provenance(
-                                new_ver.constraint_config_snapshot,
+                            new_version_constraint_snapshot = add_wizard_generation_provenance(
+                                new_version_constraint_snapshot,
                                 result.get("solver_diagnostics"),
                             )
                             db_session.add(new_ver)
                             await db_session.flush()
                             db_version_id = new_ver.id
+                            # The version is now addressable. Hold the output
+                            # lock before cloning or inserting any generated rows.
+                            await lock_timetable_output_version(
+                                db_session,
+                                institution_id=int(active_inst_id),
+                                version_id=int(db_version_id),
+                            )
+                            from app.services.wizard_generation_provenance import (
+                                MASTER_DATA_SNAPSHOT_KEY,
+                                append_master_data_snapshot_history,
+                                build_master_data_snapshot,
+                            )
+                            solver_diagnostics = result.get("solver_diagnostics")
+                            reproducibility = (
+                                solver_diagnostics.get("reproducibility", {})
+                                if isinstance(solver_diagnostics, dict) else {}
+                            )
+                            master_data_snapshot = build_master_data_snapshot(
+                                solver_source_snapshot,
+                                job_id=durable_job_id,
+                                version_id=int(new_ver.id),
+                                solver_certificate_sha256=(
+                                    reproducibility.get("input_snapshot_sha256")
+                                    if isinstance(reproducibility, dict) else None
+                                ),
+                                source_revision=(
+                                    os.environ.get("TIMETABLE_SOLVER_SOURCE_REVISION")
+                                    or os.environ.get("GIT_COMMIT")
+                                    or None
+                                ),
+                            )
+                            constraint_snapshot = dict(new_version_constraint_snapshot or {})
+                            constraint_snapshot[MASTER_DATA_SNAPSHOT_KEY] = master_data_snapshot
+                            new_version_constraint_snapshot = append_master_data_snapshot_history(
+                                constraint_snapshot,
+                                master_data_snapshot,
+                            )
+                            if isinstance(solver_diagnostics, dict):
+                                solver_diagnostics[MASTER_DATA_SNAPSHOT_KEY] = master_data_snapshot
 
                             if is_incremental and target_version_obj:
                                 copy_q = await db_session.execute(
@@ -3498,10 +4261,23 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                         )
                         sec_map = {str(s.name): s.id for s in sec_res.scalars().all()}
 
-                        ts_res = await db_session.execute(
-                            select(TimeSlot).where(TimeSlot.institution_id == active_inst_id)
-                        )
-                        ts_map = {(ts.day, ts.period): ts.id for ts in ts_res.scalars().all()}
+                        # Persist candidate coordinates against the exact
+                        # academic-year/shift calendar. Legacy TimeSlot rows
+                        # are intentionally not reused by day/period alone:
+                        # two shifts can share coordinates but have different
+                        # clock intervals.
+                        from app.services.version_calendar_slots import ensure_version_calendar_time_slots
+
+                        scoped_ts_maps = {}
+                        for shift, calendar in calendar_inputs_by_shift.items():
+                            scoped_ts_maps[shift] = await ensure_version_calendar_time_slots(
+                                db_session,
+                                institution_id=int(active_inst_id),
+                                academic_year_id=int(selected_calendar_year_id),
+                                shift_code=str(shift),
+                                teaching_slots=calendar.teaching_slots,
+                            )
+                        ts_map = _index_version_slot_ids_by_shift(scoped_ts_maps)
 
                         sub_res = await db_session.execute(
                             select(Subject).where(Subject.institution_id == active_inst_id)
@@ -3617,7 +4393,11 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                             sec_id = sec_map.get(s_name)
                             day = e.get("day")
                             period = e.get("period")
-                            ts_id = ts_map.get((day, period))
+                            entry_shift = section_shift_codes_by_name.get(str(s_name), "REGULAR")
+                            ts_id = (
+                                ts_map.get((entry_shift, str(day or "").strip().upper()[:3], int(period)))
+                                if period is not None else None
+                            )
 
                             if not sec_id or not ts_id:
                                 raise ValueError("Database mapping missing for candidate section or time slot; rollback required")
@@ -3795,11 +4575,11 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                                 )).scalar_one_or_none()
                                 if version_row is None:
                                     raise ValueError("roomless placement version disappeared before snapshot binding")
-                                config_snapshot = dict(version_row.constraint_config_snapshot or {})
+                                config_snapshot = dict(new_version_constraint_snapshot or {})
                                 if config_snapshot.get("provisional_class_coverage") is not True:
                                     raise ValueError("roomless placement snapshot requires provisional class-coverage version")
                                 config_snapshot["roomless_class_placement_snapshot_v1"] = placement_snapshot
-                                version_row.constraint_config_snapshot = config_snapshot
+                                new_version_constraint_snapshot = config_snapshot
 
                             fac_link_rows = []
                             for entry_row, matched_ids, _, _, _, _ in entry_fac_pairs:
@@ -3814,6 +4594,65 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                             if fac_link_rows:
                                 db_session.add_all(fac_link_rows)
                                 await db_session.flush()
+
+                        # Bind the exact persisted artifact, separately from
+                        # solver-source inputs and the incremental pre-solve
+                        # baseline. Entry/link triggers share this version lock
+                        # with publication to prevent hash/check races.
+                        from app.services.timetable_output_integrity import (
+                            TIMETABLE_OUTPUT_SNAPSHOT_KEY,
+                            build_timetable_output_snapshot,
+                        )
+                        persisted_version = (await db_session.execute(
+                            select(TimetableVersion).where(
+                                TimetableVersion.id == db_version_id,
+                                TimetableVersion.institution_id == active_inst_id,
+                            )
+                        )).scalar_one_or_none()
+                        if persisted_version is None:
+                            raise ValueError("generated timetable version disappeared before output snapshot binding")
+                        output_snapshot = await build_timetable_output_snapshot(
+                            db_session,
+                            institution_id=int(active_inst_id),
+                            version_id=int(db_version_id),
+                        )
+                        version_config_snapshot = dict(persisted_version.constraint_config_snapshot or {})
+                        version_config_snapshot[TIMETABLE_OUTPUT_SNAPSHOT_KEY] = output_snapshot
+                        if not (is_incremental and target_version_obj and not branch_new):
+                            version_config_snapshot.update(new_version_constraint_snapshot or {})
+                            stored_guard_state = (await db_session.execute(
+                                text("""
+                                    SELECT is_current,
+                                           period_config_snapshot IS NOT NULL AS has_period_snapshot,
+                                           constraint_config_snapshot IS NOT NULL AS has_constraint_snapshot
+                                    FROM timetable_versions
+                                    WHERE id = :version_id AND institution_id = :institution_id
+                                """),
+                                {"version_id": int(persisted_version.id), "institution_id": int(active_inst_id)},
+                            )).mappings().one()
+                            if (stored_guard_state["is_current"]
+                                    or stored_guard_state["has_period_snapshot"]
+                                    or stored_guard_state["has_constraint_snapshot"]):
+                                raise ValueError(
+                                    "New timetable draft already has immutable snapshot state before final binding "
+                                    f"(version_id={persisted_version.id}, guard_state={dict(stored_guard_state)})."
+                                )
+                            persisted_version.period_config_snapshot = period_config_snapshot
+                        persisted_version.constraint_config_snapshot = version_config_snapshot
+                        await db_session.flush()
+
+                        if should_demote and is_current_val:
+                            await db_session.execute(
+                                update(TimetableVersion)
+                                .where(
+                                    TimetableVersion.institution_id == active_inst_id,
+                                    TimetableVersion.academic_year_id == selected_calendar_year_id,
+                                    TimetableVersion.id != db_version_id,
+                                )
+                                .values(is_current=False)
+                            )
+                            persisted_version.is_current = True
+                            await db_session.flush()
 
                         if durable_job_id:
                             from datetime import datetime, timezone
@@ -3886,11 +4725,34 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 # Invalidate Redis cache for this version
                 try:
                     from app.core.redis_cache import RedisCacheManager
-                    await RedisCacheManager.invalidate_version_cache(db_version_id)
+                    await RedisCacheManager.invalidate_version_cache(
+                        db_version_id, institution_id=int(active_inst_id)
+                    )
                 except Exception as ex_rc:
                     logger.warning("[Wizard Solve] Redis Cache Invalidation Notice: %s", ex_rc)
 
         except Exception as ex:
+            from app.services.advisory_lock_manager import RetryableVersionLockTimeout
+            if isinstance(ex, RetryableVersionLockTimeout):
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "VERSION_LOCK_TIMEOUT",
+                        "message": "The timetable version is being changed by another request. Retry shortly.",
+                    },
+                ) from ex
+            if (
+                isinstance(ex, HTTPException)
+                and isinstance(ex.detail, dict)
+                and ex.detail.get("code") in {
+                    "INCREMENTAL_TARGET_MISSING",
+                    "INCREMENTAL_TARGET_PUBLISHED",
+                    "VERSION_LOCK_TIMEOUT",
+                }
+            ):
+                # Preserve the retryable conflict response instead of turning
+                # it into a generic persistence warning in the success body.
+                raise
             logger.error("[Wizard Solve] DB Save Warning: %s", ex, exc_info=True)
             if persistence_status == "COMMITTED":
                 # Summary/cache enrichment is optional and happens after the

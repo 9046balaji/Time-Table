@@ -346,3 +346,23 @@ def test_preflight_analyzer_graph_feasibility():
     assert "graph_feasibility" in res
     assert res["graph_feasibility"]["is_feasible"] is True
     assert res["graph_feasibility"]["max_clique_size"] == 3
+
+
+def test_preflight_graph_does_not_invent_sessions_for_explicit_zero_demand():
+    sections = [{"id": 1, "name": "I CSE A", "year_level": 1}]
+    section_subjects = [
+        {"section_id": 1, "subject_id": 10, "total_slots_needed": 0, "faculty_name": "FAC_1"},
+        {"section_id": 1, "subject_id": 11, "total_slots_needed": 1, "faculty_name": "FAC_2"},
+    ]
+    rooms = [
+        {"id": "R1", "room_type": "classroom", "capacity": 60},
+        {"id": "R2", "room_type": "classroom", "capacity": 60},
+    ]
+    time_slots = [{"id": "M1", "day": "MON", "period": 1, "is_blocked": False}]
+
+    report = PreflightAnalyzer.analyze_request(sections, section_subjects, rooms, time_slots)
+
+    assert report["is_feasible"] is True
+    assert report["graph_feasibility"]["is_feasible"] is True
+    assert report["graph_feasibility"]["max_clique_size"] == 1
+    assert not any(item["type"] == "GRAPH_CLIQUE_UNSAT" for item in report["bottlenecks"])

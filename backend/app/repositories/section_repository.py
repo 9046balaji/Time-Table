@@ -17,7 +17,7 @@ class SectionRepository(BaseRepository[Section]):
         is_active: Optional[bool] = None,
         search: Optional[str] = None
     ) -> List[Section]:
-        query = select(Section)
+        query = self._scope_query(select(Section))
         if year_level is not None:
             query = query.where(Section.year_level == year_level)
         if branch_id is not None:
@@ -31,6 +31,6 @@ class SectionRepository(BaseRepository[Section]):
         return list(result.scalars().all())
 
     async def get_by_name(self, name: str) -> Optional[Section]:
-        query = select(Section).where(Section.name == name)
+        query = self._scope_query(select(Section).where(Section.name == name))
         result = await self.db.execute(query)
         return result.scalar_one_or_none()

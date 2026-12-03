@@ -27,6 +27,28 @@ interface CurriculumMasterProfileProps {
   onDeleteSubject?: (id: number) => Promise<void>;
 }
 
+const getSubjectTypeLabel = (subject: Subject): string => {
+  const types: string[] = [];
+  const slotType = subject.slot_type?.toUpperCase();
+  const isPractical = subject.is_lab || slotType === "P" || (subject.lab_hours || 0) > 0;
+
+  if ((subject.lecture_hours || 0) > 0 || slotType === "L") types.push("Lecture");
+  if ((subject.tutorial_hours || 0) > 0 || slotType === "T") types.push("Tutorial");
+  if (isPractical) types.push("Practical Lab");
+  if (types.length > 0) return types.join(" + ");
+
+  const specialTypes: Record<string, string> = {
+    LIBRARY: "Library",
+    IIC: "IIC",
+    SL_EL: "Self Learning / Experiential Learning",
+    OE: "Open Elective",
+    CRT: "CRT",
+    IDP: "IDP",
+    M_H: "Minors & Honors",
+  };
+  return specialTypes[slotType || ""] || slotType?.replaceAll("_", " ") || "Type not recorded";
+};
+
 export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = ({
   subjectList,
   initialSearch = "",
@@ -39,8 +61,26 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
 }) => {
   const [searchQuery, setSearchQuery] = useState(initialSearch || "");
   const [viewMode, setViewMode] = useState<"grid" | "table">("table");
+  const manuallySelectedViewMode = React.useRef(false);
   const [quickFilter, setQuickFilter] = useState<"ALL" | "LEC" | "LAB" | "GPU">("ALL");
   const [sortBy, setSortBy] = useState<"CODE_ASC" | "CODE_DESC" | "NAME_ASC" | "NAME_DESC" | "HOURS_DESC" | "HOURS_ASC">("CODE_ASC");
+
+  useEffect(() => {
+    const applyResponsiveDefault = () => {
+      if (!manuallySelectedViewMode.current) {
+        setViewMode(window.innerWidth <= 1023 ? "grid" : "table");
+      }
+    };
+
+    applyResponsiveDefault();
+    window.addEventListener("resize", applyResponsiveDefault);
+    return () => window.removeEventListener("resize", applyResponsiveDefault);
+  }, []);
+
+  const selectViewMode = (mode: "grid" | "table") => {
+    manuallySelectedViewMode.current = true;
+    setViewMode(mode);
+  };
 
   useEffect(() => {
     if (initialSearch) {
@@ -83,9 +123,10 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
         }
 
         const isLab = sub.is_lab || sub.slot_type === "P" || (sub.lab_hours || 0) > 0;
+        const hasLecture = sub.slot_type === "L" || (sub.lecture_hours || 0) > 0;
         const isGpu = sub.gpu_required;
 
-        if (quickFilter === "LEC" && isLab) return false;
+        if (quickFilter === "LEC" && !hasLecture) return false;
         if (quickFilter === "LAB" && !isLab) return false;
         if (quickFilter === "GPU" && !isGpu) return false;
 
@@ -137,6 +178,10 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
   }, [filteredSubjects, currentPage, itemsPerPage]);
 
   const totalPages = Math.ceil(filteredSubjects.length / itemsPerPage) || 1;
+
+  useEffect(() => {
+    setCurrentPage((page) => Math.min(page, totalPages));
+  }, [totalPages]);
 
   // Navigation inside Modal (Prev / Next Course)
   const currentModalIndex = useMemo(() => {
@@ -245,7 +290,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
             <div className="flex h-9 items-center bg-[#f6f9fc] dark:bg-[#141516] p-0.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a]">
               <button
                 type="button"
-                onClick={() => setViewMode("grid")}
+                onClick={() => selectViewMode("grid")}
                 title="Grid View"
                 aria-label="Show courses as cards"
                 aria-pressed={viewMode === "grid"}
@@ -259,7 +304,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
               </button>
               <button
                 type="button"
-                onClick={() => setViewMode("table")}
+                onClick={() => selectViewMode("table")}
                 title="Table View"
                 aria-label="Show courses as a table"
                 aria-pressed={viewMode === "table"}
@@ -339,7 +384,6 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
       {viewMode === "grid" ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
           {paginatedSubjects.map((sub) => {
-            const isLab = sub.is_lab || sub.slot_type === "P" || (sub.lab_hours || 0) > 0;
             const totalHours = (sub.lecture_hours || 0) + (sub.tutorial_hours || 0) + (sub.lab_hours || 0);
 
             return (
@@ -370,7 +414,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
                       </span>
                     ) : (
                       <span className="text-xs font-semibold text-[#64748d] dark:text-[#8a8f98]">
-                        {isLab ? "Practical Lab" : "Lecture Subject"}
+                        {getSubjectTypeLabel(sub)}
                       </span>
                     )}
                   </div>
@@ -448,7 +492,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
                         <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${
                           isLab ? 'bg-purple-50 dark:bg-purple-950 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800' : 'bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800'
                         }`}>
-                          {isLab ? 'Practical Lab' : 'Lecture'}
+                          {getSubjectTypeLabel(sub)}
                         </span>
                       </td>
                       <td className="py-3.5 px-4">
@@ -505,7 +549,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
       {totalPages > 1 && (
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white dark:bg-[#0f1011] p-4 rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] shadow-sm text-xs font-medium">
           <span className="text-[#64748d] dark:text-[#8a8f98] tabular-nums">
-            Showing <strong>{(currentPage - 1) * itemsPerPage + 1}</strong> to <strong>{Math.min(currentPage * itemsPerPage, filteredSubjects.length)}</strong> of <strong>{filteredSubjects.length}</strong> active curriculum courses
+            Showing <strong>{(currentPage - 1) * itemsPerPage + 1}</strong> to <strong>{Math.min(currentPage * itemsPerPage, filteredSubjects.length)}</strong> of <strong>{filteredSubjects.length}</strong> curriculum courses
           </span>
           <div className="flex items-center gap-1.5">
             <button

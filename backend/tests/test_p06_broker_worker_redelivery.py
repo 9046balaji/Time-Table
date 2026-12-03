@@ -35,11 +35,12 @@ def test_prefork_child_loss_causes_redis_broker_redelivery(tmp_path: Path, monke
         "Run only through pytest_environment_router's disposable master lane"
     )
     redis_url = os.environ.get("REDIS_URL", "")
+    redis_port = int(os.getenv("TIMETABLE_TEST_REDIS_PORT", "16379"))
     parsed = urlsplit(redis_url)
     assert (
         parsed.scheme == "redis"
         and parsed.hostname in {"127.0.0.1", "localhost"}
-        and parsed.port == 16379
+        and parsed.port == redis_port
         and parsed.path == "/0"
     ), "Refusing broker test unless pointed at router-owned disposable Redis"
     # Celery's environment overrides constructor configuration. Pin this
@@ -124,8 +125,8 @@ def test_prefork_child_loss_causes_redis_broker_redelivery(tmp_path: Path, monke
                 "--mount", f"type=bind,source={tmp_path},target=/probe,readonly",
                 "-w", "/workspace",
                 "-e", "PYTHONPATH=/probe:/workspace:/workspace/backend",
-                "-e", "REDIS_URL=redis://host.docker.internal:16379/0",
-                "-e", "CELERY_BROKER_URL=redis://host.docker.internal:16379/0",
+                "-e", f"REDIS_URL=redis://host.docker.internal:{redis_port}/0",
+                "-e", f"CELERY_BROKER_URL=redis://host.docker.internal:{redis_port}/0",
                 image_result.stdout.strip(),
                 "python", "-m", "celery", "-A", "p06_broker_redelivery_probe:app",
                 "worker", "--pool=prefork", "--concurrency=1", "--loglevel=INFO",

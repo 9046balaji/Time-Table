@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -46,13 +47,29 @@ async def seed_clone_credentials(password, env, postgres_port):
 
 
 @contextmanager
-def disposable_databases(output: Path):
+def fixture_dump_directory(output: Path, preserve_artifacts: bool):
+    """Keep fixture archives under the run report when preservation is requested."""
+    output.mkdir(parents=True, exist_ok=True)
+    if preserve_artifacts:
+        directory = output / f"timetable-test-clone-{uuid.uuid4().hex}"
+        directory.mkdir()
+        yield directory
+        return
+    with tempfile.TemporaryDirectory(dir=output, prefix="timetable-test-clone-") as temporary:
+        yield Path(temporary)
+
+
+@contextmanager
+def disposable_databases(output: Path, preserve_artifacts: bool = False):
     if not shutil.which("docker"):
         raise RuntimeError("Docker CLI is required to prepare disposable database environments")
     run_id = uuid.uuid4().hex
     postgres_port = int(os.getenv("TIMETABLE_TEST_POSTGRES_PORT", "15433"))
     if postgres_port not in {15433, 15434, 16433}:
         raise ValueError("TIMETABLE_TEST_POSTGRES_PORT must be a designated loopback test port")
+    redis_port = int(os.getenv("TIMETABLE_TEST_REDIS_PORT", "16379"))
+    if redis_port not in {16379, 16380, 16381}:
+        raise ValueError("TIMETABLE_TEST_REDIS_PORT must be a designated loopback test port")
     pg, redis = f"timetable-test-pg-{run_id}", f"timetable-test-redis-{run_id}"
     # Use one ephemeral, ASCII-alphanumeric credential for the disposable
     # PostgreSQL admin and restricted role so routed clients can derive both
@@ -60,7 +77,7 @@ def disposable_databases(output: Path):
     password = secrets.token_hex(32)
     env = os.environ.copy()
     env.update(POSTGRES_USER="codex", POSTGRES_PASSWORD=password,
-               PYTHONIOENCODING="utf-8", REDIS_URL="redis://127.0.0.1:16379/0",
+               PYTHONIOENCODING="utf-8", REDIS_URL=f"redis://127.0.0.1:{redis_port}/0",
                TIMETABLE_PYTEST_CHILD="1")
     created = []
     try:
@@ -68,7 +85,7 @@ def disposable_databases(output: Path):
         redis_image = docker("inspect", "vfstr_redis", "--format", "{{.Image}}", capture_output=True, text=True).stdout.strip()
         for name, image, port, extra in [
             (pg, pg_image, f"127.0.0.1:{postgres_port}:5432", ["-e", "POSTGRES_USER", "-e", "POSTGRES_PASSWORD"]),
-            (redis, redis_image, "127.0.0.1:16379:6379", []),
+            (redis, redis_image, f"127.0.0.1:{redis_port}:6379", []),
         ]:
             # Docker may create a stopped container before a port-bind failure.
             # Register the unique name first so finally also cleans that case.
@@ -91,10 +108,16 @@ def disposable_databases(output: Path):
         """
         docker("exec", "-i", pg, "psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", "codex", "-d", "postgres",
                input=sql.encode(), capture_output=True)
-        with tempfile.TemporaryDirectory(dir=output, prefix="timetable-test-clone-") as temporary:
-            dump = Path(temporary) / "fixture.dump"
+        with fixture_dump_directory(output, preserve_artifacts) as fixture_directory:
+            dump = fixture_directory / "fixture.dump"
             with dump.open("wb") as handle:
                 docker("exec", "vfstr_postgres", "pg_dump", "-U", "vfstr", "-Fc", "-d", "phase1_staging_clone", stdout=handle, stderr=subprocess.PIPE)
+            if preserve_artifacts:
+                dump_digest = hashlib.sha256(dump.read_bytes()).hexdigest().upper()
+                (output / "fixture_dump_manifest.json").write_text(json.dumps({
+                    "path": str(dump), "size_bytes": dump.stat().st_size, "sha256": dump_digest,
+                    "preserved": True,
+                }, indent=2), encoding="utf-8")
             docker("cp", str(dump), f"{pg}:/tmp/fixture.dump", capture_output=True)
             for database in ("phase1_staging_clone", "master_test"):
                 restored = subprocess.run(["docker", "exec", pg, "pg_restore", "--exit-on-error", "-U", "codex", "-d", database, "/tmp/fixture.dump"], capture_output=True)
@@ -105,6 +128,10 @@ def disposable_databases(output: Path):
             env[f"PHASE1{phase}_CLONE_DATABASE_URL"] = clone
         env["FACULTY_AUDIT_DATABASE_URL"] = clone
         provenance = asyncio.run(seed_clone_credentials(password, env, postgres_port))
+        if preserve_artifacts:
+            provenance["fixture_dump_path"] = str(dump)
+            provenance["fixture_dump_sha256"] = dump_digest
+            provenance["fixture_dump_preserved"] = True
         output.mkdir(parents=True, exist_ok=True)
         (output / "database_provenance.json").write_text(json.dumps(provenance, indent=2), encoding="utf-8")
         master = env.copy()

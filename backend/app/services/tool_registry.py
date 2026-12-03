@@ -22,6 +22,99 @@ class ToolRegistry:
     """
 
     @staticmethod
+    def _reader_institution_id(db: AsyncSession) -> Optional[int]:
+        """Return a trusted tenant scope, rejecting malformed explicit session scope."""
+        from app.core.tenant_context import current_institution_id
+
+        info = getattr(db, "info", None)
+        scoped_id = info.get("institution_id") if isinstance(info, dict) else None
+        if scoped_id is None:
+            scoped_id = current_institution_id()
+        if scoped_id is None:
+            return None
+        if type(scoped_id) is not int or scoped_id < 1:
+            raise ValueError("A valid institution scope is required for tenant-scoped tool reads")
+        return scoped_id
+
+    @staticmethod
+    async def _resolve_availability_calendar_slots(
+        db: AsyncSession,
+        *,
+        institution_id: int,
+        version_id: int,
+        shift_code: Optional[str],
+    ):
+        """Resolve saved slots for the requested shift; ambiguity is an error, never a flat fallback."""
+        from app.models.timetable import TimetableVersion
+        from app.services.version_calendar_slots import resolve_version_calendar_time_slots
+
+        snapshot = await db.scalar(select(TimetableVersion.period_config_snapshot).where(
+            TimetableVersion.institution_id == int(institution_id),
+            TimetableVersion.id == int(version_id),
+        ))
+        return await resolve_version_calendar_time_slots(
+            db,
+            institution_id=int(institution_id),
+            version_id=int(version_id),
+            shift_code=shift_code,
+        )
+
+    @staticmethod
+    def _availability_overlap_slot_ids(
+        calendar_slots: List[Any],
+        *,
+        day: str,
+        period: int,
+        shift_code: Optional[str],
+    ) -> List[int]:
+        """Map a requested shift coordinate to every same-day clock-overlapping slot.
+
+        Room and faculty occupancy is shared across shifts. Looking up only the
+        target shift's `(day, period)` would miss conflicts when another shift
+        uses a different period number whose clock window overlaps.
+        """
+        normalized_day = str(day or "").strip().upper()[:3]
+        normalized_shift = str(shift_code or "").strip().upper() or None
+        targets = [
+            slot for slot in calendar_slots
+            if str(slot.day or "").strip().upper()[:3] == normalized_day
+            and int(slot.period) == int(period)
+            and (normalized_shift is None
+                 or str(getattr(slot, "shift_code", None) or "REGULAR").strip().upper() == normalized_shift)
+        ]
+        if len(targets) != 1:
+            raise ValueError(
+                f"Requested availability slot {normalized_shift or '*'} {normalized_day} P{period} "
+                "does not resolve to exactly one calendar interval"
+            )
+        target = targets[0]
+        overlaps = [
+            slot for slot in calendar_slots
+            if str(slot.day or "").strip().upper()[:3] == normalized_day
+            and max(slot.start_time, target.start_time) < min(slot.end_time, target.end_time)
+        ]
+        return sorted({int(slot.id) for slot in overlaps})
+
+    @staticmethod
+    async def _resolve_availability_overlap_slot_ids(
+        db: AsyncSession,
+        *,
+        institution_id: int,
+        version_id: int,
+        day: str,
+        period: int,
+        shift_code: Optional[str],
+    ) -> List[int]:
+        from app.services.version_calendar_scope import resolve_all_version_calendar_slots
+
+        all_slots = await resolve_all_version_calendar_slots(
+            db, institution_id=int(institution_id), version_id=int(version_id)
+        )
+        return ToolRegistry._availability_overlap_slot_ids(
+            all_slots, day=day, period=period, shift_code=shift_code
+        )
+
+    @staticmethod
     async def log_action(
         db: AsyncSession,
         session_id: int,
@@ -109,9 +202,13 @@ class ToolRegistry:
     @staticmethod
     async def get_rooms(db: AsyncSession) -> List[Dict[str, Any]]:
         """Fetch list of all active campus rooms and capacity attributes."""
-        res = await db.execute(select(Room).where(Room.is_available.is_(True)))
+        institution_id = ToolRegistry._reader_institution_id(db)
+        statement = select(Room).where(Room.is_available.is_(True))
+        if institution_id is not None:
+            statement = statement.where(Room.institution_id == institution_id)
+        res = await db.execute(statement)
         rooms = res.scalars().all()
-        if not rooms:
+        if not rooms and institution_id is None:
             from app.core.seed_cache import get_seed_data
             return get_seed_data().get("rooms", [])
         return [
@@ -132,9 +229,13 @@ class ToolRegistry:
     @staticmethod
     async def get_sections(db: AsyncSession) -> List[Dict[str, Any]]:
         """Fetch list of all department academic sections."""
-        res = await db.execute(select(Section))
+        institution_id = ToolRegistry._reader_institution_id(db)
+        statement = select(Section)
+        if institution_id is not None:
+            statement = statement.where(Section.institution_id == institution_id)
+        res = await db.execute(statement)
         secs = res.scalars().all()
-        if not secs:
+        if not secs and institution_id is None:
             from app.core.seed_cache import get_seed_data
             return get_seed_data().get("sections", [])
         return [
@@ -150,9 +251,13 @@ class ToolRegistry:
     @staticmethod
     async def get_faculty(db: AsyncSession) -> List[Dict[str, Any]]:
         """Fetch list of all teaching faculty members."""
-        res = await db.execute(select(Faculty))
+        institution_id = ToolRegistry._reader_institution_id(db)
+        statement = select(Faculty)
+        if institution_id is not None:
+            statement = statement.where(Faculty.institution_id == institution_id)
+        res = await db.execute(statement)
         facs = res.scalars().all()
-        if not facs:
+        if not facs and institution_id is None:
             from app.core.seed_cache import get_seed_data
             return get_seed_data().get("faculty", [])
         return [
@@ -169,21 +274,43 @@ class ToolRegistry:
         ]
 
     @staticmethod
-    async def get_room_availability(db: AsyncSession, day: str, period: int, room_type: Optional[str] = None, version_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    async def get_room_availability(
+        db: AsyncSession,
+        day: str,
+        period: int,
+        room_type: Optional[str] = None,
+        version_id: Optional[int] = None,
+        shift_code: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
         """Queries available (unassigned) rooms for a given day and period slot using targeted indexed queries."""
         occupied_rooms = set()
         resolved_vid = await TimetableService._resolve_version_id(db, version_id) if db else 5
-        if db is not None:
+        if db is not None and (type(resolved_vid) is not int or resolved_vid < 1):
+            raise ValueError("A resolvable timetable version is required to certify room availability")
+        if db is not None and resolved_vid is not None:
             try:
                 from app.models.time_slot import TimeSlot
                 norm_day = day.upper()[:3]
-                slot_q = await db.execute(
-                    select(TimeSlot.id).where(
-                        TimeSlot.day == norm_day,
-                        TimeSlot.period == period
-                    )
+                tenant_id = db.info.get("institution_id") if hasattr(db, "info") else None
+                if not isinstance(tenant_id, int) or tenant_id < 1:
+                    from app.core.tenant_context import current_institution_id
+                    tenant_id = current_institution_id()
+                if not isinstance(tenant_id, int) or tenant_id < 1:
+                    raise ValueError("Tenant context is required for availability lookup")
+                version_slots = await ToolRegistry._resolve_availability_calendar_slots(
+                    db,
+                    institution_id=tenant_id,
+                    version_id=int(resolved_vid),
+                    shift_code=shift_code,
                 )
-                slot_ids = slot_q.scalars().all()
+                slot_ids = await ToolRegistry._resolve_availability_overlap_slot_ids(
+                    db,
+                    institution_id=int(tenant_id),
+                    version_id=int(resolved_vid),
+                    day=norm_day,
+                    period=period,
+                    shift_code=shift_code,
+                )
                 if slot_ids:
                     occ_q = await db.execute(
                         select(Room.code)
@@ -195,9 +322,11 @@ class ToolRegistry:
                     )
                     occupied_rooms = {code.strip().upper() for code in occ_q.scalars().all() if code}
             except Exception:
-                pass
+                # Availability cannot be certified when version calendar lookup fails.
+                # Do not report every resource as free after a resolver/database error.
+                raise
 
-        if not occupied_rooms:
+        if not occupied_rooms and shift_code is None:
             tt_data = await ToolRegistry.get_current_timetable(db, version_id=resolved_vid)
             occupied_rooms = {
                 str(e.get("room")).strip().upper()
@@ -216,22 +345,60 @@ class ToolRegistry:
         return available
 
     @staticmethod
-    async def get_faculty_availability(db: AsyncSession, day: str, period: int, version_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    async def get_faculty_availability(
+        db: AsyncSession,
+        day: str,
+        period: int,
+        version_id: Optional[int] = None,
+        shift_code: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
         """Queries teaching faculty members with zero assignments in a given time slot using targeted indexed queries."""
         occupied_fac = set()
+        selected_year_id = None
+        selected_shift = str(shift_code or "").strip().upper() or None
         resolved_vid = await TimetableService._resolve_version_id(db, version_id) if db else 5
-        if db is not None:
+        if db is not None and (type(resolved_vid) is not int or resolved_vid < 1):
+            raise ValueError("A resolvable timetable version is required to certify faculty availability")
+        if db is not None and resolved_vid is not None:
             try:
                 from app.models.time_slot import TimeSlot
                 from app.models.timetable_entry_faculty import TimetableEntryFaculty
                 norm_day = day.upper()[:3]
-                slot_q = await db.execute(
-                    select(TimeSlot.id).where(
-                        TimeSlot.day == norm_day,
-                        TimeSlot.period == period
-                    )
+                tenant_id = db.info.get("institution_id") if hasattr(db, "info") else None
+                if not isinstance(tenant_id, int) or tenant_id < 1:
+                    from app.core.tenant_context import current_institution_id
+                    tenant_id = current_institution_id()
+                if not isinstance(tenant_id, int) or tenant_id < 1:
+                    raise ValueError("Tenant context is required for availability lookup")
+                version_slots = await ToolRegistry._resolve_availability_calendar_slots(
+                    db,
+                    institution_id=tenant_id,
+                    version_id=int(resolved_vid),
+                    shift_code=shift_code,
                 )
-                slot_ids = slot_q.scalars().all()
+                from app.models.timetable import TimetableVersion
+                selected_year_id = await db.scalar(select(TimetableVersion.academic_year_id).where(
+                    TimetableVersion.id == int(resolved_vid),
+                    TimetableVersion.institution_id == int(tenant_id),
+                ))
+                calendar_shifts = {
+                    str(getattr(slot, "shift_code", None) or "REGULAR").strip().upper()
+                    for slot in version_slots
+                }
+                if selected_shift is None:
+                    if len(calendar_shifts) > 1:
+                        raise ValueError("Multi-shift faculty availability requires a shift_code")
+                    selected_shift = next(iter(calendar_shifts), None)
+                if selected_shift and calendar_shifts and selected_shift not in calendar_shifts:
+                    raise ValueError(f"Shift {selected_shift!r} is not in the selected version calendar")
+                slot_ids = await ToolRegistry._resolve_availability_overlap_slot_ids(
+                    db,
+                    institution_id=int(tenant_id),
+                    version_id=int(resolved_vid),
+                    day=norm_day,
+                    period=period,
+                    shift_code=shift_code,
+                )
                 if slot_ids:
                     occ_q = await db.execute(
                         select(Faculty.name)
@@ -244,9 +411,10 @@ class ToolRegistry:
                     )
                     occupied_fac = {name.strip().upper() for name in occ_q.scalars().all() if name}
             except Exception:
-                pass
+                # Availability cannot be certified when version calendar lookup fails.
+                raise
 
-        if not occupied_fac:
+        if not occupied_fac and shift_code is None:
             tt_data = await ToolRegistry.get_current_timetable(db, version_id=resolved_vid)
             for e in tt_data.get("entries", []):
                 if str(e.get("day")).upper() == day.upper() and int(e.get("period", 0)) == period:
@@ -257,12 +425,31 @@ class ToolRegistry:
                         occupied_fac.add(str(f).strip().upper())
 
         all_fac = await ToolRegistry.get_faculty(db)
-        return [f for f in all_fac if str(f.get("name")).strip().upper() not in occupied_fac]
+        from app.services.faculty_availability import faculty_slots_available
+        return [
+            f for f in all_fac
+            if str(f.get("name")).strip().upper() not in occupied_fac
+            and faculty_slots_available(
+                f.get("availability"), day.upper()[:3], [period],
+                academic_year_id=selected_year_id, shift_code=selected_shift,
+            )
+        ]
 
     @staticmethod
-    async def find_alternative_room(db: AsyncSession, day: str, period: int, room_type: Optional[str] = None, min_capacity: int = 40) -> Optional[Dict[str, Any]]:
+    async def find_alternative_room(
+        db: AsyncSession,
+        day: str,
+        period: int,
+        room_type: Optional[str] = None,
+        min_capacity: int = 40,
+        version_id: Optional[int] = None,
+        shift_code: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
         """Recommends the single best available alternative venue enforcing deterministic priority ordering (Room Type -> Capacity Fit)."""
-        avail = await ToolRegistry.get_room_availability(db, day=day, period=period, room_type=room_type)
+        avail = await ToolRegistry.get_room_availability(
+            db, day=day, period=period, room_type=room_type,
+            version_id=version_id, shift_code=shift_code,
+        )
         suitable = [r for r in avail if int(r.get("capacity", 0)) >= min_capacity]
         if not suitable:
             suitable = avail
@@ -272,9 +459,18 @@ class ToolRegistry:
         return suitable[0] if suitable else None
 
     @staticmethod
-    async def find_alternative_faculty(db: AsyncSession, subject_code: str, day: str, period: int) -> Optional[Dict[str, Any]]:
+    async def find_alternative_faculty(
+        db: AsyncSession,
+        subject_code: str,
+        day: str,
+        period: int,
+        version_id: Optional[int] = None,
+        shift_code: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
         """Recommends an available alternative instructor for a course slot."""
-        avail = await ToolRegistry.get_faculty_availability(db, day=day, period=period)
+        avail = await ToolRegistry.get_faculty_availability(
+            db, day=day, period=period, version_id=version_id, shift_code=shift_code,
+        )
         return avail[0] if avail else None
 
     @staticmethod
@@ -752,6 +948,8 @@ class ToolRegistry:
         """Runs minimal-disruption local repair using CP-SAT constraint logic."""
         start_time = time.time()
         resolved_vid = await TimetableService._resolve_version_id(db, version_id) if db else (version_id or 5)
+        if db is not None and (type(resolved_vid) is not int or resolved_vid < 1):
+            raise ValueError("A resolvable timetable version is required for local repair")
         tt_data = await ToolRegistry.get_current_timetable(db, version_id=resolved_vid)
         original_entries = tt_data.get("entries", [])
         rooms = await ToolRegistry.get_rooms(db)

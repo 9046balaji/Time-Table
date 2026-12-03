@@ -70,6 +70,7 @@ describe('InstitutionCalendarPreview dynamic calendar rendering', () => {
       />
     );
 
+    expect(screen.getByText('Saved shift calendar preview')).toBeInTheDocument();
     expect(screen.getByText('60 teaching periods')).toBeTruthy();
     expect(screen.getByText('5d × 12p')).toBeTruthy();
     expect(screen.getAllByText('SUN').length).toBeGreaterThan(0);
@@ -82,5 +83,20 @@ describe('InstitutionCalendarPreview dynamic calendar rendering', () => {
 
     expect(screen.getByText('1 teaching periods')).toBeTruthy();
     expect(screen.getByText('1d × 1p')).toBeTruthy();
+  });
+
+  it('labels the institution-wide legacy preview separately from an unsaved scoped calendar', () => {
+    render(
+      <InstitutionCalendarPreview
+        slots={[
+          { id: 1, day: 'MON', period: 1, slot_label: 'P1', start_time: '08:15:00', end_time: '09:05:00', is_blocked: false },
+        ]}
+        locks={[]}
+      />
+    );
+
+    expect(screen.getByText('Institution-wide calendar preview')).toBeInTheDocument();
+    expect(screen.getByRole('note')).toHaveTextContent('This preview uses institution-wide legacy time slots.');
+    expect(screen.getByRole('note')).toHaveTextContent('when it says no calendar is saved, its starter values are not represented here');
   });
 });

@@ -13,16 +13,27 @@ from backend.parser.normalizer import (
     normalize_section_name,
     SUBJECT_TITLE_TO_CODE,
 )
+from backend.parser.calendar_evidence import (
+    extract_configuration_report_calendar_evidence,
+    extract_section_sheet_calendar_evidence,
+    extract_structured_workbook_calendar_evidence,
+)
 
 V7_FILE_PATH = "data/ACSE_TIMETABLE_V7.xlsx"
 CANONICAL_V7_PRIMARY_PATH = "data/ACSE_TIMETABLE_V7.xlsx"
 ROUNDTRIP_METADATA_SHEET = "_TT_ROUNDTRIP"
 ROUNDTRIP_METADATA_MARKER = "VFSTR_TIMETABLE_EXPORT"
-ROUNDTRIP_METADATA_VERSION = 1
-ROUNDTRIP_METADATA_HEADERS = (
+ROUNDTRIP_METADATA_VERSION = 2
+ROUNDTRIP_METADATA_HEADERS_V1 = (
     "section", "subject_code", "subject", "subject_type", "room",
     "faculty_names_json", "day", "period", "span_periods", "entry_type",
     "session_id",
+)
+ROUNDTRIP_METADATA_HEADERS = ROUNDTRIP_METADATA_HEADERS_V1 + ("shift_code",)
+_TIME_WINDOW_RE = re.compile(
+    r"(?P<start>\d{1,2}(?:[:.]\d{2})?\s*(?:AM|PM)?)\s*\.?\s*[-–]\s*"
+    r"(?P<end>\d{1,2}(?:[:.]\d{2})?\s*(?:AM|PM)?)",
+    re.IGNORECASE,
 )
 
 
@@ -116,6 +127,8 @@ class ParsedSlot:
     session_start_period: int = 0
     session_span_periods: int = 1
     teaching_session_id: str = ""
+    shift_code: str = ""
+    room_candidate: str = ""
 
     def __init__(
         self,
@@ -134,6 +147,8 @@ class ParsedSlot:
         session_start_period: Optional[int] = None,
         session_span_periods: int = 1,
         teaching_session_id: str = "",
+        shift_code: str = "",
+        room_candidate: str = "",
     ):
         self.section = section
         self.day = day
@@ -150,6 +165,8 @@ class ParsedSlot:
         self.session_start_period = period if session_start_period is None else session_start_period
         self.session_span_periods = session_span_periods
         self.teaching_session_id = teaching_session_id
+        self.shift_code = str(shift_code or "").strip().upper()
+        self.room_candidate = str(room_candidate or "").strip()
 
 
 @dataclass
@@ -167,6 +184,7 @@ class ParsedResult:
     import_fidelity_status: str = "LEGACY_DISPLAY_ONLY"
     roundtrip_metadata_present: bool = False
     import_fidelity_warnings: List[str] = field(default_factory=list)
+    calendar_evidence: Optional[Dict[str, Any]] = None
 
 
 class ExcelTimetableParser:
@@ -189,6 +207,7 @@ class ExcelTimetableParser:
         "FRI": "FRI", "FRIDAY": "FRI",
         "SAT": "SAT", "SATURDAY": "SAT",
     }
+    ROUNDTRIP_DAY_NORM_MAP_V2 = DAY_NORM_MAP | {"SUN": "SUN", "SUNDAY": "SUN"}
 
     # Standard sheets (TUE-SAT): col 3 = capacity, Period 1 starts at col 4
     COL_PERIOD_MAP = {
@@ -209,11 +228,24 @@ class ExcelTimetableParser:
         wb = openpyxl.load_workbook(file_path, data_only=True)
         if ROUNDTRIP_METADATA_SHEET in wb.sheetnames:
             return self._parse_roundtrip_metadata(wb[ROUNDTRIP_METADATA_SHEET], max_sections=max_sections)
+        source_only_signature = {
+            "Sections", "Subject Mapping", "Observed Demand", "Component Demand",
+            "Occurrences", "Faculty Legend", "Faculty Index", "Faculty Mentions",
+            "Rooms", "Shared Rooms", "Bell Intervals", "Time Header Evidence",
+            "Grid Positions", "Raw Cells", "Merge Ranges",
+        }
+        if source_only_signature.issubset(set(wb.sheetnames)):
+            return self._parse_source_only_setup_report(wb, max_sections=max_sections)
+        if {"Occurrences", "All Grid Positions", "Bell Intervals", "Section Calendar", "Calendar Profiles"}.issubset(wb.sheetnames):
+            return self._parse_configuration_report_workbook(wb, max_sections=max_sections)
+        if {"Activity Blocks", "Time Windows", "All Grid Positions"}.issubset(wb.sheetnames):
+            return self._parse_structured_extraction_workbook(wb, max_sections=max_sections)
         result = ParsedResult(
             import_fidelity_status="LEGACY_DISPLAY_ONLY",
             roundtrip_metadata_present=False,
             import_fidelity_warnings=[
-                f"Workbook has no {ROUNDTRIP_METADATA_SHEET} sheet. The display-sheet parser can inspect visible timetable content, but stable session IDs and declared multi-period spans cannot be recovered, and faculty/co-faculty detail may be incomplete. This import is not a lossless round-trip."
+                f"Workbook has no {ROUNDTRIP_METADATA_SHEET} sheet. The display-sheet parser can inspect visible timetable content, but stable session IDs and declared multi-period spans cannot be recovered, and faculty/co-faculty detail may be incomplete. This import is not a lossless round-trip.",
+                "Period times are retained only when a complete, unambiguous nearby header defines every teaching period. Break intervals and academic-year/shift calendar scope are not reconstructed by this import.",
             ],
         )
 
@@ -225,6 +257,18 @@ class ExcelTimetableParser:
         is_per_section_format = any(
             name.lower().startswith("sec") and name[3:].isdigit() for name in wb.sheetnames
         )
+        section_sheets = [
+            wb[name]
+            for name in wb.sheetnames
+            if name.lower().startswith("sec") and name[3:].isdigit()
+        ]
+        if section_sheets:
+            result.calendar_evidence = extract_section_sheet_calendar_evidence(section_sheets)
+            result.import_fidelity_warnings.extend([
+                "Year, term, shift, and section-to-shift scope are not declared; extracted calendar evidence is preview-only.",
+                "Header room values are candidate defaults. Only room labels printed in an activity cell are treated as assigned rooms.",
+                "Legend faculty are candidate associations, not verified per-session assignments; they are not asserted for clash validation.",
+            ])
 
         for sheet_name in wb.sheetnames:
             sheet = wb[sheet_name]
@@ -249,11 +293,13 @@ class ExcelTimetableParser:
             all_slots = [s for s in all_slots if s.section in sections_dict]
             faculty_map = {k: faculty_map[k] for k in target_keys if k in faculty_map}
 
-        # The faculty legend is parsed per (section, subject) but was never joined
-        # onto the individual slots, leaving every ParsedSlot.faculty_list empty.
-        # ConflictChecker keys HC-02 (faculty double-booking) off faculty_list, so
-        # without this join the validator can never see a double-booked instructor.
-        self.attach_faculty_to_slots(all_slots, faculty_map, result.teaching_assistants)
+        # Per-section legacy displays contain subject-level candidate legends,
+        # not proof that a named instructor teaches each displayed occurrence.
+        # Keep those candidates in faculty_mappings but do not assert them on
+        # slots used by clash validation. Other workbook formats keep their
+        # established explicit/canonical association behavior.
+        if not is_per_section_format:
+            self.attach_faculty_to_slots(all_slots, faculty_map, result.teaching_assistants)
 
         result.raw_entries = all_slots
         result.sections = sections_dict
@@ -265,16 +311,415 @@ class ExcelTimetableParser:
 
         return result
 
+    @staticmethod
+    def _table_columns(sheet: Any, required: set[str]) -> Tuple[int, Dict[str, int]]:
+        for row_idx in range(1, sheet.max_row + 1):
+            names = [str(cell.value).strip().casefold() if cell.value is not None else "" for cell in sheet[row_idx]]
+            if not required.issubset(set(names)):
+                continue
+            nonblank = [name for name in names if name]
+            if len(nonblank) != len(set(nonblank)):
+                raise ValueError(f"Duplicate headers in structured timetable sheet {sheet.title!r}")
+            return row_idx, {name: idx for idx, name in enumerate(names) if name}
+        raise ValueError(f"Structured timetable sheet {sheet.title!r} is missing required headers")
+
+    def _parse_structured_extraction_workbook(self, workbook: Any, max_sections: Optional[int] = None) -> ParsedResult:
+        """Read the supplied normalized extraction tables as a preview-only source."""
+        activities = workbook["Activity Blocks"]
+        required = {
+            "activity id", "section", "source sheet", "day", "raw activity",
+            "grid abbreviation", "printed type", "classification", "start grid col",
+            "end grid col", "start (24h)", "end (24h)", "grid span", "explicit room",
+            "effective room (candidate)", "room basis",
+        }
+        header_row, columns = self._table_columns(activities, required)
+        activity_rows = list(activities.iter_rows(min_row=header_row + 1, values_only=True))
+        section_order = list(dict.fromkeys(
+            str(row[columns["section"]] or "").strip()
+            for row in activity_rows
+            if str(row[columns["section"]] or "").strip()
+        ))
+        if max_sections and max_sections > 0:
+            included_sections = set(section_order[:max_sections])
+        else:
+            included_sections = set(section_order)
+
+        calendar_evidence = extract_structured_workbook_calendar_evidence(workbook, included_sections)
+        time_sheet = workbook["Time Windows"]
+        time_header, time_columns = self._table_columns(
+            time_sheet, {"section", "grid column no.", "start (24h)", "end (24h)"}
+        )
+        time_by_section: Dict[str, Dict[int, str]] = {}
+        for values in time_sheet.iter_rows(min_row=time_header + 1, values_only=True):
+            section = str(values[time_columns["section"]] or "").strip()
+            if section not in included_sections:
+                continue
+            coordinate = int(values[time_columns["grid column no."]])
+            start = str(values[time_columns["start (24h)"]] or "").strip()
+            end = str(values[time_columns["end (24h)"]] or "").strip()
+            time_by_section.setdefault(section, {})[coordinate] = f"{start} - {end}"
+
+        slots: List[ParsedSlot] = []
+        sections: Dict[str, List[ParsedSlot]] = {section: [] for section in section_order if section in included_sections}
+        for row_idx, values in enumerate(activity_rows, start=header_row + 1):
+            section = str(values[columns["section"]] or "").strip()
+            if section not in included_sections:
+                continue
+            raw_activity = str(values[columns["raw activity"]] or "").strip()
+            classification = str(values[columns["classification"]] or "").strip().casefold()
+            if not raw_activity or classification in {"break", "empty"}:
+                continue
+            activity_id = str(values[columns["activity id"]] or "").strip()
+            day_text = str(values[columns["day"]] or "").strip()
+            day = self.DAY_NORM_MAP.get(day_text.upper())
+            subject_code = str(values[columns["grid abbreviation"]] or "").strip().upper()
+            if not activity_id or not day or not subject_code:
+                raise ValueError(f"Invalid activity identity in {activities.title!r} row {row_idx}")
+            try:
+                start_coordinate = int(values[columns["start grid col"]])
+                end_coordinate = int(values[columns["end grid col"]])
+                declared_span = int(values[columns["grid span"]])
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid grid span in {activities.title!r} row {row_idx}") from exc
+            if start_coordinate < 1 or end_coordinate < start_coordinate or declared_span != end_coordinate - start_coordinate + 1:
+                raise ValueError(f"Inconsistent activity coordinates in {activities.title!r} row {row_idx}")
+
+            printed_type = str(values[columns["printed type"]] or "").strip().upper()
+            if printed_type in {"L", "T", "P", "T&P"}:
+                subject_type = printed_type
+            elif "minor" in classification:
+                subject_type = "MINORHONOR"
+            elif "project" in classification:
+                subject_type = "PROJECT"
+            else:
+                subject_type = "UNSPECIFIED"
+
+            explicit_room = str(values[columns["explicit room"]] or "").strip()
+            room_candidate = str(values[columns["effective room (candidate)"]] or "").strip()
+            if str(values[columns["room basis"]] or "").strip().casefold() != "header fallback (inferred)":
+                room_candidate = ""
+
+            section_windows = time_by_section.get(section, {})
+            for coordinate in range(start_coordinate, end_coordinate + 1):
+                time_window = section_windows.get(coordinate)
+                if not time_window:
+                    raise ValueError(
+                        f"Missing time window for {section} grid coordinate {coordinate} in activity row {row_idx}"
+                    )
+                slot = ParsedSlot(
+                    section=section,
+                    day=day,
+                    period=coordinate,
+                    subject_code=subject_code,
+                    room=explicit_room,
+                    room_candidate=room_candidate,
+                    subject_type=subject_type,
+                    raw_cell=raw_activity,
+                    sheet_name=str(values[columns["source sheet"]] or "").strip(),
+                    time_window=time_window,
+                    session_start_period=start_coordinate,
+                    session_span_periods=declared_span,
+                    teaching_session_id=activity_id,
+                )
+                slots.append(slot)
+                sections[section].append(slot)
+
+        sections = {section: values for section, values in sections.items() if values}
+        slots.sort(key=lambda item: (item.section, item.day, item.period, item.teaching_session_id))
+        result = ParsedResult(
+            total_sections=len(sections),
+            total_slots=len(slots),
+            sections=sections,
+            raw_entries=slots,
+            import_fidelity_status="LEGACY_DISPLAY_ONLY",
+            roundtrip_metadata_present=False,
+            import_fidelity_warnings=[
+                "This is a source-derived extraction workbook, not a canonical round-trip export; extracted mappings remain evidence for review.",
+                "Faculty allocation legends are not attached to individual teaching slots because the source does not establish per-session instructors.",
+                "Only explicit activity-cell rooms are used for clash checks; inferred header room candidates are retained separately.",
+            ],
+            calendar_evidence=calendar_evidence,
+        )
+        result.anomalies = self.detect_ingestion_anomalies(sections)
+        return result
+
+    def _parse_source_only_setup_report(self, workbook: Any, max_sections: Optional[int] = None) -> ParsedResult:
+        """Adapt the source-only setup report to the validated configuration preview parser.
+
+        The workbook's normalized Occurrences and Grid Positions tables are the
+        schedule evidence. Its Sections table contains the proposed scope, so a
+        temporary in-memory compatibility view is used for the existing parser;
+        no workbook or database data is modified.
+        """
+        sections_sheet = workbook["Sections"]
+        section_header, section_columns = self._table_columns(sections_sheet, {
+            "section", "study year", "academic session year", "term", "calendar id",
+            "shift id", "effective from", "effective to", "working days", "status",
+        })
+        section_rows = list(sections_sheet.iter_rows(min_row=section_header + 1, values_only=True))
+        profile_rows: Dict[str, Dict[str, Any]] = {}
+        for row_index, values in enumerate(section_rows, start=section_header + 1):
+            section = str(values[section_columns["section"]] or "").strip()
+            if not section:
+                continue
+            calendar_id = str(values[section_columns["calendar id"]] or "").strip()
+            if not calendar_id:
+                raise ValueError(f"Missing proposed calendar ID for {section!r} in {sections_sheet.title!r} row {row_index}")
+            row = {
+                "study_year": values[section_columns["study year"]],
+                "academic_session_year": values[section_columns["academic session year"]],
+                "term": values[section_columns["term"]],
+                "shift_id": values[section_columns["shift id"]],
+                "effective_from": values[section_columns["effective from"]],
+                "effective_to": values[section_columns["effective to"]],
+                "working_days": values[section_columns["working days"]],
+                "status": "Draft proposal",
+            }
+            previous = profile_rows.setdefault(calendar_id, row)
+            if previous != row:
+                raise ValueError(f"Conflicting proposed calendar metadata for {calendar_id!r}")
+
+        # Existing calendar and occurrence validation is retained, while these
+        # worksheet renames and the synthetic profile sheet exist only in memory.
+        sections_sheet.title = "Section Calendar"
+        workbook["Grid Positions"].title = "All Grid Positions"
+        profiles = workbook.create_sheet("Calendar Profiles")
+        profiles.append([
+            "Calendar ID", "Study year", "Academic session year", "Term", "Shift ID",
+            "Shift label", "Effective from", "Effective to", "Working days", "Status", "Notes",
+        ])
+        for calendar_id, row in profile_rows.items():
+            profiles.append([
+                calendar_id, row["study_year"], row["academic_session_year"], row["term"],
+                row["shift_id"], row["shift_id"], row["effective_from"], row["effective_to"],
+                row["working_days"], row["status"], "Generated in-memory from Sections for preview parsing",
+            ])
+
+        occurrences_sheet = workbook["Occurrences"]
+        occurrence_header, occurrence_columns = self._table_columns(occurrences_sheet, {
+            "occurrence id", "room candidate", "room evidence", "approved room id",
+            "approved faculty ids", "status",
+        })
+        occurrence_room_evidence: Dict[str, Dict[str, str]] = {}
+        for values in occurrences_sheet.iter_rows(min_row=occurrence_header + 1, values_only=True):
+            occurrence_id = str(values[occurrence_columns["occurrence id"]] or "").strip()
+            if occurrence_id:
+                occurrence_room_evidence[occurrence_id] = {
+                    "candidate": str(values[occurrence_columns["room candidate"]] or "").strip().upper(),
+                    "basis": str(values[occurrence_columns["room evidence"]] or "").strip().casefold(),
+                    "approved_room": str(values[occurrence_columns["approved room id"]] or "").strip(),
+                    "approved_faculty": str(values[occurrence_columns["approved faculty ids"]] or "").strip(),
+                    "status": str(values[occurrence_columns["status"]] or "").strip(),
+                }
+        positions_sheet = workbook["All Grid Positions"]
+        position_header, position_columns = self._table_columns(positions_sheet, {
+            "source anchor", "candidate room", "room basis",
+        })
+        unsupported_grid_room_rows = []
+        for row_index, values in enumerate(positions_sheet.iter_rows(min_row=position_header + 1, values_only=True), start=position_header + 1):
+            anchor = str(values[position_columns["source anchor"]] or "").strip()
+            grid_candidate = str(values[position_columns["candidate room"]] or "").strip().upper()
+            evidence = occurrence_room_evidence.get(anchor)
+            if evidence and grid_candidate:
+                basis = evidence["basis"]
+                has_occurrence_room_candidate = "explicit" in basis or "inferred" in basis
+                if not has_occurrence_room_candidate or grid_candidate != evidence["candidate"]:
+                    unsupported_grid_room_rows.append({"source_anchor": anchor, "row": row_index})
+
+        parsed = self._parse_configuration_report_workbook(workbook, max_sections=max_sections)
+        parsed.import_fidelity_warnings.insert(
+            0,
+            "Source-only setup report recognized; section, curriculum, faculty, and room mappings remain review evidence until College B master-data approval.",
+        )
+        calendar = parsed.calendar_evidence or {}
+        calendar["source_format"] = "CSE_FOURTH_YEAR_SOURCE_ONLY_SETUP_REPORT"
+        calendar["proposed_shift_code"] = next(
+            (str(row["shift_id"]).strip() for row in profile_rows.values() if row.get("shift_id")), None
+        )
+        calendar["term"] = next(
+            (str(row["term"]).strip() for row in profile_rows.values() if row.get("term")), None
+        )
+        calendar["warnings"] = list(calendar.get("warnings", [])) + [
+            "The report's shift, term, year, and calendar identifiers are proposed scope values; they are not bound to a College B database year or approved shift.",
+            "Observed subject/component demand is not approved curriculum demand and must not be used as an authorization to generate or publish.",
+        ]
+        if unsupported_grid_room_rows:
+            calendar["warnings"].append(
+                f"Ignored {len(unsupported_grid_room_rows)} grid-level room candidates that conflict with occurrence-level room evidence; occurrence evidence remains authoritative."
+            )
+        calendar["source_data_status"] = {
+            "sections": max(0, sections_sheet.max_row - section_header),
+            "occurrences": len(occurrence_room_evidence),
+            "observed_demand_rows": max(0, workbook["Observed Demand"].max_row - 1),
+            "component_demand_rows": max(0, workbook["Component Demand"].max_row - 1),
+            "subject_mapping_rows": max(0, workbook["Subject Mapping"].max_row - 1),
+            "faculty_candidate_index_rows": max(0, workbook["Faculty Index"].max_row - 1),
+            "room_rows": max(0, workbook["Rooms"].max_row - 1),
+            "shared_room_patterns": max(0, workbook["Shared Rooms"].max_row - 1),
+            "bell_interval_rows": max(0, workbook["Bell Intervals"].max_row - 1),
+            "grid_room_candidates_ignored": len(unsupported_grid_room_rows),
+            "approved_occurrence_room_ids": sum(bool(row["approved_room"]) for row in occurrence_room_evidence.values()),
+            "approved_occurrence_faculty_ids": sum(bool(row["approved_faculty"]) for row in occurrence_room_evidence.values()),
+            "occurrence_statuses": dict(
+                (status, sum(row["status"].casefold() == status.casefold() for row in occurrence_room_evidence.values()))
+                for status in sorted({row["status"] for row in occurrence_room_evidence.values() if row["status"]})
+            ),
+        }
+        parsed.calendar_evidence = calendar
+        return parsed
+
+    def _parse_configuration_report_workbook(self, workbook: Any, max_sections: Optional[int] = None) -> ParsedResult:
+        """Read the detailed configuration report as an unapproved import preview."""
+        occurrences = workbook["Occurrences"]
+        occurrence_header, occurrence_columns = self._table_columns(occurrences, {
+            "occurrence id", "section", "day", "grid positions", "raw activity",
+            "canonical subject", "printed component", "printed room", "room candidate", "room evidence",
+        })
+        occurrence_rows = list(occurrences.iter_rows(min_row=occurrence_header + 1, values_only=True))
+        occurrence_by_id: Dict[str, Dict[str, Any]] = {}
+        section_order: List[str] = []
+        for row_index, values in enumerate(occurrence_rows, start=occurrence_header + 1):
+            activity_id = str(values[occurrence_columns["occurrence id"]] or "").strip()
+            section = str(values[occurrence_columns["section"]] or "").strip()
+            if not activity_id and not section:
+                continue
+            day = self.DAY_NORM_MAP.get(str(values[occurrence_columns["day"]] or "").strip().upper())
+            subject_code = str(values[occurrence_columns["canonical subject"]] or "").strip().upper()
+            raw_activity = str(values[occurrence_columns["raw activity"]] or "").strip()
+            if not activity_id or not section or not day or not subject_code or not raw_activity:
+                raise ValueError(f"Invalid activity identity in {occurrences.title!r} row {row_index}")
+            if activity_id in occurrence_by_id:
+                raise ValueError(f"Duplicate occurrence ID {activity_id!r} in {occurrences.title!r}")
+            try:
+                declared_positions = int(values[occurrence_columns["grid positions"]])
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid grid-position count in {occurrences.title!r} row {row_index}") from exc
+            if declared_positions < 1:
+                raise ValueError(f"Occurrence {activity_id!r} must occupy at least one grid position")
+            section_order.append(section) if section not in section_order else None
+            occurrence_by_id[activity_id] = {
+                "section": section,
+                "day": day,
+                "subject_code": subject_code,
+                "raw_activity": raw_activity,
+                "declared_positions": declared_positions,
+                "component": str(values[occurrence_columns["printed component"]] or "").strip().upper(),
+                "printed_room": str(values[occurrence_columns["printed room"]] or "").strip().upper(),
+                "room_candidate": str(values[occurrence_columns["room candidate"]] or "").strip().upper(),
+                "room_evidence": str(values[occurrence_columns["room evidence"]] or "").strip().casefold(),
+                "faculty_candidates": [
+                    candidate.strip()
+                    for candidate in str(values[occurrence_columns.get("parsed candidate names", -1)] or "").split("/")
+                    if candidate.strip()
+                ] if "parsed candidate names" in occurrence_columns else [],
+            }
+
+        included_sections = set(section_order[:max_sections]) if max_sections and max_sections > 0 else set(section_order)
+        calendar_evidence = extract_configuration_report_calendar_evidence(workbook, included_sections)
+        positions = workbook["All Grid Positions"]
+        position_header, position_columns = self._table_columns(positions, {
+            "section", "day", "source anchor", "grid column", "raw activity",
+            "canonical subject", "classification", "start", "config end",
+        })
+        slots: List[ParsedSlot] = []
+        sections: Dict[str, List[ParsedSlot]] = {section: [] for section in section_order if section in included_sections}
+        counts_by_activity: Dict[str, Set[int]] = {}
+        for row_index, values in enumerate(positions.iter_rows(min_row=position_header + 1, values_only=True), start=position_header + 1):
+            activity_id = str(values[position_columns["source anchor"]] or "").strip()
+            activity = occurrence_by_id.get(activity_id)
+            if activity is None or activity["section"] not in included_sections:
+                continue
+            classification = str(values[position_columns["classification"]] or "").strip().casefold()
+            if classification in {"break", "empty"}:
+                continue
+            row_section = str(values[position_columns["section"]] or "").strip()
+            day = self.DAY_NORM_MAP.get(str(values[position_columns["day"]] or "").strip().upper())
+            try:
+                coordinate = int(values[position_columns["grid column"]])
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid grid coordinate in {positions.title!r} row {row_index}") from exc
+            raw_activity = str(values[position_columns["raw activity"]] or "").strip()
+            subject_code = str(values[position_columns["canonical subject"]] or "").strip().upper()
+            if row_section != activity["section"] or day != activity["day"] or subject_code != activity["subject_code"] or raw_activity != activity["raw_activity"]:
+                raise ValueError(f"Grid position does not match occurrence {activity_id!r} in {positions.title!r} row {row_index}")
+            occupied = counts_by_activity.setdefault(activity_id, set())
+            if coordinate in occupied:
+                raise ValueError(f"Duplicate grid coordinate for occurrence {activity_id!r} in {positions.title!r}")
+            occupied.add(coordinate)
+            component = activity["component"]
+            subject_type = component if component in {"L", "T", "P", "T&P"} else (
+                "MINORHONOR" if subject_code in {"MINOR", "MINORS"} else "UNSPECIFIED"
+            )
+            explicit_room = activity["printed_room"] if activity["room_evidence"] == "explicit cell" else ""
+            room_candidate = activity["room_candidate"] if "inferred" in activity["room_evidence"] else ""
+            start = values[position_columns["start"]]
+            end = values[position_columns["config end"]]
+            start_text = start.strftime("%H:%M") if hasattr(start, "strftime") else str(start or "").strip()[:5]
+            end_text = end.strftime("%H:%M") if hasattr(end, "strftime") else str(end or "").strip()[:5]
+            if not start_text or not end_text:
+                raise ValueError(f"Missing configured clock window for occurrence {activity_id!r}")
+            slot = ParsedSlot(
+                section=row_section,
+                day=day,
+                period=coordinate,
+                subject_code=subject_code,
+                room=explicit_room,
+                room_candidate=room_candidate,
+                subject_type=subject_type,
+                faculty_candidates=activity["faculty_candidates"],
+                raw_cell=raw_activity,
+                sheet_name=activity_id.split("!", 1)[0],
+                time_window=f"{start_text} - {end_text}",
+                session_start_period=coordinate,
+                teaching_session_id=activity_id,
+            )
+            slots.append(slot)
+            sections[row_section].append(slot)
+
+        for activity_id, activity in occurrence_by_id.items():
+            if activity["section"] not in included_sections:
+                continue
+            occupied = sorted(counts_by_activity.get(activity_id, set()))
+            if len(occupied) != activity["declared_positions"]:
+                raise ValueError(
+                    f"Occurrence {activity_id!r} declares {activity['declared_positions']} positions but has {len(occupied)} matching grid cells"
+                )
+            span = len(occupied)
+            for slot in slots:
+                if slot.teaching_session_id == activity_id:
+                    slot.session_start_period = occupied[0]
+                    slot.session_span_periods = span
+
+        slots.sort(key=lambda item: (item.section, item.day, item.period, item.teaching_session_id))
+        sections = {section: values for section, values in sections.items() if values}
+        result = ParsedResult(
+            total_sections=len(sections),
+            total_slots=len(slots),
+            sections=sections,
+            raw_entries=slots,
+            import_fidelity_status="LEGACY_DISPLAY_ONLY",
+            roundtrip_metadata_present=False,
+            import_fidelity_warnings=[
+                "This configuration report is a source-derived draft, not a canonical timetable export. Its period, section, and subject mappings are preview evidence only.",
+                "Room candidates and faculty legends are not approved occurrence assignments; no faculty assignment is asserted for clash validation.",
+                "Academic session, term, effective dates, and institution-issued shift identifiers are unresolved. This upload does not save timetable or calendar data.",
+            ],
+            calendar_evidence=calendar_evidence,
+        )
+        result.anomalies = self.detect_ingestion_anomalies(sections)
+        return result
+
     def _parse_roundtrip_metadata(self, sheet: Any, max_sections: Optional[int] = None) -> ParsedResult:
         """Parse the canonical, hidden export contract instead of duplicate display views."""
         marker = sheet.cell(1, 1).value
         version = sheet.cell(1, 2).value
-        if marker != ROUNDTRIP_METADATA_MARKER or version != ROUNDTRIP_METADATA_VERSION:
+        if marker != ROUNDTRIP_METADATA_MARKER or version not in {1, ROUNDTRIP_METADATA_VERSION}:
             raise ValueError("Unsupported or malformed timetable round-trip metadata contract")
 
-        headers = tuple(sheet.cell(3, col).value for col in range(1, len(ROUNDTRIP_METADATA_HEADERS) + 1))
-        if headers != ROUNDTRIP_METADATA_HEADERS:
-            raise ValueError("Timetable round-trip metadata headers do not match schema version 1")
+        expected_headers = ROUNDTRIP_METADATA_HEADERS if version == 2 else ROUNDTRIP_METADATA_HEADERS_V1
+        headers = tuple(sheet.cell(3, col).value for col in range(1, len(expected_headers) + 1))
+        if headers != expected_headers:
+            raise ValueError(f"Timetable round-trip metadata headers do not match schema version {version}")
 
         result = ParsedResult(
             import_fidelity_status="CANONICAL_ROUNDTRIP",
@@ -283,7 +728,7 @@ class ExcelTimetableParser:
         all_slots: List[ParsedSlot] = []
         faculty_map: Dict[str, Dict[str, List[str]]] = {}
         for row_idx in range(4, sheet.max_row + 1):
-            values = [sheet.cell(row_idx, col).value for col in range(1, len(ROUNDTRIP_METADATA_HEADERS) + 1)]
+            values = [sheet.cell(row_idx, col).value for col in range(1, len(expected_headers) + 1)]
             if not any(value is not None for value in values):
                 continue
             record = dict(zip(ROUNDTRIP_METADATA_HEADERS, values))
@@ -291,13 +736,23 @@ class ExcelTimetableParser:
             subject_code = str(record.get("subject_code") or record.get("subject") or "").strip()
             subject = str(record.get("subject") or subject_code).strip()
             raw_day = str(record.get("day") or "").strip().upper()
-            day = self.DAY_NORM_MAP.get(raw_day)
+            # Metadata v1 was emitted only for the legacy MON-SAT/P1-P8 grid.
+            # V2 is shared with dynamic shift exports, which may include SUN
+            # and periods through P16; keep the widened domain version-gated.
+            day_map = self.DAY_NORM_MAP if version == 1 else self.ROUNDTRIP_DAY_NORM_MAP_V2
+            max_period = 8 if version == 1 else 16
+            day = day_map.get(raw_day)
             try:
                 period = int(record.get("period"))
                 span = int(record.get("span_periods") or 1)
             except (TypeError, ValueError) as exc:
                 raise ValueError(f"Invalid period/span in timetable metadata row {row_idx}") from exc
-            if not section or not subject_code or not day or not (1 <= period <= 8) or not (1 <= span <= 8) or period + span - 1 > 8:
+            if (
+                not section or not subject_code or not day
+                or not (1 <= period <= max_period)
+                or not (1 <= span <= 8)
+                or period + span - 1 > max_period
+            ):
                 raise ValueError(f"Invalid section, subject, day, or period span in timetable metadata row {row_idx}")
             try:
                 import json
@@ -327,6 +782,7 @@ class ExcelTimetableParser:
                     session_start_period=period,
                     session_span_periods=span,
                     teaching_session_id=teaching_session_id,
+                    shift_code=str(record.get("shift_code") or "").strip().upper(),
                 ))
 
         sections_dict: Dict[str, List[ParsedSlot]] = {}
@@ -514,26 +970,44 @@ class ExcelTimetableParser:
                                  faculty_map: Dict[str, Dict[str, List[str]]]):
         sec_title = sheet_name.replace("sec", "SECTION-")
         headers: List[str] = []
+        day_column: Optional[int] = None
+        day_rows: Dict[int, str] = {}
+        period_by_column: Dict[int, int] = {}
+        period_times: Dict[int, str] = {}
         default_rooms: Dict[int, str] = {}
         class_teacher = ""
 
-        # 1. Header & Default room scanning
+        # 1. Find the day column and only map columns with explicit time headers.
+        # Legacy code started at column B and treated the weekday label itself
+        # as period 1, shifting every real slot and manufacturing fake subjects.
         for r in range(1, sheet.max_row + 1):
             row_vals = [sheet.cell(r, c).value for c in range(1, sheet.max_column + 1)]
-            non_empty = [str(v).strip() for v in row_vals if v is not None and str(v).strip() != ""]
-            if not non_empty:
+            day_cells = [idx for idx, value in enumerate(row_vals, start=1)
+                         if str(value or "").strip().casefold() in {"day", "days"}]
+            if not day_cells:
                 continue
-            if "SECTION" in non_empty[0].upper():
-                sec_title = non_empty[0].strip()
-                continue
-            if non_empty[0].lower() in ["day", "days"]:
-                headers = [str(v).strip() if v is not None else "" for v in row_vals]
-                for c_idx, h in enumerate(row_vals):
-                    if h and isinstance(h, str):
-                        rm = re.search(r'\(?(N-[\w\-]+|AFTF-[\w\-]+|\d{3}\w?)\)?', h)
-                        if rm and rm.group(1) not in ["8.30", "10.50", "11.40", "12.45", "1.30", "2.20", "3.10", "4.00"]:
-                            default_rooms[c_idx] = rm.group(1)
-                break
+            headers = [str(v).strip() if v is not None else "" for v in row_vals]
+            day_column = day_cells[0]
+            coordinate = 0
+            for column in range(day_column + 1, len(row_vals) + 1):
+                raw_header = str(row_vals[column - 1] or "").strip()
+                match = _TIME_WINDOW_RE.search(raw_header)
+                if match is None:
+                    continue
+                coordinate += 1
+                period_by_column[column] = coordinate
+                period_times[coordinate] = match.group(0).strip()
+                room_match = re.search(r'\(?(N-[\w\-]+|AFTF-[\w\-]+|\d{3}\w?)\)?', raw_header)
+                if room_match:
+                    default_rooms[column] = room_match.group(1)
+            break
+
+        if day_column is not None:
+            for row_idx in range(1, sheet.max_row + 1):
+                value = str(sheet.cell(row_idx, day_column).value or "").strip()
+                day = self.DAY_NORM_MAP.get(value.upper())
+                if day:
+                    day_rows[row_idx] = day
 
         if sec_title not in sections_dict:
             sections_dict[sec_title] = []
@@ -553,66 +1027,79 @@ class ExcelTimetableParser:
                 f_list = extract_individual_faculty_names(str(non_empty[-1]))
                 faculty_map[sec_title][first_val] = f_list
 
-        # 3. Day row scanning
-        for r in range(1, sheet.max_row + 1):
-            row_vals = [sheet.cell(r, c).value for c in range(1, sheet.max_column + 1)]
-            non_empty = [str(v).strip() for v in row_vals if v is not None and str(v).strip() != ""]
-            if not non_empty:
-                continue
-            first_val = non_empty[0].capitalize()
-            if first_val in ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]:
-                day_norm = self.DAY_NORM_MAP.get(first_val.upper(), first_val[:3].upper())
-                # Map non-break/lunch header columns sequentially to periods 1..8
-                period_num = 0
-                for c_idx in range(1, min(len(headers), len(row_vals))):
-                    h_time = headers[c_idx] if c_idx < len(headers) else ""
-                    h_upper = h_time.upper()
-                    if "BREAK" in h_upper or "LUNCH" in h_upper:
-                        continue
-                    period_num += 1
-                    val = row_vals[c_idx]
-                    if not val:
-                        continue
-                    val_str = self._coerce_cell_to_str(val)
-                    if not val_str or val_str.upper() in ["BREAK", "LUNCH"]:
-                        continue
+        if day_column is None or not period_by_column:
+            return
 
-                    period = period_num
+        merged_spans = {
+            (merged.min_row, merged.min_col): (merged.min_col, merged.max_col)
+            for merged in sheet.merged_cells.ranges
+            if merged.min_row == merged.max_row
+        }
 
-                    rm_match = re.search(r'\[(N-[\w\-]+|AFTF-[\w\-]+|\d{3}\w?)\]|\((N-[\w\-]+|AFTF-[\w\-]+|\d{3}\w?)\)', val_str)
-                    if rm_match:
-                        room = rm_match.group(1) or rm_match.group(2)
-                    else:
-                        room = default_rooms.get(c_idx, "")
+        # 3. Parse only the actual weekday rows and timed grid columns. Expand
+        # merged multi-period sessions so validators see every occupied cell.
+        for row_idx, day_norm in day_rows.items():
+            for column, period in period_by_column.items():
+                val = sheet.cell(row_idx, column).value
+                if val is None:
+                    continue
+                val_str = self._coerce_cell_to_str(val)
+                if not val_str or val_str.upper() in {"BREAK", "LUNCH"}:
+                    continue
 
+                room_match = re.search(
+                    r"\b(N-[A-Z0-9-]+|AFTF-[A-Z0-9-]+|\d{3}[A-Z]?)\b",
+                    val_str,
+                    re.IGNORECASE,
+                )
+                explicit_room = room_match.group(1).upper() if room_match else ""
+                room_candidate = "" if explicit_room else default_rooms.get(column, "")
+                subject_code_match = re.match(r"\s*([A-Za-z0-9_-]+)", val_str)
+                subject_code = subject_code_match.group(1).upper() if subject_code_match else val_str.upper()
+
+                stype = "UNSPECIFIED"
+                upper = val_str.upper()
+                if re.search(r"\[(?:L)\]|\(L\)", upper):
                     stype = "L"
-                    if "[P]" in val_str or "(P)" in val_str or "LAB" in val_str.upper():
-                        stype = "P"
-                    elif "[T]" in val_str or "(T)" in val_str or "TUTORIAL" in val_str.upper():
-                        stype = "T"
-                    elif "PROJECT" in val_str.upper() or "SELF LEARNING" in val_str.upper():
-                        stype = "SL_EL"
-                    elif "MINOR" in val_str.upper():
-                        stype = "MINORHONOR"
-                    elif "LIB" in val_str.upper() or "LIBRARY" in val_str.upper():
-                        stype = "LIB"
-                    elif "COUNSEL" in val_str.upper() or "MENTOR" in val_str.upper():
-                        stype = "COUNSEL"
+                elif "[P]" in upper or "(P)" in upper or "LAB" in upper:
+                    stype = "P"
+                elif "[T]" in upper or "(T)" in upper or "TUTORIAL" in upper:
+                    stype = "T"
+                elif "PROJECT" in upper or "SELF LEARNING" in upper:
+                    stype = "SL_EL"
+                elif "MINOR" in upper or "HONOR" in upper:
+                    stype = "MINORHONOR"
+                elif "LIB" in upper:
+                    stype = "LIB"
+                elif "COUNSEL" in upper or "MENTOR" in upper:
+                    stype = "COUNSEL"
 
-
+                span_columns = merged_spans.get((row_idx, column), (column, column))
+                occupied_periods = [
+                    mapped_period for mapped_column, mapped_period in period_by_column.items()
+                    if span_columns[0] <= mapped_column <= span_columns[1]
+                ]
+                if not occupied_periods:
+                    occupied_periods = [period]
+                start_period = min(occupied_periods)
+                span_periods = len(occupied_periods)
+                for occupied_period in occupied_periods:
                     slot = ParsedSlot(
                         section=sec_title,
                         day=day_norm,
-                        period=period,
-                        subject_code=val_str,
-                        room=room,
+                        period=occupied_period,
+                        subject_code=subject_code,
+                        room=explicit_room,
+                        room_candidate=room_candidate,
                         subject_type=stype,
                         raw_cell=val_str,
                         sheet_name=sheet_name,
-                        time_window=h_time,
-                        class_teacher=class_teacher
+                        time_window=period_times.get(occupied_period, ""),
+                        class_teacher=class_teacher,
+                        session_start_period=start_period,
+                        session_span_periods=span_periods,
+                        teaching_session_id=f"{sheet_name}!{sheet.cell(row_idx, column).coordinate}",
                     )
-
                     all_slots.append(slot)
                     sections_dict[sec_title].append(slot)
 
@@ -709,6 +1196,38 @@ class ExcelTimetableParser:
                 return True
         return False
 
+    @staticmethod
+    def _period_times_from_headers(
+        sheet: Any,
+        day_row: int,
+        col_map: Dict[int, int],
+    ) -> Dict[int, str]:
+        """Read complete, nearby period headers without guessing missing times.
+
+        A day row is bound only when one nearby row declares a time range for
+        every mapped teaching-period column. Conflicting nearby declarations
+        are treated as ambiguous and yield no period times.
+        """
+        first_header_row = max(1, day_row - 8)
+        candidates: List[Dict[int, str]] = []
+        for header_row in range(day_row - 1, first_header_row - 1, -1):
+            by_period: Dict[int, str] = {}
+            for column, period in col_map.items():
+                value = sheet.cell(header_row, column).value
+                match = _TIME_WINDOW_RE.search(str(value or "").strip())
+                if match is None:
+                    break
+                by_period[period] = match.group(0).strip()
+            if len(by_period) == len(col_map):
+                candidates.append(by_period)
+
+        if not candidates:
+            return {}
+        nearest = candidates[0]
+        if any(candidate != nearest for candidate in candidates[1:]):
+            return {}
+        return nearest
+
     def _parse_day_row(self, sheet: Any, r: int, section: str, day: str, sheet_name: str,
                        merged_map: Dict[Tuple[int, int], Tuple[int, int]],
                        all_slots: List[ParsedSlot], section_slots: List[ParsedSlot]):
@@ -720,6 +1239,7 @@ class ExcelTimetableParser:
                     is_mon_extra = True
                     break
         col_map = self.COL_PERIOD_MAP_MONDAY if is_mon_extra else self.COL_PERIOD_MAP
+        period_times = self._period_times_from_headers(sheet, r, col_map)
 
         for col, period in col_map.items():
             cell_val = self._get_cell_value(sheet, r, col, merged_map)
@@ -738,7 +1258,8 @@ class ExcelTimetableParser:
                 room=room,
                 subject_type=stype,
                 raw_cell=cell_str,
-                sheet_name=sheet_name
+                sheet_name=sheet_name,
+                time_window=period_times.get(period, ""),
             )
 
             all_slots.append(slot)

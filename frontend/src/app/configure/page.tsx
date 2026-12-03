@@ -9,7 +9,8 @@ import {
   Shield, Layers, FileSpreadsheet, Check, Info, Clock3
 } from 'lucide-react';
 import { timetableApi } from '@/lib/api';
-import { resolvePreferredVersion, saveActiveVersion, saveState } from '@/lib/persistence';
+import { AUTH_STATE_EVENT } from '@/lib/auth';
+import { clearActiveVersion, resolvePreferredVersion, saveActiveVersion, saveState } from '@/lib/persistence';
 import { sortVersionsByOrder, pickDefaultVersion, formatVersionStatusTag } from '@/lib/versionSort';
 import { Faculty, Room, Subject, Section, TimetableVersionInfo } from '@/lib/types';
 import { FacultyMasterProfile } from '@/components/faculty/FacultyMasterProfile';
@@ -25,7 +26,7 @@ import { confirmDiscardMasterChanges } from '@/hooks/useDirtyForm';
 
 import { toast } from '@/hooks/useToast';
 
-type TabType = 'faculty' | 'rooms' | 'subjects' | 'sections' | 'assignments' | 'institution' | 'imports';
+type TabType = 'faculty' | 'rooms' | 'subjects' | 'sections' | 'assignments' | 'institution' | 'imports' | 'readiness';
 
 function getApiErrorMessage(error: unknown, fallback: string): string {
   return formatApiError(error, fallback);
@@ -39,18 +40,37 @@ export default function ConfigurePage() {
   const urlSectionId = searchParams?.get('section_id');
   const urlCourseId = searchParams?.get('course_id');
   const urlEntityId = searchParams?.get('entity_id');
+  const urlEntityType = searchParams?.get('entity_type');
   const parsedEntityId = urlEntityId && Number.isInteger(Number(urlEntityId)) ? Number(urlEntityId) : null;
   const previousUrlTab = useRef(urlTab);
 
   const [activeTab, setActiveTabState] = useState<TabType>('faculty');
-  const workspace = activeTab === 'faculty' || activeTab === 'rooms' ? 'people' : activeTab === 'subjects' || activeTab === 'sections' || activeTab === 'assignments' ? 'curriculum' : 'institution';
+  const workspace = activeTab === 'faculty' || activeTab === 'rooms' ? 'people' : activeTab === 'subjects' || activeTab === 'sections' || activeTab === 'assignments' || activeTab === 'readiness' ? 'curriculum' : 'institution';
 
   // Timetable Version State
   const [versions, setVersions] = useState<TimetableVersionInfo[]>([]);
   const [selectedVersionId, setSelectedVersionId] = useState<number | null>(() => urlVersionId ? Number(urlVersionId) : null);
+  const [sessionRefreshKey, setSessionRefreshKey] = useState(0);
+  const versionsRequestGeneration = useRef(0);
+  const masterDataRequestGeneration = useRef(0);
   const [versionSearchQuery, setVersionSearchQuery] = useState('');
   const activeScheduleVersion = versions.find((version) => Boolean(version.is_current || version.is_active));
   const selectedMetricsVersion = versions.find((version) => version.id === selectedVersionId);
+
+  useEffect(() => {
+    const refreshForSessionChange = () => {
+      // Invalidate in-flight old-tenant requests synchronously, before React
+      // schedules the new effects that fetch the switched tenant's records.
+      versionsRequestGeneration.current += 1;
+      masterDataRequestGeneration.current += 1;
+      clearActiveVersion();
+      setVersions([]);
+      setSelectedVersionId(null);
+      setSessionRefreshKey((current) => current + 1);
+    };
+    window.addEventListener(AUTH_STATE_EVENT, refreshForSessionChange);
+    return () => window.removeEventListener(AUTH_STATE_EVENT, refreshForSessionChange);
+  }, []);
 
   const setActiveTab = (tab: TabType, afterCommittedSave = false) => {
     if (!afterCommittedSave && tab !== activeTab && !confirmDiscardMasterChanges()) return;
@@ -64,7 +84,7 @@ export default function ConfigurePage() {
       setActiveTabState('faculty');
       saveState('vfstr_configure_tab', '', 'tab');
     }
-    if (urlTab && ['faculty', 'rooms', 'subjects', 'sections', 'assignments', 'institution', 'imports'].includes(urlTab)) {
+    if (urlTab && ['faculty', 'rooms', 'subjects', 'sections', 'assignments', 'institution', 'imports', 'readiness'].includes(urlTab)) {
       setActiveTabState(urlTab as TabType);
       saveState('vfstr_configure_tab', urlTab, 'tab');
     }
@@ -73,8 +93,10 @@ export default function ConfigurePage() {
 
   // Fetch Versions
   useEffect(() => {
+    const requestGeneration = ++versionsRequestGeneration.current;
     timetableApi.getVersions()
       .then((res) => {
+        if (requestGeneration !== versionsRequestGeneration.current) return;
         const vList = Array.isArray(res.data) && res.data.length > 0 ? res.data : [];
         if (!vList.length) {
           setVersions([]);
@@ -93,8 +115,10 @@ export default function ConfigurePage() {
           );
         }
       })
-      .catch(() => setVersions([]));
-  }, [urlVersionId]);
+      .catch(() => {
+        if (requestGeneration === versionsRequestGeneration.current) setVersions([]);
+      });
+  }, [urlVersionId, sessionRefreshKey]);
 
   const selectedVersion = useMemo(() => {
     if (!versions.length) return null;
@@ -108,7 +132,8 @@ export default function ConfigurePage() {
     : activeTab === 'rooms' ? 'Venues & Labs'
       : activeTab === 'subjects' ? 'Curriculum Courses'
         : activeTab === 'sections' ? 'Student Sections'
-          : activeTab === 'assignments' ? 'Curriculum Assignments' : 'Institution & Tools';
+          : activeTab === 'assignments' ? 'Teaching Assignments'
+            : activeTab === 'readiness' ? 'Master Data Readiness' : 'Institution & Tools';
 
   // Entity States
   const [facultyList, setFacultyList] = useState<Faculty[]>([]);
@@ -139,11 +164,12 @@ export default function ConfigurePage() {
     if (!version) return;
     setSelectedVersionId(version.id);
     saveActiveVersion(version.id, 'version_id', version.version_label || `Version ${version.id}`, version.created_at_ist || undefined);
-    showToast(`Metrics now use ${version.version_label || `Version ${version.id}`}. Master records remain shared across versions.`);
+    showToast(`Metrics now use ${version.version_label || `Version ${version.id}`}. Master records remain shared across versions.`, 'info');
   };
 
   // Fetch master data for the chosen version
   const fetchData = useCallback(async (vId?: number | null) => {
+    const requestGeneration = ++masterDataRequestGeneration.current;
     setLoading(true);
     setFacultyLoadError(null);
     setRoomLoadError(null);
@@ -157,6 +183,8 @@ export default function ConfigurePage() {
         timetableApi.getSubjects(),
         timetableApi.getConfiguredSections(vidParam),
       ]);
+
+      if (requestGeneration !== masterDataRequestGeneration.current) return;
 
       if (facRes.status === 'fulfilled' && Array.isArray(facRes.value.data)) {
         setFacultyList(facRes.value.data);
@@ -183,6 +211,7 @@ export default function ConfigurePage() {
         setSectionLoadError('Unable to retrieve student sections from the backend service.');
       }
     } catch (err) {
+      if (requestGeneration !== masterDataRequestGeneration.current) return;
       console.error(err);
       setFacultyLoadError('Backend API is offline — no faculty master data is available.');
       setRoomLoadError('Backend API is offline — no venue master data is available.');
@@ -194,13 +223,13 @@ export default function ConfigurePage() {
       setSectionList([]);
       showToast('Backend API is offline — no master data available. Please start the backend server.', 'error');
     } finally {
-      setLoading(false);
+      if (requestGeneration === masterDataRequestGeneration.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     fetchData(selectedVersionId);
-  }, [fetchData, selectedVersionId]);
+  }, [fetchData, selectedVersionId, sessionRefreshKey]);
 
   const facultyCountLabel = loading ? '…' : facultyLoadError ? '—' : String(facultyList.length);
   const venueCountLabel = loading ? '…' : roomLoadError ? '—' : String(roomList.length);
@@ -222,13 +251,13 @@ export default function ConfigurePage() {
           <div className="min-w-0">
             <h1 className="text-base sm:text-lg font-bold text-[#0d253d] dark:text-[#f7f8f8] tracking-tight text-balance">{pageTitle}</h1>
             <p className="text-xs text-[#64748d] dark:text-[#8a8f98]">
-              {activeTab === 'assignments' ? 'Shared course demand and teaching links.' : activeTab === 'imports' ? 'Import, export and update master records.' : workspace === 'institution' ? 'Shared academic structure and teaching rules.' : selectedMetricsVersion && activeScheduleVersion && selectedMetricsVersion.id !== activeScheduleVersion.id ? `Shared masters · metrics ${selectedMetricsVersion.version_label || `V${selectedMetricsVersion.id}`} · active ${activeScheduleVersion.version_label || `V${activeScheduleVersion.id}`}.` : `Shared master data · workload metrics from active ${activeScheduleVersion?.version_label || 'schedule'}.`}
+              {activeTab === 'assignments' ? 'Link courses and instructors to student sections.' : activeTab === 'imports' ? 'Import, export and update master records.' : activeTab === 'readiness' ? 'Review cross-section checks before timetable generation.' : workspace === 'institution' ? 'Shared academic structure and teaching rules.' : selectedMetricsVersion && activeScheduleVersion && selectedMetricsVersion.id !== activeScheduleVersion.id ? `Shared masters · metrics ${selectedMetricsVersion.version_label || `V${selectedMetricsVersion.id}`} · active ${activeScheduleVersion.version_label || `V${activeScheduleVersion.id}`}.` : `Shared master data · workload metrics from active ${activeScheduleVersion?.version_label || 'schedule'}.`}
             </p>
           </div>
 
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             {/* Timetable Version Switcher */}
-            {workspace !== 'institution' && activeTab !== 'assignments' && versions.length > 0 && (
+            {workspace !== 'institution' && activeTab !== 'assignments' && activeTab !== 'readiness' && versions.length > 0 && (
               <>
                 {historicalMetricsVersions.length > 8 && <label className="flex min-h-8 min-w-0 items-center gap-1.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a] bg-white dark:bg-[#141516] px-2.5 text-xs text-[#64748d] dark:text-[#8a8f98] focus-within:ring-2 focus-within:ring-[#533afd]">
                   <Search aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
@@ -265,11 +294,11 @@ export default function ConfigurePage() {
         </div>
 
         <nav aria-label="Master data workspaces" className="flex flex-wrap gap-1.5 border-t border-[#e3e8ee] dark:border-[#23252a] pt-2.5">
-          {([{ id: 'people', label: 'People & Places', tab: 'faculty' }, { id: 'curriculum', label: 'Curriculum & Cohorts', tab: 'subjects' }, { id: 'institution', label: 'Institution & Tools', tab: 'institution' }] as const).map((item) => <button key={item.id} type="button" aria-pressed={workspace === item.id} onClick={() => setActiveTab(item.tab)} className={`min-h-9 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] cursor-pointer ${workspace === item.id ? 'bg-[#533afd] text-white shadow-sm' : 'text-[#64748d] dark:text-[#8a8f98] hover:bg-[#f6f9fc] dark:hover:bg-[#141516] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]'}`}>{item.label}</button>)}
+          {([{ id: 'people', label: 'People & Places', tab: 'faculty' }, { id: 'curriculum', label: 'Academic Setup', tab: 'subjects' }, { id: 'institution', label: 'Institution & Tools', tab: 'institution' }] as const).map((item) => <button key={item.id} type="button" aria-pressed={workspace === item.id} onClick={() => setActiveTab(item.tab)} className={`min-h-9 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] cursor-pointer ${workspace === item.id ? 'bg-[#533afd] text-white shadow-sm' : 'text-[#64748d] dark:text-[#8a8f98] hover:bg-[#f6f9fc] dark:hover:bg-[#141516] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]'}`}>{item.label}</button>)}
         </nav>
         <div className="pt-0.5">
           {workspace === 'people' && <nav className="it-section-tabs col-span-full mb-0" aria-label="People and places sections"><button type="button" aria-label={`Faculty Instructors (${facultyCountLabel})`} aria-pressed={activeTab === 'faculty'} onClick={() => setActiveTab('faculty')}><GraduationCap aria-hidden="true" />Faculty <span className="it-badge">{facultyCountLabel}</span></button><button type="button" aria-label={`Venues and Labs (${venueCountLabel})`} aria-pressed={activeTab === 'rooms'} onClick={() => setActiveTab('rooms')}><Building2 aria-hidden="true" />Venues <span className="it-badge">{venueCountLabel}</span></button></nav>}
-          {workspace === 'curriculum' && <nav className="it-section-tabs ca-subnav col-span-full mb-0" aria-label="Curriculum configuration sections"><button type="button" aria-label="Curriculum Courses" aria-pressed={activeTab === 'subjects'} onClick={() => setActiveTab('subjects')}><BookOpen aria-hidden="true" />Courses</button><button type="button" aria-label="Student Sections" aria-pressed={activeTab === 'sections'} onClick={() => setActiveTab('sections')}><Users aria-hidden="true" />Sections</button><button type="button" aria-label="Curriculum Assignments" aria-pressed={activeTab === 'assignments'} onClick={() => setActiveTab('assignments')}><Layers aria-hidden="true" />Assignments</button></nav>}
+          {workspace === 'curriculum' && <nav className="it-section-tabs ca-subnav col-span-full mb-0" aria-label="Academic setup sections"><button type="button" aria-label="Curriculum Courses" aria-pressed={activeTab === 'subjects'} onClick={() => setActiveTab('subjects')}><BookOpen aria-hidden="true" />Courses</button><button type="button" aria-label="Student Sections" aria-pressed={activeTab === 'sections'} onClick={() => setActiveTab('sections')}><Users aria-hidden="true" />Sections</button><button type="button" aria-label="Teaching Assignments" aria-pressed={activeTab === 'assignments'} onClick={() => setActiveTab('assignments')}><Layers aria-hidden="true" />Teaching Assignments</button><button type="button" aria-pressed={activeTab === 'readiness'} onClick={() => setActiveTab('readiness')}><Shield aria-hidden="true" />Data readiness</button></nav>}
           {workspace === 'institution' && <nav className="it-section-tabs col-span-full mb-0" aria-label="Institution and tools sections"><button type="button" aria-pressed={activeTab === 'institution'} onClick={() => setActiveTab('institution')}><Clock3 aria-hidden="true" />Institution &amp; Time</button><button type="button" aria-pressed={activeTab === 'imports'} onClick={() => setActiveTab('imports')}><FileSpreadsheet aria-hidden="true" />Import &amp; Export</button></nav>}
         </div>
       </div>
@@ -542,16 +571,18 @@ export default function ConfigurePage() {
           <MasterDataLoadState error={facultyLoadError || roomLoadError || sectionLoadError || subjectLoadError || 'Unable to load institutional reference data.'} onRetry={() => void fetchData(selectedVersionId)} />
         ) : (
           <InstitutionalConfigurationManager
+            key={sessionRefreshKey}
             subjectList={subjectList}
             facultyList={facultyList}
             roomList={roomList}
             sectionList={sectionList}
+            initialCohortId={urlEntityType === 'combined_cohort' ? parsedEntityId : null}
           />
         )
       )}
 
       {activeTab === 'imports' && <BulkMasterDataTools />}
-      <MasterDataReadiness />
+      {activeTab === 'readiness' && <MasterDataReadiness />}
 
     </div>
   );

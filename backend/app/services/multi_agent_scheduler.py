@@ -211,7 +211,7 @@ class SectionCurriculumAgent:
                     rule_id="HC-10_SL_EL",
                     severity="HARD_VETO",
                     message=f"Senior SL/EL violation at {day} P{period} in {sec}: {code}.",
-                    suggested_action="Senior SL/EL locked to P1-P2 MON-SAT or SAT P6-P8."
+                    suggested_action="Year-4 SL/EL occupies P1-P2 on each of the six teaching days."
                 ))
 
             # Rule F-18 & M4: Lab staffing ratio (>40 students requires Lead + at least 1 TA)
@@ -971,8 +971,10 @@ class ValidatorAgent:
     AGENT_NAME = "ValidatorAgent"
 
     @classmethod
-    def audit(cls, slots: List[Dict[str, Any]]) -> List[AgentCritique]:
-        checker = ConflictChecker()
+    def audit(
+        cls, slots: List[Dict[str, Any]], *, time_slots: Optional[List[Dict[str, Any]]] = None,
+    ) -> List[AgentCritique]:
+        checker = ConflictChecker(time_slots=time_slots)
         report = checker.detect(slots)
         critiques = []
         if report.total_hard_violations > 0:
@@ -991,8 +993,10 @@ class ValidatorAgent:
         return critiques
 
     @classmethod
-    def cast_vote(cls, slots: List[Dict[str, Any]]) -> AgentVote:
-        checker = ConflictChecker()
+    def cast_vote(
+        cls, slots: List[Dict[str, Any]], *, time_slots: Optional[List[Dict[str, Any]]] = None,
+    ) -> AgentVote:
+        checker = ConflictChecker(time_slots=time_slots)
         report = checker.detect(slots)
         passed = (report.total_hard_violations == 0)
         return AgentVote(
@@ -1008,7 +1012,8 @@ class ValidatorAgent:
                 # remain all overlap pairs, including authorized joint sections.
                 "room_clashes": report.room_clashes,
                 "faculty_clashes": report.faculty_clashes,
-                "student_clashes": report.student_clashes
+                "student_clashes": report.student_clashes,
+                "clock_validation_failures": report.candidate_coordinate_unevaluated_items,
             }
         )
 

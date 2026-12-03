@@ -180,6 +180,29 @@ async def test_duplicate_delivery_on_terminal_job_is_noop(base_job, monkeypatch)
     assert base_job.committed_version_id == 101
 
 
+async def test_cancel_during_source_verification_failure_is_terminal_cancel(base_job, monkeypatch):
+    """A committed cancellation during fingerprinting takes precedence over its failure."""
+    now = datetime(2026, 11, 18, 12, 30, 0, tzinfo=timezone.utc)
+    session = _InMemorySolveJobSession(base_job)
+    monkeypatch.setattr(jobs, "_now", lambda: now)
+
+    async def cancel_then_reject(_db, job):
+        # Simulate the API committing its cancel request while the worker awaits
+        # source fingerprint verification.
+        job.cancel_requested = True
+        raise HTTPException(status_code=409, detail="Source changed")
+
+    monkeypatch.setattr(jobs, "verify_source_fingerprint", cancel_then_reject)
+    with patch("app.core.database.AsyncSessionLocal", return_value=session):
+        result = await solve_job_tasks._execute(1, base_job.id)
+
+    assert result == {"run_id": base_job.id, "status": "cancelled"}
+    assert base_job.status == "cancelled"
+    assert base_job.error_code is None
+    assert session.events[-1].event_type == "cancelled"
+    assert session.events[-1].payload == {"cancelled_during_source_verification": True}
+
+
 async def test_idempotency_key_replay_and_conflict_verification(base_job, monkeypatch):
     """Test 3: Idempotent create_job returns existing job; mismatched payload or request_kind raises 409."""
     now = datetime(2026, 11, 18, 12, 0, 0, tzinfo=timezone.utc)

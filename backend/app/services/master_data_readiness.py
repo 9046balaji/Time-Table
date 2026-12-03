@@ -1,8 +1,10 @@
 """Actionable checks of persisted master records, without seed fallbacks."""
 import hashlib
 import json
-from sqlalchemy import select
+from collections import defaultdict
+from sqlalchemy import and_, select
 from app.core.tenant_context import current_institution_id
+from app.models.academic_policy import AcademicPolicyEvent, AcademicPolicyVersion
 from app.models.section import Section
 from app.models.subject import Subject
 from app.models.faculty import Faculty
@@ -10,18 +12,114 @@ from app.models.room import Room
 from app.models.section_subject import SectionSubject
 from app.models.combined_cohort import CombinedCohort
 from app.models.institutional_slot_lock import InstitutionalSlotLock
+from app.services.assignment_demand_validation import invalid_assignment_demand_components
+from app.services.academic_policy_service import AcademicPolicyService, policy_approval_provenance_status
 from solver.constraints import ConstraintRules
 
 
 def _effective_weekly_cap(member):
-    """Return a display-only cap estimate; units/policy are not validated here."""
+    """Return a cap estimate only when both persisted inputs are valid."""
     cap = getattr(member, "max_hours_per_week", None)
     relief = getattr(member, "relief_hours", None)
-    if type(cap) is not int or cap < 1 or cap > 26:
-        cap = 15
-    if type(relief) is not int or relief < 0:
-        relief = 0
+    if type(cap) is not int or not 1 <= cap <= 60:
+        return None
+    if type(relief) is not int or not 0 <= relief <= 20:
+        return None
     return max(0, cap - relief)
+
+
+def _weekly_quota_scope_applies(scope, section) -> bool:
+    if not isinstance(scope, dict):
+        return False
+    section_ids = scope.get("section_ids", [])
+    years = scope.get("cohort_years", [])
+    if not isinstance(section_ids, list) or not isinstance(years, list):
+        return False
+    try:
+        scoped_sections = {int(value) for value in section_ids}
+        scoped_years = {int(value) for value in years}
+    except (TypeError, ValueError):
+        return False
+    if scoped_sections and section.id not in scoped_sections:
+        return False
+    if scoped_years and section.year_level not in scoped_years:
+        return False
+    # Readiness cannot safely infer these dimensions from display labels.
+    if scope.get("program_codes") or scope.get("components"):
+        return False
+    return True
+
+
+async def _readiness_policy_heads(db, institution_id, academic_year_ids):
+    """Load integrity-checked quota and Library policy heads for readiness.
+
+    Seed-placeholder values may be displayed as configured comparisons, but
+    their provenance is retained and they are never promoted to solver policy.
+    """
+    if not academic_year_ids:
+        return []
+    result = await db.execute(
+        select(AcademicPolicyVersion, AcademicPolicyEvent)
+        .outerjoin(
+            AcademicPolicyEvent,
+            and_(
+                AcademicPolicyEvent.institution_id == AcademicPolicyVersion.institution_id,
+                AcademicPolicyEvent.policy_version_id == AcademicPolicyVersion.id,
+            ),
+        )
+        .where(
+            AcademicPolicyVersion.institution_id == institution_id,
+            AcademicPolicyVersion.academic_year_id.in_(academic_year_ids),
+            AcademicPolicyVersion.topic.in_(("WEEKLY_QUOTAS", "LIBRARY")),
+        )
+        .order_by(
+            AcademicPolicyVersion.academic_year_id,
+            AcademicPolicyVersion.scope_key,
+            AcademicPolicyVersion.revision,
+            AcademicPolicyEvent.sequence,
+        )
+    )
+    histories = defaultdict(list)
+    versions = {}
+    for version, event in result.all():
+        versions[version.id] = version
+        if event is not None:
+            histories[version.id].append(event)
+
+    latest_by_scope = {}
+    for version in versions.values():
+        key = (version.academic_year_id, version.topic, version.scope_key)
+        previous = latest_by_scope.get(key)
+        if previous is None or version.revision > previous.revision:
+            latest_by_scope[key] = version
+
+    verifier = AcademicPolicyService(db, {"institution_id": institution_id, "sub": "readiness"})
+    heads = []
+    for version in latest_by_scope.values():
+        history = histories.get(version.id, [])
+        try:
+            verifier._verify_history(version, history)
+            integrity_status = "VALID"
+            provenance_status = policy_approval_provenance_status(version, history)
+            decision_status = history[-1].action if history else "MISSING_HISTORY"
+        except Exception:
+            integrity_status = "INVALID"
+            provenance_status = "INVALID_POLICY_HISTORY"
+            decision_status = "INVALID_POLICY_HISTORY"
+        params = version.parameters if isinstance(version.parameters, dict) else {}
+        values_key = "periods_by_section" if version.topic == "WEEKLY_QUOTAS" else "required_periods_by_section"
+        values = params.get(values_key)
+        if not isinstance(values, dict):
+            values = {}
+        heads.append({
+            "version": version,
+            "scope": version.scope,
+            "values": values,
+            "history_status": decision_status,
+            "integrity_status": integrity_status,
+            "provenance_status": provenance_status,
+        })
+    return heads
 
 
 async def master_data_readiness(db):
@@ -41,13 +139,26 @@ async def master_data_readiness(db):
         await rows(model)
         for model in (Section, Subject, Faculty, Room, SectionSubject, CombinedCohort, InstitutionalSlotLock)
     ]
+    readiness_policy_heads = await _readiness_policy_heads(
+        db,
+        inst_id,
+        {section.academic_year_id for section in sections if getattr(section, "academic_year_id", None) is not None},
+    )
+    weekly_quota_heads = [head for head in readiness_policy_heads if head["version"].topic == "WEEKLY_QUOTAS"]
+    library_policy_heads = [head for head in readiness_policy_heads if head["version"].topic == "LIBRARY"]
     people = {row.id for row in faculty}
     courses = {row.id for row in subjects}
     course_by_id = {row.id: row for row in subjects}
-    course_codes = {row.code.upper() for row in subjects}
+    course_code_map = {}
+    for course in subjects:
+        course_code_map.setdefault(str(course.code or "").strip().casefold(), []).append(course)
     venues = {row.id: row for row in rooms_list}
-    venues_by_code = {str(row.code or "").strip().upper(): row for row in rooms_list}
-    names = {row.name: row for row in sections}
+    venues_by_code = {}
+    for room in rooms_list:
+        venues_by_code.setdefault(str(room.code or "").strip().casefold(), []).append(room)
+    names = {}
+    for section in sections:
+        names.setdefault(str(section.name or "").strip().casefold(), []).append(section)
     issues = []
 
     entity_types = {
@@ -55,19 +166,27 @@ async def master_data_readiness(db):
         "venues": "venue", "assignments": "assignment", "institution": "institution",
     }
     source_sensitive = {
-        "OVER_QUOTA", "MISSING_INSTRUCTOR", "MISSING_CO_INSTRUCTOR",
+        "OVER_QUOTA", "UNDER_QUOTA", "MISSING_INSTRUCTOR", "MISSING_CO_INSTRUCTOR",
         "CATALOG_ASSIGNMENT_DEMAND_MISMATCH", "POTENTIAL_FACULTY_CAP_EXCEEDED",
         "COHORT_MEMBERS", "DUPLICATE_COHORT_MEMBER", "COHORT_REFERENCE", "COHORT_VENUE",
-        "EMPTY_CURRICULUM",
+        "AMBIGUOUS_COHORT_SECTION_REFERENCE", "AMBIGUOUS_COHORT_COURSE_REFERENCE",
+        "AMBIGUOUS_COHORT_ROOM_REFERENCE", "INVALID_ASSIGNMENT_DEMAND", "EMPTY_CURRICULUM",
+        "WEEKLY_QUOTA_SOURCE_UNVERIFIED", "WEEKLY_QUOTA_UNCONFIGURED",
+        "WEEKLY_QUOTA_AMBIGUOUS", "INVALID_WEEKLY_QUOTA", "QUOTA_COMPARISON_UNVERIFIED",
     }
 
     def issue(code, message, tab, entity_id=None, severity="warning", **details):
         entity_type = entity_types.get(tab, "institution")
-        if code.startswith("COHORT_") or code == "DUPLICATE_COHORT_MEMBER":
+        is_cohort_issue = code.startswith(("COHORT_", "AMBIGUOUS_COHORT_")) or code == "DUPLICATE_COHORT_MEMBER"
+        if is_cohort_issue:
             entity_type = "cohort"
         elif code in {"OVER_QUOTA", "EMPTY_CURRICULUM"}:
             entity_type = "section"
-        target = {"tab": tab, "entity_type": entity_type, "entity_id": entity_id}
+        target = {
+            "tab": tab,
+            "entity_type": "combined_cohort" if is_cohort_issue else entity_type,
+            "entity_id": entity_id,
+        }
         for key in ("section_id", "course_id", "field"):
             value = details.pop(f"target_{key}", None)
             if value is not None:
@@ -94,18 +213,50 @@ async def master_data_readiness(db):
             "decision_status": decision_status, **details,
         })
 
+    for head in weekly_quota_heads:
+        if head["integrity_status"] != "VALID" or head["history_status"] != "APPROVED" or head["provenance_status"] == "AUTOMATED_SEED_PLACEHOLDERS_REQUIRE_OWNER_VERIFICATION":
+            version = head["version"]
+            issue(
+                "WEEKLY_QUOTA_SOURCE_UNVERIFIED",
+                "Stored weekly quotas are shown for comparison, but their approval source is not verified.",
+                "assignments", severity="warning",
+                current_values={
+                    "academic_year_id": version.academic_year_id,
+                    "policy_version_id": version.id,
+                    "workflow_status": head["history_status"],
+                    "integrity_status": head["integrity_status"],
+                    "provenance_status": head["provenance_status"],
+                },
+                source_evidence={
+                    "source": "persisted_academic_policy",
+                    "rule_code": "WEEKLY_QUOTA_SOURCE_UNVERIFIED",
+                    "policy_version_id": version.id,
+                    "approval_provenance_status": head["provenance_status"],
+                },
+                reference_ids={"sections": sorted(
+                    section.id for section in sections
+                    if section.academic_year_id == version.academic_year_id
+                    and str(section.id) in head["values"]
+                    and _weekly_quota_scope_applies(head["scope"], section)
+                )},
+                proposed_action="Verify the stored quota source before treating the comparison as approved policy.",
+            )
+
     sections_by_id = {row.id: row for row in sections}
     assignments_by_faculty = {}
     section_names = {}
-    course_code_map = {}
+    course_ids_by_code = {}
     for section in sections:
-        section_names.setdefault(str(section.name).strip().casefold(), []).append(section.id)
+        section_names.setdefault(str(section.name or "").strip().casefold(), []).append(section.id)
     for course in subjects:
-        course_code_map.setdefault(str(course.code).strip().casefold(), []).append(course.id)
+        course_ids_by_code.setdefault(str(course.code).strip().casefold(), []).append(course.id)
     for key, ids in section_names.items():
         if len(ids) > 1:
             issue("DUPLICATE_SECTION_NAME", f"Section name {key!r} is repeated.", "sections", min(ids), "error", current_values={"name": key}, reference_ids={"sections": sorted(ids)}, proposed_action="Review the duplicate section records and confirm the authoritative section identity.")
-    for key, ids in course_code_map.items():
+    for key, matching_rooms in venues_by_code.items():
+        if key and len(matching_rooms) > 1:
+            issue("DUPLICATE_ROOM_CODE", f"Room code {key!r} is repeated.", "venues", min(room.id for room in matching_rooms), "error", current_values={"code": key}, reference_ids={"rooms": sorted(room.id for room in matching_rooms)}, proposed_action="Review duplicate room codes before using code-based references.")
+    for key, ids in course_ids_by_code.items():
         if len(ids) > 1:
             issue("DUPLICATE_COURSE_CODE", f"Course code {key!r} is repeated.", "courses", min(ids), "error", current_values={"code": key}, reference_ids={"courses": sorted(ids)}, proposed_action="Review the duplicate course records and confirm the authoritative course identity.")
     for course in subjects:
@@ -116,6 +267,20 @@ async def master_data_readiness(db):
     for mapping in mappings:
         pair = (mapping.section_id, mapping.subject_id)
         seen_pairs.setdefault(pair, []).append(getattr(mapping, "id", None))
+        invalid_demand = invalid_assignment_demand_components(mapping)
+        if invalid_demand:
+            issue(
+                "INVALID_ASSIGNMENT_DEMAND",
+                f"Assignment #{getattr(mapping, 'id', '?')} has slot demand outside the supported 0–48 range.",
+                "assignments", getattr(mapping, "id", None), "error",
+                current_values={"invalid_components": invalid_demand},
+                expected_values={"component_slot_demand": "integer from 0 through 48"},
+                target_section_id=mapping.section_id,
+                target_course_id=mapping.subject_id,
+                target_field=next(iter(invalid_demand)),
+                reference_ids={"section_subjects": [getattr(mapping, "id", None)]},
+                proposed_action="Review and correct the persisted demand against the approved curriculum.",
+            )
         if mapping.section_id not in sections_by_id:
             issue("ORPHAN_SECTION_ASSIGNMENT", f"Assignment #{getattr(mapping, 'id', '?')} references a missing section.", "assignments", getattr(mapping, "id", None), "error", reference_ids={"section_subjects": [getattr(mapping, "id", None)]}, target_course_id=mapping.subject_id)
         if mapping.subject_id not in courses:
@@ -127,10 +292,160 @@ async def master_data_readiness(db):
         curriculum = [row for row in mappings if row.section_id == section.id]
         if not curriculum:
             issue("EMPTY_CURRICULUM", f"{section.name} has no course assignments.", "assignments", section.id, "error")
-        total_demand = sum(row.lecture_slots_needed + row.tutorial_slots_needed + row.lab_slots_needed for row in curriculum)
-        cap = {2: 36, 3: 45, 4: 39}.get(section.year_level, 48)
-        if total_demand > cap:
-            issue("OVER_QUOTA", f"{section.name} requires {total_demand} slots against a {cap}-slot weekly limit. Confirm the approved curriculum demand and quota before correction.", "assignments", section.id, "error", current_values={"assigned_slots": total_demand, "weekly_limit": cap, "year_level": section.year_level}, expected_values={"weekly_limit": cap} if section.year_level in (2, 3, 4) else {}, source_evidence={"source": "configured_readiness_rule", "rule_code": "SECTION_WEEKLY_QUOTA", "unit_status": "slot_limit_is_configured_but_source_approval_for_correction_required"}, target_section_id=section.id, reference_ids={"section_subjects": sorted(row.id for row in curriculum if getattr(row, "id", None) is not None)}, proposed_action="Review authoritative curriculum demand and quota; no automatic correction is proposed.")
+        course_demand = 0
+        library_rows_as_empty = 0
+        library_rows_counted = 0
+        year4_slel_source_demand = 0
+        applicable_library_policies = [
+            head for head in library_policy_heads
+            if head["version"].academic_year_id == getattr(section, "academic_year_id", None)
+            and _weekly_quota_scope_applies(head["scope"], section)
+            and str(section.id) in head["values"]
+        ]
+        verified_library_policy = (
+            applicable_library_policies[0]
+            if len(applicable_library_policies) == 1
+            and applicable_library_policies[0]["integrity_status"] == "VALID"
+            and applicable_library_policies[0]["history_status"] == "APPROVED"
+            and applicable_library_policies[0]["provenance_status"] != "AUTOMATED_SEED_PLACEHOLDERS_REQUIRE_OWNER_VERIFICATION"
+            else None
+        )
+        library_required_periods = (
+            verified_library_policy["values"][str(section.id)]
+            if verified_library_policy is not None else None
+        )
+        library_is_empty_by_policy = type(library_required_periods) is int and library_required_periods == 0
+        for row in curriculum:
+            invalid_components = invalid_assignment_demand_components(row)
+            row_demand = sum(
+                getattr(row, field)
+                for field in ("lecture_slots_needed", "tutorial_slots_needed", "lab_slots_needed")
+                if field not in invalid_components
+            )
+            course = course_by_id.get(row.subject_id)
+            if course is not None and ConstraintRules.is_library_subject(
+                course.code, course.slot_type, course.full_name
+            ):
+                # Exclude Library demand only when one verified applicable
+                # policy explicitly requires zero periods for this section.
+                if library_is_empty_by_policy:
+                    library_rows_as_empty += row_demand
+                    continue
+                library_rows_counted += row_demand
+            if section.year_level == 4 and course is not None and ConstraintRules.is_sl_subject(
+                course.code, course.slot_type, course.full_name
+            ):
+                # Match DemandLedger's replacement normalization: source SL
+                # demand is replaced by the fixed 12 individual P1/P2 cells.
+                year4_slel_source_demand += row_demand
+                continue
+            course_demand += row_demand
+        year4_sl_periods = 12 if section.year_level == 4 else 0
+        # DemandLedger already injects this same Year-4 invariant into solver
+        # demand: two SL periods in P1-P2 on each of six teaching days.
+        total_demand = course_demand + year4_sl_periods
+        quota_candidates = []
+        for head in weekly_quota_heads:
+            version = head["version"]
+            if version.academic_year_id != getattr(section, "academic_year_id", None):
+                continue
+            if not _weekly_quota_scope_applies(head["scope"], section):
+                continue
+            key = str(section.id)
+            if key in head["values"]:
+                quota_candidates.append(head)
+        if not quota_candidates:
+            if getattr(section, "academic_year_id", None) is not None:
+                issue(
+                    "WEEKLY_QUOTA_UNCONFIGURED",
+                    f"{section.name} has {total_demand} configured L/T/P periods, but no scoped weekly quota is stored.",
+                    "assignments", section.id, "error",
+                    current_values={
+                        "assigned_slots": total_demand,
+                        "course_ltp_slots": course_demand,
+                        "library_rows_treated_as_empty": library_rows_as_empty,
+                        "year4_sl_slots": year4_sl_periods,
+                        "year4_slel_source_slots_replaced": year4_slel_source_demand,
+                        "academic_year_id": section.academic_year_id,
+                    },
+                    source_evidence={"source": "section_subject_ltp", "rule_code": "WEEKLY_QUOTA_UNCONFIGURED"},
+                    target_section_id=section.id,
+                    reference_ids={"section_subjects": sorted(row.id for row in curriculum if getattr(row, "id", None) is not None)},
+                    proposed_action="Review and record a scoped weekly quota; readiness will not infer a year-level limit.",
+                )
+        elif len(quota_candidates) > 1:
+            issue(
+                "WEEKLY_QUOTA_AMBIGUOUS",
+                f"{section.name} has multiple scoped weekly quota records; readiness cannot choose between them.",
+                "assignments", section.id, "warning",
+                current_values={
+                    "assigned_slots": total_demand,
+                    "course_ltp_slots": course_demand,
+                    "library_rows_treated_as_empty": library_rows_as_empty,
+                    "year4_sl_slots": year4_sl_periods,
+                    "year4_slel_source_slots_replaced": year4_slel_source_demand,
+                    "policy_version_ids": [head["version"].id for head in quota_candidates],
+                },
+                target_section_id=section.id,
+                proposed_action="Review the overlapping weekly quota scopes.",
+            )
+        else:
+            head = quota_candidates[0]
+            raw_quota = head["values"][str(section.id)]
+            if type(raw_quota) is not int or not 0 <= raw_quota <= 48:
+                issue(
+                    "INVALID_WEEKLY_QUOTA",
+                    f"{section.name} has an invalid persisted weekly quota value.",
+                    "assignments", section.id, "error",
+                    current_values={
+                        "assigned_slots": total_demand,
+                        "course_ltp_slots": course_demand,
+                        "library_rows_treated_as_empty": library_rows_as_empty,
+                        "year4_sl_slots": year4_sl_periods,
+                        "year4_slel_source_slots_replaced": year4_slel_source_demand,
+                        "weekly_quota": raw_quota,
+                    },
+                    source_evidence={"source": "persisted_academic_policy", "policy_version_id": head["version"].id},
+                    target_section_id=section.id,
+                    proposed_action="Correct the stored quota through the academic policy workflow.",
+                )
+            elif total_demand != raw_quota:
+                approved = (
+                    head["integrity_status"] == "VALID"
+                    and head["history_status"] == "APPROVED"
+                    and head["provenance_status"] != "AUTOMATED_SEED_PLACEHOLDERS_REQUIRE_OWNER_VERIFICATION"
+                )
+                comparison_code = (
+                    ("OVER_QUOTA" if total_demand > raw_quota else "UNDER_QUOTA")
+                    if approved else "QUOTA_COMPARISON_UNVERIFIED"
+                )
+                issue(
+                    comparison_code,
+                    f"{section.name} has {total_demand} configured L/T/P periods against a stored weekly quota target of {raw_quota}."
+                    if approved else f"{section.name} has {total_demand} configured L/T/P periods; its stored quota target of {raw_quota} needs source verification.",
+                    "assignments", section.id, "error",
+                    current_values={
+                        "assigned_slots": total_demand,
+                        "course_ltp_slots": course_demand,
+                        "library_rows_treated_as_empty": library_rows_as_empty,
+                        "year4_sl_slots": year4_sl_periods,
+                        "year4_slel_source_slots_replaced": year4_slel_source_demand,
+                        "weekly_quota": raw_quota,
+                        "policy_version_id": head["version"].id,
+                    },
+                    expected_values={"weekly_quota": raw_quota},
+                    source_evidence={
+                        "source": "persisted_academic_policy",
+                        "policy_version_id": head["version"].id,
+                        "workflow_status": head["history_status"],
+                        "integrity_status": head["integrity_status"],
+                        "approval_provenance_status": head["provenance_status"],
+                    },
+                    decision_status="UNRESOLVED_SOURCE_APPROVAL_REQUIRED" if not approved else None,
+                    target_section_id=section.id,
+                    reference_ids={"section_subjects": sorted(row.id for row in curriculum if getattr(row, "id", None) is not None)},
+                    proposed_action="Review the section demand against its stored weekly quota and verify policy provenance.",
+                )
         for row in curriculum:
             override = getattr(row, "lab_consecutive_override", None)
             if override is not None and (type(override) is not int or override < 1 or override > 2):
@@ -148,15 +463,15 @@ async def master_data_readiness(db):
             ):
                 course = course_by_id.get(row.subject_id)
                 self_directed = course is not None and ConstraintRules.is_self_directed_subject(course.slot_type, course.code)
-                if comp_demand and faculty_id not in people and not self_directed:
+                if type(comp_demand) is int and comp_demand > 0 and faculty_id not in people and not self_directed:
                     issue("MISSING_INSTRUCTOR", f"{section.name}, course #{row.subject_id}: {label} demand has no valid lead instructor.", "assignments", getattr(row, "id", None), "error", current_values={"component": label, "demand": comp_demand, "faculty_id": faculty_id}, target_section_id=section.id, target_course_id=row.subject_id, target_field=f"{label}_faculty_id", reference_ids={"section_subjects": [getattr(row, "id", None)]}, proposed_action="Assign an approved qualified instructor or record an approved exception.")
-                if comp_demand and faculty_id in people:
+                if type(comp_demand) is int and comp_demand > 0 and faculty_id in people:
                     assignments_by_faculty.setdefault(faculty_id, 0)
                     assignments_by_faculty[faculty_id] += comp_demand
             for faculty_id in set(row.lab_co_faculty_ids or []):
-                if faculty_id in people:
+                if faculty_id in people and type(row.lab_slots_needed) is int and row.lab_slots_needed > 0:
                     assignments_by_faculty[faculty_id] = assignments_by_faculty.get(faculty_id, 0) + row.lab_slots_needed
-            if any(person not in people for person in (row.lab_co_faculty_ids or [])):
+            if type(row.lab_slots_needed) is int and row.lab_slots_needed > 0 and any(person not in people for person in (row.lab_co_faculty_ids or [])):
                 issue("MISSING_CO_INSTRUCTOR", f"{section.name}, course #{row.subject_id}: invalid lab co-instructor reference.", "assignments", getattr(row, "id", None), "error", current_values={"lab_co_faculty_ids": row.lab_co_faculty_ids or []}, target_section_id=section.id, target_course_id=row.subject_id, target_field="lab_co_faculty_ids", reference_ids={"section_subjects": [getattr(row, "id", None)]}, proposed_action="Review and map approved co-instructor references.")
         if section.anchor_room_id is not None:
             room = venues.get(section.anchor_room_id)
@@ -169,7 +484,10 @@ async def master_data_readiness(db):
     for member in faculty:
         assigned = assignments_by_faculty.get(member.id, 0)
         cap = _effective_weekly_cap(member)
-        if assigned > cap:
+        if cap is None:
+            issue("INVALID_FACULTY_WORKLOAD_CAP", f"{member.name} has missing or out-of-range workload cap inputs; readiness cannot assess the configured limit.", "faculty", member.id, "error", current_values={"max_hours_per_week": getattr(member, "max_hours_per_week", None), "relief_hours": getattr(member, "relief_hours", None)}, expected_values={"max_hours_per_week": "1–60", "relief_hours": "0–20"}, reference_ids={"faculty": [member.id]}, proposed_action="Review the persisted workload cap and relief values against approved faculty policy.")
+            continue
+        if cap is not None and assigned > cap:
             issue("POTENTIAL_FACULTY_CAP_EXCEEDED", f"{member.name} has {assigned} mapped curriculum periods versus {cap} effective configured hours; conversion is unverified, so treat this only as a review signal.", "faculty", member.id, "warning", current_values={"assigned_curriculum_periods": assigned, "effective_weekly_cap_hours": cap, "configured_weekly_cap_hours": member.max_hours_per_week, "relief_hours": member.relief_hours, "workload_unit_status": "UNVERIFIED_PERIOD_TO_HOUR_CONVERSION", "comparison_status": "POTENTIAL_ONLY_UNVERIFIED_UNITS"}, reference_ids={"faculty": [member.id]}, proposed_action="Review workload units and relief policy before treating this as a cap violation.")
 
     for cohort in cohorts:
@@ -178,19 +496,39 @@ async def master_data_readiness(db):
         if not cohort.secondary_section_names:
             issue("COHORT_MEMBERS", f"{cohort.code} has no secondary section. Review its membership or deactivate it.", "institution", cohort.id, "error", current_values={"primary_section_name": cohort.primary_section_name, "secondary_section_names": cohort.secondary_section_names or []}, proposed_action="Review approved combined-cohort membership.")
         members = [cohort.primary_section_name, *(cohort.secondary_section_names or [])]
-        if len(set(members)) != len(members):
+        if len({str(name or "").strip().casefold() for name in members}) != len(members):
             issue("DUPLICATE_COHORT_MEMBER", f"{cohort.code} repeats a section in its membership.", "institution", cohort.id, "error", current_values={"members": members}, reference_ids={"cohorts": [cohort.id]})
-        if any(name not in names or not names[name].is_active for name in members) or cohort.subject_code.upper() not in course_codes:
+        normalized_members = [str(name or "").strip().casefold() for name in members]
+        ambiguous_members = [name for name in sorted(set(normalized_members)) if len(names.get(name, [])) > 1]
+        missing_members = [name for name in normalized_members if len(names.get(name, [])) == 0]
+        inactive_members = [name for name in normalized_members if len(names.get(name, [])) == 1 and not names[name][0].is_active]
+        if ambiguous_members:
+            issue("AMBIGUOUS_COHORT_SECTION_REFERENCE", f"{cohort.code} references section names that do not identify a unique section.", "institution", cohort.id, "error", current_values={"ambiguous_section_names": ambiguous_members}, reference_ids={"cohorts": [cohort.id], "sections": sorted(section.id for name in ambiguous_members for section in names[name])}, proposed_action="Use unique section identities or resolve duplicate names before evaluating cohort membership.")
+        course_matches = course_code_map.get(str(cohort.subject_code or "").strip().casefold(), [])
+        if len(course_matches) > 1:
+            issue("AMBIGUOUS_COHORT_COURSE_REFERENCE", f"{cohort.code} references a course code that does not identify one course.", "institution", cohort.id, "error", current_values={"subject_code": cohort.subject_code}, reference_ids={"cohorts": [cohort.id], "subjects": sorted(course.id for course in course_matches)}, proposed_action="Use a unique course code before evaluating cohort membership.")
+        if missing_members or inactive_members or len(course_matches) != 1:
             issue("COHORT_REFERENCE", f"{cohort.code} has a missing section or course reference.", "institution", cohort.id, "error", current_values={"members": members, "subject_code": cohort.subject_code}, reference_ids={"cohorts": [cohort.id]}, proposed_action="Review cohort references against the approved section and course records.")
-        enrollment = sum(names[name].strength for name in set(members) if name in names)
-        room = venues.get(cohort.designated_room_id) if cohort.designated_room_id is not None else venues_by_code.get(str(cohort.designated_room_code or "").strip().upper())
+        # Never derive a capacity requirement from whichever duplicate row won a
+        # dict-comprehension overwrite. An unresolved membership already has a
+        # finding; suppress the dependent capacity conclusion until corrected.
+        if not cohort.secondary_section_names or ambiguous_members or missing_members or inactive_members:
+            continue
+        enrollment = sum(names[name][0].strength for name in set(normalized_members))
+        room_matches = venues_by_code.get(str(cohort.designated_room_code or "").strip().casefold(), [])
+        room = venues.get(cohort.designated_room_id) if cohort.designated_room_id is not None else (room_matches[0] if len(room_matches) == 1 else None)
+        if cohort.designated_room_id is None and len(room_matches) > 1:
+            issue("AMBIGUOUS_COHORT_ROOM_REFERENCE", f"{cohort.code} references a room code that does not identify one room.", "institution", cohort.id, "error", current_values={"designated_room_code": cohort.designated_room_code}, reference_ids={"cohorts": [cohort.id], "rooms": sorted(item.id for item in room_matches)}, proposed_action="Use a unique room identity before evaluating cohort capacity.")
+            continue
+        if len(course_matches) != 1:
+            continue
         required_capacity = max(enrollment, cohort.room_capacity_needed)
         if room is None or not room.is_available or room.capacity < required_capacity:
             issue("COHORT_VENUE", f"{cohort.code} needs an available venue for at least {required_capacity} students.", "institution", cohort.id, "error", current_values={"required_capacity": required_capacity, "room_capacity": getattr(room, "capacity", None)}, reference_ids={"cohorts": [cohort.id], "rooms": [room.id] if room else []}, proposed_action="Review cohort membership and designated venue.")
 
     active = {(row.lock_type.upper(), row.day.upper(), row.period, row.target_year_level) for row in locks if row.is_active}
     for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT"):
-        for period in ((1, 2, 6, 7, 8) if day == "SAT" else (1, 2)):
+        for period in (1, 2):
             if not any((kind, day, period, 4) in active for kind in ("SELF_LEARNING", "SL_EL")):
                 issue("MISSING_PROTECTION", f"Year 4 {day} P{period} Self-Learning / Experiential Learning protection is missing.", "institution", severity="error", current_values={"lock_exists": False}, expected_values={"lock_type": "SELF_LEARNING or SL_EL", "day": day, "period": period, "target_year_level": 4}, required_lock={"lock_type": "SELF_LEARNING or SL_EL", "day": day, "period": period, "target_year_level": 4})
     if ("COUNSELLING", "WED", 5, None) not in active:

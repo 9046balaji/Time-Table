@@ -1,6 +1,7 @@
 """Authenticated polling, replay, cancel, and bounded retry for durable solve jobs."""
 import asyncio
 import json
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
@@ -9,11 +10,16 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
+from app.core.auth import require_roles
 from app.core.database import ensure_websocket_auth, get_db
 from app.models.solve_job import SolveJob
+from app.models.section import Section
+from app.models.campus import SectionProfile
+from app.schemas.solve import ScopedSolverRequest
+from app.services.institution_service import InstitutionService
 from app.services.durable_solve_jobs import (
     ACTIVE_STATES, TERMINAL_STATES, create_job, dispatch_job, ensure_job_dispatched, events_after, get_job, job_payload,
-    request_cancel, retry_job,
+    find_idempotent_job, request_cancel, retry_job,
 )
 
 router = APIRouter()
@@ -24,6 +30,311 @@ def _institution_id(db: AsyncSession) -> int:
     if type(institution_id) is not int or institution_id < 1:
         raise HTTPException(status_code=401, detail="Authenticated institution context is required")
     return institution_id
+
+
+def _readiness_conflict(report) -> Optional[dict[str, Any]]:
+    """Return a stable, targetable conflict body when the existing gate is closed."""
+    gate_status = str(getattr(report, "gate_status", "") or "UNKNOWN").upper()
+    if gate_status == "READY":
+        return None
+    blockers = list(getattr(report, "blockers", None) or [])
+    return {
+        "code": "INSTITUTION_READINESS_BLOCKED",
+        "message": "Timetable generation is blocked until institution readiness is READY.",
+        "gate_status": gate_status,
+        "institution_id": getattr(report, "institution_id", None),
+        "academic_year_id": getattr(report, "academic_year_id", None),
+        "shift_code": getattr(report, "shift_code", None),
+        "readiness_score": getattr(report, "readiness_score", None),
+        "blockers": blockers,
+        "warnings": list(getattr(report, "warnings", None) or []),
+        "remediation_target": "/institutions/{institution_id}/readiness",
+    }
+
+
+async def _require_wizard_readiness(db: AsyncSession, institution_id: int, req) -> None:
+    """Enforce the institution's current readiness gate for the selected wizard scope."""
+    requested_names = [str(name).strip() for name in (getattr(req, "sections", None) or []) if str(name).strip()]
+    if not requested_names:
+        raise HTTPException(status_code=422, detail={
+            "code": "READINESS_SCOPE_EMPTY",
+            "message": "Select at least one active section before timetable generation.",
+            "remediation_target": "/sections",
+        })
+
+    from sqlalchemy import select
+
+    sections = (await db.execute(
+        select(Section).where(
+            Section.institution_id == institution_id,
+            Section.is_active.is_(True),
+            Section.name.in_(requested_names),
+        )
+    )).scalars().all()
+    sections_by_name: dict[str, list[Section]] = {}
+    for section in sections:
+        sections_by_name.setdefault(str(section.name), []).append(section)
+    missing = sorted(set(requested_names) - set(sections_by_name))
+    if missing:
+        raise HTTPException(status_code=422, detail={
+            "code": "READINESS_SCOPE_SECTIONS_INVALID",
+            "message": "Readiness can only be checked for active sections in this institution.",
+            "sections": missing,
+            "remediation_target": "/sections",
+        })
+
+    ambiguous = sorted(name for name in set(requested_names) if len(sections_by_name[name]) != 1)
+    if ambiguous:
+        raise HTTPException(status_code=422, detail={
+            "code": "READINESS_SCOPE_SECTIONS_AMBIGUOUS",
+            "message": "Selected section names must resolve to exactly one active section in this institution.",
+            "sections": ambiguous,
+            "remediation_target": "/sections",
+        })
+
+    selected_sections = [sections_by_name[name][0] for name in requested_names]
+    year_ids = {int(section.academic_year_id) for section in selected_sections if section.academic_year_id is not None}
+    if len(year_ids) > 1:
+        raise HTTPException(status_code=422, detail={
+            "code": "READINESS_SCOPE_MULTIPLE_ACADEMIC_YEARS",
+            "message": "Generate one academic year per timetable run.",
+            "academic_year_ids": sorted(year_ids),
+            "remediation_target": "/institutions/{institution_id}/academic-years",
+        })
+
+    profile_rows = (await db.execute(
+        select(SectionProfile).where(
+            SectionProfile.institution_id == institution_id,
+            SectionProfile.section_id.in_([int(section.id) for section in selected_sections]),
+        )
+    )).scalars().all()
+    profiles_by_section = {int(row.section_id): row for row in profile_rows}
+    shift_codes = {
+        str(getattr(profiles_by_section.get(int(section.id)), "shift_code", None) or "REGULAR").strip().upper()
+        for section in selected_sections
+    }
+    academic_year_id = next(iter(year_ids), None)
+
+    async def evaluate_shift(shift_code: str):
+        try:
+            return await InstitutionService.evaluate_readiness(
+                db,
+                institution_id,
+                academic_year_id=academic_year_id,
+                shift_code=shift_code,
+            )
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail={
+                "code": "INSTITUTION_READINESS_UNAVAILABLE",
+                "message": "Readiness could not be verified for every selected shift, so timetable generation was not queued.",
+                "shift_code": shift_code,
+                "remediation_target": "/institutions/{institution_id}/readiness",
+            }) from exc
+
+    if len(shift_codes) > 1:
+        # Evaluate every selected shift so the caller sees the real blockers
+        # for each academic-year calendar. These individual reports do not
+        # certify that shared rooms/faculty remain feasible when clock ranges
+        # overlap across shifts. Keep mixed-shift job submission fail-closed
+        # until the joint solver/readiness acceptance path proves that case.
+        reports = []
+        for shift_code in sorted(shift_codes):
+            reports.append(await evaluate_shift(shift_code))
+        readiness_by_shift = {
+            str(report.shift_code or "REGULAR").strip().upper(): {
+                "gate_status": str(report.gate_status or "UNKNOWN").upper(),
+                "readiness_score": report.readiness_score,
+                "usable_weekly_slots": report.usable_weekly_slots,
+                "blockers": list(report.blockers or []),
+                "warnings": list(report.warnings or []),
+            }
+            for report in reports
+        }
+        blockers = [
+            f"[{shift}] {message}"
+            for shift, detail in readiness_by_shift.items()
+            for message in detail["blockers"]
+        ]
+        warnings = [
+            f"[{shift}] {message}"
+            for shift, detail in readiness_by_shift.items()
+            for message in detail["warnings"]
+        ]
+        if any(detail["gate_status"] != "READY" for detail in readiness_by_shift.values()):
+            raise HTTPException(status_code=409, detail={
+                "code": "INSTITUTION_READINESS_BLOCKED",
+                "message": "At least one selected shift is not ready for timetable generation.",
+                "gate_status": "BLOCKED_UNSAT" if any(
+                    detail["gate_status"] == "BLOCKED_UNSAT"
+                    for detail in readiness_by_shift.values()
+                ) else "NEEDS_CONFIGURATION",
+                "institution_id": institution_id,
+                "academic_year_id": academic_year_id,
+                "shift_codes": sorted(shift_codes),
+                "readiness_by_shift": readiness_by_shift,
+                "blockers": blockers,
+                "warnings": warnings,
+                "remediation_target": "/institutions/{institution_id}/readiness",
+            })
+
+        # Readiness certifies that each selected calendar/configuration is
+        # individually usable. Joint shared-resource feasibility is enforced
+        # by the shift-aware solver and the independent final ConflictChecker;
+        # it must not be inferred from (or block on) independent readiness
+        # reports alone.
+        return
+
+    shift_code = next(iter(shift_codes), "REGULAR")
+    try:
+        report = await evaluate_shift(shift_code)
+    except HTTPException:
+        raise
+
+    conflict = _readiness_conflict(report)
+    if conflict is not None:
+        raise HTTPException(status_code=409, detail=conflict)
+
+
+async def _require_default_readiness(db: AsyncSession, institution_id: int) -> None:
+    """Gate legacy solver submissions against the institution's current default scope."""
+    try:
+        report = await InstitutionService.evaluate_readiness(db, institution_id)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail={
+            "code": "INSTITUTION_READINESS_UNAVAILABLE",
+            "message": "Readiness could not be verified, so timetable generation was not queued.",
+            "remediation_target": "/institutions/{institution_id}/readiness",
+        }) from exc
+    conflict = _readiness_conflict(report)
+    if conflict is not None:
+        raise HTTPException(status_code=409, detail=conflict)
+
+
+async def _require_solve_config_readiness(db: AsyncSession, institution_id: int, config) -> None:
+    """Gate generic solve jobs against their explicitly selected year/shift."""
+    async def validate_solver_scope() -> None:
+        scope = getattr(config, "scope", "ALL")
+
+        from sqlalchemy.orm import selectinload
+        from app.models.section_subject import SectionSubject
+        from app.services.solver_scope import select_sections_for_solver_scope
+
+        stmt = select(Section).where(
+            Section.institution_id == institution_id,
+            Section.is_active.is_(True),
+        )
+        if academic_year_id is not None:
+            stmt = stmt.where(Section.academic_year_id == int(academic_year_id))
+        sections = list((await db.execute(stmt)).scalars().all())
+        selected_shift = str(shift_code or "").strip().upper()
+        if selected_shift:
+            profiles = list((await db.execute(
+                select(SectionProfile).where(
+                    SectionProfile.institution_id == institution_id,
+                    SectionProfile.section_id.in_([int(section.id) for section in sections]),
+                )
+            )).scalars().all()) if sections else []
+            profiles_by_section = {int(row.section_id): row for row in profiles}
+            sections = [
+                section for section in sections
+                if str(getattr(profiles_by_section.get(int(section.id)), "shift_code", None) or "REGULAR").strip().upper()
+                == selected_shift
+            ]
+
+        selected = select_sections_for_solver_scope(sections, scope)
+        if not selected:
+            raise HTTPException(status_code=422, detail={
+                "code": "SOLVE_SCOPE_EMPTY",
+                "message": "The selected generic-solver scope does not contain any active sections in the selected academic year and shift.",
+                "remediation_target": "/sections",
+            })
+
+        section_ids = {int(section.id) for section in selected}
+        assignments = list((await db.execute(
+            select(SectionSubject).options(selectinload(SectionSubject.subject)).where(
+                SectionSubject.institution_id == institution_id,
+                SectionSubject.section_id.in_(section_ids),
+            )
+        )).scalars().all())
+        from app.services.assignment_demand_validation import invalid_assignment_demand_components
+        invalid_assignments = []
+        for row in assignments:
+            invalid_components = invalid_assignment_demand_components(row)
+            if invalid_components:
+                invalid_assignments.append({
+                    "assignment_id": int(row.id),
+                    "invalid_components": invalid_components,
+                })
+        if invalid_assignments:
+            raise HTTPException(status_code=409, detail={
+                "code": "SOLVE_SCOPE_INVALID_DEMAND",
+                "message": "Persisted curriculum demand is invalid; correct it before starting a solve.",
+                "assignments": invalid_assignments,
+            })
+        assigned_section_ids = {
+            int(row.section_id) for row in assignments
+            if (
+                any(int(getattr(row, field, 0) or 0) > 0 for field in (
+                    "lecture_slots_needed", "tutorial_slots_needed", "lab_slots_needed",
+                ))
+                or bool(re.search(
+                    r"\b(?:IDP|INTERDISCIPLINARY|INTER-DEPARTMENTAL)\b",
+                    str(getattr(getattr(row, "subject", None), "code", "")).upper(),
+                ))
+            )
+        }
+        missing_curriculum = sorted(
+            str(getattr(section, "name", section.id))
+            for section in selected if int(section.id) not in assigned_section_ids
+        )
+        if missing_curriculum:
+            raise HTTPException(status_code=409, detail={
+                "code": "SOLVE_SCOPE_CURRICULUM_MISSING",
+                "message": "Every selected section must have persisted curriculum demand before timetable generation.",
+                "sections": missing_curriculum,
+                "remediation_target": "/sections/assignments",
+            })
+
+    academic_year_id = getattr(config, "academic_year_id", None)
+    shift_code = getattr(config, "shift_code", None)
+    if academic_year_id is None and shift_code is None:
+        raise HTTPException(status_code=422, detail={
+            "code": "SOLVE_SCOPE_REQUIRED",
+            "message": "Select an academic year and shift before starting a timetable solve.",
+            "remediation_target": "/schedule",
+        })
+    if academic_year_id is None or not str(shift_code or "").strip():
+        raise HTTPException(status_code=422, detail={
+            "code": "SOLVE_SCOPE_INCOMPLETE",
+            "message": "Select both an academic year and a shift before starting a solve.",
+            "remediation_target": "/schedule",
+        })
+    normalized_shift = str(shift_code).strip().upper()
+    try:
+        report = await InstitutionService.evaluate_readiness(
+            db,
+            institution_id,
+            academic_year_id=int(academic_year_id),
+            shift_code=normalized_shift,
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail={
+            "code": "INSTITUTION_READINESS_UNAVAILABLE",
+            "message": "Readiness could not be verified for the selected academic year and shift, so timetable generation was not queued.",
+            "academic_year_id": int(academic_year_id),
+            "shift_code": normalized_shift,
+            "remediation_target": "/institutions/{institution_id}/readiness",
+        }) from exc
+    conflict = _readiness_conflict(report)
+    if conflict is not None:
+        raise HTTPException(status_code=409, detail=conflict)
+    await validate_solver_scope()
 
 
 async def enqueue_wizard_job(
@@ -38,6 +349,22 @@ async def enqueue_wizard_job(
     payload = req.model_dump(mode="json")
     # Tenant identity is always from authenticated membership, never request data.
     payload["institution_id"] = institution_id
+    existing = await find_idempotent_job(
+        db, institution_id=institution_id, request_kind="wizard",
+        request_snapshot=payload, idempotency_key=idempotency_key,
+    )
+    if existing is None:
+        try:
+            await _require_wizard_readiness(db, institution_id, req)
+        except HTTPException:
+            # Another identical request may have created the durable job while
+            # readiness was being evaluated. Idempotent replay wins that race.
+            existing = await find_idempotent_job(
+                db, institution_id=institution_id, request_kind="wizard",
+                request_snapshot=payload, idempotency_key=idempotency_key,
+            )
+            if existing is None:
+                raise
     job, created = await create_job(
         db, institution_id=institution_id, request_kind="wizard",
         request_snapshot=payload, idempotency_key=idempotency_key,
@@ -76,7 +403,7 @@ async def enqueue_wizard_job(
                 "created": created,
                 "status": str(job.status),
                 "source_sha256": str(job.source_sha256),
-                "request_sha256": str(job.request_sha256),
+                "request_sha256": str(job.input_sha256),
             })
             trace_sess.mark_capability(
                 "CAP-SYS-04",
@@ -136,20 +463,38 @@ async def enqueue_solve_config(config, db: AsyncSession, idempotency_key: str) -
     return result
 
 
+async def enqueue_solve_config_with_readiness(
+    config, db: AsyncSession, idempotency_key: str,
+) -> dict:
+    """Replay an existing request before consulting mutable readiness state."""
+    institution_id = _institution_id(db)
+    payload = config.model_dump(mode="json") if hasattr(config, "model_dump") else dict(config)
+    existing = await find_idempotent_job(
+        db, institution_id=institution_id, request_kind="solve_config",
+        request_snapshot=payload, idempotency_key=idempotency_key,
+    )
+    if existing is None:
+        try:
+            await _require_solve_config_readiness(db, institution_id, config)
+        except HTTPException:
+            existing = await find_idempotent_job(
+                db, institution_id=institution_id, request_kind="solve_config",
+                request_snapshot=payload, idempotency_key=idempotency_key,
+            )
+            if existing is None:
+                raise
+    return await enqueue_solve_config(config, db, idempotency_key)
+
+
 @router.post("", status_code=202)
 async def enqueue_solve_job(
-    config: Dict[str, Any],
+    config: ScopedSolverRequest,
     db: AsyncSession = Depends(get_db),
     idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
 ):
     if not idempotency_key or not idempotency_key.strip():
         raise HTTPException(status_code=422, detail="Idempotency-Key header is required")
-    try:
-        from backend.solver.csat_solver import SolverConfig
-        validated = SolverConfig.model_validate(config)
-    except Exception as exc:
-        raise HTTPException(status_code=422, detail=f"Invalid solver configuration: {exc}") from exc
-    return await enqueue_solve_config(validated, db, idempotency_key.strip())
+    return await enqueue_solve_config_with_readiness(config, db, idempotency_key.strip())
 
 
 def _recent_job_payload(job: SolveJob, now: datetime) -> dict[str, Any]:
@@ -258,7 +603,11 @@ async def read_solve_job(
 
 
 @router.post("/{job_id}/cancel")
-async def cancel_solve_job(job_id: str, db: AsyncSession = Depends(get_db)):
+async def cancel_solve_job(
+    job_id: str,
+    db: AsyncSession = Depends(get_db),
+    _actor: Dict[str, Any] = Depends(require_roles(["DEPT_COORDINATOR", "ADMIN"])),
+):
     job = await request_cancel(db, _institution_id(db), job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Solve job not found")
@@ -266,7 +615,11 @@ async def cancel_solve_job(job_id: str, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/{job_id}/retry", status_code=202)
-async def retry_solve_job(job_id: str, db: AsyncSession = Depends(get_db)):
+async def retry_solve_job(
+    job_id: str,
+    db: AsyncSession = Depends(get_db),
+    _actor: Dict[str, Any] = Depends(require_roles(["DEPT_COORDINATOR", "ADMIN"])),
+):
     institution_id = _institution_id(db)
     job = await retry_job(db, institution_id, job_id)
     if job is None:

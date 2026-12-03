@@ -131,12 +131,13 @@ export function InstitutionCalendarPreview({
     ));
 
   const teachingCount = activeSlots.filter((slot) => !slot.is_blocked && slot.period).length;
+  const isScopedCalendar = periodConfigs.length > 0;
 
   return (
     <details className="it-panel it-calendar">
       <summary>
         <CalendarDays size={18} aria-hidden="true" />
-        <span>Weekly calendar</span>
+        <span>{isScopedCalendar ? 'Saved shift calendar preview' : 'Institution-wide calendar preview'}</span>
         <span className="it-badge">{teachingCount} teaching periods</span>
         <span className="it-badge">
           {activeDays.length}d × {activePeriods.length}p
@@ -144,6 +145,14 @@ export function InstitutionCalendarPreview({
         <ChevronDown className="it-chevron" aria-hidden="true" />
       </summary>
       <div className="it-calendar-body">
+        {!isScopedCalendar && (
+          <p className="it-notice it-notice-warning" role="note">
+            This preview uses institution-wide legacy time slots. The academic-period calendar editor above is a separate grid; when it says no calendar is saved, its starter values are not represented here and do not change this preview.
+          </p>
+        )}
+        {isScopedCalendar && (
+          <p className="it-description">This preview uses saved shift-calendar periods. Institution-wide legacy time slots are shown separately in the record list below.</p>
+        )}
         <div className="it-calendar-controls">
           <p className="it-description">Review teaching times and protected periods before making changes.</p>
           <div className="flex flex-wrap gap-2">

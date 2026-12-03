@@ -16,7 +16,7 @@ from app.services.laya_cpsat_integrator import LayaCPSATIntegrator
 from solver.adaptive_lns_rl import DestroyOperatorType, RLAdaptiveLNS
 from solver.beam_search import HierarchicalBeamSearch
 from solver.csat_solver import CPSATSolver, SolverConfig
-from solver.neural_warm_start import HeterogeneousGNNWarmStarter
+from solver.neural_warm_start import HAS_TORCH, HeterogeneousGNNWarmStarter
 
 
 def test_hierarchical_beam_search_solves_multi_stage():
@@ -94,6 +94,10 @@ def test_gnn_offline_trainer_and_checkpoint_roundtrip(tmp_path):
         rooms=rooms,
         epochs=3,
     )
+    if not HAS_TORCH:
+        assert stats == {"trained": False, "reason": "torch_unavailable", "samples": 0}
+        assert gnn._inference_enabled is False
+        return
     assert stats["trained"] is True
     assert stats["samples"] == 3
     assert gnn._inference_enabled is True

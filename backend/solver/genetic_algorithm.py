@@ -245,7 +245,11 @@ class GeneticAlgorithmOptimizer:
                    "THURSDAY": "THU", "FRIDAY": "FRI", "SATURDAY": "SAT"}
         day_index = {day: index for index, day in enumerate(days)}
         coordinate_set = set(coordinates)
-        valid_lab_starts = ConstraintRules.VALID_LAB_START_PERIODS
+        derived_lab_starts = {
+            p for (d, p) in coordinate_set
+            if (d, p + 1) in coordinate_set
+        }
+        valid_lab_starts = derived_lab_starts or ConstraintRules.VALID_LAB_START_PERIODS
 
         for indexes in by_section.values():
             if len(indexes) > len(coordinates):
@@ -406,7 +410,9 @@ class GeneticAlgorithmOptimizer:
             if section:
                 by_section[section].append(index)
 
-        valid_lab_starts = sorted(ConstraintRules.VALID_LAB_START_PERIODS)
+        valid_lab_starts = sorted(
+            ConstraintRules.derive_valid_lab_start_periods(getattr(self, "time_slots", None))
+        )
 
         for indexes in by_section.values():
             lab_pairs, singletons = self._group_section_lab_pairs(mutated, indexes)

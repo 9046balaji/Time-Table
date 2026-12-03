@@ -12,6 +12,14 @@ def canonical_nodeid(nodeid):
     return nodeid.replace("\\", "/").removeprefix("backend/")
 
 
+def is_timetable_checkout(root: Path) -> bool:
+    """Recognize the source checkout without depending on an optional manifest."""
+    return (
+        (root / "backend" / "pytest.ini").is_file()
+        and (root / "scripts" / "timetable_pytest_runner.py").is_file()
+    )
+
+
 def route_for(nodeid, fixtures):
     path, *parts = canonical_nodeid(nodeid).split("::")
     filename = path.rsplit("/", 1)[-1]
@@ -40,6 +48,7 @@ def route_for(nodeid, fixtures):
         return "host"
     if filename in {
         "test_master_configuration_postgres.py",
+        "test_timetable_output_publish_lock_postgres.py",
         "test_p02_policy_postgres.py",
         "test_p03_master_data_postgres.py",
         "test_p04_session_postgres.py",
@@ -84,6 +93,10 @@ def pytest_addoption(parser):
     group = parser.getgroup("timetable environments")
     group.addoption("--local-only", action="store_true", help="Run directly in this interpreter, without environment routing")
     group.addoption("--environments-report", help="Directory for environment plan, logs and merged JUnit")
+    group.addoption("--preserve-temp-artifacts", action="store_true",
+                    help="Keep the generated PostgreSQL fixture dump in the routed run artifact directory")
+    group.addoption("--exclude-live-service-tests", action="store_true",
+                    help="Exclude tests routed to live Laya/Gemini services and mark full-suite coverage incomplete")
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -94,8 +107,8 @@ def pytest_cmdline_main(config):
             ))):
         return None
     root = Path(__file__).resolve().parents[2]
-    if not (root / "AGENTS.md").is_file():
-        raise pytest.UsageError("Automatic environments require the host checkout and Docker CLI. Run pytest from Conda heart on the host, or use --local-only for a direct container run.")
+    if not is_timetable_checkout(root):
+        raise pytest.UsageError("Automatic environments require the Time_Table host checkout and Docker CLI. Run pytest from Conda heart on the host, or use --local-only for a direct container run.")
     import sys
     sys.path.insert(0, str(root / "scripts"))
     from timetable_pytest_runner import run
@@ -104,6 +117,16 @@ def pytest_cmdline_main(config):
 
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items):
+    if os.getenv("TIMETABLE_EXCLUDE_LIVE_SERVICE_TESTS") == "1":
+        excluded = [item for item in items if route_for(item.nodeid, item.fixturenames) == "services"]
+        items[:] = [item for item in items if route_for(item.nodeid, item.fixturenames) != "services"]
+        destination = os.getenv("TIMETABLE_EXCLUDED_SERVICE_MANIFEST")
+        if destination:
+            Path(destination).write_text(json.dumps(
+                [canonical_nodeid(item.nodeid) for item in excluded], indent=2
+            ), encoding="utf-8")
+        if excluded:
+            config.hook.pytest_deselected(items=excluded)
     selected_file = os.getenv("TIMETABLE_SELECTED_NODEIDS")
     if not selected_file:
         return

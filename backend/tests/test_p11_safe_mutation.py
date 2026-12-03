@@ -64,6 +64,169 @@ async def _fixture(async_db_session):
     return section, rooms, subject, slots, faculty, version, first, second, session
 
 
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_processing_notification_is_surfaced_as_ambiguous_and_never_redispatched(monkeypatch):
+    from app.api.v1 import timetable
+
+    class Result:
+        def __init__(self, row=None):
+            self.row = row
+
+        def first(self):
+            return self.row
+
+    class Bind:
+        class Dialect:
+            name = "sqlite"
+
+        dialect = Dialect()
+
+    class FakeDB:
+        info = {"institution_id": 1}
+
+        def get_bind(self):
+            return Bind()
+
+        async def execute(self, statement, parameters=None):
+            query = str(statement)
+            if "SELECT id, version_id FROM timetable_change_sets" in query:
+                status = (parameters or {}).get("status")
+                return Result((91, 7) if status == "PROCESSING" else None)
+            if "SELECT id, version_id, status, dispatch_id" in query:
+                return Result((91, 7, "PROCESSING", None, "[]", "[]"))
+            raise AssertionError(f"Unexpected database query: {query}")
+
+        async def rollback(self):
+            raise AssertionError("Processing lookup must not roll back")
+
+    fake_db = FakeDB()
+    monkeypatch.setattr(timetable, "_current_tenant_id", lambda _db: 1)
+
+    async def has_tenant_column(_db, _table):
+        return True
+
+    monkeypatch.setattr(timetable, "_table_has_tenant_column", has_tenant_column)
+
+    pending = await timetable.get_pending_timetable_change_notification(7, fake_db)
+    assert pending == {
+        "change_set_id": None,
+        "version_id": None,
+        "processing_change_set_id": 91,
+        "processing_version_id": 7,
+        "outcome_unknown": True,
+    }
+
+    async def must_not_dispatch(*_args, **_kwargs):
+        raise AssertionError("An ambiguous PROCESSING change set must never be resent")
+
+    from app.services.notifications.targeted_notification_agent import TargetedTimetableNotificationAgent
+    monkeypatch.setattr(TargetedTimetableNotificationAgent, "dispatch_change_set", must_not_dispatch)
+    outcome = await timetable.dispatch_timetable_change_notifications(91, fake_db)
+    assert outcome["status"] == "PROCESSING"
+    assert outcome["outcome_unknown"] is True
+    assert "reconcile delivery" in outcome["message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_pending_notification_lookup_failure_is_not_reported_as_empty(monkeypatch):
+    from fastapi import HTTPException
+    from app.api.v1 import timetable
+
+    class FakeDB:
+        async def execute(self, *_args, **_kwargs):
+            raise RuntimeError("synthetic database connectivity failure")
+
+        async def rollback(self):
+            return None
+
+    monkeypatch.setattr(timetable, "_current_tenant_id", lambda _db: 1)
+
+    async def has_tenant_column(_db, _table):
+        return True
+
+    monkeypatch.setattr(timetable, "_table_has_tenant_column", has_tenant_column)
+    with pytest.raises(HTTPException) as raised:
+        await timetable.get_pending_timetable_change_notification(7, FakeDB())
+    assert raised.value.status_code == 503
+    assert "do not dispatch" in raised.value.detail
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_dispatch_audit_failure_keeps_delivery_outcome_ambiguous(monkeypatch):
+    from fastapi import HTTPException
+    from app.api.v1 import timetable
+    from app.services.notifications.targeted_notification_agent import TargetedTimetableNotificationAgent
+
+    class Result:
+        def __init__(self, row=None):
+            self.row = row
+
+        def first(self):
+            return self.row
+
+    class Bind:
+        class Dialect:
+            name = "sqlite"
+
+        dialect = Dialect()
+
+    class FakeDB:
+        info = {"institution_id": 1}
+
+        def __init__(self):
+            self.status = "PENDING"
+            self.failed_updates = 0
+
+        def get_bind(self):
+            return Bind()
+
+        async def execute(self, statement, parameters=None):
+            query = str(statement)
+            if "SELECT id, version_id FROM timetable_change_sets" in query:
+                requested_status = (parameters or {}).get("status")
+                return Result((92, 7) if self.status == requested_status else None)
+            if "SELECT id, version_id, status, dispatch_id" in query:
+                return Result((92, 7, self.status, None, "[]", "[]"))
+            if "UPDATE timetable_change_sets SET status = 'PROCESSING'" in query:
+                self.status = "PROCESSING"
+                return Result()
+            if "UPDATE timetable_change_sets SET status = 'FAILED'" in query:
+                self.failed_updates += 1
+                self.status = "FAILED"
+                return Result()
+            raise AssertionError(f"Unexpected database query: {query}")
+
+        async def commit(self):
+            return None
+
+        async def rollback(self):
+            return None
+
+    async def has_tenant_column(_db, _table):
+        return True
+
+    async def provider_accepted_then_audit_failed(_db, _change_set):
+        raise RuntimeError("synthetic audit commit failure after provider acceptance")
+
+    db = FakeDB()
+    monkeypatch.setattr(timetable, "_current_tenant_id", lambda _db: 1)
+    monkeypatch.setattr(timetable, "_table_has_tenant_column", has_tenant_column)
+    monkeypatch.setattr(TargetedTimetableNotificationAgent, "dispatch_change_set", provider_accepted_then_audit_failed)
+
+    with pytest.raises(HTTPException) as raised:
+        await timetable.dispatch_timetable_change_notifications(92, db)
+
+    assert raised.value.status_code == 500
+    assert db.status == "PROCESSING"
+    assert db.failed_updates == 0
+    pending = await timetable.get_pending_timetable_change_notification(7, db)
+    assert pending["outcome_unknown"] is True
+    assert pending["processing_change_set_id"] == 92
+
+
 async def _candidate(async_db_session, version_id, target_entry_id, period=3):
     from app.services.timetable_service import TimetableService
 
@@ -218,6 +381,78 @@ async def test_faculty_assignment_increments_occ_and_fences_stale_repair(async_d
     await async_db_session.refresh(first)
     assert first.faculty_ids == [faculty[2].id]
     assert first.version_token == old_token + 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_assign_faculty_scopes_entry_lookup_to_authenticated_tenant():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    class EmptyResult:
+        @staticmethod
+        def scalar_one_or_none():
+            return None
+
+    db = SimpleNamespace(info={"institution_id": 42}, execute=AsyncMock(return_value=EmptyResult()))
+
+    with pytest.raises(ValueError, match="Timetable entry 99 not found"):
+        await write_tools.assign_faculty_to_entry(
+            db, session_id=1, entry_id=99, faculty_ids=[123], expected_version_token=1,
+        )
+
+    statement = db.execute.await_args.args[0]
+    assert "timetable_entries.institution_id =" in str(statement)
+    assert 42 in statement.compile().params.values()
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_assign_faculty_rejects_faculty_ids_outside_authenticated_tenant(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    class Result:
+        def __init__(self, scalar=None, rows=None):
+            self.scalar = scalar
+            self.rows = rows or []
+
+        def scalar_one_or_none(self):
+            return self.scalar
+
+        def scalars(self):
+            return self
+
+        def all(self):
+            return self.rows
+
+    db = SimpleNamespace(
+        info={"institution_id": 42},
+        execute=AsyncMock(side_effect=[
+            Result(scalar=10),
+            Result(scalar=SimpleNamespace(
+                id=99, institution_id=42, timetable_version_id=10, version_token=1,
+            )),
+            Result(rows=[]),
+        ]),
+    )
+    monkeypatch.setattr(
+        "app.services.advisory_lock_manager.AdvisoryLockManager.acquire_version_lock_now",
+        AsyncMock(),
+    )
+    monkeypatch.setattr(
+        "app.services.session_compatibility_bridge.assert_legacy_mutation_supported",
+        AsyncMock(),
+    )
+
+    with pytest.raises(ValueError, match="Unknown faculty id"):
+        await write_tools.assign_faculty_to_entry(
+            db, session_id=1, entry_id=99, faculty_ids=[123], expected_version_token=1,
+        )
+
+    faculty_statement = db.execute.await_args_list[2].args[0]
+    assert "faculty.institution_id =" in str(faculty_statement)
+    assert 42 in faculty_statement.compile().params.values()
 
 
 def test_assign_faculty_api_requires_positive_integer_occ_token():

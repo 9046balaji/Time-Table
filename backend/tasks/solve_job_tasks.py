@@ -88,6 +88,15 @@ async def _execute(
             await verify_source_fingerprint(db, job)
         except Exception as exc:
             code, message = _safe_error(exc)
+            # Cancellation can commit while fingerprinting is in progress. Re-read
+            # under the job-row lock so the cancellation request wins if it was
+            # committed before this failure transition.
+            current = await get_job(db, institution_id, job_id, for_update=True)
+            if current is not None and current.cancel_requested:
+                await transition_job(db, institution_id, job_id, "cancelled", event_type="cancelled",
+                                     payload={"cancelled_during_source_verification": True},
+                                     expected_attempt_count=attempt_count)
+                return {"run_id": job_id, "status": "cancelled"}
             await transition_job(db, institution_id, job_id, "failed", event_type="failed",
                                  error_code=code, error_message=message, payload={"code": code},
                                  expected_attempt_count=attempt_count)
@@ -95,7 +104,7 @@ async def _execute(
         request_kind = job.request_kind
         request_snapshot = dict(job.request_snapshot)
         job_source_sha256 = str(job.source_sha256)
-        job_request_sha256 = str(job.request_sha256)
+        job_request_sha256 = str(job.input_sha256)
         # Store only safe lifecycle data in Celery state; the database is the replay log.
 
     trace_sess = None

@@ -4,7 +4,7 @@ import { confirmMasterDeletion } from '@/lib/master-delete-review';
 import { MasterRecordHistory } from "@/components/ui/MasterRecordHistory";
 import { useDirtyForm, confirmDiscardMasterChanges } from "@/hooks/useDirtyForm";
 import { formatApiError } from "@/lib/api-errors";
-import React, { useCallback, useState, useEffect } from "react";
+import React, { useCallback, useState, useEffect, useRef } from "react";
 import {
   GraduationCap,
   X,
@@ -46,7 +46,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
     academic_year_id: null as number | null,
     anchor_room_id: null as number | null,
     anchor_room_code: '',
-    strength: 66,
+    strength: 60,
     whatsapp_chat_id: "",
     is_active: true
   }, isOpen);
@@ -58,6 +58,11 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
+  const mutationErrorRef = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    if (mutationError) mutationErrorRef.current?.focus();
+  }, [mutationError]);
 
   const loadReferences = useCallback(async () => {
     setLoadingReferences(true);
@@ -72,8 +77,8 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
       setRooms(roomRows);
       resetForm((current) => ({
         ...current,
-        branch_id: current.branch_id ?? branchRows[0]?.id ?? null,
-        academic_year_id: current.academic_year_id ?? yearRows.find((year) => year.is_current)?.id ?? yearRows[0]?.id ?? null,
+        branch_id: current.branch_id ?? (editingSection ? null : branchRows[0]?.id ?? null),
+        academic_year_id: current.academic_year_id ?? (editingSection ? null : yearRows.find((year) => year.is_current)?.id ?? yearRows[0]?.id ?? null),
         anchor_room_id: current.anchor_room_id ?? roomRows.find((room) => room.code === current.anchor_room_code)?.id ?? null,
       }));
     } catch (error: unknown) {
@@ -81,7 +86,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
     } finally {
       setLoadingReferences(false);
     }
-  }, [resetForm]);
+  }, [editingSection, resetForm]);
 
   useEffect(() => {
     setMutationError(null);
@@ -96,7 +101,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
         academic_year_id: editingSection.academic_year_id ?? null,
         anchor_room_id: editingSection.anchor_room_id ?? null,
         anchor_room_code: editingSection.anchor_room_code || '',
-        strength: editingSection.strength || 66,
+        strength: editingSection.strength ?? 60,
         whatsapp_chat_id: editingSection.whatsapp_chat_id || "",
         is_active: editingSection.is_active ?? true
       });
@@ -109,7 +114,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
         academic_year_id: null,
         anchor_room_id: null,
         anchor_room_code: '',
-        strength: 66,
+        strength: 60,
         whatsapp_chat_id: "",
         is_active: true
       });
@@ -178,7 +183,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
   return (
     <div 
       onClick={handleClose}
-      className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200 motion-reduce:animate-none"
     >
       <div 
         ref={dialogRef}
@@ -187,7 +192,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
         aria-labelledby="section-edit-title"
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-2xl bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-2xl shadow-2xl p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+        className="relative w-full max-w-2xl bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-2xl shadow-2xl p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 motion-reduce:animate-none my-auto max-h-[92vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
       >
         {/* MODAL HEADER WITH LIVE PREVIEW */}
         <div className="flex items-start justify-between pb-5 border-b border-slate-200 dark:border-slate-800">
@@ -253,14 +258,14 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
 
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                Branch / program <span className="text-red-500">*</span>
+                Branch / program <span className="text-red-600">*</span>
                 <select required aria-label="Branch / program" value={formData.branch_id ?? ""} onChange={(event) => setFormData({ ...formData, branch_id: event.target.value ? Number(event.target.value) : null })} disabled={loadingReferences || branches.length === 0} className="mt-1 min-h-10 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm text-slate-900 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500">
                   <option value="">{loadingReferences ? "Loading branches…" : "Choose a branch"}</option>
                   {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.code} · {branch.name}</option>)}
                 </select>
               </label>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                Academic period <span className="text-red-500">*</span>
+                Academic period <span className="text-red-600">*</span>
                 <select required aria-label="Academic period" value={formData.academic_year_id ?? ""} onChange={(event) => setFormData({ ...formData, academic_year_id: event.target.value ? Number(event.target.value) : null })} disabled={loadingReferences || academicYears.length === 0} className="mt-1 min-h-10 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm text-slate-900 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500">
                   <option value="">{loadingReferences ? "Loading academic periods…" : "Choose an academic period"}</option>
                   {academicYears.map((year) => <option key={year.id} value={year.id}>{year.label || `${year.year}-${String(year.year + 1).slice(-2)} · Semester ${year.semester}`}{year.is_current ? " · Current" : ""}</option>)}
@@ -271,7 +276,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
 
             <div className="space-y-1.5">
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                Section Name / Designation <span className="text-red-500">*</span>
+                Section Name / Designation <span className="text-red-600">*</span>
               </label>
               <div className="relative">
                 <GraduationCap className="w-4 h-4 absolute left-3.5 top-3 text-slate-500 dark:text-slate-400" />
@@ -382,7 +387,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
                 <Users className="w-4 h-4 text-orange-600 dark:text-orange-400" />
                 <span>Student Strength & Room Allocation Quota</span>
               </div>
-              <span className="font-semibold text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/80 px-2.5 py-0.5 rounded-lg border border-amber-200 dark:border-amber-800">
+              <span className="font-semibold text-xs text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/80 px-2.5 py-0.5 rounded-lg border border-amber-200 dark:border-amber-800">
                 {formData.strength} Enrolled Students
               </span>
             </div>
@@ -391,15 +396,17 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
               <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => setFormData({ ...formData, strength: Math.max(10, formData.strength - 1) })}
+                  aria-label="Decrease student strength"
+                  onClick={() => setFormData({ ...formData, strength: Math.max(1, formData.strength - 1) })}
                   className="w-8 h-8 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center font-bold text-xs hover:bg-slate-100 cursor-pointer"
                 >
                   -
                 </button>
                 <input
                   type="range"
-                  min={20}
-                  max={120}
+                  aria-label="Student strength"
+                  min={1}
+                  max={200}
                   step={1}
                   value={formData.strength}
                   onChange={(e) => setFormData({ ...formData, strength: Number(e.target.value) })}
@@ -407,7 +414,8 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
                 />
                 <button
                   type="button"
-                  onClick={() => setFormData({ ...formData, strength: Math.min(120, formData.strength + 1) })}
+                  aria-label="Increase student strength"
+                  onClick={() => setFormData({ ...formData, strength: Math.min(200, formData.strength + 1) })}
                   className="w-8 h-8 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center font-bold text-xs hover:bg-slate-100 cursor-pointer"
                 >
                   +
@@ -421,7 +429,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
                   {[
                     { label: "50 Students", val: 50 },
                     { label: "60 Students", val: 60 },
-                    { label: "66 (ACSE Standard)", val: 66 },
+                    { label: "66 Students", val: 66 },
                     { label: "70 Students", val: 70 },
                     { label: "75 Students", val: 75 }
                   ].map((preset) => (
@@ -466,25 +474,25 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
 
           {/* MODAL FOOTER ACTIONS BAR */}
           {mutationError && (
-            <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+            <p ref={mutationErrorRef} role="alert" tabIndex={-1} className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
               {mutationError}
             </p>
           )}
 
-          <div className="flex items-center justify-between pt-5 border-t border-slate-200 dark:border-slate-800 gap-3">
+          <div className="flex flex-wrap items-center justify-between pt-5 border-t border-slate-200 dark:border-slate-800 gap-3">
             {editingSection && onDelete ? (
               <button
                 type="button"
                 onClick={handleDelete}
                 disabled={isSaving || isDeleting}
-                className="px-4 py-2.5 bg-red-50 hover:bg-red-100 dark:bg-red-950/50 dark:hover:bg-red-900/60 text-red-600 dark:text-red-400 rounded-2xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors motion-reduce:transition-none border border-red-200 dark:border-red-900 shadow-sm hover:shadow-sm"
+                className="px-4 py-2.5 bg-red-50 hover:bg-red-100 dark:bg-red-950/50 dark:hover:bg-red-900/60 text-red-700 dark:text-red-400 rounded-2xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors motion-reduce:transition-none border border-red-200 dark:border-red-900 shadow-sm hover:shadow-sm"
               >
                 <Trash2 className="w-4 h-4" />
                 <span>{isDeleting ? "Deleting…" : "Delete Section"}</span>
               </button>
             ) : <div />}
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center justify-end gap-2.5">
               <button
                 type="button"
                 onClick={handleClose}
@@ -499,7 +507,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
                 disabled={isSaving || isDeleting || loadingReferences || branches.length === 0 || academicYears.length === 0}
                 className="it-button it-button-primary"
               >
-                {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                {isSaving ? <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" /> : <Sparkles className="w-4 h-4" />}
                 <span>{isSaving ? "Saving…" : editingSection ? "Update Section Cohort" : "Register Student Section"}</span>
               </button>
             </div>

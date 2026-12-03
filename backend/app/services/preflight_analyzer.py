@@ -19,12 +19,61 @@ class PreflightAnalyzer:
         before launching the CP-SAT solver engine on large-scale (150+ sections) requests.
         """
         from solver.activity_classification import is_self_directed_activity
+        from solver.constraints import ConstraintRules
 
         warnings = []
         bottlenecks = []
 
-        total_usable_slots = len([ts for ts in time_slots if not ts.get("is_blocked", False)])
+        def _is_usable_calendar_slot(slot: Dict[str, Any]) -> bool:
+            if slot.get("is_blocked", False):
+                return False
+            raw_period = slot.get("period")
+            if isinstance(raw_period, bool) or raw_period is None:
+                return False
+            try:
+                period = int(raw_period)
+            except (TypeError, ValueError, OverflowError):
+                return False
+            if isinstance(raw_period, str):
+                if raw_period.strip() not in {str(period), f"{period}.0"}:
+                    return False
+            elif raw_period != period:
+                return False
+            if period < 1:
+                return False
+            return not ConstraintRules.is_break_slot(period, slot.get("slot_name") or slot.get("slot_label") or "")
+
+        capacity_slots = [slot for slot in time_slots if _is_usable_calendar_slot(slot)]
+        total_usable_slots = len(capacity_slots)
         max_weekly_slots = total_usable_slots if total_usable_slots > 0 else 48
+        slots_by_shift: Dict[str, int] = {}
+        coords_by_shift: Dict[str, set[tuple[str, int]]] = {}
+        has_shift_scoped_slots = any(
+            slot.get("shift_id") is not None or slot.get("shift_code") is not None
+            for slot in time_slots
+        )
+        if has_shift_scoped_slots:
+            for slot in capacity_slots:
+                shift = str(slot.get("shift_id") or slot.get("shift_code") or "REGULAR").strip().upper()
+                slots_by_shift[shift] = slots_by_shift.get(shift, 0) + 1
+                day = str(slot.get("day") or "").strip().upper()[:3]
+                if day:
+                    coords_by_shift.setdefault(shift, set()).add((day, int(slot["period"])))
+
+        section_shift_by_id: Dict[str, str] = {}
+        for section in sections:
+            shift = str(section.get("shift_code") or section.get("shift_id") or "").strip().upper()
+            if not shift:
+                continue
+            for identity in (section.get("id"), section.get("name")):
+                if identity is not None:
+                    section_shift_by_id[str(identity)] = shift
+
+        def _section_calendar_capacity(section_id: str) -> int:
+            shift = section_shift_by_id.get(str(section_id))
+            if has_shift_scoped_slots and shift:
+                return slots_by_shift.get(shift, 0)
+            return max_weekly_slots
 
         def is_lab_room(r: Dict[str, Any]) -> bool:
             if r.get("is_lab") is True:
@@ -52,8 +101,7 @@ class PreflightAnalyzer:
         # neither period blocked, and excluding WED P5 counselling lock).
         usable_coords = {
             (str(ts.get("day", "")).strip().upper()[:3], int(ts.get("period")))
-            for ts in time_slots
-            if not ts.get("is_blocked", False) and ts.get("period") is not None
+            for ts in capacity_slots
         }
         if usable_coords:
             valid_2h_windows = sum(
@@ -148,8 +196,9 @@ class PreflightAnalyzer:
         # Check Section Capacity Cap against actual calendar usable slots
         overloaded_sections = []
         for sec_id, total_slots in section_demand_hours.items():
-            if total_slots > max_weekly_slots:
-                overloaded_sections.append(f"Section {sec_id} ({total_slots} slots/week > {max_weekly_slots} max cap)")
+            section_capacity = _section_calendar_capacity(sec_id)
+            if total_slots > section_capacity:
+                overloaded_sections.append(f"Section {sec_id} ({total_slots} slots/week > {section_capacity} max cap)")
 
         if overloaded_sections:
             msg = f"Section Slot Allocation Deficit: {len(overloaded_sections)} sections exceed {max_weekly_slots} slots/week max cap: {', '.join(overloaded_sections[:3])}"
@@ -163,7 +212,16 @@ class PreflightAnalyzer:
         pigeonhole_deficits = []
         for sec_id, total_slots in section_demand_hours.items():
             yl = section_years.get(sec_id)
-            effective_usable = max_weekly_slots - (1 if (wed_p5_available and not section_has_counselling.get(sec_id, False)) else 0)
+            section_shift = section_shift_by_id.get(str(sec_id))
+            section_coords = (
+                coords_by_shift.get(section_shift, set())
+                if has_shift_scoped_slots and section_shift
+                else usable_coords
+            )
+            section_has_wed_p5 = (not section_coords) or (("WED", 5) in section_coords)
+            effective_usable = _section_calendar_capacity(sec_id) - (
+                1 if (section_has_wed_p5 and not section_has_counselling.get(sec_id, False)) else 0
+            )
             if total_slots > effective_usable:
                 pigeonhole_deficits.append(f"Section {sec_id} ({total_slots} slots > {effective_usable} usable after Wed P5 lock)")
             if yl in YEAR_WEEKLY_QUOTAS and total_slots > YEAR_WEEKLY_QUOTAS[yl]:

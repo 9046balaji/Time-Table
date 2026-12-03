@@ -1,5 +1,5 @@
 from datetime import time, datetime, timezone
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from app.models.academic_year import AcademicYear
 from app.models.branch import Branch
@@ -51,7 +51,19 @@ async def _version(async_db_session, label="V5"):
 async def test_solver_analytics_does_not_inject_v5_clashes_or_compliance(async_db_session):
     version = await _version(async_db_session, "V5")
 
-    result = await AnalyticsService.get_solver_analytics(async_db_session, version.id)
+    sync_engine = async_db_session.get_bind()
+    clash_query_count = 0
+
+    def _count_clash_report_queries(_conn, _cursor, statement, _parameters, _context, _executemany):
+        nonlocal clash_query_count
+        if "clash_reports" in statement.lower():
+            clash_query_count += 1
+
+    event.listen(sync_engine, "before_cursor_execute", _count_clash_report_queries)
+    try:
+        result = await AnalyticsService.get_solver_analytics(async_db_session, version.id)
+    finally:
+        event.remove(sync_engine, "before_cursor_execute", _count_clash_report_queries)
 
     assert len(result["revision_trajectory"]) == 1
     trajectory = result["revision_trajectory"][0]
@@ -65,6 +77,52 @@ async def test_solver_analytics_does_not_inject_v5_clashes_or_compliance(async_d
     assert result["agent_decisions_status"] == "NOT_VERSION_LINKED"
     assert all(item["score"] is None for item in result["constraint_radar"])
     assert all(item["status"] == "NOT_EVALUATED" for item in result["constraint_radar"])
+    assert clash_query_count == 1
+
+
+async def test_solver_analytics_reuses_grouped_clash_counts_for_selected_version(async_db_session):
+    version = await _version(async_db_session, "V_WITH_REUSABLE_CLASH_COUNTS")
+    async_db_session.add_all([
+        ClashReport(
+            institution_id=1,
+            timetable_version_id=version.id,
+            clash_type="ROOM",
+            day="MON",
+            period_id=1,
+            message="Synthetic room clash",
+        ),
+        ClashReport(
+            institution_id=1,
+            timetable_version_id=version.id,
+            clash_type="FACULTY",
+            day="MON",
+            period_id=2,
+            message="Synthetic faculty clash",
+        ),
+    ])
+    await async_db_session.commit()
+
+    sync_engine = async_db_session.get_bind()
+    clash_query_count = 0
+
+    def _count_clash_report_queries(_conn, _cursor, statement, _parameters, _context, _executemany):
+        nonlocal clash_query_count
+        if "clash_reports" in statement.lower():
+            clash_query_count += 1
+
+    event.listen(sync_engine, "before_cursor_execute", _count_clash_report_queries)
+    try:
+        result = await AnalyticsService.get_solver_analytics(async_db_session, version.id)
+    finally:
+        event.remove(sync_engine, "before_cursor_execute", _count_clash_report_queries)
+
+    trajectory = result["revision_trajectory"][0]
+    assert trajectory["room_clashes"] == 1
+    assert trajectory["faculty_clashes"] == 1
+    radar = {item["constraint"]: item for item in result["constraint_radar"]}
+    assert radar["HC-01"]["violations"] == 1
+    assert radar["HC-02"]["violations"] == 1
+    assert clash_query_count == 1
 
 
 async def test_solver_analytics_projects_only_persisted_cpsat_progress_metrics(async_db_session):
@@ -239,6 +297,29 @@ async def test_space_analytics_does_not_invent_rooms_or_calendar_slots(async_db_
     assert result["gpu_cluster_load"] == []
 
 
+async def test_space_analytics_does_not_report_zero_utilization_without_room_assignments(async_db_session):
+    version = await _version(async_db_session, "V_ROOM_ASSIGNMENTS_UNKNOWN")
+    async_db_session.add_all([
+        Room(
+            institution_id=1, code="AN-NO-ASSIGNMENT", room_type="classroom",
+            capacity=40, block="AN", is_available=True,
+        ),
+        TimeSlot(
+            institution_id=1, academic_year_id=None, shift_code="REGULAR",
+            day="MON", period=1, slot_label="P1", start_time=time(8, 0),
+            end_time=time(8, 50), is_blocked=False,
+        ),
+    ])
+    await async_db_session.commit()
+
+    result = await AnalyticsService.get_space_analytics(async_db_session, version.id)
+
+    assert result["room_assignment_coverage"]["status"] == "NOT_MEASURED"
+    assert result["occupancy_heatmap"] == []
+    assert result["building_blocks"]
+    assert all(item["occupancyRate"] is None for item in result["building_blocks"])
+
+
 async def test_faculty_analytics_counts_normalized_co_instructors(async_db_session):
     version = await _version(async_db_session, "V_NORMALIZED_STAFF")
     department = Department(institution_id=1, code="AN-TEST", name="Analytics Test")
@@ -333,6 +414,70 @@ async def test_overview_occupancy_excludes_unavailable_rooms(async_db_session):
         "coverage_rate": 50.0,
         "status": "PARTIAL",
     }
+
+
+async def test_overview_occupancy_uses_only_the_selected_version_calendar(async_db_session):
+    version = await _version(async_db_session, "V_VERSION_CALENDAR_OCCUPANCY")
+    from app.services.wizard_generation_provenance import build_period_config_snapshot
+    version.period_config_snapshot = build_period_config_snapshot(
+        institution_id=1,
+        academic_year_id=version.academic_year_id,
+        shift_code="REGULAR",
+        calendar_status="DYNAMIC",
+        teaching_slots=[{
+            "day": "MON", "period": 1, "start_time": "08:00", "end_time": "08:50",
+        }],
+        blocked_intervals=[],
+    )
+    department = Department(institution_id=1, code="OCC-AN", name="Occupancy Analytics")
+    async_db_session.add(department)
+    await async_db_session.flush()
+    branch = Branch(institution_id=1, dept_id=department.id, code="OA", name="Occupancy Analytics")
+    async_db_session.add(branch)
+    await async_db_session.flush()
+    section = Section(
+        institution_id=1, branch_id=branch.id, year_level=4, label="A",
+        name="Occupancy Analytics A", strength=30, academic_year_id=version.academic_year_id,
+    )
+    room = Room(
+        institution_id=1, code="OCC-ROOM", room_type="classroom", capacity=40,
+        block="OA", is_available=True,
+    )
+    selected_slot = TimeSlot(
+        institution_id=1, academic_year_id=version.academic_year_id, shift_code="REGULAR",
+        day="MON", period=1, slot_label="P1", start_time=time(8, 0),
+        end_time=time(8, 50), is_blocked=False,
+    )
+    latest_year = await async_db_session.scalar(select(func.max(AcademicYear.year)))
+    other_year = AcademicYear(
+        institution_id=1, year=int(latest_year or 2025) + 1, semester=1,
+        label="Out-of-version occupancy calendar", is_current=False,
+    )
+    async_db_session.add_all([section, room, selected_slot, other_year])
+    await async_db_session.flush()
+    other_slot = TimeSlot(
+        institution_id=1, academic_year_id=other_year.id, shift_code="REGULAR",
+        day="MON", period=2, slot_label="Other P2", start_time=time(14, 0),
+        end_time=time(14, 50), is_blocked=False,
+    )
+    async_db_session.add(other_slot)
+    await async_db_session.flush()
+    async_db_session.add(TimetableEntry(
+        institution_id=1, timetable_version_id=version.id, section_id=section.id,
+        room_id=room.id, time_slot_id=selected_slot.id, entry_type="SL_EL", span_periods=1,
+    ))
+    # A same-tenant row can be corrupted to point outside this version's
+    # calendar. It must not inflate the selected-version occupancy numerator.
+    async_db_session.add(TimetableEntry(
+        institution_id=1, timetable_version_id=version.id, section_id=section.id,
+        room_id=room.id, time_slot_id=other_slot.id, entry_type="SL_EL", span_periods=1,
+    ))
+    await async_db_session.commit()
+
+    overview = await AnalyticsService.get_overview(async_db_session, version.id)
+
+    assert overview["occupancy_rate"] == 100.0
+    assert overview["key_ratios"]["sl_el_protected_hours"] == 1
 
 
 async def test_aggregate_analytics_matches_typed_response_contract(async_db_session):

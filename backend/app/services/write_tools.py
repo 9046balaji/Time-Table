@@ -44,7 +44,99 @@ def normalize_code(value: Any) -> str:
     return str(value or "").replace(" ", "").replace("-", "").upper()
 
 
-async def resolve_lookup_maps(db: AsyncSession, institution_id: Optional[int] = None) -> Dict[str, Any]:
+async def _bind_calendar_snapshot_to_time_slots(
+    db: AsyncSession, *, institution_id: int, snapshot: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Materialize an exact one-shift calendar and bind snapshot rows to TimeSlot IDs."""
+    from datetime import time as datetime_time
+    from app.services.wizard_generation_provenance import (
+        build_period_config_snapshot,
+        verify_period_config_snapshot,
+    )
+    from app.services.version_calendar_slots import ensure_version_calendar_time_slots
+
+    if (
+        not verify_period_config_snapshot(snapshot)
+        or snapshot.get("schema_version") != 1
+        or snapshot.get("institution_id") != institution_id
+    ):
+        raise ValueError("A verified single-shift calendar snapshot for this tenant is required.")
+    academic_year_id = snapshot.get("academic_year_id")
+    shift_code = str(snapshot.get("shift_code") or "").strip().upper()
+    if type(academic_year_id) is not int or academic_year_id < 1 or not shift_code:
+        raise ValueError("Calendar snapshot must identify one academic year and shift.")
+
+    teaching_rows = list(snapshot.get("teaching_slots") or [])
+    slot_ids = await ensure_version_calendar_time_slots(
+        db,
+        institution_id=institution_id,
+        academic_year_id=academic_year_id,
+        shift_code=shift_code,
+        teaching_slots=teaching_rows,
+    )
+    bound_teaching = []
+    for row in teaching_rows:
+        coordinate = (str(row.get("day") or "").strip().upper()[:3], int(row["period"]))
+        slot_id = slot_ids.get(coordinate)
+        if slot_id is None:
+            raise ValueError(f"Could not bind calendar teaching slot {coordinate} to tenant TimeSlot data.")
+        bound_teaching.append({**row, "id": int(slot_id), "shift_id": shift_code})
+
+    from app.models.time_slot import TimeSlot
+    bound_breaks = []
+    for row in snapshot.get("blocked_intervals") or []:
+        start = row.get("start_time")
+        end = row.get("end_time")
+        start_at = start if isinstance(start, datetime_time) else datetime_time.fromisoformat(str(start))
+        end_at = end if isinstance(end, datetime_time) else datetime_time.fromisoformat(str(end))
+        day = str(row.get("day") or "").strip().upper()[:3]
+        label = str(row.get("slot_name") or "").strip()
+        existing = (await db.execute(select(TimeSlot).where(
+            TimeSlot.institution_id == institution_id,
+            TimeSlot.academic_year_id == academic_year_id,
+            TimeSlot.shift_code == shift_code,
+            TimeSlot.day == day,
+            TimeSlot.period.is_(None),
+            TimeSlot.start_time == start_at,
+            TimeSlot.end_time == end_at,
+        ))).scalars().first()
+        if existing is None:
+            existing = TimeSlot(
+                institution_id=institution_id,
+                academic_year_id=academic_year_id,
+                shift_code=shift_code,
+                day=day,
+                period=None,
+                slot_label=label[:20],
+                start_time=start_at,
+                end_time=end_at,
+                is_blocked=True,
+            )
+            db.add(existing)
+            await db.flush()
+        elif not existing.is_blocked or str(existing.slot_label or "").strip() != label:
+            raise ValueError("Existing blocked calendar interval differs from the selected snapshot.")
+        bound_breaks.append({**row, "id": int(existing.id), "shift_id": shift_code})
+
+    bound = build_period_config_snapshot(
+        institution_id=institution_id,
+        academic_year_id=academic_year_id,
+        shift_code=shift_code,
+        calendar_status=str(snapshot.get("calendar_status") or "CONFIGURED"),
+        teaching_slots=bound_teaching,
+        blocked_intervals=bound_breaks,
+    )
+    if not verify_period_config_snapshot(bound):
+        raise ValueError("Bound calendar snapshot failed its integrity check.")
+    return bound
+
+
+async def resolve_lookup_maps(
+    db: AsyncSession,
+    institution_id: Optional[int] = None,
+    version_id: Optional[int] = None,
+    period_config_snapshot: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     """Build code -> id maps for sections, rooms, subjects, time slots, and faculty."""
     from backend.solver.conflict_checker import faculty_identity_key
     from app.core.tenant_context import current_institution_id
@@ -56,7 +148,32 @@ async def resolve_lookup_maps(db: AsyncSession, institution_id: Optional[int] = 
     sections = (await db.execute(tenant_query(Section))).scalars().all()
     rooms = (await db.execute(tenant_query(Room))).scalars().all()
     subjects = (await db.execute(tenant_query(Subject))).scalars().all()
-    slots = (await db.execute(tenant_query(TimeSlot))).scalars().all()
+    if period_config_snapshot is not None:
+        from app.models.time_slot import TimeSlot
+        ids = {
+            int(row["id"])
+            for row in period_config_snapshot.get("teaching_slots", [])
+            if isinstance(row, dict) and row.get("id") is not None
+        }
+        if not ids:
+            raise ValueError("Selected period snapshot has no bound teaching-slot IDs")
+        slots = (await db.execute(select(TimeSlot).where(
+            TimeSlot.institution_id == int(scoped_tenant),
+            TimeSlot.id.in_(sorted(ids)),
+        ))).scalars().all()
+        if len(slots) != len(ids):
+            raise ValueError("Selected period snapshot references missing or foreign-tenant teaching slots")
+    elif version_id is not None and scoped_tenant:
+        from app.services.version_calendar_scope import resolve_all_version_calendar_slots
+        slots = await resolve_all_version_calendar_slots(
+            db, institution_id=int(scoped_tenant), version_id=int(version_id)
+        )
+    else:
+        slot_stmt = tenant_query(TimeSlot).where(
+            TimeSlot.academic_year_id.is_(None),
+            TimeSlot.shift_code == "REGULAR",
+        )
+        slots = (await db.execute(slot_stmt)).scalars().all()
     faculty = (await db.execute(tenant_query(Faculty))).scalars().all()
 
     sub_map = {}
@@ -68,23 +185,70 @@ async def resolve_lookup_maps(db: AsyncSession, institution_id: Optional[int] = 
             if clean not in sub_map:
                 sub_map[clean] = s.id
 
+    shifts_by_slot: Dict[int, str] = {}
+    available_shifts: set[str] = set()
+    slot_map: Dict[Tuple[Any, ...], int] = {}
+    multi_shift_calendar = False
+    if version_id is not None and scoped_tenant:
+        version = (await db.execute(select(TimetableVersion).where(
+            TimetableVersion.id == int(version_id),
+            TimetableVersion.institution_id == int(scoped_tenant),
+        ))).scalar_one_or_none()
+        snapshot = getattr(version, "period_config_snapshot", None)
+        calendars = snapshot.get("shift_calendars") if (
+            isinstance(snapshot, dict) and snapshot.get("schema_version") == 2
+        ) else None
+        available_shifts = {
+            str(shift or "").strip().upper() for shift in calendars
+        } if isinstance(calendars, dict) else {
+            str(getattr(slot, "shift_code", None) or "REGULAR").strip().upper()
+            for slot in slots
+        }
+        multi_shift_calendar = len(available_shifts) > 1
+    section_profiles = []
+    if scoped_tenant:
+        from app.models.campus import SectionProfile
+        section_profiles = (await db.execute(select(SectionProfile).where(
+            SectionProfile.institution_id == int(scoped_tenant),
+            SectionProfile.section_id.in_([int(section.id) for section in sections]),
+        ))).scalars().all() if sections else []
+    section_shift_by_id = {
+        int(profile.section_id): str(profile.shift_code or "REGULAR").strip().upper()
+        for profile in section_profiles
+    }
+    section_shift_by_name = {
+        normalize_code(section.name): section_shift_by_id.get(int(section.id), "REGULAR")
+        for section in sections
+    }
+    for slot in slots:
+        if slot.period is None:
+            continue
+        coordinate = (str(slot.day).upper()[:3], int(slot.period))
+        shift = str(getattr(slot, "shift_code", None) or "REGULAR").strip().upper()
+        shifts_by_slot[int(slot.id)] = shift
+        key = (shift, *coordinate) if multi_shift_calendar else coordinate
+        if key in slot_map:
+            raise ValueError(f"Ambiguous time-slot coordinate in selected calendar: {key}")
+        slot_map[key] = int(slot.id)
+
     return {
         "sections": {normalize_code(s.name): s.id for s in sections},
         "section_by_id": {int(s.id): str(s.name) for s in sections},
         "section_year_by_id": {int(s.id): int(s.year_level) for s in sections if s.year_level is not None},
         "section_academic_year_by_id": {int(s.id): int(s.academic_year_id) for s in sections if s.academic_year_id is not None},
+        "section_shift_by_id": section_shift_by_id,
+        "section_shift_by_name": section_shift_by_name,
         "rooms": {normalize_code(r.code): r.id for r in rooms},
         "room_by_id": {int(r.id): str(r.code) for r in rooms},
         "subjects": sub_map,
         "subject_by_id": {int(s.id): str(s.code) for s in subjects},
         "subject_by_name": {normalize_code(s.full_name): int(s.id) for s in subjects if s.full_name},
         "subject_name_by_id": {int(s.id): str(s.full_name) for s in subjects},
-        "slots": {
-            (str(s.day).upper()[:3], int(s.period)): s.id
-            for s in slots
-            if s.period is not None
-        },
+        "slots": slot_map,
         "slot_by_id": {int(s.id): (str(s.day).upper()[:3], int(s.period)) for s in slots if s.period is not None},
+        "slot_shift_by_id": shifts_by_slot,
+        "available_shifts": available_shifts,
+        "multi_shift_calendar": multi_shift_calendar,
         "slot_details_by_id": {
             int(s.id): {
                 "institution_id": int(s.institution_id),
@@ -101,16 +265,52 @@ async def resolve_lookup_maps(db: AsyncSession, institution_id: Optional[int] = 
     }
 
 
-def _slot_key(entry: Dict[str, Any]) -> Optional[tuple]:
-    """Extract a (DAY, period) lookup key from a candidate entry dict."""
+def _slot_key(entry: Dict[str, Any], maps: Optional[Dict[str, Any]] = None) -> Optional[tuple]:
+    """Resolve a shift-aware coordinate, failing closed on missing or conflicting shift identity."""
     day = str(entry.get("day") or "").upper()[:3]
     period = entry.get("period")
-    if not day or period is None:
+    if not day or period is None or isinstance(period, bool):
         return None
     try:
-        return (day, int(period))
+        normalized_period = int(period)
     except (TypeError, ValueError):
         return None
+    if maps is None:
+        return (day, normalized_period)
+
+    requested_shift = str(entry.get("shift_code") or entry.get("shift_id") or "").strip().upper()
+    source_slot_id = entry.get("time_slot_id")
+    source_shift = None
+    if source_slot_id is not None:
+        try:
+            source_shift = maps.get("slot_shift_by_id", {}).get(int(source_slot_id))
+        except (TypeError, ValueError):
+            raise ValueError("Candidate contains an invalid source time-slot ID")
+    section_shift = None
+    raw_section_id = entry.get("section_id")
+    if raw_section_id is not None:
+        try:
+            section_shift = maps.get("section_shift_by_id", {}).get(int(raw_section_id))
+        except (TypeError, ValueError):
+            raise ValueError("Candidate contains an invalid section ID")
+    if section_shift is None and entry.get("section"):
+        section_shift = maps.get("section_shift_by_name", {}).get(normalize_code(entry.get("section")))
+    expected_shift = source_shift or section_shift
+    if requested_shift and expected_shift and requested_shift != expected_shift:
+        raise ValueError(
+            f"Candidate shift {requested_shift} conflicts with its saved section/entry shift {expected_shift}"
+        )
+    shift = requested_shift or expected_shift
+    available = maps.get("available_shifts", set())
+    if shift and available and shift not in available:
+        raise ValueError(f"Candidate shift {shift!r} is not present in the selected version calendar")
+    if maps.get("multi_shift_calendar"):
+        if not shift:
+            raise ValueError("Multi-shift timetable writes require an explicit or section-bound shift_code")
+        return (shift, day, normalized_period)
+    if shift and available and shift not in available:
+        raise ValueError(f"Candidate shift {shift!r} is not present in the selected version calendar")
+    return (day, normalized_period)
 
 
 async def _recover_committed_solver_run_version(
@@ -159,10 +359,15 @@ async def _recover_committed_solver_run_version(
         }
 
 
-async def _invalidate_version_cache_after_commit(version_id: int) -> List[str]:
+async def _invalidate_version_cache_after_commit(
+    version_id: int,
+    institution_id: Optional[int] = None,
+) -> List[str]:
     """Report cache invalidation failure without misreporting a committed write."""
     try:
-        await RedisCacheManager.invalidate_version_cache(version_id)
+        await RedisCacheManager.invalidate_version_cache(
+            version_id, institution_id=institution_id
+        )
     except Exception:
         return ["Mutation committed; cache invalidation failed and needs retry."]
     return []
@@ -222,7 +427,7 @@ def _repair_semantic_state(entry: Dict[str, Any], maps: Dict[str, Any]) -> tuple
     if subject_key is None:
         subject_key = maps.get("subject_by_name", {}).get(normalize_code(subject))
     return (
-        _slot_key(entry),
+        _slot_key(entry, maps),
         room_key,
         subject_key,
         str(entry.get("entry_type") or "L").strip().upper(),
@@ -393,7 +598,7 @@ async def apply_timetable_change(
         db, version_id=version_id, section_name="ALL", bypass_cache=True
     )
     before_entries = before.get("entries", [])
-    maps = await resolve_lookup_maps(db)
+    maps = await resolve_lookup_maps(db, version_id=version_id)
     before_by_id = {int(item["id"]): item for item in before_entries if item.get("id") is not None}
     candidate_by_id: Dict[int, Dict[str, Any]] = {}
     for index, entry in enumerate(entries):
@@ -445,7 +650,7 @@ async def apply_timetable_change(
         section_id = maps["sections"].get(normalize_code(entry.get("section")))
         if section_id is None:
             raise ValueError(f"Repair entry #{index} has an unknown section; no changes were applied.")
-        slot_key = _slot_key(entry)
+        slot_key = _slot_key(entry, maps)
         if slot_key is None or maps["slots"].get(slot_key) is None:
             raise ValueError(f"Repair entry #{index} has an invalid or unmapped time slot; no changes were applied.")
         if entry.get("room") not in (None, "") and maps["rooms"].get(normalize_code(entry.get("room"))) is None:
@@ -605,7 +810,7 @@ async def apply_timetable_change(
         row = row_map[entry_id]
         candidate_state = _repair_semantic_state(entry, maps)
         source_state = source_states[entry_id]
-        slot_key = _slot_key(entry)
+        slot_key = _slot_key(entry, maps)
         if not entry_id or slot_key is None:
             await db.rollback()
             raise ValueError("Repair candidate changed after preflight; no changes were applied.")
@@ -742,7 +947,9 @@ async def apply_timetable_change(
     cache_warning = None
     if commit:
         try:
-            await RedisCacheManager.invalidate_version_cache(version_id)
+            await RedisCacheManager.invalidate_version_cache(
+                version_id, institution_id=institution_id
+            )
         except Exception:
             cache_warning = "Mutation committed; cache invalidation failed and needs retry."
     return {
@@ -767,6 +974,7 @@ async def publish_schedule(
     notes: str = "",
     session_contract_snapshot: Optional[Dict[str, Any]] = None,
     solver_run_id: Optional[int] = None,
+    period_config_snapshot: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Save a validated candidate as a new draft version with its audit record.
@@ -785,6 +993,7 @@ async def publish_schedule(
     early_institution_id = (db.info.get("institution_id") if db is not None else None) or current_institution_id()
     if db is None or not early_institution_id:
         raise ValueError("Refusing to publish without an authenticated tenant scope.")
+    pending_source = None
     if source_version_id is not None:
         pending_source = (await db.execute(select(TimetableVersion).where(
             TimetableVersion.id == source_version_id,
@@ -792,6 +1001,18 @@ async def publish_schedule(
         ))).scalar_one_or_none()
         if pending_source is None:
             raise ValueError("Source timetable version is unavailable in the authenticated tenant.")
+        from app.services.wizard_generation_provenance import verify_period_config_snapshot
+        source_period_snapshot = pending_source.period_config_snapshot
+        if (
+            not verify_period_config_snapshot(source_period_snapshot)
+            or source_period_snapshot.get("institution_id") != int(early_institution_id)
+            or source_period_snapshot.get("academic_year_id") != int(pending_source.academic_year_id)
+        ):
+            raise ValueError(
+                "Refusing to create a timetable version from a source without a verified, matching "
+                "year/shift calendar snapshot. Generate or repair the source calendar first."
+            )
+        selected_period_snapshot = source_period_snapshot
         if is_provisional_class_coverage_version(pending_source):
             raise ValueError(
                 "Provisional class-coverage draft cannot be published; it requires an approved-policy, "
@@ -808,6 +1029,21 @@ async def publish_schedule(
                     "Room-pending class draft cannot be published; assign physical rooms to every entry "
                     "and pass the full hard-constraint validation first."
                 )
+    elif period_config_snapshot is not None:
+        selected_period_snapshot = await _bind_calendar_snapshot_to_time_slots(
+            db,
+            institution_id=int(early_institution_id),
+            snapshot=period_config_snapshot,
+        )
+    else:
+        selected_period_snapshot = None
+    candidate_academic_year_id = (
+        int(pending_source.academic_year_id)
+        if pending_source is not None
+        else int(selected_period_snapshot["academic_year_id"])
+        if selected_period_snapshot is not None
+        else None
+    )
     canonical_snapshot = None
     if session_contract_snapshot is not None:
         from app.services.session_compatibility_bridge import (
@@ -900,11 +1136,37 @@ async def publish_schedule(
             raise ValueError("Canonical calendar institution differs from the authenticated tenant.")
         if any(session.institution_id != institution_id for session in canonical_snapshot.sessions):
             raise ValueError("Canonical teaching-session institution differs from the authenticated tenant.")
+    if candidate_academic_year_id is None:
+        raise ValueError("Refusing to publish without an explicit academic-year calendar scope.")
     section_rows = (await db.execute(
-        select(Section).where(Section.institution_id == institution_id, Section.is_active.is_(True))
+        select(Section).where(
+            Section.institution_id == institution_id,
+            Section.is_active.is_(True),
+            Section.academic_year_id == candidate_academic_year_id,
+        )
     )).scalars().all()
+    snapshot_shifts = (
+        {str(shift).strip().upper() for shift in selected_period_snapshot.get("shift_calendars", {})}
+        if selected_period_snapshot.get("schema_version") == 2
+        else {str(selected_period_snapshot.get("shift_code") or "").strip().upper()}
+    )
+    from app.models.campus import SectionProfile
+    section_profiles = (await db.execute(select(SectionProfile).where(
+        SectionProfile.institution_id == institution_id,
+        SectionProfile.section_id.in_([int(row.id) for row in section_rows]),
+    ))).scalars().all() if section_rows else []
+    profiles_by_section = {int(row.section_id): row for row in section_profiles}
+    section_rows = [
+        row for row in section_rows
+        if str(getattr(profiles_by_section.get(int(row.id)), "shift_code", None) or "REGULAR").strip().upper()
+        in snapshot_shifts
+    ]
+    scoped_section_ids = {int(row.id) for row in section_rows}
     section_subject_rows = (await db.execute(
-        select(SectionSubject).where(SectionSubject.institution_id == institution_id)
+        select(SectionSubject).where(
+            SectionSubject.institution_id == institution_id,
+            SectionSubject.section_id.in_(scoped_section_ids),
+        )
     )).scalars().all()
     if not section_rows or not section_subject_rows:
         raise ValueError("Refusing to publish: tenant curriculum demand is unavailable for exact reconciliation.")
@@ -969,6 +1231,8 @@ async def publish_schedule(
     if len(policy_year_ids) != 1:
         raise ValueError("Refusing to publish: policy compilation requires a single academic-year scope.")
     policy_year_id = next(iter(policy_year_ids))
+    if policy_year_id != candidate_academic_year_id:
+        raise ValueError("Refusing to publish: candidate calendar and curriculum academic years differ.")
     policy_programs, policy_components = await resolve_policy_scope_dimensions(
         db, section_rows, validation_entries,
     )
@@ -991,16 +1255,55 @@ async def publish_schedule(
             "Refusing to publish: the independent hard-constraint matrix "
             f"cannot be evaluated because approved policy compilation failed: {exc}"
         ) from exc
-    from app.services.academic_policy_solver_bridge import policy_topic_execution_coverage
-    institution_calendar_coordinates = {
-        (str(day).strip().upper()[:3], int(period))
-        for day, period in (await db.execute(
-            select(TimeSlot.day, TimeSlot.period).where(
-                TimeSlot.institution_id == institution_id,
-                TimeSlot.period.is_not(None),
-            )
-        )).all()
-    }
+    from app.services.academic_policy_solver_bridge import (
+        policy_topic_execution_coverage,
+        relief_faculty_map_from_policy_execution_snapshot,
+    )
+    # Policy executability must be judged against the same calendar used to
+    # resolve candidate entries. Tenant-wide TimeSlots can include other years
+    # and shifts, whose coordinates do not make this version's policy windows
+    # schedulable.
+    maps = await resolve_lookup_maps(
+        db,
+        institution_id=institution_id,
+        version_id=source_version_id,
+        period_config_snapshot=(selected_period_snapshot if source_version_id is None else None),
+    )
+    institution_calendar_coordinates = set(maps["slot_by_id"].values())
+    source_constraint_snapshot = (
+        pending_source.constraint_config_snapshot
+        if source_version_id is not None and pending_source is not None
+        and isinstance(pending_source.constraint_config_snapshot, dict)
+        else {}
+    )
+    policy_execution_inputs = source_constraint_snapshot.get("policy_execution_inputs_v1", {})
+    try:
+        eligible_faculty_by_id = relief_faculty_map_from_policy_execution_snapshot(
+            policy_execution_inputs,
+            approved_policy_sha256=approved_policy_snapshot.policy_sha256,
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(
+            "Refusing to publish because the source draft's immutable RELIEF execution manifest is invalid: "
+            f"{exc}"
+        ) from exc
+    # Reconstruct the same tenant-scoped eligibility inputs used by the
+    # wizard. TAS coverage depends on physical room compatibility/capacity and
+    # the selected sections' canonical strengths; omitting them made a valid
+    # approved joint-session policy appear unwired at publication time.
+    available_rooms = (await db.execute(select(Room).where(
+        Room.institution_id == institution_id,
+        Room.is_available.is_(True),
+    ))).scalars().all()
+    policy_rooms = [
+        {
+            "code": str(room.code),
+            "room_type": str(room.room_type or ""),
+            "capacity": int(room.capacity) if room.capacity is not None else None,
+            "gpu_capable": bool(room.gpu_capable),
+        }
+        for room in available_rooms
+    ]
     topic_coverage = policy_topic_execution_coverage(
         approved_policy_snapshot,
         section_ids={int(row.id) for row in section_rows},
@@ -1009,6 +1312,13 @@ async def publish_schedule(
         section_years_by_id={int(row.id): int(row.year_level) for row in section_rows
                              if row.year_level is not None},
         section_subjects=canonical_demands,
+        rooms=policy_rooms,
+        section_enrollments_by_id={
+            int(row.id): int(row.strength)
+            for row in section_rows
+            if row.strength is not None
+        },
+        eligible_faculty_by_id=eligible_faculty_by_id,
         calendar_coordinates=institution_calendar_coordinates,
     )
     if topic_coverage["blockers"]:
@@ -1023,7 +1333,11 @@ async def publish_schedule(
     publication_matrix = ConflictChecker().generate_constraint_satisfaction_matrix(
         validation_entries,
         demand_ledger=demand_report,
-        context={"approved_policy_snapshot": approved_policy_snapshot},
+        context={
+            "approved_policy_snapshot": approved_policy_snapshot,
+            "credits_source_manifest": topic_coverage.get("credits_source_manifest"),
+            "relief_source_manifest": topic_coverage.get("relief_source_manifest"),
+        },
     )
     if not publication_matrix.get("is_valid", False):
         unevaluated = [
@@ -1041,7 +1355,9 @@ async def publish_schedule(
 
     # Resolve and validate every required foreign-key mapping before creating the
     # version row. Publishing a partial timetable is never a successful publish.
-    maps = await resolve_lookup_maps(db, institution_id=institution_id)
+    # Drafts derived from a timetable must resolve coordinates against that
+    # version's immutable calendar snapshot, never whichever tenant slot row
+    # happened to be loaded last. Initial legacy imports retain global REGULAR.
     unresolved_entries = []
     canonical_rows_by_key = (
         {row.legacy_row_key: row for row in canonical_snapshot.legacy_rows}
@@ -1061,7 +1377,7 @@ async def publish_schedule(
         section_id = int(supplied_section_id) if supplied_section_id is not None else maps["sections"].get(section_code)
         if section_id is not None and section_id not in maps["section_by_id"]:
             section_id = None
-        slot_key = _slot_key(entry)
+        slot_key = _slot_key(entry, maps)
         slot_id = maps["slots"].get(slot_key) if slot_key else None
         supplied_slot_id = entry.get("time_slot_id")
         if supplied_slot_id is not None and (slot_id is None or int(supplied_slot_id) != int(slot_id)):
@@ -1119,6 +1435,14 @@ async def publish_schedule(
             f"could not be mapped. Examples: {examples}"
         )
 
+    if source_version_id is None:
+        if selected_period_snapshot is None:
+            await db.rollback()
+            raise ValueError(
+                "Refusing to create a timetable version without a source version or a verified "
+                "year/shift calendar snapshot."
+            )
+
     existing = (
         await db.execute(
             select(TimetableVersion).where(
@@ -1142,14 +1466,14 @@ async def publish_schedule(
             raise ValueError("Source timetable version is unavailable in the authenticated tenant.")
         target_academic_year_id = int(source.academic_year_id)
     else:
-        current_years = (await db.execute(select(AcademicYear).where(
+        target_academic_year_id = int(selected_period_snapshot["academic_year_id"])
+        year_exists = await db.scalar(select(AcademicYear.id).where(
             AcademicYear.institution_id == institution_id,
-            AcademicYear.is_current.is_(True),
-        ).order_by(AcademicYear.id.asc()))).scalars().all()
-        if len(current_years) != 1:
+            AcademicYear.id == target_academic_year_id,
+        ).limit(1))
+        if year_exists is None:
             await db.rollback()
-            raise ValueError("Refusing to publish: tenant current academic year is missing or ambiguous.")
-        target_academic_year_id = int(current_years[0].id)
+            raise ValueError("Refusing to publish: selected calendar academic year is unavailable in this tenant.")
     if canonical_snapshot is not None:
         if source is None:
             await db.rollback()
@@ -1180,6 +1504,7 @@ async def publish_schedule(
         is_current=False,
         solver_run_id=int(solver_run_id) if solver_run_id is not None else None,
         source="agent",
+        period_config_snapshot=selected_period_snapshot,
         notes=notes or f"Published by agent session {session_id}",
         constraint_config_snapshot={
             "approved_policy_sha256": approved_policy_snapshot.policy_sha256,
@@ -1202,7 +1527,7 @@ async def publish_schedule(
     for entry in entries:
         supplied_section_id = entry.get("section_id")
         section_id = int(supplied_section_id) if supplied_section_id is not None else maps["sections"].get(normalize_code(entry.get("section")))
-        slot_key = _slot_key(entry)
+        slot_key = _slot_key(entry, maps)
         slot_id = maps["slots"].get(slot_key) if slot_key else None
         supplied_slot_id = entry.get("time_slot_id")
         if supplied_slot_id is not None and int(supplied_slot_id) != int(slot_id or -1):
@@ -1375,7 +1700,9 @@ async def publish_schedule(
         raise
     warnings = []
     try:
-        await RedisCacheManager.invalidate_version_cache(committed_version_id)
+        await RedisCacheManager.invalidate_version_cache(
+            committed_version_id, institution_id=institution_id
+        )
     except Exception:
         warnings.append("Draft committed; cache invalidation failed and requires retry.")
     try:
@@ -1420,12 +1747,20 @@ async def assign_faculty_to_entry(
     if type(expected_version_token) is not int or expected_version_token < 1:
         raise ValueError("A positive expected_version_token is required")
 
+    from app.core.tenant_context import current_institution_id
+    tenant_id = (getattr(db, "info", {}) or {}).get("institution_id") or current_institution_id()
+    if type(tenant_id) is not int or tenant_id < 1:
+        raise ValueError("Authenticated institution context is required for faculty assignment.")
+
     # Read the immutable version key first, then serialize every read/check/write
     # on this version. Re-read and lock the row only after taking the version lock.
     version_id = (
         await db.execute(
             select(TimetableEntry.timetable_version_id)
-            .where(TimetableEntry.id == entry_id)
+            .where(
+                TimetableEntry.institution_id == tenant_id,
+                TimetableEntry.id == entry_id,
+            )
         )
     ).scalar_one_or_none()
     if version_id is None:
@@ -1435,7 +1770,11 @@ async def assign_faculty_to_entry(
     row = (
         await db.execute(
             select(TimetableEntry)
-            .where(TimetableEntry.id == entry_id, TimetableEntry.timetable_version_id == version_id)
+            .where(
+                TimetableEntry.institution_id == tenant_id,
+                TimetableEntry.id == entry_id,
+                TimetableEntry.timetable_version_id == version_id,
+            )
             .with_for_update()
         )
     ).scalar_one_or_none()
@@ -1450,7 +1789,10 @@ async def assign_faculty_to_entry(
     await assert_legacy_mutation_supported(db, int(row.timetable_version_id))
 
     faculty_rows = (
-        await db.execute(select(Faculty).where(Faculty.id.in_(faculty_ids)))
+        await db.execute(select(Faculty).where(
+            Faculty.institution_id == tenant_id,
+            Faculty.id.in_(faculty_ids),
+        ))
     ).scalars().all()
     if len(faculty_rows) != len(set(faculty_ids)):
         missing = sorted(set(faculty_ids) - {int(f.id) for f in faculty_rows})
@@ -1483,6 +1825,7 @@ async def assign_faculty_to_entry(
     existing_facs = (
         await db.execute(
             select(TimetableEntryFaculty).where(
+                TimetableEntryFaculty.institution_id == tenant_id,
                 TimetableEntryFaculty.timetable_entry_id == row.id
             )
         )
@@ -1511,7 +1854,9 @@ async def assign_faculty_to_entry(
         commit=False,
     )
     await db.commit()
-    warnings = await _invalidate_version_cache_after_commit(row.timetable_version_id)
+    warnings = await _invalidate_version_cache_after_commit(
+        row.timetable_version_id, institution_id=tenant_id
+    )
     return {
         "status": "assigned", "entry_id": row.id, "faculty": ordered_names,
         "version_token": row.version_token, "warnings": warnings,
@@ -1528,25 +1873,40 @@ async def create_timetable_entry(
     room: str,
     entry_type: str = "L",
     faculty_ids: Optional[List[int]] = None,
-    version_id: int = 5,
+    version_id: Optional[int] = None,
+    shift_code: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Create a brand new class slot, refusing any placement that clashes."""
     from app.services.tool_registry import ToolRegistry
 
     started = time.time()
+    if type(version_id) is not int or version_id < 1:
+        raise ValueError("A positive timetable version_id is required to create an entry.")
+    from app.core.tenant_context import current_institution_id
+    institution_id = (db.info.get("institution_id") if db is not None else None) or current_institution_id()
+    if type(institution_id) is not int or institution_id < 1:
+        raise ValueError("Authenticated institution scope is required to create a timetable entry.")
     from app.services.advisory_lock_manager import AdvisoryLockManager
     await AdvisoryLockManager.acquire_version_lock_now(db, version_id)
     from app.services.session_compatibility_bridge import assert_legacy_mutation_supported
     await assert_legacy_mutation_supported(db, version_id)
-    maps = await resolve_lookup_maps(db)
+    maps = await resolve_lookup_maps(
+        db, institution_id=institution_id, version_id=version_id
+    )
 
     section_id = maps["sections"].get(normalize_code(section))
     if section_id is None:
         raise ValueError(f"Unknown section: {section}")
 
-    slot_id = maps["slots"].get((day.upper()[:3], period))
+    slot_id = maps["slots"].get(_slot_key({
+        "section": section,
+        "day": day,
+        "period": period,
+        "shift_code": shift_code,
+    }, maps))
     if slot_id is None:
-        raise ValueError(f"Unknown time slot: {day} P{period}")
+        suffix = f" shift {shift_code}" if shift_code else ""
+        raise ValueError(f"Unknown or ambiguous time slot: {day} P{period}{suffix}")
 
     room_id = maps["rooms"].get(normalize_code(room))
     if room_id is None:
@@ -1579,6 +1939,7 @@ async def create_timetable_entry(
             "section": section,
             "day": day.upper()[:3],
             "period": period,
+            "shift_code": shift_code or maps.get("section_shift_by_id", {}).get(int(section_id)),
             "subject": subject,
             "room": room,
             "faculty": faculty_names,
@@ -1633,7 +1994,9 @@ async def create_timetable_entry(
         commit=False,
     )
     await db.commit()
-    warnings = await _invalidate_version_cache_after_commit(version_id)
+    warnings = await _invalidate_version_cache_after_commit(
+        version_id, institution_id=institution_id
+    )
     return {
         "status": "created",
         "entry_id": row.id,
@@ -1710,6 +2073,8 @@ async def delete_timetable_entry(
         commit=False,
     )
     await db.commit()
-    warnings = await _invalidate_version_cache_after_commit(version_id)
+    warnings = await _invalidate_version_cache_after_commit(
+        version_id, institution_id=institution_id
+    )
     return {"status": "deleted", "entry_id": entry_id, "version_id": version_id, "warnings": warnings}
 

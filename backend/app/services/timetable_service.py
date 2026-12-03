@@ -455,11 +455,48 @@ class TimetableService:
         db: Optional[AsyncSession],
         faculty_id: Optional[int] = None,
         faculty_name: Optional[str] = None,
-        version_id: int = 5
+        version_id: Optional[int] = 5
     ) -> Dict[str, Any]:
         """Fetch weekly teaching schedule specifically for a single faculty member."""
-        actual_v_id = await TimetableService._resolve_version_id(db, version_id) if db else version_id
-        target_vid = actual_v_id or version_id or 5
+        from app.core.tenant_context import current_institution_id
+
+        tenant_id = (
+            (db.info.get("institution_id") if db is not None else None)
+            or current_institution_id()
+        )
+        actual_v_id = (
+            await TimetableService._resolve_version_id(
+                db, version_id, institution_id=tenant_id
+            )
+            if db
+            else version_id
+        )
+        dialect_name = getattr(
+            getattr(getattr(db, "bind", None), "dialect", None), "name", None
+        ) if db is not None else None
+
+        def empty_result() -> Dict[str, Any]:
+            return {
+                "faculty_id": faculty_id,
+                "faculty_name": faculty_name or "Faculty Member",
+                "designation": "Assistant Professor",
+                "max_hours_per_week": 16,
+                "assigned_hours": 0,
+                "count": 0,
+                "entries": [],
+                "slots": [],
+            }
+
+        # An explicit ID that is absent from the active tenant is a failed
+        # object reference. Never fall back to that raw ID for a global Redis
+        # read; the cache is shared across tenants.
+        if db is not None and actual_v_id is None and tenant_id is not None:
+            return empty_result()
+        if db is not None and tenant_id is None and dialect_name != "sqlite":
+            # A production database read without an authenticated tenant is
+            # never permitted to use the unscoped legacy fallback.
+            return empty_result()
+        target_vid = actual_v_id if actual_v_id is not None else (version_id or 5)
 
         result = []
         target_name = faculty_name or ""
@@ -495,12 +532,22 @@ class TimetableService:
         if db is not None:
             try:
                 if faculty_id and not target_name:
-                    fac_res = await db.execute(select(Faculty).where(Faculty.id == faculty_id))
+                    faculty_stmt = select(Faculty).where(Faculty.id == faculty_id)
+                    if tenant_id is not None:
+                        faculty_stmt = faculty_stmt.where(Faculty.institution_id == tenant_id)
+                    fac_res = await db.execute(faculty_stmt)
                     fac_obj = fac_res.scalar_one_or_none()
                     if fac_obj:
                         target_name = fac_obj.name
+                    elif tenant_id is not None:
+                        # A tenant cannot resolve another tenant's faculty ID.
+                        # Do not use that ID to filter shared cache contents.
+                        return empty_result()
                 elif target_name and not faculty_id:
-                    fac_res = await db.execute(select(Faculty).where(Faculty.name.ilike(f"%{target_name}%")))
+                    faculty_stmt = select(Faculty).where(Faculty.name.ilike(f"%{target_name}%"))
+                    if tenant_id is not None:
+                        faculty_stmt = faculty_stmt.where(Faculty.institution_id == tenant_id)
+                    fac_res = await db.execute(faculty_stmt)
                     fac_obj = fac_res.scalars().first()
                     if fac_obj:
                         faculty_id = fac_obj.id
@@ -509,6 +556,15 @@ class TimetableService:
 
         # 1. Fast L1 Cache check: Slice from full cached version if available
         full_cached = await RedisCacheManager.get_version_timetable(target_vid)
+        if db is not None and tenant_id is not None and full_cached is not None:
+            cached_version_id = full_cached.get("version_id")
+            cache_matches_scope = (
+                full_cached.get("institution_id") == tenant_id
+                and cached_version_id is not None
+                and str(cached_version_id) == str(target_vid)
+            )
+            if not cache_matches_scope:
+                full_cached = None
         if full_cached and full_cached.get("entries"):
             for e in full_cached["entries"]:
                 e_fids = e.get("faculty_ids") or []
@@ -549,6 +605,8 @@ class TimetableService:
                         selectinload(TimetableEntry.faculty_assignments).selectinload(TimetableEntryFaculty.faculty)
                     )\
                     .where(TimetableEntry.timetable_version_id == target_vid)
+                if tenant_id is not None:
+                    stmt = stmt.where(TimetableEntry.institution_id == tenant_id)
 
                 res = await db.execute(stmt)
                 entries = res.scalars().all()
@@ -560,11 +618,19 @@ class TimetableService:
                 }
                 faculty_names_by_id: Dict[int, str] = {}
                 if needed_ids:
-                    fac_res2 = await db.execute(select(Faculty).where(Faculty.id.in_(needed_ids)))
+                    faculty_stmt = select(Faculty).where(Faculty.id.in_(needed_ids))
+                    if tenant_id is not None:
+                        faculty_stmt = faculty_stmt.where(Faculty.institution_id == tenant_id)
+                    fac_res2 = await db.execute(faculty_stmt)
                     faculty_names_by_id = {f.id: f.name for f in fac_res2.scalars().all()}
 
                 for e in entries:
-                    fac_names = [fa.faculty.name for fa in e.faculty_assignments if fa.faculty]
+                    fac_names = [
+                        fa.faculty.name
+                        for fa in e.faculty_assignments
+                        if fa.faculty
+                        and (tenant_id is None or fa.faculty.institution_id == tenant_id)
+                    ]
                     e_fids = e.faculty_ids if isinstance(e.faculty_ids, list) else ([e.faculty_ids] if e.faculty_ids else [])
                     if not fac_names and e_fids:
                         fac_names = [faculty_names_by_id[fid] for fid in e_fids if fid in faculty_names_by_id]
@@ -649,8 +715,19 @@ class TimetableService:
         if db is not None:
             try:
                 from app.models.room import Room
-                room_result = await db.execute(select(Room).where(func.upper(Room.code) == norm_code))
-                room = room_result.scalar_one_or_none()
+                from app.core.tenant_context import current_institution_id
+
+                tenant_id = db.info.get("institution_id") or current_institution_id()
+                if type(tenant_id) is int and tenant_id >= 1:
+                    room_result = await db.execute(
+                        select(Room).where(
+                            func.upper(Room.code) == norm_code,
+                            Room.institution_id == tenant_id,
+                        )
+                    )
+                    room = room_result.scalar_one_or_none()
+                else:
+                    room = None
                 if room:
                     accepted_codes.update(str(alias).strip().upper() for alias in (room.aliases or []) if alias)
             except Exception as ex:
@@ -695,11 +772,35 @@ class TimetableService:
         new_room_id: Optional[int] = None
     ) -> Optional[TimetableEntry]:
         """Update a specific entry slot assignment asynchronously with pessimistic row locking and transactional conflict validation."""
+        # Resolve the version first, then acquire the same lock used by publish
+        # before taking the entry row lock or mutating output. Recheck after the
+        # row lock so a concurrent move cannot leave us holding the wrong lock.
+        version_res = await db.execute(
+            select(TimetableEntry.institution_id, TimetableEntry.timetable_version_id)
+            .where(TimetableEntry.id == entry_id)
+        )
+        version_binding = version_res.one_or_none()
+        if version_binding is None:
+            return None
+        bound_institution_id, bound_version_id = map(int, version_binding)
+        from app.services.timetable_output_integrity import lock_timetable_output_version
+        await lock_timetable_output_version(
+            db,
+            institution_id=bound_institution_id,
+            version_id=bound_version_id,
+        )
+
         stmt = select(TimetableEntry).where(TimetableEntry.id == entry_id).with_for_update()
         res = await db.execute(stmt)
         entry = res.scalar_one_or_none()
         if not entry:
             return None
+        if (
+            int(entry.institution_id) != bound_institution_id
+            or int(entry.timetable_version_id) != bound_version_id
+        ):
+            await db.rollback()
+            raise ValueError("Timetable entry moved to another version while acquiring the output lock; retry the edit.")
 
         from app.services.session_compatibility_bridge import assert_legacy_mutation_supported
         await assert_legacy_mutation_supported(db, int(entry.timetable_version_id))
@@ -729,7 +830,10 @@ class TimetableService:
             entry.version_token = (entry.version_token or 1) + 1
 
         await db.commit()
-        await RedisCacheManager.invalidate_version_cache(entry.timetable_version_id)
+        await RedisCacheManager.invalidate_version_cache(
+            entry.timetable_version_id,
+            institution_id=getattr(entry, "institution_id", None),
+        )
         await db.refresh(entry)
 
         # GAP 11b: Trigger TargetedTimetableNotificationAgent on slot update
@@ -762,14 +866,20 @@ class TimetableService:
     @staticmethod
     async def check_data_integrity(db: AsyncSession, version_id: Optional[int] = None) -> Dict[str, Any]:
         """Performs startup data integrity audit resolving raw text fields to database FK relations."""
-        if version_id is None:
-            res_v = await db.execute(
-                select(TimetableVersion)
-                .where(TimetableVersion.is_current == True)
-                .order_by(TimetableVersion.id.desc())
-            )
-            curr = res_v.scalars().first()
-            version_id = curr.id if curr else 5
+        if version_id is not None and (type(version_id) is not int or version_id < 1):
+            raise ValueError("version_id must be a positive integer")
+        version_id = await TimetableService._resolve_version_id(db, version_id)
+        if type(version_id) is not int or version_id < 1:
+            return {
+                "status": "UNAVAILABLE",
+                "version_id": None,
+                "total_entries": 0,
+                "physical_entries_count": 0,
+                "room_resolution_pct": None,
+                "faculty_resolution_pct": None,
+                "missing_room_fk_count": None,
+                "missing_faculty_fk_count": None,
+            }
 
         tt_data = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
         entries = tt_data.get("entries", [])

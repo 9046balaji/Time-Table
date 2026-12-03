@@ -155,8 +155,9 @@ def test_scoped_policy_is_not_applied_without_full_program_component_context():
     ("BELL_TIMES", {"working_days": ["MON"], "daily_periods": 2,
                     "periods": [{"day": "MON", "period": 1}]}),
     ("YEAR3_SL", {"applicable": True, "allowed_slots": [{"day": "MON", "period": 9}]}),
+    ("YEAR3_SL", {"applicable": True, "allowed_slots": [{"day": "MON", "period": 1}]}),
     ("YEAR3_SL", {"applicable": True, "allowed_slots": [{"day": "MON", "period": 1}, {"day": "MON", "period": 1}]}),
-    ("YEAR4_SL", {"applicable": True, "allowed_slots": [{"day": "SAT", "period": 1}]}),
+    ("YEAR4_SL", {"applicable": True, "allowed_slots": [{"day": "SAT", "period": 6}]}),
     ("MINORS", {"applicable": True, "weekdays": ["SUNDAY"], "periods": [7]}),
     ("MINORS", {"applicable": True, "weekdays": ["WED", "Wednesday"], "periods": [7]}),
     ("MINORS", {"applicable": True, "weekdays": ["WED"], "periods": [True]}),
@@ -188,6 +189,132 @@ def test_minors_approved_window_is_typed_and_canonicalized_before_digest_use():
     )
     assert compiled["weekdays"] == ["THU", "WED"]
     assert compiled["periods"] == [7, 8]
+
+
+@pytest.mark.no_db
+def test_bell_times_accepts_sunday_and_period_nine_with_exact_grid():
+    working_days = ["SUN", "MON"]
+    periods_per_day = 9
+    compiled = _validate_policy_parameters("BELL_TIMES", {
+        "working_days": working_days,
+        "daily_periods": periods_per_day,
+        "periods": [
+            {"day": day, "period": period}
+            for day in working_days
+            for period in range(1, periods_per_day + 1)
+        ],
+    })
+    assert compiled["working_days"] == working_days
+    assert {tuple((row["day"], row["period"])) for row in compiled["periods"]} == {
+        (day, period)
+        for day in working_days
+        for period in range(1, periods_per_day + 1)
+    }
+
+
+@pytest.mark.no_db
+def test_bell_times_accepts_independent_shift_grids():
+    compiled = _validate_policy_parameters("BELL_TIMES", {
+        "shift_calendars": {
+            "morning": {
+                "working_days": ["MON", "WED"],
+                "daily_periods": 3,
+                "periods": [
+                    {"day": day, "period": period}
+                    for day, count in [("MON", 3), ("WED", 2)]
+                    for period in range(1, count + 1)
+                ],
+            },
+            "Evening": {
+                "working_days": ["TUE"],
+                "daily_periods": 1,
+                "periods": [{"day": "TUE", "period": 1}],
+            },
+        },
+    })
+
+    assert set(compiled["shift_calendars"]) == {"MORNING", "EVENING"}
+    assert compiled["shift_calendars"]["MORNING"]["working_days"] == ["MON", "WED"]
+    assert compiled["shift_calendars"]["EVENING"]["periods"] == [{"day": "TUE", "period": 1}]
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize(
+    ("periods", "daily_periods", "message"),
+    [
+        ([{"day": "MON", "period": 1}, {"day": "MON", "period": 3}], 3, "contiguous"),
+        ([{"day": "MON", "period": 1}], 2, "largest configured"),
+    ],
+)
+def test_bell_times_rejects_holes_or_wrong_maximum(periods, daily_periods, message):
+    with pytest.raises(IncompleteAcademicPolicy, match=message):
+        _validate_policy_parameters("BELL_TIMES", {
+            "shift_calendars": {"MORNING": {
+                "working_days": ["MON"],
+                "daily_periods": daily_periods,
+                "periods": periods,
+            }},
+        })
+
+
+@pytest.mark.no_db
+def test_bell_times_rejects_duplicate_shift_keys_after_normalization():
+    grid = {"working_days": ["MON"], "daily_periods": 1, "periods": [{"day": "MON", "period": 1}]}
+    with pytest.raises(IncompleteAcademicPolicy, match="unique"):
+        _validate_policy_parameters("BELL_TIMES", {
+            "shift_calendars": {"morning": grid, " MORNING ": grid},
+        })
+
+
+@pytest.mark.no_db
+def test_bell_times_conflict_check_resolves_candidate_section_shift():
+    from app.services.academic_policy_compiler import ApprovedAcademicPolicySnapshot
+
+    snapshot = ApprovedAcademicPolicySnapshot(
+        institution_id=7,
+        academic_year_id=2026,
+        as_of=date.today(),
+        policies={"BELL_TIMES": {"parameters": {
+            "shift_calendars": {
+                "MORNING": {"periods": [{"day": "MON", "period": 1}]},
+                "EVENING": {"periods": [{"day": "TUE", "period": 1}]},
+            },
+        }}},
+        policy_sha256="test-digest",
+    )
+    common = {
+        "institution_id": 7, "academic_year_id": 2026, "period": 1,
+        "subject": "SUBJECT", "faculty": "FACULTY", "room": "ROOM",
+    }
+    rows = [
+        {**common, "section": "M", "section_id": 1, "day": "MON"},
+        {**common, "section": "E", "section_id": 2, "day": "MON"},
+    ]
+
+    matrix = ConflictChecker().generate_constraint_satisfaction_matrix(rows, context={
+        "approved_policy_snapshot": snapshot,
+        "section_shift_codes_by_name": {"M": "MORNING", "E": "EVENING"},
+    })
+
+    assert matrix["rules"]["P02-BELL-TIMES"]["status"] == "FAIL"
+    assert matrix["rules"]["P02-BELL-TIMES"]["violations_count"] == 1
+    assert "shift EVENING" in matrix["rules"]["P02-BELL-TIMES"]["details"][0]
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize("mutate", ["duplicate", "out_of_range"])
+def test_bell_times_still_rejects_duplicate_or_out_of_range_grid_coordinates(mutate):
+    periods = [{"day": "SUN", "period": period} for period in range(1, 10)]
+    if mutate == "duplicate":
+        periods[-1] = {"day": "SUN", "period": 8}
+    else:
+        periods[-1] = {"day": "SUN", "period": 17}
+    with pytest.raises(IncompleteAcademicPolicy):
+        _validate_policy_parameters("BELL_TIMES", {
+            "working_days": ["SUN"],
+            "daily_periods": 9,
+            "periods": periods,
+        })
 
 
 @pytest.mark.no_db
@@ -484,13 +611,14 @@ def test_independent_year_four_sl_split_window_rejects_out_of_window_row():
         policies={"YEAR4_SL": {"parameters": {
             "applicable": True,
             "allowed_slots": [
-                {"day": "MON", "period": 1}, {"day": "MON", "period": 2},
-                {"day": "SAT", "period": 6}, {"day": "SAT", "period": 7}, {"day": "SAT", "period": 8},
+                {"day": day, "period": period}
+                for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT")
+                for period in (1, 2)
             ],
         }}}, policy_sha256="synthetic-test-digest",
     )
     row = {
-        "day": "SAT", "period": 6, "section": "IV SYNTH-A", "section_id": 40,
+        "day": "SAT", "period": 1, "section": "IV SYNTH-A", "section_id": 40,
         "institution_id": 1, "academic_year_id": 1, "subject_code": "SL_EL",
         "subject_type": "SL_EL", "faculty": "Synthetic Faculty", "faculty_id": 10,
         "room": "SYNTH-R", "room_capacity": 80, "student_count": 20,
@@ -499,7 +627,7 @@ def test_independent_year_four_sl_split_window_rejects_out_of_window_row():
         [row], context={"approved_policy_snapshot": snapshot, "section_years_by_id": {40: 4}},
     )
     invalid = ConflictChecker().generate_constraint_satisfaction_matrix(
-        [{**row, "day": "TUE", "period": 3}],
+        [{**row, "day": "SAT", "period": 6}],
         context={"approved_policy_snapshot": snapshot, "section_years_by_id": {40: 4}},
     )
     assert valid["rules"]["P02-YEAR4_SL"]["status"] == "PASS"
@@ -585,6 +713,56 @@ def test_independent_credit_reconciliation_reuses_exact_idp_to_lecture_alias_onl
     assert len(exact["rules"]["P02-CREDITS"]["identity_alias_matches"]) == 2
     assert near_miss["rules"]["P02-CREDITS"]["status"] == "FAIL"
     assert near_miss["rules"]["P02-CREDITS"]["violations_count"] == 3
+
+
+@pytest.mark.no_db
+def test_relief_manifest_round_trips_from_immutable_policy_execution_snapshot():
+    from app.services.academic_policy_compiler import ApprovedAcademicPolicySnapshot
+    from app.services.academic_policy_solver_bridge import (
+        build_policy_execution_inputs_snapshot,
+        build_relief_faculty_manifest,
+        policy_topic_execution_coverage,
+        relief_faculty_map_from_policy_execution_snapshot,
+        relief_manifest_sha256,
+    )
+
+    approved_digest = "approved-policy-snapshot-v1"
+    manifest = [{"faculty_id": 10, "cadre": "SYNTHETIC", "relief_periods": 2}]
+    source = build_policy_execution_inputs_snapshot(
+        approved_policy_sha256=approved_digest,
+        relief_source_manifest=manifest,
+    )
+    eligible = relief_faculty_map_from_policy_execution_snapshot(
+        source, approved_policy_sha256=approved_digest,
+    )
+    assert build_relief_faculty_manifest(eligible) == manifest
+    assert relief_faculty_map_from_policy_execution_snapshot(
+        source, approved_policy_sha256="different-approved-policy",
+    ) == {}
+
+    snapshot = ApprovedAcademicPolicySnapshot(
+        institution_id=1, academic_year_id=1, as_of=date.today(),
+        policies={"RELIEF": {"parameters": {
+            "unit": "weekly_contact_periods", "coverage_scope": "all_solver_eligible_faculty",
+            "faculty_count": 1, "faculty_manifest_sha256": relief_manifest_sha256(manifest),
+            "limits_by_cadre": {"SYNTHETIC": {"weekly_limit": 8}},
+            "source_ref": "synthetic://relief/source-manifest",
+        }}}, policy_sha256=approved_digest,
+    )
+    coverage = policy_topic_execution_coverage(
+        snapshot, section_ids={1}, section_subjects=[], calendar_coordinates=set(),
+        eligible_faculty_by_id=eligible, total_active_sections=1,
+    )
+    relief = next(item for item in coverage["topics"] if item["topic"] == "RELIEF")
+    assert relief["solver"] == "CONNECTED"
+    assert relief["independent"] == "CONNECTED"
+    assert not any(item["topic"] == "RELIEF" for item in coverage["blockers"])
+
+    with pytest.raises(ValueError, match="snapshot digest is invalid"):
+        relief_faculty_map_from_policy_execution_snapshot(
+            {**source, "relief_manifest_sha256": "F" * 64},
+            approved_policy_sha256=approved_digest,
+        )
 
 
 @pytest.mark.no_db

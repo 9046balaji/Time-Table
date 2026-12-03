@@ -42,7 +42,8 @@ async def test_p03_authenticated_postgres_preview_is_tenant_scoped_and_read_only
     url = os.environ.get("MASTER_TEST_POSTGRES_URL")
     assert url, "Use the automatic router to provision the disposable master PostgreSQL server"
     parsed = make_url(url)
-    assert (parsed.host in {"127.0.0.1", "localhost"} and parsed.port == 15433
+    assert (parsed.host in {"127.0.0.1", "localhost"}
+            and parsed.port == int(os.getenv("TIMETABLE_TEST_POSTGRES_PORT", "15433"))
             and parsed.database == "master_test" and parsed.username == "codex"), "Only disposable master PostgreSQL is permitted"
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     config.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
@@ -309,7 +310,8 @@ async def test_p03_activation_requires_exact_demand_and_preserves_current_until_
 
     raw_url = os.environ["MASTER_TEST_POSTGRES_URL"]
     parsed = make_url(raw_url)
-    assert (parsed.host in {"127.0.0.1", "localhost"} and parsed.port == 15433
+    assert (parsed.host in {"127.0.0.1", "localhost"}
+            and parsed.port == int(os.getenv("TIMETABLE_TEST_POSTGRES_PORT", "15433"))
             and parsed.database == "master_test" and parsed.username == "codex"), \
         "Activation gate regression may only use the disposable master PostgreSQL database"
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))

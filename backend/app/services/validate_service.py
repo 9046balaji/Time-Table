@@ -3,6 +3,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.services.timetable_service import TimetableService
 from backend.solver.conflict_checker import ConflictChecker
 
+_VALIDATION_DAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+
 
 class ValidateService:
     @staticmethod
@@ -46,7 +48,16 @@ class ValidateService:
                 if d.clash_type in ("ROOM", "FACULTY") and d.is_violation
             ]
 
-            clash_dist = {d: {"day": d, "roomClashes": 0, "facultyClashes": 0, "sectionClashes": 0, "total": 0} for d in ["MON", "TUE", "WED", "THU", "FRI", "SAT"]}
+            clash_dist = {
+                day: {
+                    "day": day,
+                    "roomClashes": 0,
+                    "facultyClashes": 0,
+                    "sectionClashes": 0,
+                    "total": 0,
+                }
+                for day in _VALIDATION_DAYS
+            }
             for c in getattr(report, "details", []):
                 if hasattr(c, "is_violation") and not c.is_violation:
                     continue
@@ -84,7 +95,7 @@ class ValidateService:
                 "sectionClashes": 0,
                 "total": 0,
             }
-            for d in ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
+            for d in _VALIDATION_DAYS
         ]
         return {
             "version_id": resolved_version_id,

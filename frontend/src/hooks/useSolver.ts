@@ -40,13 +40,21 @@ export function useSolver() {
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const startSolver = useCallback(async (algorithm = 'CP-SAT') => {
+  const startSolver = useCallback(async (
+    algorithm: string,
+    academicYearId: number,
+    shiftCode: string,
+  ) => {
+    if (!Number.isInteger(academicYearId) || Number(academicYearId) < 1 || !shiftCode?.trim()) {
+      setError('Select an academic year and shift before starting a solve run.');
+      return;
+    }
     if (isSubmitting) return;
     setIsSubmitting(true);
     setError(null);
     try {
       const response = await timetableApi.startSolveJob(
-        { algorithm },
+        { algorithm, academic_year_id: academicYearId, shift_code: shiftCode.trim().toUpperCase() },
         createSolveIdempotencyKey(),
       );
       solveJob.track(response.data);

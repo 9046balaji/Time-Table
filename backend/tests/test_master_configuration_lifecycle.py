@@ -189,15 +189,14 @@ async def test_institution_curriculum_and_reference_rename_lifecycle(async_db_se
             legacy.lecture_slots_needed = 37
             await async_db_session.commit()
             readiness = (await client.get("/api/v1/configure/readiness")).json()
-            assert any(issue["code"] == "OVER_QUOTA" for issue in readiness["issues"])
+            assert any(issue["code"] == "WEEKLY_QUOTA_UNCONFIGURED" for issue in readiness["issues"])
             repair = {"section_id": sections[0]["id"], "subject_id": course["id"],
                       "lecture_faculty_id": teacher["id"], "lecture_slots_needed": 37,
                       "tutorial_slots_needed": 0, "lab_slots_needed": 0}
             corrected = await client.post("/api/v1/configure/assignments", json=repair)
             assert corrected.status_code == 200, corrected.text
             increased = await client.post("/api/v1/configure/assignments", json={**repair, "lecture_slots_needed": 38})
-            assert increased.status_code == 400, increased.text
-            assert increased.json()["code"] == "CAPACITY_EXCEEDED"
+            assert increased.status_code == 200, increased.text
             reduced = await client.post("/api/v1/configure/assignments", json={**repair, "lecture_slots_needed": 36})
             assert reduced.status_code == 200, reduced.text
     finally:

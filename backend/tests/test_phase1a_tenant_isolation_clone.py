@@ -261,10 +261,14 @@ async def test_tenant_config_tables_query_and_transactional_mutation_rollback(cl
     clone_session.info["institution_id"] = 1
 
     # 1. Verify querying configuration models succeeds under Tenant 1
-    periods = (await clone_session.execute(select(InstitutionPeriodConfig))).scalars().all()
-    constraints = (await clone_session.execute(select(InstitutionConstraintConfig))).scalars().all()
-    mandatory = (await clone_session.execute(select(InstitutionalMandatorySession))).scalars().all()
-    baskets = (await clone_session.execute(select(ElectiveBasket))).scalars().all()
+    # This staging fixture is intentionally frozen before the year-scoped
+    # calendar migration. Select stable columns so the acceptance test checks
+    # tenant access against that baseline without asking the current ORM model
+    # for columns that do not exist in the frozen schema.
+    periods = (await clone_session.execute(select(InstitutionPeriodConfig.id))).scalars().all()
+    constraints = (await clone_session.execute(select(InstitutionConstraintConfig.id))).scalars().all()
+    mandatory = (await clone_session.execute(select(InstitutionalMandatorySession.id))).scalars().all()
+    baskets = (await clone_session.execute(select(ElectiveBasket.id))).scalars().all()
 
     assert isinstance(periods, list)
     assert isinstance(constraints, list)
@@ -273,19 +277,24 @@ async def test_tenant_config_tables_query_and_transactional_mutation_rollback(cl
 
     # 2. Transactional mutation within savepoint/nested transaction
     async with clone_session.begin_nested() as savepoint:
-        test_period = InstitutionPeriodConfig(
-            institution_id=1,
-            shift_id="REGULAR",
-            day="MON",
-            period=8,
-            slot_label="TEST_P8",
-            start_time=time(15, 30),
-            end_time=time(16, 20),
-            duration_minutes=50,
-            is_blocked=False,
-            block_reason=None,
-        )
-        clone_session.add(test_period)
+        # Use only columns present in both the frozen baseline and current
+        # schema. Omitting academic_year_id is valid because it is nullable
+        # after the later year-scoped-calendar migration.
+        next_period = (await clone_session.execute(text(
+            "SELECT COALESCE(MAX(period), 0) + 1 FROM institution_period_config "
+            "WHERE institution_id = 1 AND shift_id = 'REGULAR' AND day = 'MON'"
+        ))).scalar_one()
+        temp_period_id = (await clone_session.execute(text("""
+            INSERT INTO institution_period_config (
+                institution_id, shift_id, day, period, slot_label,
+                start_time, end_time, duration_minutes, is_blocked, block_reason,
+                created_at, updated_at
+            ) VALUES (
+                1, 'REGULAR', 'MON', :period, 'PHASE1A_ROLLBACK',
+                TIME '15:30', TIME '16:20', 50, FALSE, NULL, NOW(), NOW()
+            )
+            RETURNING id
+        """), {"period": next_period})).scalar_one()
 
         test_mandatory = InstitutionalMandatorySession(
             institution_id=1,
@@ -300,9 +309,8 @@ async def test_tenant_config_tables_query_and_transactional_mutation_rollback(cl
 
         await clone_session.flush()
 
-        assert test_period.id is not None
+        assert temp_period_id is not None
         assert test_mandatory.id is not None
-        temp_period_id = test_period.id
         temp_mandatory_id = test_mandatory.id
 
         # Roll back savepoint
@@ -313,7 +321,7 @@ async def test_tenant_config_tables_query_and_transactional_mutation_rollback(cl
 
     # 3. Confirm inserted records are absent after rollback
     chk_period = (await clone_session.execute(
-        select(InstitutionPeriodConfig).where(InstitutionPeriodConfig.id == temp_period_id)
+        select(InstitutionPeriodConfig.id).where(InstitutionPeriodConfig.id == temp_period_id)
     )).scalar_one_or_none()
     assert chk_period is None, "Rollback failed: Temporary period config row still exists"
 

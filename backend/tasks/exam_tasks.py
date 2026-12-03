@@ -4,6 +4,13 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 from backend.tasks.celery_app import celery_app
 
 
+# Keep a worker claim alive for slightly longer than Celery's hard task limit.
+# A broker duplicate must not start a second solver while the original worker
+# can still be executing; a row left behind by a killed worker becomes
+# reclaimable after this bounded interval.
+EXAM_RUN_LEASE_SECONDS = 180
+
+
 def _tenant_scoped_exam_task(fn):
     @wraps(fn)
     def wrapped(options):
@@ -53,6 +60,44 @@ def run_exam_task(options):
                     # same row lock. A message delivered after cancellation
                     # must return without calling the exam solver.
                     return {"status": "CANCELLED", "solver_run_id": run_record.id}
+                elif run_record.status in {"completed", "failed"}:
+                    # With acks_late/reject_on_worker_lost, a broker can
+                    # redeliver after the durable result committed but before
+                    # the original worker ACK reached the broker. Terminal
+                    # rows are the idempotency fence for that duplicate.
+                    return {
+                        "status": str(run_record.status).upper(),
+                        "solver_run_id": run_record.id,
+                        "duplicate_delivery": True,
+                    }
+                elif run_record.status == "running":
+                    started_at = run_record.started_at
+                    now = datetime.now(timezone.utc)
+                    if started_at is None:
+                        # Legacy/incomplete RUNNING rows have no trustworthy
+                        # age. Start a full recovery window instead of treating
+                        # them as claimable and launching a second solver.
+                        started_at = now
+                        run_record.started_at = started_at
+                        await db.commit()
+                    elif started_at.tzinfo is None:
+                        started_at = started_at.replace(tzinfo=timezone.utc)
+                    age_seconds = (now - started_at).total_seconds()
+                    if age_seconds < EXAM_RUN_LEASE_SECONDS:
+                        # Keep the live worker fenced, but schedule a bounded
+                        # recheck. Celery may redeliver a killed worker's
+                        # unacked message immediately; simply ACKing this
+                        # delivery would strand the RUNNING row.
+                        delay = max(1, int(EXAM_RUN_LEASE_SECONDS - age_seconds) + 1)
+                        run_exam_task.apply_async(
+                            args=[options], task_id=run_exam_task.request.id,
+                            countdown=delay,
+                        )
+                        return {
+                            "status": "RUNNING",
+                            "solver_run_id": run_record.id,
+                            "duplicate_delivery": True,
+                        }
                 run_record.status = "running"
                 run_record.started_at = datetime.now(timezone.utc)
                 run_record.error_message = None

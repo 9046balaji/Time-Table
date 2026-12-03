@@ -174,12 +174,14 @@ class RLAdaptiveLNS:
             elif "STUDENT" in ctype or "SECTION" in ctype:
                 state[7] = 1.0
 
-            days = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
+            days = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
             d_str = first.day.upper()[:3]
             if d_str in days:
-                state[8] = float(days.index(d_str)) / 5.0
+                state[8] = float(days.index(d_str)) / (len(days) - 1)
 
-            state[9] = float(first.period) / 8.0
+            # Calendar topology supports up to sixteen periods per day. Keep
+            # this feature bounded and comparable across 8- and 16-period grids.
+            state[9] = min(max(float(first.period), 0.0), 16.0) / 16.0
             target_key = first.key or ""
             state[10] = float("LAB" in target_key.upper() or "AFTF" in target_key.upper())
 

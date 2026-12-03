@@ -8,6 +8,7 @@ import pytest
 import pytest_asyncio
 import zlib
 from unittest.mock import AsyncMock, patch, MagicMock
+from types import SimpleNamespace
 
 from app.core.redis_cache import RedisCacheManager
 from app.services.advisory_lock_manager import AdvisoryLockManager
@@ -133,6 +134,7 @@ async def test_fast_bulk_ingester_fallback():
 async def test_concurrent_write_engine_occ_conflict():
     """Verify ConcurrentWriteEngine raises OptimisticLockError on version token mismatch."""
     mock_db = AsyncMock()
+    mock_db.info = {"institution_id": 1}
     
     # Mock row with version_token = 2
     mock_row = MagicMock()
@@ -140,9 +142,14 @@ async def test_concurrent_write_engine_occ_conflict():
     mock_row.version_token = 2
     mock_row.time_slot = MagicMock(day="MON", period=1)
     
+    version = SimpleNamespace(id=5, is_current=False)
+    mock_version_exists = MagicMock()
+    mock_version_exists.scalar_one_or_none.return_value = 5
+    mock_version_row = MagicMock()
+    mock_version_row.scalar_one_or_none.return_value = version
     mock_res = MagicMock()
     mock_res.scalars.return_value.all.return_value = [mock_row]
-    mock_db.execute = AsyncMock(return_value=mock_res)
+    mock_db.execute = AsyncMock(side_effect=[mock_version_exists, mock_version_row, mock_res])
     
     with patch("app.services.timetable_service.TimetableService.get_version_timetable", return_value={"entries": []}):
         with patch("app.services.write_tools.resolve_lookup_maps", return_value={"slots": {}, "rooms": {}, "faculty_by_name": {}, "faculty_by_key": {}}):
@@ -162,6 +169,7 @@ async def test_concurrent_write_engine_occ_conflict():
 async def test_concurrent_write_engine_success():
     """Verify ConcurrentWriteEngine succeeds, increments version_token, and invalidates cache."""
     mock_db = AsyncMock()
+    mock_db.info = {"institution_id": 1}
     
     mock_row = MagicMock()
     mock_row.id = 100
@@ -170,9 +178,14 @@ async def test_concurrent_write_engine_success():
     mock_row.time_slot_id = 1
     mock_row.room_id = 10
     
+    version = SimpleNamespace(id=5, is_current=False)
+    mock_version_exists = MagicMock()
+    mock_version_exists.scalar_one_or_none.return_value = 5
+    mock_version_row = MagicMock()
+    mock_version_row.scalar_one_or_none.return_value = version
     mock_res2 = MagicMock()
     mock_res2.scalars.return_value.all.return_value = [mock_row]
-    mock_db.execute = AsyncMock(return_value=mock_res2)
+    mock_db.execute = AsyncMock(side_effect=[mock_version_exists, mock_version_row, mock_res2])
     
     with patch("app.services.timetable_service.TimetableService.get_version_timetable", return_value={"entries": []}):
         with patch("app.services.write_tools.resolve_lookup_maps", return_value={
@@ -197,6 +210,29 @@ async def test_concurrent_write_engine_success():
                 assert mock_row.room_id == 15
                 assert mock_db.commit.called
                 assert mock_inv.called
+
+
+@pytest.mark.asyncio
+async def test_concurrent_write_engine_rejects_published_versions_before_entry_locks():
+    mock_db = AsyncMock()
+    mock_db.info = {"institution_id": 1}
+    version_exists = MagicMock()
+    version_exists.scalar_one_or_none.return_value = 5
+    current_version = MagicMock()
+    current_version.is_current = True
+    version_row = MagicMock()
+    version_row.scalar_one_or_none.return_value = current_version
+    mock_db.execute = AsyncMock(side_effect=[version_exists, version_row])
+
+    with pytest.raises(ValueError, match="Published timetable output is immutable"):
+        await ConcurrentWriteEngine.apply_batch_changes_safe(
+            db=mock_db,
+            version_id=5,
+            mutations=[{"id": 100, "day": "TUE", "period": 3}],
+        )
+
+    # Tenant lookup and locked version recheck happen; entry rows are untouched.
+    assert mock_db.execute.await_count == 2
 
 
 def test_timetable_entry_model_has_version_token_and_indexes():

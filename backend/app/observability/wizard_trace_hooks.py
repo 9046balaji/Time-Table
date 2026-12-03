@@ -503,7 +503,13 @@ async def verify_database_readback_parity(
         from app.models.timetable import TimetableEntry, TimetableVersion
         from app.models.timetable_entry_faculty import TimetableEntryFaculty
 
-        version_obj = await db_session.get(TimetableVersion, db_version_id)
+        version_result = await db_session.execute(
+            select(TimetableVersion).where(
+                TimetableVersion.id == db_version_id,
+                TimetableVersion.institution_id == institution_id,
+            )
+        )
+        version_obj = version_result.scalar_one_or_none()
         entries_q = await db_session.execute(
             select(TimetableEntry)
             .options(
@@ -513,7 +519,10 @@ async def verify_database_readback_parity(
                 selectinload(TimetableEntry.time_slot),
                 selectinload(TimetableEntry.faculty_assignments).selectinload(TimetableEntryFaculty.faculty),
             )
-            .where(TimetableEntry.timetable_version_id == db_version_id)
+            .where(
+                TimetableEntry.timetable_version_id == db_version_id,
+                TimetableEntry.institution_id == institution_id,
+            )
         )
         db_entries = entries_q.scalars().all()
 

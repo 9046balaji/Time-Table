@@ -15,10 +15,10 @@ class AcademicYear(BaseModel):
     end_date = Column(Date, nullable=True)
 
     __table_args__ = (
-        UniqueConstraint("institution_id", "id", name="uq_academic_years_policy_tenant_id"),
+        UniqueConstraint("institution_id", "id", name="uq_academic_years_inst_id"),
         Index("uq_academic_years_tenant_scope", "institution_id", "year", "semester", unique=True),
         Index("uq_current_academic_period", "institution_id", "is_current", unique=True, postgresql_where=is_current.is_(True), sqlite_where=is_current.is_(True)),
     )
 
-    sections = relationship("Section", back_populates="academic_year")
-    timetable_versions = relationship("TimetableVersion", back_populates="academic_year")
+    sections = relationship("Section", back_populates="academic_year", foreign_keys="Section.academic_year_id")
+    timetable_versions = relationship("TimetableVersion", back_populates="academic_year", foreign_keys="TimetableVersion.academic_year_id")

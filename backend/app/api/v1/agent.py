@@ -11,10 +11,32 @@ from pydantic import BaseModel, Field, StrictInt
 
 from app.core.database import get_db, get_webhook_db, tenant_session
 from app.core.auth import require_roles
+from app.api.route_utils import api_route_by_method
 from app.services.agent_service import AgentService
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+def _require_tenant_scope(db: AsyncSession) -> int:
+    try:
+        return AgentService._tenant_id(db)
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail="Institution scope is required") from exc
+
+
+async def _require_timetable_version(db: AsyncSession, requested_version_id: Any) -> int:
+    """Resolve an optional version to this tenant's current version, failing closed."""
+    if requested_version_id is not None and (
+        type(requested_version_id) is not int or requested_version_id < 1
+    ):
+        raise HTTPException(status_code=422, detail="version_id must be a positive integer")
+    from app.services.timetable_service import TimetableService
+
+    version_id = await TimetableService._resolve_version_id(db, requested_version_id)
+    if type(version_id) is not int or version_id < 1:
+        raise HTTPException(status_code=404, detail="No timetable version is available for this institution")
+    return version_id
 
 
 class SubstituteDispatchRequest(BaseModel):
@@ -356,6 +378,7 @@ async def publish_agent_schedule(
     session_id: int,
     payload: Dict[str, Any],
     db: AsyncSession = Depends(get_db),
+    _publisher: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN", "TIMETABLE_COMMITTEE"])),
 ):
     """Publish the session's validated candidate as a new timetable version."""
     version_label = str(payload.get("version_label") or "").strip()
@@ -366,10 +389,11 @@ async def publish_agent_schedule(
     from app.models.agent import AgentSession
     from sqlalchemy import select as _select
 
-    sess_stmt = _select(AgentSession).where(AgentSession.id == session_id)
-    inst_id = (getattr(db, "info", {}) or {}).get("institution_id")
-    if isinstance(inst_id, int) and not isinstance(inst_id, bool) and inst_id >= 1:
-        sess_stmt = sess_stmt.where(AgentSession.institution_id == inst_id)
+    inst_id = _require_tenant_scope(db)
+    sess_stmt = _select(AgentSession).where(
+        AgentSession.id == session_id,
+        AgentSession.institution_id == inst_id,
+    )
     session = (await db.execute(sess_stmt)).scalar_one_or_none()
     if session is None:
         raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
@@ -423,6 +447,9 @@ async def create_entry(
     missing = [k for k in required if not payload.get(k)]
     if missing:
         raise HTTPException(status_code=400, detail=f"Missing required field(s): {missing}")
+    version_id = payload.get("version_id")
+    if type(version_id) is not int or version_id < 1:
+        raise HTTPException(status_code=422, detail="version_id must be a positive integer")
 
     from app.services.tool_registry import ToolRegistry
     try:
@@ -436,6 +463,8 @@ async def create_entry(
             room=str(payload["room"]),
             entry_type=str(payload.get("entry_type") or "L"),
             faculty_ids=[int(f) for f in (payload.get("faculty_ids") or [])],
+            version_id=version_id,
+            shift_code=str(payload["shift_code"]) if payload.get("shift_code") is not None else None,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -737,7 +766,7 @@ async def _validate_builder_candidate_coverage(
         )
 
 
-@router.api_route("/multi-agent/audit", methods=["GET", "POST"], response_model=Dict[str, Any])
+@api_route_by_method(router, "/multi-agent/audit", methods=("GET", "POST"), response_model=Dict[str, Any])
 async def run_multi_agent_audit(
     version_id: Optional[int] = Query(None),
     payload: Optional[Dict[str, Any]] = None,
@@ -772,7 +801,10 @@ async def publish_multi_agent_timetable(
     entries = payload.get("entries") or []
     if not entries:
         raise HTTPException(status_code=400, detail="No entries provided to publish")
-    source_version_id = int(payload.get("source_version_id") or payload.get("version_id") or 5)
+    source_version_id = await _require_timetable_version(
+        db,
+        payload.get("source_version_id", payload.get("version_id")),
+    )
     await _validate_builder_candidate_coverage(db, source_version_id, entries)
     validation = _evaluate_multi_agent_entries(entries)
     if not validation["unanimous"]:
@@ -908,8 +940,6 @@ async def handle_substitute_whatsapp_webhook(
 ):
     """Authenticates the configured WAHA webhook before processing substitute replies."""
     from app.services.substitute_dispatcher import SubstituteDispatcher
-    if os.getenv("WHATSAPP_GATEWAY_MODE", "waha").lower() != "waha":
-        raise HTTPException(status_code=503, detail="Substitute webhooks are enabled only for the authenticated WAHA provider")
     secret = os.getenv("WAHA_WEBHOOK_HMAC_KEY")
     body = await request.body()
     if not SubstituteDispatcher.verify_waha_webhook_signature(
@@ -923,6 +953,9 @@ async def handle_substitute_whatsapp_webhook(
         payload = await request.json()
         if not isinstance(payload, dict):
             raise HTTPException(status_code=400, detail="Webhook payload must be a JSON object")
+        if str(payload.get("event") or "").strip().lower() == "message.ack":
+            from app.services.notifications.waha_ack_reconciliation import reconcile_waha_message_ack
+            return await reconcile_waha_message_ack(db, payload)
         return await SubstituteDispatcher.handle_whatsapp_webhook(db=db, payload=payload)
     except HTTPException:
         raise
@@ -1336,11 +1369,10 @@ async def evaluate_pareto_frontier(
     """Evaluates multi-objective Pareto trade-offs across Faculty, Student, and Infrastructure profiles."""
     p = payload or {}
     from app.services.pareto_optimizer import ParetoOptimizer
-    from app.services.timetable_service import TimetableService
-    resolved_v = await TimetableService._resolve_version_id(db, p.get("version_id"))
+    resolved_v = await _require_timetable_version(db, p.get("version_id"))
     return await ParetoOptimizer.evaluate_timetable(
         db=db,
-        version_id=resolved_v if resolved_v is not None else 5,
+        version_id=resolved_v,
         candidate_entries=p.get("entries")
     )
 
@@ -1353,11 +1385,10 @@ async def solve_hierarchically(
     """Triggers V2 Hierarchical Domain Decomposition (Phase 1 Macro Locks -> Phase 2 Parallel Micro-Solvers)."""
     p = payload or {}
     from app.solver.hierarchical_decomposer import HierarchicalDecomposer
-    from app.services.timetable_service import TimetableService
-    resolved_v = await TimetableService._resolve_version_id(db, p.get("version_id"))
+    resolved_v = await _require_timetable_version(db, p.get("version_id"))
     return await HierarchicalDecomposer.solve_hierarchically(
         db=db,
-        version_id=resolved_v if resolved_v is not None else 5,
+        version_id=resolved_v,
         timeout_seconds=int(p.get("timeout_seconds", 30))
     )
 
@@ -1552,9 +1583,10 @@ async def handle_mcp_rpc(payload: Any = Body(...), db: AsyncSession = Depends(ge
 async def create_ephemeral_branch(payload: Dict[str, Any], db: AsyncSession = Depends(get_db)):
     """Clones master timetable into an isolated ephemeral sandbox for agent dry-runs."""
     from app.services.ephemeral_branch_engine import EphemeralBranchEngine
+    master_version_id = await _require_timetable_version(db, payload.get("master_version_id"))
     return await EphemeralBranchEngine.create_ephemeral_branch(
         db=db,
-        master_version_id=int(payload.get("master_version_id", 5)),
+        master_version_id=master_version_id,
         branch_name=str(payload.get("branch_name", "dry_run")),
         agent_id=str(payload.get("agent_id", "MasterArbiter"))
     )
@@ -1592,13 +1624,18 @@ list_pending_substitute_requests = get_pending_substitute_requests
 
 @router.get("/whatsapp/status", response_model=Dict[str, Any])
 async def get_whatsapp_gateway_status(
+    db: AsyncSession = Depends(get_db),
     _actor: Dict[str, Any] = Depends(require_roles(["ADMIN"])),
 ):
-    """Returns WAHA connection status, paired phone number, and engine info."""
-    from app.services.notification_gateway import get_notification_gateway, WAHAWhatsAppAdapter
-    gw = get_notification_gateway()
+    """Returns the tenant's configured adapter and its current connection state."""
+    from app.services.notification_gateway import WAHAWhatsAppAdapter
+    from app.services.whatsapp_gateway_settings import get_tenant_notification_gateway
+    institution_id = int(_actor["institution_id"])
+    gw = await get_tenant_notification_gateway(db, institution_id)
     if isinstance(gw, WAHAWhatsAppAdapter):
-        return await gw.get_session_status()
+        status = await gw.get_session_status()
+        status["mode"] = "waha"
+        return status
 
     # The supported non-WAHA adapter is the in-memory console simulator.
     from app.services.notification_gateway import ConsoleNotificationAdapter
@@ -1613,7 +1650,7 @@ async def get_whatsapp_gateway_status(
 
 @router.get("/whatsapp/qr")
 async def get_whatsapp_pairing_qr(
-    _actor: Dict[str, Any] = Depends(require_roles(["ADMIN"])),
+    _actor: Dict[str, Any] = Depends(require_roles(["SUPER_ADMIN"])),
 ):
     """Proxies the pairing QR code PNG stream directly from WAHA to the frontend."""
     waha_url = os.getenv("WAHA_BASE_URL", "http://whatsapp_gateway:3000").rstrip("/")
@@ -1682,7 +1719,7 @@ async def get_whatsapp_pairing_qr(
 
 @router.post("/whatsapp/restart", response_model=Dict[str, Any])
 async def restart_whatsapp_session(
-    _actor: Dict[str, Any] = Depends(require_roles(["ADMIN"])),
+    _actor: Dict[str, Any] = Depends(require_roles(["SUPER_ADMIN"])),
 ):
     """Restarts or unlinks the WAHA default session."""
     waha_url = os.getenv("WAHA_BASE_URL", "http://whatsapp_gateway:3000").rstrip("/")
@@ -1691,22 +1728,40 @@ async def restart_whatsapp_session(
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             res = await client.post(f"{waha_url}/api/sessions/{session}/restart", headers=waha_api_headers())
-            return {"status": "RESTARTED", "code": res.status_code}
-    except Exception as ex:
-        raise HTTPException(status_code=502, detail=f"Failed to restart WAHA session: {ex}") from ex
+            if not res.is_success:
+                logger.warning("WAHA session restart returned HTTP %d", res.status_code)
+                raise HTTPException(
+                    status_code=502,
+                    detail="WhatsApp gateway rejected the restart request.",
+                    headers={"Retry-After": "3"} if res.status_code >= 500 else None,
+                )
+            # The gateway accepted the operation. Session recovery is asynchronous.
+            return {"status": "ACCEPTED", "confirmed": False, "code": res.status_code}
+    except HTTPException:
+        raise
+    except httpx.TimeoutException as exc:
+        logger.warning("WAHA session restart timed out (%s)", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="WhatsApp gateway did not confirm the restart request.", headers={"Retry-After": "3"}) from exc
+    except httpx.HTTPError as exc:
+        logger.warning("WAHA session restart request failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="WhatsApp gateway could not process the restart request.", headers={"Retry-After": "3"}) from exc
 
 
 @router.post("/whatsapp/mode", response_model=Dict[str, Any])
 async def set_whatsapp_gateway_mode(
     payload: Dict[str, Any],
+    db: AsyncSession = Depends(get_db),
     _actor: Dict[str, Any] = Depends(require_roles(["ADMIN"])),
 ):
-    """Dynamically sets gateway mode ('waha' or 'console')."""
-    from app.services.notification_gateway import set_gateway_mode
+    """Persist a tenant-scoped outbound mode shared with Celery workers."""
+    from app.services.whatsapp_gateway_settings import set_tenant_gateway_mode
     mode = str(payload.get("mode") or "waha").strip().lower()
-    if mode not in {"waha", "console"}:
-        raise HTTPException(status_code=400, detail="Only WAHA and console modes are currently implemented")
-    gw = set_gateway_mode(mode)
+    try:
+        gw = await set_tenant_gateway_mode(db, int(_actor["institution_id"]), mode)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     return {
         "status": "UPDATED",
         "mode": mode,
@@ -1717,46 +1772,84 @@ async def set_whatsapp_gateway_mode(
 @router.post("/whatsapp/test-message", response_model=Dict[str, Any])
 async def send_test_whatsapp_message(
     payload: Dict[str, Any],
+    db: AsyncSession = Depends(get_db),
     _actor: Dict[str, Any] = Depends(require_roles(["ADMIN"])),
 ):
     """Dispatches a test ping message through the active notification gateway."""
-    from app.services.notification_gateway import get_notification_gateway, WAHAWhatsAppAdapter
+    from app.services.notification_gateway import WAHAWhatsAppAdapter
+    from app.services.whatsapp_gateway_settings import get_tenant_notification_gateway
     to_phone = str(payload.get("phone") or "").strip()
     if not to_phone:
         raise HTTPException(status_code=400, detail="Phone number is required")
 
-    gw = get_notification_gateway()
+    institution_id = int(_actor["institution_id"])
+    gw = await get_tenant_notification_gateway(db, institution_id)
     test_text = (
         "⚡ *VFSTR ACSE Timetable System Test*\n\n"
         "This is an automated test ping from the VFSTR ACSE Timetable Scheduler WhatsApp Gateway.\n"
         "Your mobile device is successfully paired and ready to receive emergency substitute requests!"
     )
-    if isinstance(gw, WAHAWhatsAppAdapter):
-        # Check if WAHA session is connected before attempting outbound dispatch
-        try:
-            from app.services.notification_gateway import waha_api_headers
-            async with httpx.AsyncClient(timeout=3.0) as client:
-                status_res = await client.get(f"{gw.base_url}/api/sessions/{gw.session_name}", headers=waha_api_headers())
-                if status_res.status_code == 200:
-                    sess_data = status_res.json()
-                    status = sess_data.get("status")
-                    if status != "WORKING":
-                        return {
-                            "status": "NOT_CONNECTED",
-                            "message": f"WhatsApp session is in '{status}' state. Please scan the QR code in Settings first.",
-                            "session_status": status
-                        }
-        except Exception:
-            pass
-        res = await gw.send_message(to_phone=to_phone, text=test_text)
-    else:
-        res = await gw.send_substitute_request(
-            to_phone=to_phone,
-            faculty_name="Faculty Test",
-            slot_info={"day": "MON", "period": 1, "section": "III AIML-A", "subject": "Test Ping", "room": "NB101"},
-            callback_token="TEST99"
-        )
-    return {"status": "SENT", "response": res}
+    try:
+        if isinstance(gw, WAHAWhatsAppAdapter):
+            # Check if WAHA session is connected before attempting outbound dispatch
+            try:
+                from app.services.notification_gateway import waha_api_headers
+                async with httpx.AsyncClient(timeout=3.0) as client:
+                    status_res = await client.get(f"{gw.base_url}/api/sessions/{gw.session_name}", headers=waha_api_headers())
+                    if status_res.status_code == 200:
+                        sess_data = status_res.json()
+                        status = sess_data.get("status")
+                        if status != "WORKING":
+                            return {
+                                "status": "NOT_CONNECTED",
+                                "message": f"WhatsApp session is in '{status}' state. Please scan the QR code in Settings first.",
+                                "session_status": status
+                            }
+            except Exception:
+                pass
+            res = await gw.send_message(to_phone=to_phone, text=test_text)
+        else:
+            res = await gw.send_substitute_request(
+                to_phone=to_phone,
+                faculty_name="Faculty Test",
+                slot_info={"day": "MON", "period": 1, "section": "III AIML-A", "subject": "Test Ping", "room": "NB101"},
+                callback_token="TEST99"
+            )
+    except Exception as exc:
+        logger.warning("WhatsApp test message send failed (%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=502,
+            detail="WhatsApp gateway could not process the test message.",
+        ) from exc
+    return _whatsapp_test_delivery_response(res)
+
+
+def _whatsapp_test_delivery_response(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Expose adapter outcomes without claiming delivery from a simulation or error."""
+    if not isinstance(result, dict):
+        result = {}
+    provider_status = str(result.get("status") or "").upper()
+    if provider_status in {"DISPATCHED_SIMULATED", "SIMULATED"}:
+        return {
+            "status": "SIMULATED",
+            "confirmed": False,
+            "message": "Console mode recorded a simulation; no WhatsApp message was sent.",
+            "response": result,
+        }
+    if provider_status in {"DISPATCHED_WAHA", "ACCEPTED", "SENT"}:
+        return {
+            "status": "ACCEPTED",
+            "confirmed": False,
+            "message": "WhatsApp gateway accepted the send request; recipient delivery is not confirmed.",
+            "response": result,
+        }
+    if provider_status == "DELIVERED":
+        return {"status": "DELIVERED", "confirmed": True, "response": result}
+    logger.warning("WhatsApp test send did not succeed (provider status=%s)", provider_status or "missing")
+    raise HTTPException(
+        status_code=502,
+        detail="WhatsApp gateway did not accept the test message or file.",
+    )
 
 
 @router.post("/whatsapp/dispatch-timetable-pdf", response_model=Dict[str, Any])
@@ -1776,7 +1869,7 @@ async def dispatch_timetable_pdfs(
     from app.services.notifications.targeted_notification_agent import TargetedTimetableNotificationAgent
     from app.services.timetable_service import TimetableService
 
-    version_id = int(payload.get("version_id") or 5)
+    version_id = await _require_timetable_version(db, payload.get("version_id"))
     test_phone_override = payload.get("test_phone_override")
     max_faculty = int(payload["max_faculty"]) if payload.get("max_faculty") else None
     export_format = str(payload.get("format") or payload.get("export_format") or "pdf").lower()
@@ -1815,34 +1908,67 @@ async def send_whatsapp_test_file(
     """
     Directly dispatches a test file (PDF, XLSX, or PNG image) to verify WhatsApp file delivery.
     """
-    from app.services.notification_gateway import get_notification_gateway
-    from app.services.export_service import ExportService
+    from app.services.whatsapp_gateway_settings import get_tenant_notification_gateway
+    import re
 
-    to_phone = str(payload.get("to_phone") or "8309636226").strip()
+    raw_phone = str(payload.get("to_phone") or "").strip()
+    to_phone = re.sub(r"[\s().-]", "", raw_phone)
+    if not re.fullmatch(r"\+[1-9]\d{7,14}", to_phone):
+        raise HTTPException(status_code=422, detail="A valid destination phone in international format is required")
     file_type = str(payload.get("file_type") or "pdf").lower()
-    gw = get_notification_gateway()
+    if file_type not in {"pdf", "xlsx", "image", "png"}:
+        raise HTTPException(status_code=422, detail="File type must be pdf, xlsx, or image")
+    gw = await get_tenant_notification_gateway(db, int(_actor["institution_id"]))
 
     if file_type == "xlsx":
-        file_bytes = await ExportService.generate_single_faculty_excel(db, faculty_id=1, version_id=5)
-        filename = "VFSTR_Faculty_Schedule_Test.xlsx"
-        caption = "📊 *[VFSTR TEST]* Excel Timetable (.xlsx) dispatch verification."
+        from io import BytesIO
+        from openpyxl import Workbook
+
+        workbook = Workbook()
+        worksheet = workbook.active
+        worksheet.title = "Delivery Test"
+        worksheet.append(["VFSTR WhatsApp Delivery Test"])
+        worksheet.append(["Synthetic artifact only; no timetable or faculty data is included."])
+        buffer = BytesIO()
+        workbook.save(buffer)
+        file_bytes = buffer.getvalue()
+        filename = "VFSTR_Delivery_Test.xlsx"
+        caption = "📊 *[VFSTR TEST]* Synthetic Excel attachment delivery check."
     elif file_type in ("image", "png"):
         # 1x1 transparent PNG badge
         file_bytes = b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c4\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82'
         filename = "VFSTR_Badge_Test.png"
         caption = "🖼️ *[VFSTR TEST]* Image (.png) dispatch verification."
     else:
-        file_bytes = await ExportService.generate_single_faculty_pdf(db, faculty_id=1, version_id=5)
-        filename = "VFSTR_Faculty_Schedule_Test.pdf"
-        caption = "📄 *[VFSTR TEST]* Printable A4 PDF dispatch verification."
+        from io import BytesIO
+        from reportlab.lib.pagesizes import A4
+        from reportlab.pdfgen import canvas
 
-    res = await gw.send_document(
-        to_phone=to_phone,
-        file_bytes=file_bytes,
-        filename=filename,
-        caption=caption
-    )
-    return {"status": "SENT", "file_type": file_type, "response": res}
+        buffer = BytesIO()
+        pdf = canvas.Canvas(buffer, pagesize=A4)
+        pdf.setTitle("VFSTR WhatsApp Delivery Test")
+        pdf.drawString(72, 770, "VFSTR WhatsApp Delivery Test")
+        pdf.drawString(72, 748, "Synthetic artifact only; no timetable or faculty data is included.")
+        pdf.save()
+        file_bytes = buffer.getvalue()
+        filename = "VFSTR_Delivery_Test.pdf"
+        caption = "📄 *[VFSTR TEST]* Synthetic PDF attachment delivery check."
+
+    try:
+        res = await gw.send_document(
+            to_phone=to_phone,
+            file_bytes=file_bytes,
+            filename=filename,
+            caption=caption
+        )
+    except Exception as exc:
+        logger.warning("WhatsApp test file send failed (%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=502,
+            detail="WhatsApp gateway could not process the test file.",
+        ) from exc
+    outcome = _whatsapp_test_delivery_response(res)
+    return {**outcome, "file_type": file_type}
 
 
 
@@ -1974,10 +2100,11 @@ async def audit_studio_protected_periods(
 ):
     from app.models.timetable import TimetableVersion
     from app.services.timetable_service import TimetableService
-    inst_id = (getattr(db, "info", {}) or {}).get("institution_id")
-    v_stmt = select(TimetableVersion).where(TimetableVersion.id == version_id)
-    if isinstance(inst_id, int) and not isinstance(inst_id, bool) and inst_id >= 1:
-        v_stmt = v_stmt.where(TimetableVersion.institution_id == inst_id)
+    inst_id = _require_tenant_scope(db)
+    v_stmt = select(TimetableVersion).where(
+        TimetableVersion.id == version_id,
+        TimetableVersion.institution_id == inst_id,
+    )
     if not (await db.execute(v_stmt)).scalar_one_or_none():
         raise HTTPException(status_code=404, detail="Timetable version not found")
     snapshot = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")

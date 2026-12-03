@@ -28,8 +28,15 @@ class DashboardService:
     @staticmethod
     def _booked_room_periods(entry_rows, calendar_coordinates) -> int:
         """Count physical room coordinates, expanding only unprojected spans."""
+        shift_scoped = any(len(coordinate) == 3 for coordinate in calendar_coordinates)
         explicit = {
-            (int(section.id), str(slot.day).upper(), int(slot.period), entry.subject_id)
+            (
+                int(section.id),
+                str(getattr(slot, "shift_code", None) or "REGULAR").strip().upper(),
+                str(slot.day).upper(),
+                int(slot.period),
+                entry.subject_id,
+            )
             for entry, section, _, slot, _ in entry_rows if slot.period is not None
         }
         booked = set()
@@ -38,13 +45,18 @@ class DashboardService:
                 continue
             day = str(slot.day).upper()
             period = int(slot.period)
+            shift = str(getattr(slot, "shift_code", None) or "REGULAR").strip().upper()
             span = max(1, int(entry.span_periods or 1))
             sibling = span > 1 and any(
-                (int(section.id), day, period + offset, entry.subject_id) in explicit
+                (int(section.id), shift, day, period + offset, entry.subject_id) in explicit
                 for offset in (-1, 1)
             )
             for offset in range(1 if sibling else span):
-                if (day, period + offset) in calendar_coordinates:
+                if shift_scoped:
+                    coordinate = (shift, day, period + offset)
+                    if coordinate in calendar_coordinates:
+                        booked.add((int(room.id), *coordinate))
+                elif (day, period + offset) in calendar_coordinates:
                     booked.add((int(room.id), day, period + offset))
         return len(booked)
 
@@ -113,12 +125,46 @@ class DashboardService:
         # Persisted practical periods can be projected as one row per coordinate
         # while retaining span_periods=2 metadata on both rows. Expand a span
         # only when its sibling coordinate is absent.
-        calendar_rows = (await db.execute(select(TimeSlot.day, TimeSlot.period).where(
-            TimeSlot.institution_id == institution_id,
-            TimeSlot.period.is_not(None),
-        ))).all()
-        calendar_coordinates = {(str(day).upper(), int(period)) for day, period in calendar_rows}
-        booked_count = DashboardService._booked_room_periods(entry_rows, calendar_coordinates)
+        calendar_metrics_status = "MEASURED"
+        calendar_metrics_detail = None
+        if version is not None and not version.period_config_snapshot:
+            # Legacy versions predate immutable calendar snapshots. Their entry
+            # and curriculum evidence can still be summarized, but today's
+            # calendar is not proof of the calendar that was in force when
+            # those entries were generated. Keep the dashboard usable while
+            # leaving this calendar-dependent metric explicitly unmeasured.
+            calendar_rows = []
+            booked_count = None
+            calendar_metrics_status = "UNAVAILABLE_LEGACY_SNAPSHOT"
+            calendar_metrics_detail = (
+                "This timetable has no saved historical calendar. Room-period usage was not measured."
+            )
+        elif version is not None:
+            from app.services.version_calendar_scope import resolve_all_version_calendar_slots
+            calendar_slots = await resolve_all_version_calendar_slots(
+                db, institution_id=institution_id, version_id=int(version.id)
+            )
+            calendar_rows = [
+                (str(slot.shift_code or "REGULAR").strip().upper(), slot.day, slot.period)
+                for slot in calendar_slots if slot.period is not None
+            ]
+        else:
+            calendar_rows = (await db.execute(select(TimeSlot.day, TimeSlot.period).where(
+                TimeSlot.institution_id == institution_id,
+                TimeSlot.academic_year_id.is_(None),
+                TimeSlot.shift_code == "REGULAR",
+                TimeSlot.period.is_not(None),
+            ))).all()
+            booked_count = None
+            calendar_metrics_status = "NOT_MEASURED"
+            calendar_metrics_detail = "No timetable version is selected."
+        if calendar_metrics_status == "MEASURED":
+            calendar_coordinates = {
+                (str(row[0]).upper(), str(row[1]).upper(), int(row[2]))
+                if len(row) == 3 else (str(row[0]).upper(), int(row[1]))
+                for row in calendar_rows
+            }
+            booked_count = DashboardService._booked_room_periods(entry_rows, calendar_coordinates)
 
         room_count = await db.scalar(select(func.count(Room.id)).where(Room.institution_id == institution_id))
         available_room_count = await db.scalar(select(func.count(Room.id)).where(
@@ -189,6 +235,8 @@ class DashboardService:
                 "roomless_entries": roomless if version else None,
                 "unresolved_room_references": unresolved_room_refs if version else None,
                 "booked_physical_room_periods": booked_count if version else None,
+                "calendar_metrics_status": calendar_metrics_status,
+                "calendar_metrics_detail": calendar_metrics_detail,
                 "assignments_in_unavailable_rooms": unavailable_rooms if version else None,
                 "individual_section_capacity_shortfalls": capacity_shortfalls if version else None,
                 "capacity_fit_status": "PARTIAL_COMBINED_COHORTS_NOT_AGGREGATED" if version else "NOT_MEASURED",

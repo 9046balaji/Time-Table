@@ -12,13 +12,30 @@ router = APIRouter()
 @router.get("/topics")
 async def topics(user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     from app.schemas.academic_policy import PolicyTopic
+    from app.services.academic_policy_compiler import POLICY_PARAMETER_REQUIRED_KEYS
+    from app.services.academic_policy_solver_bridge import POLICY_TOPIC_ROUTES
     await AcademicPolicyService(db, user).actor()
-    return {"topics": [t.value for t in PolicyTopic], "solver_effective": False}
+    return {
+        "topics": [t.value for t in PolicyTopic],
+        "parameter_schemas": {
+            topic.value: {
+                "required_keys": list(POLICY_PARAMETER_REQUIRED_KEYS[topic.value]),
+                "solver_route": POLICY_TOPIC_ROUTES[topic.value][0],
+                "independent_route": POLICY_TOPIC_ROUTES[topic.value][1],
+            }
+            for topic in PolicyTopic
+        },
+        "solver_effective": False,
+    }
 
 
 @router.get("")
-async def list_policies(academic_year_id: int = Query(gt=0), user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    return await AcademicPolicyService(db, user).listing(academic_year_id)
+async def list_policies(academic_year_id: int = Query(gt=0), include_history: bool = Query(default=True),
+                        current_only: bool = Query(default=False), user=Depends(get_current_user),
+                        db: AsyncSession = Depends(get_db)):
+    return await AcademicPolicyService(db, user).listing(
+        academic_year_id, include_history=include_history, current_only=current_only,
+    )
 
 
 @router.post("", status_code=201)

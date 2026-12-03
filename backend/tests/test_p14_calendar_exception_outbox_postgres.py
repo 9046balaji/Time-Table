@@ -45,7 +45,8 @@ def _test_db_url() -> str:
     raw = os.environ.get("MASTER_TEST_POSTGRES_URL")
     assert raw, "P14 requires the automatic router's disposable master PostgreSQL lane"
     parsed = make_url(raw)
-    assert (parsed.host in {"127.0.0.1", "localhost"} and parsed.port == 15433
+    assert (parsed.host in {"127.0.0.1", "localhost"}
+            and parsed.port == int(os.getenv("TIMETABLE_TEST_POSTGRES_PORT", "15433"))
             and parsed.database == "master_test" and parsed.username == "codex"), \
         "P14 may only use the labelled disposable master database"
     return raw

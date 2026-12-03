@@ -236,7 +236,7 @@ class ParetoOptimizer:
     @staticmethod
     async def evaluate_timetable(
         db: AsyncSession,
-        version_id: int = 5,
+        version_id: Optional[int] = None,
         candidate_entries: Optional[List[Dict[str, Any]]] = None
     ) -> Dict[str, Any]:
         """
@@ -244,8 +244,11 @@ class ParetoOptimizer:
         """
         start_time = time.time()
         if not candidate_entries:
-            res_v = await TimetableService._resolve_version_id(db, version_id if (isinstance(version_id, int) and version_id > 0) else None)
-            resolved_v_id: int = res_v if res_v is not None else (version_id or 5)
+            if version_id is not None and (type(version_id) is not int or version_id < 1):
+                raise ValueError("version_id must be a positive integer")
+            resolved_v_id = await TimetableService._resolve_version_id(db, version_id)
+            if type(resolved_v_id) is not int or resolved_v_id < 1:
+                raise ValueError("No timetable version is available for this institution")
             tt_res = await TimetableService.get_version_timetable(db, version_id=resolved_v_id, section_name="ALL")
             entries = tt_res.get("entries", [])
             version_id = resolved_v_id

@@ -28,34 +28,323 @@ class ExportService:
             return stmt.where(model.institution_id == inst_id)
         return stmt
 
+    @staticmethod
+    def _version_section_shift_map(rows: Any, section_ids: Any) -> Dict[int, str]:
+        """Derive section shifts from the slots saved on a timetable version."""
+        expected = {int(section_id) for section_id in section_ids}
+        shifts_by_section: Dict[int, set[str]] = {}
+        for section_id, raw_shift in rows:
+            section_id = int(section_id)
+            shift = str(raw_shift or "REGULAR").strip().upper()
+            if section_id not in expected or not shift or len(shift) > 20:
+                raise ValueError("Version entries contain an invalid section or shift identity")
+            shifts_by_section.setdefault(section_id, set()).add(shift)
+        conflicting = sorted(section_id for section_id, shifts in shifts_by_section.items() if len(shifts) != 1)
+        if conflicting:
+            raise ValueError(f"Version entries assign sections to multiple shifts: {conflicting}")
+        missing = sorted(expected - set(shifts_by_section))
+        if missing:
+            raise ValueError(f"Multi-shift export cannot resolve saved shift for sections: {missing}")
+        return {section_id: next(iter(shifts)) for section_id, shifts in shifts_by_section.items()}
+
+    @staticmethod
+    def _single_shift_export_calendar(snapshot: Any, version_id: int) -> tuple[Any, bool]:
+        """Unwrap verified v2 snapshots only when their shift dimension is singular."""
+        if not isinstance(snapshot, dict) or snapshot.get("schema_version") != 2:
+            return snapshot, False
+        from fastapi import HTTPException
+        from app.services.wizard_generation_provenance import verify_period_config_snapshot
+
+        if not verify_period_config_snapshot(snapshot):
+            raise HTTPException(
+                status_code=422,
+                detail="CALENDAR_SNAPSHOT_TAMPERED: Export is blocked because the version calendar snapshot digest is invalid.",
+            )
+        calendars = snapshot.get("shift_calendars")
+        if not isinstance(calendars, dict) or not calendars:
+            raise HTTPException(status_code=422, detail="CALENDAR_SNAPSHOT_INVALID: No shift calendars are present.")
+        if len(calendars) != 1:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "MULTI_SHIFT_EXPORT_UNSUPPORTED",
+                    "message": "This export path does not yet support a timetable version with multiple shift calendars.",
+                    "version_id": int(version_id),
+                },
+            )
+        shift, calendar = next(iter(calendars.items()))
+        return {
+            **snapshot,
+            "shift_code": shift,
+            "teaching_slots": calendar["teaching_slots"],
+            "blocked_intervals": calendar["blocked_intervals"],
+        }, True
+
+    @staticmethod
+    def _version_export_shift_calendars(snapshot: Any, version_id: int) -> Dict[str, Dict[str, Any]]:
+        """Decode a verified v2 calendar into shift-preserving display layouts."""
+        if not isinstance(snapshot, dict) or snapshot.get("schema_version") != 2:
+            return {}
+        from fastapi import HTTPException
+        from app.services.wizard_generation_provenance import verify_period_config_snapshot
+
+        if not verify_period_config_snapshot(snapshot):
+            raise HTTPException(
+                status_code=422,
+                detail="CALENDAR_SNAPSHOT_TAMPERED: Export is blocked because the version calendar snapshot digest is invalid.",
+            )
+        raw_calendars = snapshot.get("shift_calendars")
+        if not isinstance(raw_calendars, dict) or not raw_calendars:
+            raise HTTPException(status_code=422, detail="CALENDAR_SNAPSHOT_INVALID: No shift calendars are present.")
+        layouts: Dict[str, Dict[str, Any]] = {}
+        day_order = {day: index for index, day in enumerate(("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"))}
+        for raw_shift, calendar in raw_calendars.items():
+            shift = str(raw_shift or "").strip().upper()
+            if not shift or len(shift) > 20 or shift in layouts or not isinstance(calendar, dict):
+                raise HTTPException(status_code=422, detail="CALENDAR_SNAPSHOT_INVALID: Shift calendar key or value is invalid.")
+            teaching = calendar.get("teaching_slots")
+            blocked = calendar.get("blocked_intervals")
+            if not isinstance(teaching, list) or not teaching or not isinstance(blocked, list):
+                raise HTTPException(status_code=422, detail=f"CALENDAR_SNAPSHOT_INVALID: Shift {shift} calendar is incomplete.")
+            raw_rows = [*teaching, *blocked]
+            if any(
+                not isinstance(row, dict)
+                or str(row.get("shift_id") or "").strip().upper() != shift
+                or str(row.get("day") or "").strip().upper()[:3] not in day_order
+                for row in raw_rows
+            ):
+                raise HTTPException(status_code=422, detail=f"CALENDAR_SNAPSHOT_INVALID: Shift {shift} contains a foreign or invalid row.")
+            coordinates: set[tuple[str, int]] = set()
+            for row in teaching:
+                period = row.get("period")
+                day = str(row.get("day") or "").strip().upper()[:3]
+                if type(period) is not int or period < 1:
+                    raise HTTPException(
+                        status_code=422,
+                        detail={
+                            "code": "CALENDAR_SNAPSHOT_INVALID",
+                            "message": "Teaching slot periods must be positive exact integers.",
+                            "shift_code": shift,
+                            "version_id": int(version_id),
+                        },
+                    )
+                coord = (day, period)
+                if coord in coordinates:
+                    raise HTTPException(status_code=422, detail=f"CALENDAR_SNAPSHOT_INVALID: Shift {shift} has duplicate teaching coordinates.")
+                coordinates.add(coord)
+            for row in raw_rows:
+                try:
+                    start = str(row.get("start_time") or "")[:5]
+                    end = str(row.get("end_time") or "")[:5]
+                    start_hour, start_minute = (int(piece) for piece in start.split(":"))
+                    end_hour, end_minute = (int(piece) for piece in end.split(":"))
+                    start_value = start_hour * 60 + start_minute
+                    end_value = end_hour * 60 + end_minute
+                except (TypeError, ValueError, OverflowError) as exc:
+                    raise HTTPException(status_code=422, detail=f"CALENDAR_SNAPSHOT_INVALID: Shift {shift} has an invalid clock interval.") from exc
+                if end_value <= start_value:
+                    raise HTTPException(status_code=422, detail=f"CALENDAR_SNAPSHOT_INVALID: Shift {shift} has a non-increasing clock interval.")
+            time_slots = [
+                {
+                    "day": str(row["day"]).strip().upper()[:3],
+                    "period": int(row["period"]) if row.get("period") is not None else None,
+                    "start_time": str(row.get("start_time") or "")[:5] or None,
+                    "end_time": str(row.get("end_time") or "")[:5] or None,
+                    "is_blocked": bool(row.get("is_blocked", row.get("period") is None)),
+                    "slot_label": row.get("slot_name") or row.get("slot_label") or "",
+                    "shift_id": shift,
+                }
+                for row in raw_rows
+            ]
+            days = sorted({str(row["day"]).strip().upper()[:3] for row in teaching}, key=day_order.__getitem__)
+            layouts[shift] = {"operating_days": days, "time_slots": time_slots}
+        return layouts
+
     @classmethod
-    async def _load_tenant_calendar_layout(cls, db: Any) -> Dict[str, Any]:
+    async def _require_legacy_6x8_export_calendar(cls, db: Any, version_id: int) -> None:
+        """Fail closed before rendering a fixed MON-SAT/P1-P8 export template."""
+        if db is None:
+            return
+        institution_id = cls._tenant_id(db)
+        if institution_id is None:
+            from fastapi import HTTPException
+            raise HTTPException(
+                status_code=401,
+                detail="An authenticated institution context is required for database-backed export.",
+            )
+        from fastapi import HTTPException
+        from sqlalchemy import select
+        from app.models.timetable import TimetableVersion
+
+        version = (await db.execute(select(TimetableVersion).where(
+            TimetableVersion.id == version_id,
+            TimetableVersion.institution_id == institution_id,
+        ))).scalar_one_or_none()
+        if version is None:
+            raise HTTPException(status_code=404, detail="Timetable version not found")
+        snapshot, v2_verified = cls._single_shift_export_calendar(version.period_config_snapshot, int(version.id))
+        if not isinstance(snapshot, dict) or not isinstance(snapshot.get("teaching_slots"), list):
+            # Pre-snapshot versions retain their historical export behavior.
+            return
+        if not v2_verified and (snapshot.get("schema_version") == 1 or snapshot.get("snapshot_sha256")):
+            from app.services.wizard_generation_provenance import verify_period_config_snapshot
+            if not verify_period_config_snapshot(snapshot):
+                raise HTTPException(
+                    status_code=422,
+                    detail="CALENDAR_SNAPSHOT_TAMPERED: Export is blocked because the version calendar snapshot digest is invalid.",
+                )
+        expected = {
+            (day, period)
+            for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT")
+            for period in range(1, 9)
+        }
+        rows = snapshot["teaching_slots"]
+        coordinates = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                coordinates.clear()
+                break
+            day = str(row.get("day") or "").strip().upper()[:3]
+            period = row.get("period")
+            if day not in {d for d, _ in expected} or type(period) is not int:
+                coordinates.clear()
+                break
+            coordinates.add((day, period))
+        if len(rows) != 48 or coordinates != expected:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "LEGACY_EXPORT_CALENDAR_UNSUPPORTED",
+                    "message": (
+                        "This export template supports only the legacy MON-SAT/P1-P8 grid; "
+                        "the selected version uses a different calendar and would be truncated."
+                    ),
+                    "version_id": int(version.id),
+                },
+            )
+
+    @classmethod
+    async def _load_tenant_calendar_layout(cls, db: Any, version_id: Optional[int] = None) -> Dict[str, Any]:
         """Load tenant operating_days, slot rows, and banner cleanly for dynamic exports."""
         inst_id = cls._tenant_id(db)
         if db is None or inst_id is None:
             return {"institution_id": None, "operating_days": None, "time_slots": None, "title_banner": None}
         try:
+            from fastapi import HTTPException
             from sqlalchemy import select
             from app.models.institution import Institution
             from app.models.institution_config import InstitutionPeriodConfig
             from app.models.time_slot import TimeSlot
+            from app.models.timetable import TimetableVersion
 
             inst = (await db.execute(select(Institution).where(Institution.id == inst_id))).scalar_one_or_none()
+            version = None
+            if version_id is not None:
+                version = (await db.execute(select(TimetableVersion).where(
+                    TimetableVersion.id == version_id,
+                    TimetableVersion.institution_id == inst_id,
+                ))).scalar_one_or_none()
+                if version is None:
+                    raise HTTPException(status_code=404, detail="Timetable version not found")
+            raw_snapshot = getattr(version, "period_config_snapshot", None)
+            shift_layouts = cls._version_export_shift_calendars(
+                raw_snapshot,
+                int(version.id) if version is not None else int(version_id or 0),
+            )
+            if shift_layouts:
+                one = next(iter(shift_layouts.values())) if len(shift_layouts) == 1 else None
+                banner = f"{inst.name} Timetable" if inst and inst_id != 1 else None
+                return {
+                    "institution_id": inst_id,
+                    "operating_days": one["operating_days"] if one else None,
+                    "time_slots": one["time_slots"] if one else None,
+                    "shift_calendars": shift_layouts,
+                    "title_banner": banner,
+                }
+            snapshot, _v2_verified = cls._single_shift_export_calendar(
+                raw_snapshot,
+                int(version.id) if version is not None else int(version_id or 0),
+            )
+            if isinstance(snapshot, dict) and isinstance(snapshot.get("teaching_slots"), list):
+                raw_rows = list(snapshot.get("teaching_slots") or []) + list(snapshot.get("blocked_intervals") or [])
+                slot_dicts = [
+                    {
+                        "day": str(r.get("day") or ""),
+                        "period": int(r["period"]) if r.get("period") is not None else None,
+                        "start_time": str(r.get("start_time") or "")[:5] or None,
+                        "end_time": str(r.get("end_time") or "")[:5] or None,
+                        "is_blocked": bool(r.get("is_blocked", r.get("period") is None)),
+                        "slot_label": r.get("slot_name") or r.get("slot_label") or "",
+                    }
+                    for r in raw_rows if isinstance(r, dict)
+                ]
+                # A published version carries the authoritative year/shift
+                # calendar. Institution.working_days is mutable global setup
+                # data and may describe a different calendar than this version.
+                op_days = list(dict.fromkeys(
+                    str(row.get("day") or "").strip().upper()[:3]
+                    for row in snapshot.get("teaching_slots", [])
+                    if isinstance(row, dict) and row.get("day")
+                ))
+                if not op_days:
+                    op_days = list(getattr(inst, "working_days", None) or []) if inst else None
+                banner = f"{inst.name} Timetable" if inst and inst_id != 1 else None
+                return {"institution_id": inst_id, "operating_days": op_days or None, "time_slots": slot_dicts or None, "title_banner": banner}
+            pc_stmt = select(InstitutionPeriodConfig).where(InstitutionPeriodConfig.institution_id == inst_id)
+            if version is not None:
+                pc_stmt = pc_stmt.where(
+                    (InstitutionPeriodConfig.academic_year_id == version.academic_year_id)
+                    | InstitutionPeriodConfig.academic_year_id.is_(None),
+                    InstitutionPeriodConfig.shift_id == "REGULAR",
+                )
+                pc_order = (InstitutionPeriodConfig.day, InstitutionPeriodConfig.period)
+            else:
+                pc_stmt = pc_stmt.where(InstitutionPeriodConfig.academic_year_id.is_(None), InstitutionPeriodConfig.shift_id == "REGULAR")
+                pc_order = (InstitutionPeriodConfig.day, InstitutionPeriodConfig.period)
             pc_rows = (
                 await db.execute(
-                    select(InstitutionPeriodConfig)
-                    .where(InstitutionPeriodConfig.institution_id == inst_id)
-                    .order_by(InstitutionPeriodConfig.day, InstitutionPeriodConfig.period)
+                    pc_stmt.order_by(*pc_order)
                 )
             ).scalars().all()
+            if version is not None:
+                # Match the solver's year-specific -> institution-global fallback:
+                # use year rows when configured for REGULAR, otherwise global rows.
+                has_year_rows = any(row.academic_year_id == version.academic_year_id for row in pc_rows)
+                pc_rows = [
+                    row for row in pc_rows
+                    if row.academic_year_id == version.academic_year_id or not has_year_rows
+                ]
+            ts_stmt = select(TimeSlot).where(TimeSlot.institution_id == inst_id)
+            if version is not None:
+                ts_stmt = ts_stmt.where(
+                    (TimeSlot.academic_year_id == version.academic_year_id)
+                    | TimeSlot.academic_year_id.is_(None),
+                    TimeSlot.shift_code == "REGULAR",
+                )
+            else:
+                ts_stmt = ts_stmt.where(TimeSlot.academic_year_id.is_(None), TimeSlot.shift_code == "REGULAR")
             ts_rows = (
                 await db.execute(
-                    select(TimeSlot)
-                    .where(TimeSlot.institution_id == inst_id)
+                    ts_stmt
                     .order_by(TimeSlot.day, TimeSlot.period, TimeSlot.start_time)
                 )
             ).scalars().all()
+            if version is not None:
+                has_year_slots = any(row.academic_year_id == version.academic_year_id for row in ts_rows)
+                ts_rows = [
+                    row for row in ts_rows
+                    if row.academic_year_id == version.academic_year_id or not has_year_slots
+                ]
             source_rows = pc_rows if pc_rows else ts_rows
+            if not source_rows and inst_id != 1:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "code": "EXPORT_CALENDAR_UNAVAILABLE",
+                        "message": "This institution has no verifiable calendar for the selected timetable version.",
+                        "version_id": int(version.id) if version is not None else None,
+                    },
+                )
             slot_dicts = [
                 {
                     "day": str(r.day),
@@ -75,23 +364,34 @@ class ExportService:
                 "time_slots": slot_dicts or None,
                 "title_banner": banner,
             }
-        except Exception:
+        except HTTPException:
+            raise
+        except Exception as exc:
+            if version_id is not None and inst_id != 1:
+                from fastapi import HTTPException
+                raise HTTPException(
+                    status_code=503,
+                    detail="The institution calendar could not be resolved for this export.",
+                ) from exc
             return {"institution_id": inst_id, "operating_days": None, "time_slots": None, "title_banner": None}
 
     @staticmethod
     async def generate_excel_export(db: Any = None, version_id: int = 5) -> bytes:
         """Generate Excel workbook asynchronously for active timetable across all sections."""
+        from fastapi import HTTPException
         from parser.excel_exporter import ExcelTimetableExporter
         from sqlalchemy import select
         from app.models.section import Section
 
         timetable_data: Dict[str, Any] = {}
         inst_id = ExportService._tenant_id(db)
-        layout_meta = await ExportService._load_tenant_calendar_layout(db)
+        layout_meta = await ExportService._load_tenant_calendar_layout(db, version_id=version_id)
         if layout_meta.get("operating_days"):
             timetable_data["operating_days"] = layout_meta["operating_days"]
         if layout_meta.get("time_slots"):
             timetable_data["time_slots"] = layout_meta["time_slots"]
+        if layout_meta.get("shift_calendars"):
+            timetable_data["shift_calendars"] = layout_meta["shift_calendars"]
 
         if db is not None:
             try:
@@ -106,8 +406,59 @@ class ExportService:
                 sections_db = sec_res.scalars().all()
                 has_real_db_names = bool(sections_db) and not any(s.name.startswith("Section ") for s in sections_db)
 
+                from app.models.campus import SectionProfile
+                section_profiles = (await db.execute(
+                    select(SectionProfile).where(
+                        SectionProfile.institution_id == inst_id,
+                        SectionProfile.section_id.in_([int(section.id) for section in sections_db]),
+                    )
+                )).scalars().all() if sections_db and inst_id is not None else []
+                profile_shift_by_section_id = {
+                    int(profile.section_id): str(profile.shift_code or "REGULAR").strip().upper()
+                    for profile in section_profiles
+                }
+                shift_by_section_id = dict(profile_shift_by_section_id)
+                if len(layout_meta.get("shift_calendars") or {}) > 1:
+                    from app.models.time_slot import TimeSlot
+                    from app.models.timetable import TimetableEntry
+
+                    persisted_shift_rows = (await db.execute(
+                        select(TimetableEntry.section_id, TimeSlot.shift_code)
+                        .join(TimeSlot, TimeSlot.id == TimetableEntry.time_slot_id)
+                        .where(
+                            TimetableEntry.institution_id == inst_id,
+                            TimetableEntry.timetable_version_id == int(version_id),
+                        )
+                    )).all()
+                    try:
+                        persisted_section_ids = {int(row[0]) for row in persisted_shift_rows}
+                        version_section_shift_by_id = cls._version_section_shift_map(
+                            persisted_shift_rows,
+                            persisted_section_ids,
+                        )
+                        shift_by_section_id.update(version_section_shift_by_id)
+                    except (TypeError, ValueError) as exc:
+                        from fastapi import HTTPException
+                        raise HTTPException(
+                            status_code=422,
+                            detail={
+                                "code": "MULTI_SHIFT_EXPORT_SECTION_BINDING_INVALID",
+                                "message": str(exc),
+                                "version_id": int(version_id),
+                            },
+                        ) from exc
+                section_shifts = {
+                    str(section.name): shift_by_section_id.get(int(section.id), "REGULAR")
+                    for section in sections_db
+                }
+                if section_shifts:
+                    timetable_data["section_shifts"] = section_shifts
+
                 if has_real_db_names or (inst_id is not None and inst_id != 1):
-                    timetable_data["sections"] = [{"name": s.name} for s in sections_db]
+                    timetable_data["sections"] = [
+                        {"name": s.name, "shift_code": section_shifts.get(str(s.name), "REGULAR")}
+                        for s in sections_db
+                    ]
                 else:
                     v_label = "V7"
                     parsed_res = ExcelTimetableParser().parse_file(resolve_version_path(v_label))
@@ -124,6 +475,12 @@ class ExportService:
                         sub_val = f"{sub_val}(P)"
                     slots.append({
                         "section": e.get("section", ""),
+                        "section_id": e.get("section_id"),
+                        "shift_code": section_shifts.get(
+                            str(e.get("section", "")),
+                            shift_by_section_id.get(int(e["section_id"]), "REGULAR")
+                            if e.get("section_id") is not None else "REGULAR",
+                        ),
                         "day": e.get("day", ""),
                         "period": e.get("period", 1),
                         "subject": sub_val,
@@ -136,6 +493,8 @@ class ExportService:
                     })
                 if slots:
                     timetable_data["slots"] = slots
+            except HTTPException:
+                raise
             except Exception as ex:
                 print(f"[ExportService DB Query Error] {ex}")
 
@@ -149,6 +508,7 @@ class ExportService:
     @staticmethod
     async def generate_cohort_excel_export(db: Any = None, cohort_key: str = "II_AIML", version_id: int = 5) -> bytes:
         """Generate cohort-specific Excel workbook asynchronously for a given cohort key and database version."""
+        await ExportService._require_legacy_6x8_export_calendar(db, version_id)
         from parser.excel_exporter import ExcelTimetableExporter
         from sqlalchemy import select
         from app.models.section import Section
@@ -209,6 +569,7 @@ class ExportService:
         target_sections: Optional[List[str]] = None
     ) -> bytes:
         """Generate printable PDF containing timetables for all sections for a given version."""
+        await ExportService._require_legacy_6x8_export_calendar(db, version_id)
         buffer = io.BytesIO()
         doc = SimpleDocTemplate(
             buffer,
@@ -423,6 +784,7 @@ class ExportService:
     @staticmethod
     async def generate_single_faculty_pdf(db: Any = None, faculty_id: int = 1, version_id: int = 5) -> bytes:
         """Generate an individual single-page printable PDF schedule for a specific faculty member."""
+        await ExportService._require_legacy_6x8_export_calendar(db, version_id)
         from app.services.timetable_service import TimetableService
         fac_timetable = await TimetableService.get_faculty_timetable(db, faculty_id=faculty_id, version_id=version_id)
 
@@ -511,6 +873,7 @@ class ExportService:
     @staticmethod
     async def generate_faculty_pdfs(db: Any = None, version_id: int = 5) -> bytes:
         """Generate printable PDF containing weekly teaching schedules for all faculty."""
+        await ExportService._require_legacy_6x8_export_calendar(db, version_id)
         from app.services.timetable_service import TimetableService
         from app.core.seed_cache import get_seed_data
 
@@ -642,6 +1005,7 @@ class ExportService:
     @staticmethod
     async def generate_room_utilization_excel(db: Any = None, version_id: int = 5) -> bytes:
         """Generate room utilization Excel report across all rooms and 48 weekly time slots."""
+        await ExportService._require_legacy_6x8_export_calendar(db, version_id)
         import openpyxl  # type: ignore
         from openpyxl.styles import Font, PatternFill, Alignment, Border, Side  # type: ignore
         from app.services.timetable_service import TimetableService
@@ -753,6 +1117,7 @@ class ExportService:
     @staticmethod
     async def generate_single_section_excel(db: Any = None, section_id: Any = 1, version_id: int = 5) -> bytes:
         """Generate single section Excel workbook containing that section's weekly timetable."""
+        await ExportService._require_legacy_6x8_export_calendar(db, version_id)
         from parser.excel_exporter import ExcelTimetableExporter
         import openpyxl  # type: ignore
 
@@ -793,7 +1158,7 @@ class ExportService:
                 })
 
         inst_id = ExportService._tenant_id(db)
-        layout_meta = await ExportService._load_tenant_calendar_layout(db)
+        layout_meta = await ExportService._load_tenant_calendar_layout(db, version_id=version_id)
         if not slots and (inst_id is None or inst_id == 1):
             from parser.excel_parser import ExcelTimetableParser, resolve_version_path
             v_label = "V7"
@@ -842,6 +1207,7 @@ class ExportService:
     @staticmethod
     async def generate_year_excel(db: Any = None, year_level: str = "YEAR_2", version_id: int = 5) -> bytes:
         """Generate Excel export for a specific academic year (e.g. YEAR_2, YEAR_3, YEAR_4)."""
+        await ExportService._require_legacy_6x8_export_calendar(db, version_id)
         prefix = ExportService._resolve_year_prefix(year_level)
         from parser.excel_exporter import ExcelTimetableExporter
         import openpyxl  # type: ignore
@@ -868,7 +1234,10 @@ class ExportService:
                 })
 
         target_sections = sorted(list(sections_set))
-        if not target_sections:
+        # A database-backed export is strictly scoped to the requested version.
+        # Falling back to the bundled V7 workbook when that version has no
+        # matching sections can silently export stale data from another version.
+        if not target_sections and db is None:
             from parser.excel_parser import ExcelTimetableParser, resolve_version_path
             v_label = "V7"
             parsed = ExcelTimetableParser().parse_file(resolve_version_path(v_label))
@@ -922,6 +1291,7 @@ class ExportService:
     @staticmethod
     async def generate_single_faculty_excel(db: Any = None, faculty_id: int = 1, version_id: int = 5) -> bytes:
         """Generate professional Excel workbook for a single faculty member."""
+        await ExportService._require_legacy_6x8_export_calendar(db, version_id)
         import openpyxl  # type: ignore
         from openpyxl.styles import Font, PatternFill, Alignment, Border, Side  # type: ignore
         from app.services.timetable_service import TimetableService
@@ -1039,6 +1409,7 @@ class ExportService:
     @staticmethod
     async def generate_all_faculty_excel(db: Any = None, version_id: int = 5) -> bytes:
         """Generate Excel workbook containing schedules for all department faculty."""
+        await ExportService._require_legacy_6x8_export_calendar(db, version_id)
         import openpyxl  # type: ignore
         from openpyxl.styles import Font, PatternFill, Alignment, Border, Side  # type: ignore
         from app.services.timetable_service import TimetableService
@@ -1215,6 +1586,7 @@ class ExportService:
     @staticmethod
     async def generate_single_room_pdf(db: Any = None, room_code: str = "601", version_id: int = 5) -> bytes:
         """Generate printable PDF timetable for a specific room or lab."""
+        await ExportService._require_legacy_6x8_export_calendar(db, version_id)
         from app.services.timetable_service import TimetableService
         rm_tt = await TimetableService.get_room_timetable(db, room_code=room_code, version_id=version_id)
         entries = rm_tt.get("entries", [])
@@ -1297,6 +1669,7 @@ class ExportService:
     @staticmethod
     async def generate_single_room_excel(db: Any = None, room_code: str = "601", version_id: int = 5) -> bytes:
         """Generate Excel schedule workbook for a single room or lab."""
+        await ExportService._require_legacy_6x8_export_calendar(db, version_id)
         import openpyxl  # type: ignore
         from openpyxl.styles import Font, PatternFill, Alignment, Border, Side  # type: ignore
         from app.services.timetable_service import TimetableService
@@ -1399,6 +1772,7 @@ class ExportService:
     @staticmethod
     async def generate_all_rooms_pdf(db: Any = None, version_id: int = 5) -> bytes:
         """Generate printable multi-page PDF containing weekly occupancy for all department rooms & labs."""
+        await ExportService._require_legacy_6x8_export_calendar(db, version_id)
         from app.services.timetable_service import TimetableService
         all_rooms = await ExportService._get_all_rooms(db)
         all_tt = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
@@ -1490,6 +1864,7 @@ class ExportService:
     @staticmethod
     async def generate_all_rooms_excel(db: Any = None, version_id: int = 5) -> bytes:
         """Generate Excel workbook containing schedules and utilization for all rooms."""
+        await ExportService._require_legacy_6x8_export_calendar(db, version_id)
         import openpyxl  # type: ignore
         from openpyxl.styles import Font, PatternFill, Alignment, Border, Side  # type: ignore
         from app.services.timetable_service import TimetableService

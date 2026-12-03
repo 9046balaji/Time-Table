@@ -176,20 +176,16 @@ async def create_job(
         raise HTTPException(status_code=422, detail="max_attempts must be between 1 and 5")
 
     request_hash = canonical_hash(request_snapshot)
+    existing = await find_idempotent_job(
+        db, institution_id=institution_id, request_kind=request_kind,
+        request_snapshot=request_snapshot, idempotency_key=idempotency_key,
+    )
+    if existing is not None:
+        return existing, False
+
     policy_refs = await approved_policy_references(db, institution_id)
     policy_hash = canonical_hash(policy_refs)
     source_hash = await tenant_source_fingerprint(db, institution_id)
-    existing = (await db.execute(select(SolveJob).where(
-        SolveJob.institution_id == institution_id,
-        SolveJob.idempotency_key == idempotency_key,
-    ).with_for_update())).scalar_one_or_none()
-    if existing is not None:
-        if existing.request_kind != request_kind or existing.input_sha256 != request_hash:
-            raise HTTPException(
-                status_code=409,
-                detail="Idempotency-Key is already bound to a different request kind or payload",
-            )
-        return existing, False
 
     now = _now()
     job = SolveJob(
@@ -218,6 +214,37 @@ async def create_job(
             raise
         return existing, False
     return job, True
+
+
+async def find_idempotent_job(
+    db: AsyncSession,
+    *,
+    institution_id: int,
+    request_kind: str,
+    request_snapshot: dict,
+    idempotency_key: str,
+) -> Optional[SolveJob]:
+    """Return a matching tenant-scoped replay, rejecting key/payload conflicts."""
+    if type(institution_id) is not int or institution_id < 1:
+        raise HTTPException(status_code=401, detail="Authenticated institution context is required")
+    if request_kind not in {"wizard", "solve_config", "what_if"}:
+        raise HTTPException(status_code=422, detail="Unsupported solve request kind")
+    if not idempotency_key or len(idempotency_key) > 128:
+        raise HTTPException(status_code=422, detail="A valid Idempotency-Key is required")
+
+    request_hash = canonical_hash(request_snapshot)
+    existing = (await db.execute(select(SolveJob).where(
+        SolveJob.institution_id == institution_id,
+        SolveJob.idempotency_key == idempotency_key,
+    ).with_for_update())).scalar_one_or_none()
+    if existing is not None and (
+        existing.request_kind != request_kind or existing.input_sha256 != request_hash
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Idempotency-Key is already bound to a different request kind or payload",
+        )
+    return existing
 
 
 async def dispatch_job(job: SolveJob) -> None:
@@ -592,6 +619,12 @@ async def retry_job(db: AsyncSession, institution_id: int, job_id: str) -> Optio
     if job is None:
         return None
     now = _now()
+    if (job.dispatch_lease_expires_at is not None
+            and _utc(job.dispatch_lease_expires_at) > now):
+        raise HTTPException(
+            status_code=409,
+            detail="Worker dispatch is still active; wait for it to finish before retrying",
+        )
     stale_worker_attempt = str(job.status) in {"running", "candidate", "validating"} and (
         job.lease_expires_at is None or _utc(job.lease_expires_at) <= now
     )
@@ -613,6 +646,10 @@ async def retry_job(db: AsyncSession, institution_id: int, job_id: str) -> Optio
     # attempt's terminal timestamp while this attempt is queued or running.
     job.completed_at = None
     job.lease_expires_at = None
+    # The outcome belongs to the completed/failed attempt. Leaving it attached
+    # to the newly queued attempt makes the API return a stale candidate while
+    # this retry has not produced any result yet.
+    job.outcome_json = None
     job.error_code = None
     job.error_message = None
     job.dispatch_attempts = 0

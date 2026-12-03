@@ -75,11 +75,13 @@ async def test_killed_worker_attempt_recovers_to_one_truthful_terminal_outcome()
     assert raw_url, "P18 must run through the automatic router's disposable PostgreSQL lane"
     parsed = make_url(raw_url)
     redis_parts = urlsplit(redis_url)
-    assert (parsed.host in {"127.0.0.1", "localhost"} and parsed.port == 15433
+    assert (parsed.host in {"127.0.0.1", "localhost"}
+            and parsed.port == int(os.getenv("TIMETABLE_TEST_POSTGRES_PORT", "15433"))
             and parsed.database == "master_test" and parsed.username == "codex"), \
         "This test may only use the labelled disposable master PostgreSQL database"
     assert (redis_parts.scheme == "redis" and redis_parts.hostname in {"127.0.0.1", "localhost"}
-            and redis_parts.port == 16379 and redis_parts.path == "/0"), \
+            and redis_parts.port == int(os.getenv("TIMETABLE_TEST_REDIS_PORT", "16379"))
+            and redis_parts.path == "/0"), \
         "This test may only use the router's disposable Redis service"
 
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))

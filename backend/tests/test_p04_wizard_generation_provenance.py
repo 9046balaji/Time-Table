@@ -1,11 +1,14 @@
 """Hash-only wizard provenance persistence envelope; no database fixtures."""
 
 import pytest
+from fastapi import HTTPException
 
 from backend.app.services.wizard_generation_provenance import (
     GENERATION_PROVENANCE_KEY,
     add_wizard_generation_provenance,
+    build_period_config_snapshot,
     build_wizard_generation_provenance,
+    verify_period_config_snapshot,
 )
 from backend.solver.diagnostics import canonical_snapshot_sha256
 
@@ -117,4 +120,134 @@ def test_generation_provenance_addition_preserves_profile_without_mutating_input
     assert result["policy"] == existing["policy"]
     assert result[GENERATION_PROVENANCE_KEY]["integrity_status"] == "VERIFIED"
     assert GENERATION_PROVENANCE_KEY not in existing
+
+
+def test_period_config_snapshot_binds_year_shift_times_and_detects_tampering():
+    snapshot = build_period_config_snapshot(
+        institution_id=7,
+        academic_year_id=21,
+        shift_code=" morning ",
+        calendar_status="persisted_tenant_institution_and_time_slot_rows",
+        teaching_slots=[
+            {
+                "id": 101,
+                "shift_id": "MORNING",
+                "day": "MON",
+                "period": 1,
+                "slot_name": "P1",
+                "start_time": "08:00",
+                "end_time": "08:50",
+                "duration_minutes": 50,
+                "is_blocked": False,
+            }
+        ],
+        blocked_intervals=[
+            {
+                "id": 102,
+                "shift_id": "MORNING",
+                "day": "MON",
+                "period": None,
+                "slot_name": "LUNCH",
+                "start_time": "12:10",
+                "end_time": "13:00",
+                "duration_minutes": 50,
+                "interval_type": "MEAL_INTERVAL",
+                "is_blocked": True,
+            }
+        ],
+    )
+
+    assert snapshot["academic_year_id"] == 21
+    assert snapshot["shift_code"] == "MORNING"
+    assert snapshot["teaching_slots"][0]["start_time"] == "08:00"
+    assert verify_period_config_snapshot(snapshot)
+
+    tampered = {**snapshot, "teaching_slots": [{**snapshot["teaching_slots"][0], "start_time": "08:10"}]}
+    assert not verify_period_config_snapshot(tampered)
+
+    from backend.app.services.version_lifecycle_service import _validate_calendar_snapshot_integrity
+
+    with pytest.raises(HTTPException) as raised:
+        _validate_calendar_snapshot_integrity(tampered)
+    assert raised.value.status_code == 422
+    assert "CALENDAR_SNAPSHOT_TAMPERED" in raised.value.detail
+
+
+def test_multi_shift_calendar_snapshot_preserves_duplicate_coordinates_and_binds_each_shift():
+    from backend.app.services.wizard_generation_provenance import build_multi_shift_period_config_snapshot
+
+    snapshot = build_multi_shift_period_config_snapshot(
+        institution_id=7,
+        academic_year_id=21,
+        calendar_status="DYNAMIC",
+        shift_calendars={
+            " morning ": {
+                "teaching_slots": [{
+                    "shift_id": "MORNING", "day": "MON", "period": 1,
+                    "start_time": "08:00", "end_time": "08:50",
+                }],
+                "blocked_intervals": [{
+                    "shift_id": "MORNING", "day": "MON", "period": None,
+                    "slot_name": "Morning break", "start_time": "08:50", "end_time": "09:00",
+                }],
+            },
+            "EVENING": {
+                "teaching_slots": [{
+                    "shift_id": "EVENING", "day": "MON", "period": 1,
+                    "start_time": "14:00", "end_time": "14:50",
+                }],
+                "blocked_intervals": [],
+            },
+        },
+    )
+
+    assert snapshot["schema_version"] == 2
+    assert set(snapshot["shift_calendars"]) == {"EVENING", "MORNING"}
+    morning = snapshot["shift_calendars"]["MORNING"]["teaching_slots"][0]
+    evening = snapshot["shift_calendars"]["EVENING"]["teaching_slots"][0]
+    assert (morning["day"], morning["period"]) == (evening["day"], evening["period"])
+    assert (morning["start_time"], evening["start_time"]) == ("08:00", "14:00")
+    assert snapshot["shift_calendars"]["MORNING"]["blocked_intervals"][0]["shift_id"] == "MORNING"
+    assert verify_period_config_snapshot(snapshot)
+
+    tampered = {
+        **snapshot,
+        "shift_calendars": {
+            **snapshot["shift_calendars"],
+            "EVENING": {
+                **snapshot["shift_calendars"]["EVENING"],
+                "teaching_slots": [{
+                    **snapshot["shift_calendars"]["EVENING"]["teaching_slots"][0],
+                    "start_time": "15:00",
+                }],
+            },
+        },
+    }
+    assert not verify_period_config_snapshot(tampered)
+
+
+def test_multi_shift_calendar_snapshot_rejects_rows_owned_by_another_shift():
+    from backend.app.services.wizard_generation_provenance import build_multi_shift_period_config_snapshot
+
+    with pytest.raises(ValueError, match="different shift"):
+        build_multi_shift_period_config_snapshot(
+            institution_id=7,
+            academic_year_id=21,
+            calendar_status="DYNAMIC",
+            shift_calendars={
+                "MORNING": {
+                    "teaching_slots": [{
+                        "shift_id": "EVENING", "day": "MON", "period": 1,
+                        "start_time": "08:00", "end_time": "08:50",
+                    }],
+                    "blocked_intervals": [],
+                },
+            },
+        )
+
+
+def test_legacy_calendar_snapshot_shapes_remain_publish_compatible():
+    from backend.app.services.version_lifecycle_service import _validate_calendar_snapshot_integrity
+
+    _validate_calendar_snapshot_integrity({"daily_periods": 8, "lunch": "12:40-13:40"})
 

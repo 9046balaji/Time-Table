@@ -16,6 +16,14 @@ def test_direct_solver_calendar_validator_rejects_sunday_and_period_nine():
         validate_legacy_solver_time_slots([
             {"id": 1, "day": "SUN", "period": 1, "is_blocked": False},
         ])
+
+
+@pytest.mark.parametrize("period", [float("inf"), float("nan"), 1.5, "not-a-period"])
+def test_direct_solver_calendar_validator_rejects_malformed_period_values(period):
+    with pytest.raises(InvalidSolverCalendar):
+        validate_legacy_solver_time_slots([
+            {"id": 3, "day": "MON", "period": period, "is_blocked": False},
+        ])
     with pytest.raises(InvalidSolverCalendar, match="supports teaching periods 1–8"):
         validate_legacy_solver_time_slots([
             {"id": 2, "day": "MON", "period": 9, "is_blocked": False},

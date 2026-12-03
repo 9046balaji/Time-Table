@@ -14,7 +14,7 @@ from app.models.faculty import Faculty
 from app.models.subject import Subject
 from app.models.section_subject import SectionSubject
 from app.services.subject_competency import match_subject, normalize_subject
-from app.models.timetable import TimetableEntry
+from app.models.timetable import TimetableEntry, TimetableVersion
 from app.models.time_slot import TimeSlot
 from app.models.timetable_entry_faculty import TimetableEntryFaculty
 from app.services.timetable_service import TimetableService
@@ -54,6 +54,63 @@ class SubstituteDispatcher:
     def _phone_key(value: Optional[str]) -> str:
         digits = re.sub(r"\D", "", value or "")
         return f"91{digits}" if len(digits) == 10 else digits
+
+    @staticmethod
+    async def _resolve_substitute_conflict_calendar_slots(
+        db: AsyncSession,
+        *,
+        institution_id: int,
+        version_id: int,
+        shift_code: str,
+    ) -> List[TimeSlot]:
+        """Resolve saved version slots with shift identity for shared-resource checks."""
+        from app.services.version_calendar_scope import resolve_all_version_calendar_slots
+
+        slots = await resolve_all_version_calendar_slots(
+            db,
+            institution_id=int(institution_id),
+            version_id=int(version_id),
+        )
+        normalized_shift = str(shift_code or "REGULAR").strip().upper()
+        if not any(str(getattr(slot, "shift_code", None) or "REGULAR").strip().upper() == normalized_shift for slot in slots):
+            raise ValueError(f"Version calendar does not contain shift {normalized_shift!r}")
+        return slots
+
+    @staticmethod
+    def _shared_clock_conflicting_slot_ids(
+        calendar_slots: List[TimeSlot],
+        *,
+        shift_code: str,
+        day: str,
+        period: int,
+        span_periods: int = 1,
+    ) -> List[int]:
+        """Return every same-day slot overlapping the target shift's full span."""
+        shift = str(shift_code or "").strip().upper()
+        norm_day = str(day or "").strip().upper()[:3]
+        span = max(1, int(span_periods))
+        same_shift = [
+            slot for slot in calendar_slots
+            if str(getattr(slot, "shift_code", None) or "REGULAR").strip().upper() == shift
+            and str(slot.day or "").strip().upper()[:3] == norm_day
+            and slot.period is not None
+        ]
+        by_period: Dict[int, TimeSlot] = {}
+        for slot in same_shift:
+            period_value = int(slot.period)
+            if period_value in by_period:
+                raise ValueError(f"Shift {shift} has an ambiguous {norm_day} P{period_value} interval")
+            by_period[period_value] = slot
+        target = [by_period.get(value) for value in range(int(period), int(period) + span)]
+        if any(slot is None for slot in target):
+            raise ValueError(f"Shift {shift} calendar cannot resolve the complete {norm_day} P{period} span")
+        target_start = min(slot.start_time for slot in target if slot is not None)
+        target_end = max(slot.end_time for slot in target if slot is not None)
+        return sorted({
+            int(slot.id) for slot in calendar_slots
+            if str(slot.day or "").strip().upper()[:3] == norm_day
+            and max(slot.start_time, target_start) < min(slot.end_time, target_end)
+        })
 
     @staticmethod
     async def find_impacted_slots(
@@ -161,6 +218,10 @@ class SubstituteDispatcher:
         faculty_busy_slots: Optional[Set[Tuple[str, str, int]]] = None,
         faculty_taught_subjects: Optional[Dict[str, Set[str]]] = None,
         target_span: int = 1,
+        faculty_busy_clock_intervals: Optional[Dict[str, List[Tuple[str, int, int]]]] = None,
+        target_clock_interval: Optional[Tuple[int, int]] = None,
+        academic_year_id: Optional[int] = None,
+        shift_code: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         Ranks substitute faculty candidates against workload and daily caps.
@@ -173,6 +234,8 @@ class SubstituteDispatcher:
             faculty_busy_slots = set()
         if faculty_taught_subjects is None:
             faculty_taught_subjects = {}
+        if faculty_busy_clock_intervals is None:
+            faculty_busy_clock_intervals = {}
 
         f_key = faculty_identity_key(impacted_faculty_name)
         norm_day = day.upper() if day else None
@@ -207,14 +270,28 @@ class SubstituteDispatcher:
             # Constraint Checks
             is_busy_at_slot = False
             if norm_day and target_period:
-                is_busy_at_slot = any((cand_key, norm_day, p) in faculty_busy_slots for p in range(target_period, target_period + target_span))
+                if target_clock_interval is not None:
+                    target_start, target_end = target_clock_interval
+                    is_busy_at_slot = any(
+                        busy_day == norm_day[:3]
+                        and max(target_start, busy_start) < min(target_end, busy_end)
+                        for busy_day, busy_start, busy_end in faculty_busy_clock_intervals.get(cand_key, [])
+                    )
+                else:
+                    is_busy_at_slot = any((cand_key, norm_day, p) in faculty_busy_slots for p in range(target_period, target_period + target_span))
 
             has_weekly_capacity = (cur_weekly + target_span) <= max_weekly
             has_daily_capacity = (cur_daily + target_span) <= int(member["max_daily_classes"] if member.get("max_daily_classes") is not None else ConstraintRules.get_faculty_daily_cap())
 
             availability = member.get("availability") or {}
-            allowed = availability.get(norm_day) if norm_day else None
-            is_available = allowed is None or not target_period or all(p in allowed for p in range(target_period, target_period + target_span))
+            from app.services.faculty_availability import faculty_slots_available
+            is_available = not norm_day or not target_period or faculty_slots_available(
+                availability,
+                norm_day,
+                range(target_period, target_period + target_span),
+                academic_year_id=academic_year_id,
+                shift_code=shift_code,
+            )
             is_eligible = (not is_busy_at_slot) and has_weekly_capacity and has_daily_capacity and is_available
 
             # Suitability Scoring (0-100)
@@ -292,7 +369,9 @@ class SubstituteDispatcher:
         day: Optional[str] = None,
         period: Optional[int] = None,
         subject_code: Optional[str] = None,
-        version_id: Optional[int] = None
+        version_id: Optional[int] = None,
+        shift_code: Optional[str] = None,
+        section: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Finds and ranks candidate substitute instructors for an impacted slot or general schedule.
@@ -308,10 +387,102 @@ class SubstituteDispatcher:
         all_entries = tt_res.get("entries", [])
         f_key = faculty_identity_key(faculty_name)
 
+        from app.core.tenant_context import current_institution_id
+        target_inst = db.info.get("institution_id") or current_institution_id()
+        if type(target_inst) is not int or target_inst < 1:
+            raise ValueError("Substitute matching requires an authenticated institution context")
+        from app.services.version_calendar_scope import resolve_all_version_calendar_slots
+        calendar_slots = await resolve_all_version_calendar_slots(
+            db, institution_id=int(target_inst), version_id=int(v_id)
+        ) if v_id else []
+        academic_year_id = await db.scalar(
+            select(TimetableVersion.academic_year_id).where(
+                TimetableVersion.id == int(v_id),
+                TimetableVersion.institution_id == int(target_inst),
+            )
+        ) if v_id else None
+        slot_by_id = {int(slot.id): slot for slot in calendar_slots}
+        slot_by_coordinate = {
+            (
+                str(getattr(slot, "shift_code", None) or "REGULAR").strip().upper(),
+                str(slot.day or "").strip().upper()[:3],
+                int(slot.period),
+            ): slot
+            for slot in calendar_slots if slot.period is not None
+        }
+        available_shifts = {
+            str(getattr(slot, "shift_code", None) or "REGULAR").strip().upper()
+            for slot in calendar_slots
+        }
+        selected_shift = str(shift_code or "").strip().upper() or None
+        requested_section = normalize_subject(section) if section else None
+        norm_day = day.upper()[:3] if day else None
+        target_period = period if period is not None else None
+
+        def entry_faculty_names(entry):
+            values = entry.get("faculty") or entry.get("facultyNames") or []
+            return values if isinstance(values, list) else str(values).split(",")
+
+        target_entries = [
+            entry for entry in all_entries
+            if any(faculty_identity_key(name) == f_key for name in entry_faculty_names(entry))
+            and (norm_day is None or str(entry.get("day") or "").strip().upper()[:3] == norm_day)
+            and (target_period is None or int(entry.get("period", 0)) == target_period)
+            and (requested_section is None or normalize_subject(entry.get("section")) == requested_section)
+        ]
+
+        target_entry_shifts = {
+            str(getattr(slot_by_id.get(int(entry.get("time_slot_id") or -1)), "shift_code", None) or "REGULAR").strip().upper()
+            for entry in target_entries
+        }
+        if selected_shift is None:
+            if len(target_entry_shifts) == 1:
+                selected_shift = next(iter(target_entry_shifts))
+            elif len(available_shifts) == 1:
+                selected_shift = next(iter(available_shifts))
+            elif len(target_entry_shifts) > 1:
+                raise ValueError("Substitute candidate request matches multiple shifts; provide section or shift_code.")
+            elif len(available_shifts) > 1:
+                raise ValueError("Substitute candidate lookup requires a section or shift_code for a multi-shift version.")
+        if selected_shift and available_shifts and selected_shift not in available_shifts:
+            raise ValueError(f"Substitute candidate shift {selected_shift!r} is not in the selected version calendar")
+        if requested_section and target_entry_shifts and selected_shift not in target_entry_shifts:
+            raise ValueError("Requested shift does not match the selected section's saved timetable shift")
+        if selected_shift:
+            target_entries = [
+                entry for entry in target_entries
+                if str(getattr(
+                    slot_by_id.get(int(entry.get("time_slot_id") or -1)),
+                    "shift_code",
+                    None,
+                ) or entry.get("shift_code") or "REGULAR").strip().upper() == selected_shift
+            ]
+            if requested_section and not target_entries:
+                raise ValueError("No saved faculty assignment matches the requested section and shift")
+        if len(available_shifts) > 1 and (norm_day is None or target_period is None):
+            raise ValueError("Multi-shift substitute lookup requires day, period, and a section or shift_code")
+
+        target_clock_interval: Optional[Tuple[int, int]] = None
+        target_span = max((max(1, int(entry.get("span_periods") or entry.get("span") or 1)) for entry in target_entries), default=1)
+        if selected_shift and norm_day and target_period:
+            target_slots = [
+                slot_by_coordinate.get((selected_shift, norm_day, p))
+                for p in range(int(target_period), int(target_period) + target_span)
+            ]
+            if any(slot is None for slot in target_slots):
+                raise ValueError("Selected shift calendar cannot resolve the requested period span")
+            start_slot = min(slot.start_time for slot in target_slots if slot is not None)
+            end_slot = max(slot.end_time for slot in target_slots if slot is not None)
+            target_clock_interval = (
+                start_slot.hour * 60 + start_slot.minute,
+                end_slot.hour * 60 + end_slot.minute,
+            )
+
         # 1. Compute current workload metrics across all faculty
         faculty_weekly_hours: Dict[str, int] = {}
         faculty_daily_hours: Dict[Tuple[str, str], int] = {}
         faculty_busy_slots: Set[Tuple[str, str, int]] = set()
+        faculty_busy_clock_intervals: Dict[str, List[Tuple[str, int, int]]] = {}
         faculty_taught_subjects: Dict[str, Set[str]] = {}
 
         for e in all_entries:
@@ -335,13 +506,35 @@ class SubstituteDispatcher:
                         faculty_weekly_hours[k] = faculty_weekly_hours.get(k, 0) + 1
                         faculty_daily_hours[(k, d)] = faculty_daily_hours.get((k, d), 0) + 1
                     faculty_busy_slots.add((k, d, occupied_period))
+                slot_id = e.get("time_slot_id")
+                saved_slot = None
+                if slot_id is not None:
+                    try:
+                        saved_slot = slot_by_id.get(int(slot_id))
+                    except (TypeError, ValueError):
+                        saved_slot = None
+                if saved_slot is not None:
+                    entry_shift = str(getattr(saved_slot, "shift_code", None) or "REGULAR").strip().upper()
+                    occupied_slots = [
+                        slot_by_coordinate.get((entry_shift, d[:3], occupied_period))
+                        for occupied_period in range(p, p + span)
+                    ]
+                    if any(slot is None for slot in occupied_slots):
+                        raise ValueError("Saved timetable entry span cannot be resolved in its shift calendar")
+                    busy_start = min(slot.start_time for slot in occupied_slots if slot is not None)
+                    busy_end = max(slot.end_time for slot in occupied_slots if slot is not None)
+                    faculty_busy_clock_intervals.setdefault(k, []).append((
+                        d[:3],
+                        busy_start.hour * 60 + busy_start.minute,
+                        busy_end.hour * 60 + busy_end.minute,
+                    ))
+                elif len(available_shifts) > 1:
+                    raise ValueError("Multi-shift timetable entry is missing its saved shift slot identity")
                 if subj:
                     faculty_taught_subjects.setdefault(k, set()).add(subj)
 
         # 2. Get all faculty from database
         all_faculty = await ToolRegistry.get_faculty(db)
-        norm_day = day.upper() if day else None
-        target_period = period if period is not None else None
         norm_subj = subject_code.strip().upper() if subject_code else ""
 
         if not norm_subj:
@@ -351,11 +544,6 @@ class SubstituteDispatcher:
                 if any(faculty_identity_key(f) == f_key for f in names) and (not norm_day or str(e.get("day", "")).upper()[:3] == norm_day[:3]) and (not target_period or int(e.get("period", 0)) == target_period):
                     norm_subj = str(e.get("subjectCode") or e.get("subject") or "")
                     break
-
-        from app.core.tenant_context import current_institution_id
-        target_inst = db.info.get("institution_id") or current_institution_id()
-        if type(target_inst) is not int or target_inst < 1:
-            raise ValueError("Substitute matching requires an authenticated institution context")
 
         # Canonical titles and aliases reconcile code/title requests and mixed lab labels.
         subjects = (await db.execute(select(Subject).where(Subject.institution_id == target_inst))).scalars().all()
@@ -390,9 +578,6 @@ class SubstituteDispatcher:
             if fid in faculty_by_id:
                 faculty_taught_subjects.setdefault(faculty_identity_key(faculty_by_id[fid]["name"]), set()).add(norm_subj)
 
-        target_span = max([int(e.get("span_periods") or e.get("span") or 1) for e in all_entries
-                           if str(e.get("day", "")).upper()[:3] == str(norm_day)[:3] and int(e.get("period", 0)) == target_period
-                           and any(faculty_identity_key(f) == f_key for f in (e.get("faculty") if isinstance(e.get("faculty"), list) else str(e.get("faculty") or "").split(",")))] or [1])
         candidates = SubstituteDispatcher.rank_substitute_candidates(
             all_faculty=all_faculty,
             impacted_faculty_name=faculty_name,
@@ -404,11 +589,17 @@ class SubstituteDispatcher:
             faculty_busy_slots=faculty_busy_slots,
             faculty_taught_subjects=faculty_taught_subjects,
             target_span=target_span,
+            faculty_busy_clock_intervals=faculty_busy_clock_intervals,
+            target_clock_interval=target_clock_interval,
+            academic_year_id=int(academic_year_id) if academic_year_id is not None else None,
+            shift_code=selected_shift,
         )
 
         target_entry_ids = {e.get("id") for e in all_entries if
             str(e.get("day", "")).upper()[:3] == str(norm_day)[:3] and int(e.get("period", 0)) == target_period
-            and any(faculty_identity_key(f) == f_key for f in (e.get("faculty") if isinstance(e.get("faculty"), list) else str(e.get("faculty") or "").split(",")))}
+            and (selected_shift is None or str(getattr(slot_by_id.get(int(e.get("time_slot_id") or -1)), "shift_code", None) or "REGULAR").strip().upper() == selected_shift)
+            and (requested_section is None or normalize_subject(e.get("section")) == requested_section)
+            and any(faculty_identity_key(f) == f_key for f in entry_faculty_names(e))}
         rejected_ids = {r.get("substitute_faculty_id") for r in SubstituteDispatcher._pending_requests.values()
                         if r.get("institution_id") == target_inst
                         and r.get("entry_id") in target_entry_ids and r.get("status") == "REJECTED"
@@ -588,16 +779,26 @@ class SubstituteDispatcher:
         # 3. Pre-validation: ensure substitute has no double-booking at that time slot in the SAME timetable version
         slot_id = entry.time_slot_id
         target_periods = range(entry.time_slot.period, entry.time_slot.period + max(1, entry.span_periods or 1))
-        conflicting_slot_ids = select(TimeSlot.id).where(
-            TimeSlot.day == entry.time_slot.day,
-            TimeSlot.period.in_(target_periods),
+        target_shift = str(getattr(entry.time_slot, "shift_code", None) or "REGULAR").strip().upper()
+        scoped_slots = await SubstituteDispatcher._resolve_substitute_conflict_calendar_slots(
+            db,
+            institution_id=int(entry.institution_id),
+            version_id=int(entry.timetable_version_id),
+            shift_code=target_shift,
+        )
+        conflicting_slot_ids = SubstituteDispatcher._shared_clock_conflicting_slot_ids(
+            scoped_slots,
+            shift_code=target_shift,
+            day=entry.time_slot.day,
+            period=int(entry.time_slot.period),
+            span_periods=len(target_periods),
         )
         check_stmt = (
             select(TimetableEntry)
             .join(TimetableEntryFaculty, TimetableEntry.id == TimetableEntryFaculty.timetable_entry_id)
             .where(
                 TimetableEntry.timetable_version_id == entry.timetable_version_id,
-                TimetableEntry.time_slot_id.in_(conflicting_slot_ids),
+                TimetableEntry.time_slot_id.in_(conflicting_slot_ids or [-1]),
                 TimetableEntryFaculty.faculty_id == substitute_faculty_id,
                 TimetableEntry.id != entry_id
             )
@@ -864,9 +1065,6 @@ class SubstituteDispatcher:
                 if c.get("is_eligible") and c.get("id") and int(c["id"]) != substitute_faculty_id
             ]
 
-        if not any(int(c["id"]) == substitute_faculty_id and c.get("is_eligible") for c in cand_res.get("candidates", [])):
-            raise ValueError("Selected faculty is not eligible in the best available subject competency tier")
-
         # Fetch substitute entity
         sub_res = await db.execute(select(Faculty).where(
             Faculty.institution_id == institution_id,
@@ -886,6 +1084,9 @@ class SubstituteDispatcher:
             cls._phone_key(phone_number), cls._phone_key(registered_phone)
         ):
             raise ValueError("The recipient number must match the substitute faculty member's registered phone")
+
+        if not any(int(c["id"]) == substitute_faculty_id and c.get("is_eligible") for c in cand_res.get("candidates", [])):
+            raise ValueError("Selected faculty is not eligible in the best available subject competency tier")
 
         # 3. Create durable offer/outbox and audit intent before provider I/O.
         sess_check = (await db.execute(select(AgentSession.id).where(
@@ -1104,7 +1305,9 @@ class SubstituteDispatcher:
                 confirmation_outbox = await create_send_outbox(db, offer, "CONFIRMATION", sequence=1)
                 await db.commit()
                 try:
-                    await RedisCacheManager.invalidate_version_cache(int(offer.version_id))
+                    await RedisCacheManager.invalidate_version_cache(
+                        int(offer.version_id), institution_id=institution_id
+                    )
                 except Exception:
                     outcome["warnings"] = ["Substitution committed; cache invalidation failed and needs retry."]
                 try:
@@ -1415,13 +1618,16 @@ class SubstituteDispatcher:
                 "current_status": req["status"]
             }
 
-        gateway = get_notification_gateway()
         from app.core.tenant_context import set_current_institution_id
         target_institution_id = req.get("institution_id")
         if type(target_institution_id) is not int or target_institution_id < 1:
             raise ValueError("Substitute request has no valid institution scope")
         if db is not None:
             db.info["institution_id"] = target_institution_id
+            from app.services.whatsapp_gateway_settings import get_tenant_notification_gateway
+            gateway = await get_tenant_notification_gateway(db, target_institution_id)
+        else:
+            gateway = get_notification_gateway()
         set_current_institution_id(target_institution_id)
 
         # 3. Handle ACCEPT

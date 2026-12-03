@@ -11,11 +11,69 @@ from app.core.auth import require_roles
 from app.models.faculty import Faculty
 from app.models.timetable import TimetableEntry, TimetableVersion
 from app.models.agent import AgentSession
+from app.models.time_slot import TimeSlot
 
 logger = logging.getLogger("vfstr.substitute")
 
 
 router = APIRouter()
+
+
+async def _version_teaching_periods_for_day(
+    db: AsyncSession,
+    *,
+    institution_id: int,
+    version: TimetableVersion,
+    day_code: str,
+) -> set[int]:
+    """Return teaching periods from this version's immutable calendar, with a legacy DB fallback."""
+    snapshot = version.period_config_snapshot
+    if isinstance(snapshot, dict) and isinstance(snapshot.get("teaching_slots"), list):
+        periods: set[int] = set()
+        for row in snapshot["teaching_slots"]:
+            if not isinstance(row, dict) or str(row.get("day") or "").strip().upper() != day_code:
+                continue
+            raw_period = row.get("period")
+            if isinstance(raw_period, bool) or row.get("is_blocked") is True:
+                continue
+            try:
+                period = int(raw_period)
+            except (TypeError, ValueError):
+                continue
+            if period > 0 and str(raw_period).strip() in {str(period), f"{period}.0"}:
+                periods.add(period)
+        return periods
+
+    # Older versions may not have a calendar snapshot. Prefer the selected
+    # year's persisted rows exclusively; global REGULAR rows are only a legacy
+    # fallback when that year has no scoped calendar records at all.
+    if version.academic_year_id is not None:
+        has_year_calendar = await db.scalar(
+            select(TimeSlot.id)
+            .where(
+                TimeSlot.institution_id == institution_id,
+                TimeSlot.academic_year_id == version.academic_year_id,
+            )
+            .limit(1)
+        )
+    else:
+        has_year_calendar = None
+
+    calendar_filters = [
+        TimeSlot.institution_id == institution_id,
+        TimeSlot.day == day_code,
+        TimeSlot.period.is_not(None),
+        TimeSlot.is_blocked.is_(False),
+    ]
+    if has_year_calendar is not None:
+        calendar_filters.append(TimeSlot.academic_year_id == version.academic_year_id)
+    else:
+        calendar_filters.extend((
+            TimeSlot.academic_year_id.is_(None),
+            TimeSlot.shift_code == "REGULAR",
+        ))
+    rows = (await db.execute(select(TimeSlot.period).where(*calendar_filters))).scalars().all()
+    return {int(period) for period in rows if period is not None and int(period) > 0}
 
 
 class AbsenceLogRequest(BaseModel):
@@ -66,8 +124,8 @@ async def log_faculty_absence_and_dispatch(
         absent_date = date.fromisoformat(payload.absence_date)
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail="absence_date must be an ISO date (YYYY-MM-DD)") from exc
-    if not payload.impacted_periods or any(type(period) is not int or not 1 <= period <= 8 for period in payload.impacted_periods):
-        raise HTTPException(status_code=422, detail="impacted_periods must contain period numbers from 1 through 8")
+    if not payload.impacted_periods or any(type(period) is not int or period < 1 for period in payload.impacted_periods):
+        raise HTTPException(status_code=422, detail="impacted_periods must contain positive period numbers")
     if len(set(payload.impacted_periods)) != len(payload.impacted_periods):
         raise HTTPException(status_code=422, detail="impacted_periods must not contain duplicates")
 
@@ -92,6 +150,23 @@ async def log_faculty_absence_and_dispatch(
         raise HTTPException(status_code=409, detail="No current timetable version is available for substitute matching")
 
     day_code = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")[absent_date.weekday()]
+    allowed_periods = await _version_teaching_periods_for_day(
+        db,
+        institution_id=institution_id,
+        version=version,
+        day_code=day_code,
+    )
+    invalid_periods = sorted(set(payload.impacted_periods) - allowed_periods)
+    if invalid_periods:
+        allowed_text = ", ".join(str(period) for period in sorted(allowed_periods)) or "none"
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"impacted_periods are not teaching periods in this version's {day_code} calendar: "
+                f"{invalid_periods}. Allowed periods: {allowed_text}."
+            ),
+        )
+
     entries = (await db.execute(select(TimetableEntry).where(
         TimetableEntry.institution_id == institution_id,
         TimetableEntry.timetable_version_id == version.id,

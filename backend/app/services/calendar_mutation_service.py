@@ -164,6 +164,13 @@ def _idempotency_key(value: str) -> str:
     return value.strip()
 
 
+def _proposal_idempotency_lock_key(institution_id: int, idempotency_key: str) -> int:
+    """Serialize requests by the unique tenant-scoped key, not by their payload."""
+    material = f"calendar-mutation:{institution_id}:{idempotency_key}".encode("utf-8")
+    # Keep the advisory lock within PostgreSQL's positive signed bigint range.
+    return int(hashlib.sha256(material).hexdigest()[:15], 16)
+
+
 async def submit_occurrence_mutation(
     db: AsyncSession, *, claims: dict[str, Any], series_id: int,
     payload: OccurrenceMutationProposal, idempotency_key: str,
@@ -173,7 +180,10 @@ async def submit_occurrence_mutation(
     key = _idempotency_key(idempotency_key)
     digest = proposal_digest(series_id, payload)
     if db.bind and db.bind.dialect.name == "postgresql":
-        await db.execute(text("SELECT pg_advisory_xact_lock(:lock_key)"), {"lock_key": int(digest[:15], 16)})
+        await db.execute(
+            text("SELECT pg_advisory_xact_lock(:lock_key)"),
+            {"lock_key": _proposal_idempotency_lock_key(institution_id, key)},
+        )
     series = (await db.execute(select(CalendarEventSeries).where(
         CalendarEventSeries.institution_id == institution_id,
         CalendarEventSeries.id == series_id,

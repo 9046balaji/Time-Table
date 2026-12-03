@@ -16,3 +16,17 @@ export function formatApiError(error: unknown, fallback = 'The request failed. C
   if (typeof detail === 'object' && detail !== null && 'message' in detail && typeof detail.message === 'string') return detail.message;
   return typeof value.message === 'string' ? value.message : fallback;
 }
+
+export async function formatApiResponseError(response: Response, fallback: string): Promise<string> {
+  try {
+    const data: unknown = await response.json();
+    return formatApiError({ response: { data } }, fallback);
+  } catch {
+    return fallback;
+  }
+}
+
+export function formatVersionCalendarError(message: string, metricName: string): string {
+  if (!/historical calendar.*unavailable/i.test(message)) return message;
+  return `This timetable version has no saved historical calendar, so ${metricName} cannot verify its period times. Select a version with an available calendar, or create a new timetable after configuring its calendar.`;
+}

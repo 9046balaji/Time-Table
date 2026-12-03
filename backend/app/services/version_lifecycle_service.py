@@ -14,6 +14,96 @@ from app.core.datetime_utils import format_indian_12h
 logger = logging.getLogger("vfstr.version_lifecycle")
 
 
+def _validate_calendar_snapshot_integrity(snapshot: Any) -> None:
+    """Fail closed on tampered versioned calendar snapshots; accept legacy shapes."""
+    if not isinstance(snapshot, dict) or not (
+        snapshot.get("schema_version") == 1 or "snapshot_sha256" in snapshot
+    ):
+        return
+    from app.services.wizard_generation_provenance import verify_period_config_snapshot
+
+    if not verify_period_config_snapshot(snapshot):
+        raise HTTPException(
+            status_code=422,
+            detail="CALENDAR_SNAPSHOT_TAMPERED: The version calendar snapshot digest is invalid; it cannot be published.",
+        )
+
+
+def _validate_master_data_snapshot_integrity(snapshot: Any, version_id: Optional[int] = None) -> None:
+    """Fail closed on a declared v1 master-data manifest; preserve legacy snapshots."""
+    if not isinstance(snapshot, dict):
+        return
+    from app.services.wizard_generation_provenance import (
+        canonical_snapshot_sha256,
+        verify_master_data_snapshot,
+    )
+
+    history = snapshot.get("master_data_snapshot_history_v1")
+    if history is not None and (not isinstance(history, list) or not history):
+        raise HTTPException(
+            status_code=422,
+            detail="MASTER_DATA_SNAPSHOT_TAMPERED: The version master-data snapshot history is invalid.",
+        )
+    manifests = list(history or [])
+    if history is not None:
+        declared_history_digest = snapshot.get("master_data_snapshot_history_sha256")
+        try:
+            actual_history_digest = canonical_snapshot_sha256([
+                item.get("snapshot_sha256") for item in history if isinstance(item, dict)
+            ])
+        except Exception:
+            actual_history_digest = None
+        if declared_history_digest != actual_history_digest:
+            raise HTTPException(
+                status_code=422,
+                detail="MASTER_DATA_SNAPSHOT_TAMPERED: The version master-data snapshot history digest is invalid.",
+            )
+    for key in ("master_data_snapshot_v1", "latest_master_data_snapshot_v1"):
+        item = snapshot.get(key)
+        if item is not None and all(
+            not isinstance(existing, dict)
+            or existing.get("snapshot_sha256") != item.get("snapshot_sha256")
+            for existing in manifests
+        ):
+            manifests.append(item)
+    if not manifests:
+        return
+    if any(not verify_master_data_snapshot(item) for item in manifests):
+        raise HTTPException(
+            status_code=422,
+            detail="MASTER_DATA_SNAPSHOT_TAMPERED: A version master-data snapshot digest is invalid; it cannot be published.",
+        )
+    latest = snapshot.get("latest_master_data_snapshot_v1") or snapshot.get("master_data_snapshot_v1")
+    if history and (
+            not isinstance(history[-1], dict)
+            or not isinstance(latest, dict)
+            or history[-1].get("snapshot_sha256") != latest.get("snapshot_sha256")):
+        raise HTTPException(
+            status_code=422,
+            detail="MASTER_DATA_SNAPSHOT_TAMPERED: The latest master-data snapshot does not match its history head.",
+        )
+    binding = latest.get("binding") if isinstance(latest, dict) else {}
+    if version_id is not None and any(
+        not isinstance(item.get("binding"), dict)
+        or item["binding"].get("version_id") != version_id
+        for item in manifests if isinstance(item, dict)
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="MASTER_DATA_VERSION_BINDING_MISMATCH: A master-data snapshot is bound to a different timetable version.",
+        )
+    if not isinstance(binding, dict) or binding.get("certificate_status") != "BOUND":
+        raise HTTPException(
+            status_code=422,
+            detail="SOLVER_CERTIFICATE_UNAVAILABLE: The version has no bound solver input certificate; publication is blocked.",
+        )
+    if not isinstance(binding, dict) or binding.get("source_revision_status") != "AVAILABLE_FROM_BUILD_ENV":
+        raise HTTPException(
+            status_code=422,
+            detail="SOURCE_REVISION_UNAVAILABLE: The version has no trusted build revision binding; publication is blocked.",
+        )
+
+
 class VersionLifecycleService:
     @staticmethod
     def _tenant_id(db: AsyncSession) -> Optional[int]:
@@ -165,15 +255,6 @@ class VersionLifecycleService:
         if not version:
             raise HTTPException(status_code=404, detail=f"Timetable version #{version_id} not found.")
 
-        if version.session_contract_snapshot is not None:
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    "This version has a canonical session snapshot, but the legacy archive backup schema cannot preserve it. "
-                    "Archiving is blocked to prevent loss of teaching-session identity."
-                ),
-            )
-
         if version.is_current:
             raise HTTPException(
                 status_code=400,
@@ -231,7 +312,11 @@ class VersionLifecycleService:
             notes=version.notes,
             slots_count=len(entries),
             deleted_by=deleted_by,
-            snapshot_data=entries_snapshot
+            snapshot_data=entries_snapshot,
+            solver_run_id=version.solver_run_id,
+            period_config_snapshot=version.period_config_snapshot,
+            constraint_config_snapshot=version.constraint_config_snapshot,
+            session_contract_snapshot=version.session_contract_snapshot,
         )
         db.add(backup_ver)
         await db.flush()  # Populates backup_ver.id
@@ -346,15 +431,20 @@ class VersionLifecycleService:
                 "deleted_at": deleted_at_val.isoformat() if deleted_at_val else None,
                 "deleted_at_ist": format_indian_12h(deleted_at_val) if deleted_at_val else "N/A",
                 "deleted_by": b.deleted_by,
-                "session_contract_status": "UNAVAILABLE_LEGACY",
+                "calendar_snapshot_status": (
+                    "PRESERVED_UNVERIFIED" if b.period_config_snapshot is not None else "UNAVAILABLE_LEGACY"
+                ),
+                "session_contract_status": (
+                    "PRESERVED_UNVERIFIED" if b.session_contract_snapshot is not None else "UNAVAILABLE_LEGACY"
+                ),
             })
         return results
 
     @staticmethod
-    async def restore_version(
+    async def _restore_version_in_transaction(
         db: AsyncSession,
         backup_id: int
-    ) -> Dict[str, Any]:
+    ) -> tuple[Dict[str, Any], int]:
         """
         Restores an archived timetable version from timetable_versions_backup back into primary tables.
         """
@@ -390,7 +480,11 @@ class VersionLifecycleService:
             valid_from=backup.valid_from,
             is_current=False,
             source=f"RESTORED({backup.source})",
-            notes=f"Restored from backup #{backup.id} (originally #{backup.original_version_id}): {backup.notes or ''}".strip()
+            notes=f"Restored from backup #{backup.id} (originally #{backup.original_version_id}): {backup.notes or ''}".strip(),
+            solver_run_id=backup.solver_run_id,
+            period_config_snapshot=backup.period_config_snapshot,
+            constraint_config_snapshot=backup.constraint_config_snapshot,
+            session_contract_snapshot=backup.session_contract_snapshot,
         )
         db.add(new_version)
         await db.flush()  # Populates new_version.id
@@ -431,27 +525,39 @@ class VersionLifecycleService:
 
         # 3. Remove from timetable_versions_backup (cascades to timetable_entries_backup)
         await db.delete(backup)
-        await db.commit()
-
-        # 4. Invalidate Redis Cache
-        try:
-            await RedisCacheManager.clear_pattern("cache:timetable:*", institution_id=backup.institution_id)
-        except Exception as e:
-            logger.warning(f"Cache invalidation failed: {e}")
 
         logger.info(
             f"Successfully restored backup #{backup_id} as version #{new_version.id} ('{new_label}') "
             f"with {slots_restored} slots."
         )
 
-        return {
+        return ({
             "success": True,
             "restored_version_id": new_version.id,
             "version_label": new_label,
             "slots_restored": slots_restored,
-            "session_contract_status": "UNAVAILABLE_LEGACY",
+            "calendar_snapshot_status": (
+                "PRESERVED_UNVERIFIED" if backup.period_config_snapshot is not None else "UNAVAILABLE_LEGACY"
+            ),
+            "session_contract_status": (
+                "PRESERVED_UNVERIFIED" if backup.session_contract_snapshot is not None else "UNAVAILABLE_LEGACY"
+            ),
             "message": f"Version '{new_label}' successfully restored from backup with {slots_restored} scheduled slots."
-        }
+        }, backup.institution_id)
+
+    @staticmethod
+    async def _invalidate_restored_version_cache(institution_id: int) -> None:
+        try:
+            await RedisCacheManager.clear_pattern("cache:timetable:*", institution_id=institution_id)
+        except Exception as error:
+            logger.warning("Cache invalidation failed after version restore: %s", error)
+
+    @staticmethod
+    async def restore_version(db: AsyncSession, backup_id: int) -> Dict[str, Any]:
+        result, institution_id = await VersionLifecycleService._restore_version_in_transaction(db, backup_id)
+        await db.commit()
+        await VersionLifecycleService._invalidate_restored_version_cache(institution_id)
+        return result
 
     @staticmethod
     async def batch_restore_versions(
@@ -463,11 +569,25 @@ class VersionLifecycleService:
         """
         if not backup_ids:
             raise HTTPException(status_code=400, detail="No backup IDs provided for restoration.")
+        if any(type(backup_id) is not int or backup_id < 1 for backup_id in backup_ids):
+            raise HTTPException(status_code=400, detail="Backup IDs must be positive integers.")
+        if len(set(backup_ids)) != len(backup_ids):
+            raise HTTPException(status_code=400, detail="Duplicate backup IDs are not allowed.")
 
         results = []
-        for bid in backup_ids:
-            res = await VersionLifecycleService.restore_version(db, bid)
-            results.append(res)
+        institution_ids = set()
+        try:
+            for bid in backup_ids:
+                result, institution_id = await VersionLifecycleService._restore_version_in_transaction(db, bid)
+                results.append(result)
+                institution_ids.add(institution_id)
+            await db.commit()
+        except Exception:
+            await db.rollback()
+            raise
+
+        for institution_id in institution_ids:
+            await VersionLifecycleService._invalidate_restored_version_cache(institution_id)
 
         return {
             "success": True,
@@ -581,7 +701,9 @@ class VersionLifecycleService:
 
         await db.commit()
         try:
-            await RedisCacheManager.clear_pattern("cache:timetable:*")
+            await RedisCacheManager.clear_pattern(
+                "cache:timetable:*", institution_id=target_inst_id
+            )
         except Exception:
             pass
 
@@ -716,6 +838,16 @@ class VersionLifecycleService:
         if not version:
             raise HTTPException(status_code=404, detail=f"Timetable version #{version_id} not found.")
 
+        # Serialize every publication with database output-write triggers, even
+        # for legacy versions that have no v1 output hash. The transaction lock
+        # is held through all validation and the final is_current update/commit.
+        from app.services.timetable_output_integrity import lock_timetable_output_version
+        await lock_timetable_output_version(
+            db,
+            institution_id=int(version.institution_id),
+            version_id=int(version.id),
+        )
+
         # 2. Check snapshot requirement
         p_snap = period_config_snapshot or version.period_config_snapshot
         c_snap = constraint_config_snapshot or version.constraint_config_snapshot
@@ -723,6 +855,74 @@ class VersionLifecycleService:
             raise HTTPException(
                 status_code=400,
                 detail="SNAPSHOT_REQUIRED: Published timetable versions must possess immutable period and constraint configuration snapshots."
+            )
+        _validate_calendar_snapshot_integrity(p_snap)
+        _validate_master_data_snapshot_integrity(c_snap, int(version.id))
+
+        # New v1 source manifests are publishable only while their tenant's
+        # solver-input ledger still matches. Taking the same tenant advisory
+        # lock as source triggers serializes the comparison without granting
+        # UPDATE permission on the protected revision table. Legacy versions
+        # with no v1 manifest retain their prior behavior.
+        if isinstance(c_snap, dict) and (
+                c_snap.get("latest_master_data_snapshot_v1")
+                or c_snap.get("master_data_snapshot_v1")):
+            from app.models.institution_source_revision import InstitutionSourceRevision
+            from app.services.institution_source_revision_service import (
+                get_bound_institution_source_revision,
+                lock_institution_source_revision,
+            )
+
+            bound_revision = get_bound_institution_source_revision(c_snap)
+            if bound_revision is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail="SOLVER_SOURCE_REVISION_UNAVAILABLE: The v1 solver source manifest has no valid institution revision binding.",
+                )
+            await lock_institution_source_revision(db, int(version.institution_id))
+            current_revision = await db.scalar(
+                select(InstitutionSourceRevision.revision)
+                .where(InstitutionSourceRevision.institution_id == version.institution_id)
+            )
+            if current_revision is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="SOLVER_SOURCE_REVISION_MISSING: The institution has no source revision ledger row; publication is blocked.",
+                )
+            if int(current_revision) != bound_revision:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "SOLVER_SOURCE_STALE",
+                        "message": "Institution solver inputs changed after this timetable was generated. Regenerate or explicitly revalidate it before publishing.",
+                        "bound_revision": bound_revision,
+                        "current_revision": int(current_revision),
+                    },
+                )
+
+        # New v1 generations bind their completed persisted output as well as
+        # their inputs. Legacy snapshots without a v1 input manifest retain
+        # the existing publication contract.
+        from app.services.timetable_output_integrity import (
+            TIMETABLE_OUTPUT_SNAPSHOT_KEY,
+            assert_timetable_output_matches_snapshot,
+        )
+        has_master_data_manifest = isinstance(c_snap, dict) and bool(
+            c_snap.get("latest_master_data_snapshot_v1")
+            or c_snap.get("master_data_snapshot_v1")
+        )
+        output_snapshot = c_snap.get(TIMETABLE_OUTPUT_SNAPSHOT_KEY) if isinstance(c_snap, dict) else None
+        if has_master_data_manifest and output_snapshot is None:
+            raise HTTPException(
+                status_code=422,
+                detail="TIMETABLE_OUTPUT_SNAPSHOT_UNAVAILABLE: A v1-generated timetable has no bound persisted-output integrity snapshot.",
+            )
+        if output_snapshot is not None:
+            await assert_timetable_output_matches_snapshot(
+                db,
+                institution_id=int(version.institution_id),
+                version_id=int(version.id),
+                snapshot=output_snapshot,
             )
 
         # 2b. Reject explicitly provisional / room-pending class-only schedules
@@ -811,11 +1011,42 @@ class VersionLifecycleService:
             )
             tt_entries = tt_data.get("entries", [])
             if tt_entries:
-                clash_report = ConflictChecker().detect(tt_entries)
-                if clash_report.total_hard_violations > 0:
+                # Publishing must validate against the immutable calendar used
+                # to generate this version. The legacy checker defaults to
+                # MON-SAT/P1-P8 and can otherwise silently omit valid dynamic
+                # coordinates (for example SUN/P9). Its hard-violation total
+                # does not include rows/rules that it could not evaluate.
+                if isinstance(p_snap, dict) and isinstance(p_snap.get("teaching_slots"), list):
+                    teaching_slots = p_snap["teaching_slots"]
+                    operating_days = list(dict.fromkeys(
+                        str(slot.get("day") or "").strip().upper()
+                        for slot in teaching_slots
+                        if isinstance(slot, dict) and slot.get("day")
+                    ))
+                    max_period = max((
+                        int(slot["period"])
+                        for slot in teaching_slots
+                        if isinstance(slot, dict) and slot.get("period") is not None
+                    ), default=0)
+                    clash_report = ConflictChecker(
+                        operating_days=operating_days,
+                        max_period=max_period or None,
+                        time_slots=teaching_slots,
+                        allow_dynamic_calendar=True,
+                    ).detect(tt_entries)
+                else:
+                    clash_report = ConflictChecker().detect(tt_entries)
+                if not clash_report.is_valid:
                     raise HTTPException(
                         status_code=400,
-                        detail=f"HARD_VIOLATIONS_PRESENT: Cannot publish version with {clash_report.total_hard_violations} hard constraint violation(s)."
+                        detail=(
+                            "HARD_VIOLATIONS_PRESENT: Cannot publish version with "
+                            f"{clash_report.total_hard_violations} hard violation(s), "
+                            f"{clash_report.custom_rule_unevaluated_items} custom-rule "
+                            "unevaluated row(s), and "
+                            f"{clash_report.candidate_coordinate_unevaluated_items} "
+                            "calendar-coordinate unevaluated row(s)."
+                        ),
                     )
 
         # 4. Atomically demote existing current versions within the same institution (and academic year if scoped)

@@ -4,9 +4,10 @@ import asyncio
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from backend.solver.csat_solver import CPSATSolver, SolverConfig
+from app.schemas.solve import ScopedSolverRequest
 from app.services.solve_service import SolveService
 from app.core.database import get_db
-from app.core.auth import get_current_user
+from app.core.auth import get_current_user, require_roles
 from app.services.durable_solve_jobs import get_job, job_payload, request_cancel
 
 router = APIRouter()
@@ -32,14 +33,14 @@ def _require_institution_id(db: AsyncSession) -> int:
 
 @router.post("", status_code=status.HTTP_202_ACCEPTED, response_model=Dict[str, Any])
 async def trigger_solver(
-    config: SolverConfig = SolverConfig(),
+    config: ScopedSolverRequest,
     db: AsyncSession = Depends(get_db),
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
 ):
     if not idempotency_key or not idempotency_key.strip():
         raise HTTPException(status_code=422, detail="Idempotency-Key header is required")
-    from app.api.v1.solve_jobs import enqueue_solve_config
-    return await enqueue_solve_config(config, db, idempotency_key.strip())
+    from app.api.v1.solve_jobs import enqueue_solve_config_with_readiness
+    return await enqueue_solve_config_with_readiness(config, db, idempotency_key.strip())
 
 
 @router.post("/benchmark", response_model=Dict[str, Any])
@@ -78,7 +79,11 @@ async def get_solver_status(run_id: str, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/{run_id}/abort", response_model=Dict[str, Any])
-async def abort_solver_run(run_id: str, db: AsyncSession = Depends(get_db)):
+async def abort_solver_run(
+    run_id: str,
+    db: AsyncSession = Depends(get_db),
+    _actor: Dict[str, Any] = Depends(require_roles(["DEPT_COORDINATOR", "ADMIN"])),
+):
     institution_id = _require_institution_id(db)
     job = await request_cancel(db, institution_id, run_id)
     if job is None:

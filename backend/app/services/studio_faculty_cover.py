@@ -2,13 +2,21 @@ from collections import Counter
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
-from app.models.time_slot import TimeSlot
 from app.services.substitute_dispatcher import SubstituteDispatcher, faculty_identity_key
 from app.services.studio_room_relocation import DAYS
 
 
-async def preview_faculty_cover(db, entries, faculty, absent, options, version_id):
+async def preview_faculty_cover(
+    db, entries, faculty, absent, options, version_id, *, shift_code=None, section=None,
+):
+    if type(version_id) is not int or version_id < 1:
+        raise ValueError("Faculty cover preview requires an explicit timetable version")
+    tenant_id = (getattr(db, "info", {}) or {}).get("institution_id")
+    if type(tenant_id) is not int or tenant_id < 1:
+        from app.core.tenant_context import current_institution_id
+        tenant_id = current_institution_id()
+    if type(tenant_id) is not int or tenant_id < 1:
+        raise ValueError("Faculty cover preview requires an authenticated institution")
     if options.get("strategy", "AUTO_SUBSTITUTE") != "AUTO_SUBSTITUTE":
         raise ValueError("This preview supports qualified substitutes. Cohort merging and time changes require a reviewed timetable edit.")
     scope = options.get("scope", "FULL_WEEK")
@@ -16,36 +24,105 @@ async def preview_faculty_cover(db, entries, faculty, absent, options, version_i
         raise ValueError("Unknown absence scope")
     now = datetime.now(ZoneInfo("Asia/Kolkata"))
     day_index = now.weekday()
-    slots = (await db.scalars(select(TimeSlot).where(TimeSlot.day == DAYS[day_index], TimeSlot.period.is_not(None)))).all() if day_index < len(DAYS) else []
-    period = min((slot.period for slot in slots if slot.end_time >= now.time()), default=9)
+    now_minutes = now.hour * 60 + now.minute
+    from app.services.version_calendar_scope import resolve_all_version_calendar_slots
+    calendar_slots = await resolve_all_version_calendar_slots(
+        db, institution_id=tenant_id, version_id=version_id,
+    )
+    slot_by_id = {int(slot.id): slot for slot in calendar_slots}
+    slots_by_coordinate = {
+        (
+            str(getattr(slot, "shift_code", None) or "REGULAR").strip().upper(),
+            str(slot.day).strip().upper()[:3],
+            int(slot.period),
+        ): slot
+        for slot in calendar_slots if slot.period is not None
+    }
+    requested_shift = str(shift_code or options.get("shift_code") or "").strip().upper() or None
+    requested_section = str(section or options.get("section") or "").strip().casefold() or None
     absent_key = faculty_identity_key(absent)
 
     def names(entry):
         values = entry.get("facultyNames") or entry.get("faculty") or []
         return values if isinstance(values, list) else [s.strip() for s in values.split(",") if s.strip()]
 
-    def key(entry):
-        return DAYS.index(entry["day"]), int(entry["period"])
+    def entry_shift(entry):
+        raw = entry.get("shift_code") or entry.get("shift_id")
+        slot = None
+        if entry.get("time_slot_id") is not None:
+            try:
+                slot = slot_by_id.get(int(entry["time_slot_id"]))
+            except (TypeError, ValueError):
+                raise ValueError("Faculty-cover entry has an invalid saved time-slot ID")
+        saved = str(getattr(slot, "shift_code", None) or "REGULAR").strip().upper() if slot else None
+        explicit = str(raw or "").strip().upper() or None
+        if explicit and saved and explicit != saved:
+            raise ValueError("Faculty-cover shift does not match the saved timetable entry")
+        shift = saved or explicit or requested_shift
+        if shift is None:
+            raise ValueError("Faculty-cover entry needs a saved shift or explicit shift_code")
+        return shift
 
-    matches = [e for e in entries if e["day"] in DAYS and any(faculty_identity_key(f) == absent_key for f in names(e))]
+    def entry_interval(entry):
+        shift = entry_shift(entry)
+        day = str(entry.get("day") or "").strip().upper()[:3]
+        start_period = int(entry.get("period") or 0)
+        span = max(1, int(entry.get("span_periods") or 1))
+        matching = [
+            slots_by_coordinate.get((shift, day, period))
+            for period in range(start_period, start_period + span)
+        ]
+        if start_period < 1 or any(slot is None for slot in matching):
+            raise ValueError("Faculty-cover entry span cannot be resolved in its saved shift calendar")
+        start_slot = min(slot.start_time for slot in matching if slot is not None)
+        end_slot = max(slot.end_time for slot in matching if slot is not None)
+        return (
+            shift,
+            start_slot.hour * 60 + start_slot.minute,
+            end_slot.hour * 60 + end_slot.minute,
+        )
+
+    matches = [
+        e for e in entries
+        if str(e.get("day") or "").strip().upper()[:3] in DAYS
+        and any(faculty_identity_key(f) == absent_key for f in names(e))
+        and (requested_section is None or str(e.get("section") or "").strip().casefold() == requested_section)
+        and (requested_shift is None or entry_shift(e) == requested_shift)
+    ]
     if scope == "TODAY":
-        matches = [e for e in matches if key(e)[0] == day_index]
+        matches = [e for e in matches if DAYS.index(str(e["day"]).strip().upper()[:3]) == day_index]
     elif scope == "REST_OF_WEEK":
-        matches = [e for e in matches if key(e) >= (day_index, period)]
+        matches = [
+            e for e in matches
+            if DAYS.index(str(e["day"]).strip().upper()[:3]) > day_index
+            or (DAYS.index(str(e["day"]).strip().upper()[:3]) == day_index
+                and entry_interval(e)[1] >= now_minutes)
+        ]
     elif scope == "IMMEDIATE" and matches:
-        first = min(matches, key=lambda e: ((key(e)[0] * 8 + key(e)[1] - (day_index * 8 + period)) % 56))
-        matches = [e for e in matches if key(e) == key(first)]
+        def minutes_until(entry):
+            entry_day = DAYS.index(str(entry["day"]).strip().upper()[:3])
+            start_minute = entry_interval(entry)[1]
+            delta = ((entry_day - day_index) % 7) * 1440 + start_minute - now_minutes
+            return delta if delta >= 0 else delta + 7 * 1440
+        first = min(matches, key=minutes_until)
+        matches = [e for e in matches if minutes_until(e) == minutes_until(first)]
     if not matches:
         raise ValueError("No teaching assignments match the selected absence scope")
     by_name = {faculty_identity_key(f["name"]): f for f in faculty}
-    busy, workload, daily, changes = set(), Counter(), Counter(), {}
-    for entry in sorted(matches, key=key):
+    busy, workload, daily, changes = [], Counter(), Counter(), {}
+
+    def chronological_key(entry):
+        return DAYS.index(str(entry["day"]).strip().upper()[:3]), entry_interval(entry)[1]
+
+    for entry in sorted(matches, key=chronological_key):
+        selected_entry_shift = entry_shift(entry)
         response = await SubstituteDispatcher.find_candidate_substitutes(
             db, absent, entry["day"], int(entry["period"]),
-            entry.get("subjectCode") or entry["subject"], version_id)
+            entry.get("subjectCode") or entry["subject"], version_id,
+            shift_code=selected_entry_shift, section=entry.get("section"))
         span = int(entry.get("span_periods") or 1)
-        periods = range(int(entry["period"]), int(entry["period"]) + span)
         day = entry["day"]
+        _entry_shift, starts_at, ends_at = entry_interval(entry)
         available = []
         for cand in response["candidates"] + response.get("related_fallback_candidates", []):
             fid = cand["id"]
@@ -53,13 +130,16 @@ async def preview_faculty_cover(db, entries, faculty, absent, options, version_i
             daily_limit = member.get("max_daily_classes") or 5
             if (cand["current_weekly_hours"] + workload[fid] + span <= cand["max_weekly_hours"]
                     and cand["daily_hours_at_target_day"] + daily[fid, day] + span <= daily_limit
-                    and all((fid, day, p) not in busy for p in periods)):
+                    and all(not (
+                        busy_id == fid and busy_day == day
+                        and max(starts_at, busy_start) < min(ends_at, busy_end)
+                    ) for busy_id, busy_day, busy_start, busy_end in busy)):
                 available.append(cand)
         if not available:
             raise ValueError(f"No qualified substitute for {entry['section']} {day} P{entry['period']}. Review coverage before applying.")
         chosen = available[0]
         fid = chosen["id"]
-        busy.update((fid, day, p) for p in periods)
+        busy.append((fid, day, starts_at, ends_at))
         workload[fid] += span
         daily[fid, day] += span
         new_names = [chosen["name"] if faculty_identity_key(f) == absent_key else f for f in names(entry)]

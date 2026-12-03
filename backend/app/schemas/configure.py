@@ -14,30 +14,48 @@ ROOM_TYPES = {
     "external",
 }
 
+# Imported records may be retained before their physical classification is
+# known. This value is valid for read responses, but not for room writes.
+ROOM_RESPONSE_TYPES = ROOM_TYPES | {"unspecified"}
+
+
+def _normalize_room_type(value: str, allowed_types: set[str]) -> str:
+    normalized = value.strip().lower()
+    if normalized not in allowed_types:
+        raise ValueError(f"Unsupported room type '{value}'")
+    return normalized
+
 
 class FacultyCreate(BaseModel):
     name: str = Field(..., description="Faculty full name with title")
-    employee_id: Optional[str] = Field(None, description="Unique institutional ID")
+    # Keep bounded request fields aligned with their SQL column widths to fail
+    # at validation instead of at persistence on PostgreSQL.
+    employee_id: Optional[str] = Field(None, max_length=30, description="Unique institutional ID")
     dept_id: Optional[int] = Field(1, description="Department ID")
-    designation: str = Field("Assistant Professor", description="Professor | Associate Professor | Assistant Professor")
-    cadre: Optional[str] = Field(None, description="Faculty cadre: CADRE_PROF_DIRECTOR ... CADRE_CONTRACT")
-    admin_role: Optional[str] = Field(None, description="Administrative designation: Dean / HoD, etc.")
+    designation: str = Field("Assistant Professor", max_length=50, description="Professor | Associate Professor | Assistant Professor")
+    cadre: Optional[str] = Field(None, max_length=60, description="Faculty cadre: CADRE_PROF_DIRECTOR ... CADRE_CONTRACT")
+    admin_role: Optional[str] = Field(None, max_length=60, description="Administrative designation: Dean / HoD, etc.")
     relief_hours: int = Field(0, ge=0, le=20, description="Administrative teaching relief hours per week")
-    phone: Optional[str] = Field("N/A", description="Contact Phone Number")
-    email: Optional[str] = Field(None, description="Institutional Email Address")
+    phone: Optional[str] = Field("N/A", max_length=30, description="Contact Phone Number")
+    email: Optional[str] = Field(None, max_length=100, description="Institutional Email Address")
     max_hours_per_week: int = Field(16, ge=1, le=60, description="Weekly hours limit")
     max_daily_classes: int = Field(5, ge=1, le=8, description="Max classes allowed per day")
     is_external: bool = Field(False, description="Industry or external instructor flag")
     availability: Optional[Dict[str, List[int]]] = Field(
         default_factory=lambda: {
-            "MON": [1, 2, 3, 4, 5, 6, 7, 8],
-            "TUE": [1, 2, 3, 4, 5, 6, 7, 8],
-            "WED": [1, 2, 3, 4, 5, 6, 7, 8],
-            "THU": [1, 2, 3, 4, 5, 6, 7, 8],
-            "FRI": [1, 2, 3, 4, 5, 6, 7, 8],
-            "SAT": [1, 2, 3, 4, 5, 6, 7, 8],
+            "MON": list(range(1, 17)),
+            "TUE": list(range(1, 17)),
+            "WED": list(range(1, 17)),
+            "THU": list(range(1, 17)),
+            "FRI": list(range(1, 17)),
+            "SAT": list(range(1, 17)),
+            "SUN": list(range(1, 17)),
         },
         description="Availability grid: {'MON': [1,2,3...], ...}"
+    )
+    subject_preferences: Optional[List[str]] = Field(
+        default_factory=list,
+        description="Ordered subject codes, highest preference first (up to five; saved as advisory evidence and not applied by the solver).",
     )
     subjects_taught: Optional[List[str]] = Field(default_factory=list, description="List of subject codes taught")
     assigned_sections: Optional[List[str]] = Field(default_factory=list, description="List of section names taught")
@@ -48,29 +66,50 @@ class FacultyCreate(BaseModel):
     def validate_availability(cls, value: Optional[Dict[str, List[int]]]) -> Optional[Dict[str, List[int]]]:
         if value is None:
             return value
-        allowed_days = {"MON", "TUE", "WED", "THU", "FRI", "SAT"}
+        allowed_days = {"MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"}
         invalid_days = set(value) - allowed_days
         if invalid_days:
             raise ValueError(f"Unsupported availability days: {', '.join(sorted(invalid_days))}")
         for day, periods in value.items():
-            if len(periods) != len(set(periods)) or any(period < 1 or period > 8 for period in periods):
-                raise ValueError(f"Availability for {day} must contain unique periods from 1 to 8")
+            if len(periods) != len(set(periods)) or any(period < 1 or period > 16 for period in periods):
+                raise ValueError(f"Availability for {day} must contain unique periods from 1 to 16")
         return {day: sorted(periods) for day, periods in value.items()}
+
+    @field_validator("subject_preferences")
+    @classmethod
+    def validate_subject_preferences(cls, value: Optional[List[str]]) -> Optional[List[str]]:
+        if value is None:
+            return None
+        if len(value) > 5:
+            raise ValueError("At most five ranked subject preferences are supported by the solver")
+        normalized: List[str] = []
+        seen: set[str] = set()
+        for raw_code in value:
+            code = raw_code.strip().upper()
+            key = code.casefold()
+            if not code:
+                raise ValueError("Subject preference codes cannot be blank")
+            if key in seen:
+                raise ValueError("Subject preference codes must be unique")
+            seen.add(key)
+            normalized.append(code)
+        return normalized
 
 
 class FacultyUpdate(BaseModel):
     name: Optional[str] = None
-    employee_id: Optional[str] = None
-    designation: Optional[str] = None
-    cadre: Optional[str] = None
-    admin_role: Optional[str] = None
+    employee_id: Optional[str] = Field(None, max_length=30)
+    designation: Optional[str] = Field(None, max_length=50)
+    cadre: Optional[str] = Field(None, max_length=60)
+    admin_role: Optional[str] = Field(None, max_length=60)
     relief_hours: Optional[int] = Field(None, ge=0, le=20)
-    phone: Optional[str] = None
-    email: Optional[str] = None
+    phone: Optional[str] = Field(None, max_length=30)
+    email: Optional[str] = Field(None, max_length=100)
     max_hours_per_week: Optional[int] = Field(None, ge=1, le=60)
     max_daily_classes: Optional[int] = Field(None, ge=1, le=8)
     is_external: Optional[bool] = None
     availability: Optional[Dict[str, List[int]]] = None
+    subject_preferences: Optional[List[str]] = None
     subjects_taught: Optional[List[str]] = None
     assigned_sections: Optional[List[str]] = None
 
@@ -87,6 +126,11 @@ class FacultyUpdate(BaseModel):
     @classmethod
     def validate_availability(cls, value: Optional[Dict[str, List[int]]]) -> Optional[Dict[str, List[int]]]:
         return FacultyCreate.validate_availability(value)
+
+    @field_validator("subject_preferences")
+    @classmethod
+    def validate_subject_preferences(cls, value: Optional[List[str]]) -> Optional[List[str]]:
+        return FacultyCreate.validate_subject_preferences(value)
 
 
 class FacultyResponse(FacultyCreate):
@@ -123,10 +167,7 @@ class RoomCreate(BaseModel):
     @field_validator("room_type")
     @classmethod
     def validate_room_type(cls, value: str) -> str:
-        normalized = value.strip().lower()
-        if normalized not in ROOM_TYPES:
-            raise ValueError(f"Unsupported room type '{value}'")
-        return normalized
+        return _normalize_room_type(value, ROOM_TYPES)
 
     @field_validator("aliases")
     @classmethod
@@ -182,11 +223,18 @@ class RoomResponse(RoomCreate):
     id: int
     updated_at: Optional[datetime] = None
 
+    @field_validator("room_type")
+    @classmethod
+    def validate_room_type(cls, value: str) -> str:
+        return _normalize_room_type(value, ROOM_RESPONSE_TYPES)
+
     model_config = ConfigDict(from_attributes=True)
 
 
 class SubjectCreate(BaseModel):
-    code: str = Field(..., min_length=1, max_length=100, description="Course code e.g. DS, AI(P), SFCDS")
+    # Keep request validation aligned with subjects.code VARCHAR(30) so an
+    # otherwise valid API request cannot fail later as a database truncation.
+    code: str = Field(..., min_length=1, max_length=30, description="Course code e.g. DS, AI(P), SFCDS")
     full_name: str = Field(..., min_length=1, description="Complete subject title")
     dept_id: Optional[int] = Field(1, description="Department ID")
     lecture_hours: int = Field(3, ge=0, le=25, description="Lecture hours per week (L)")
@@ -194,7 +242,7 @@ class SubjectCreate(BaseModel):
     lab_hours: int = Field(0, ge=0, le=30, description="Practical lab hours per week (P)")
     is_lab: bool = Field(False, description="Requires practical lab room")
     gpu_required: bool = Field(False, description="Requires High-GPU lab")
-    slot_type: str = Field("L", description="L | T | P | LIBRARY | IIC | SL_EL | OE | CRT | IDP | M_H")
+    slot_type: str = Field("L", max_length=20, description="L | T | P | LIBRARY | IIC | SL_EL | OE | CRT | IDP | M_H")
     requires_consecutive: Optional[int] = Field(None, ge=1, le=2, description="Maximum consecutive practical periods (1 or 2)")
 
     @field_validator("code", "full_name")
@@ -207,14 +255,14 @@ class SubjectCreate(BaseModel):
 
 
 class SubjectUpdate(BaseModel):
-    code: Optional[str] = Field(None, min_length=1, max_length=100)
+    code: Optional[str] = Field(None, min_length=1, max_length=30)
     full_name: Optional[str] = Field(None, min_length=1)
     lecture_hours: Optional[int] = Field(None, ge=0, le=25)
     tutorial_hours: Optional[int] = Field(None, ge=0, le=10)
     lab_hours: Optional[int] = Field(None, ge=0, le=30)
     is_lab: Optional[bool] = None
     gpu_required: Optional[bool] = None
-    slot_type: Optional[str] = None
+    slot_type: Optional[str] = Field(None, max_length=20)
     requires_consecutive: Optional[int] = Field(None, ge=1, le=2)
 
     @field_validator("code", "full_name")
@@ -302,6 +350,14 @@ class SectionResponse(SectionCreate):
 class SectionSubjectMapRequest(BaseModel):
     section_id: int
     subject_id: int
+    expected_updated_at: Optional[datetime] = Field(
+        None,
+        description=(
+            "Existing assignment revision timestamp for optimistic concurrency checks. "
+            "Send this when updating an assignment; omit it when creating one."
+        ),
+        exclude=True,
+    )
     lecture_faculty_id: Optional[int] = None
     tutorial_faculty_id: Optional[int] = None
     lab_lead_faculty_id: Optional[int] = None
@@ -354,6 +410,7 @@ class CSVImportResult(BaseModel):
     total_rows: int = 0
     errors: List[str] = Field(default_factory=list)
     message: str
+    warnings: List[str] = Field(default_factory=list)
 
 
 class CSVImportPreview(BaseModel):

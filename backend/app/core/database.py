@@ -6,6 +6,8 @@ from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sess
 from sqlalchemy.orm import declarative_base, Session as SyncSession
 from app.core.config import settings
 
+logger = logging.getLogger(__name__)
+
 connect_args = {}
 is_pgbouncer = False
 if "asyncpg" in settings.DATABASE_URL:
@@ -97,10 +99,12 @@ def _scope_new_rows_to_institution(session: SyncSession, _flush_context, _instan
     for instance in session.new:
         if hasattr(type(instance), "institution_id"):
             existing_id = getattr(instance, "institution_id", None)
-            if not isinstance(institution_id, int) or institution_id < 1:
-                if existing_id is not None and isinstance(existing_id, int) and existing_id >= 1:
+            if institution_id is None:
+                if type(existing_id) is int and existing_id >= 1:
                     continue
                 raise RuntimeError("Tenant-scoped writes require an authenticated institution context")
+            if type(institution_id) is not int or institution_id < 1:
+                raise RuntimeError("Tenant-scoped writes require a valid authenticated institution context")
             if existing_id is not None and existing_id != institution_id:
                 raise ValueError("New row institution_id does not match the authenticated tenant")
             instance.institution_id = institution_id
@@ -112,6 +116,8 @@ def _set_transaction_tenant(session: SyncSession, _transaction, connection) -> N
     institution_id = session.info.get("institution_id")
     if institution_id is None:
         institution_id = current_institution_id()
+    if institution_id is not None and (type(institution_id) is not int or institution_id < 1):
+        raise RuntimeError("Database transactions require a valid authenticated institution context")
     if institution_id is not None and connection.dialect.name == "postgresql":
         connection.execute(
             text("SELECT set_config('app.current_institution_id', :tenant_id, true)"),
@@ -297,8 +303,9 @@ async def ensure_database() -> None:
                         await conn.exec_driver_sql("ALTER TABLE solver_runs ADD COLUMN result_json JSON")
                     await conn.exec_driver_sql("CREATE UNIQUE INDEX IF NOT EXISTS idx_solver_runs_celery_job_id ON solver_runs (institution_id, celery_job_id)")
                 await conn.commit()
-    except (RuntimeError, Exception) as ex:
-        print(f"[ensure_database Warning] {ex}")
+    except Exception:
+        logger.exception("Database bootstrap failed; refusing to continue with an unverified schema")
+        raise
 
 
 @asynccontextmanager

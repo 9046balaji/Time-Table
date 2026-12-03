@@ -33,6 +33,7 @@ export function useTimetableQuery(sectionName: string, versionId: number) {
     mutationFn: async ({ entryId, targetDay, targetPeriod }: { entryId: string; targetDay: string; targetPeriod: number }) => {
       const res = await timetableApi.validateSlotMove({
         entry_id: Number(entryId),
+        version_id: versionId,
         target_day: targetDay,
         target_period: targetPeriod,
       });

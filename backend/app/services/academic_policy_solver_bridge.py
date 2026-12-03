@@ -155,11 +155,61 @@ def relief_manifest_sha256(manifest: list[dict[str, Any]]) -> str:
     return hashlib.sha256(payload).hexdigest().upper()
 
 
+def build_policy_execution_inputs_snapshot(
+    *, approved_policy_sha256: str, relief_source_manifest: Any,
+) -> dict[str, Any]:
+    """Create canonical, policy-bound solver evidence for an immutable draft snapshot."""
+    if not isinstance(approved_policy_sha256, str) or not approved_policy_sha256.strip():
+        raise IncompletePolicyExecutionCoverage("Policy execution snapshot lacks an approved-policy digest")
+    if not isinstance(relief_source_manifest, list):
+        raise IncompletePolicyExecutionCoverage("RELIEF source manifest is not a list")
+    eligible: dict[int, dict[str, Any]] = {}
+    for item in relief_source_manifest:
+        if not isinstance(item, dict) or type(item.get("faculty_id")) is not int:
+            raise IncompletePolicyExecutionCoverage("RELIEF source manifest contains an invalid faculty identity")
+        faculty_id = item["faculty_id"]
+        if faculty_id in eligible:
+            raise IncompletePolicyExecutionCoverage(f"RELIEF source manifest repeats faculty {faculty_id}")
+        eligible[faculty_id] = dict(item)
+    canonical_manifest = build_relief_faculty_manifest(eligible)
+    return {
+        "schema_version": 1,
+        "approved_policy_sha256": approved_policy_sha256,
+        "relief_source_manifest": canonical_manifest,
+        "relief_manifest_sha256": relief_manifest_sha256(canonical_manifest),
+    }
+
+
+def relief_faculty_map_from_policy_execution_snapshot(
+    snapshot: Any, *, approved_policy_sha256: str,
+) -> dict[int, dict[str, Any]]:
+    """Recover the exact immutable solver-eligible RELIEF manifest for publish recheck."""
+    if not isinstance(snapshot, dict) or snapshot.get("schema_version") != 1:
+        return {}
+    if snapshot.get("approved_policy_sha256") != approved_policy_sha256:
+        return {}
+    raw_manifest = snapshot.get("relief_source_manifest")
+    expected_digest = snapshot.get("relief_manifest_sha256")
+    if not isinstance(raw_manifest, list):
+        raise IncompletePolicyExecutionCoverage("RELIEF source manifest snapshot is malformed")
+    if not isinstance(expected_digest, str) or relief_manifest_sha256(raw_manifest) != expected_digest.upper():
+        raise IncompletePolicyExecutionCoverage("RELIEF source manifest snapshot digest is invalid")
+    eligible: dict[int, dict[str, Any]] = {}
+    for item in raw_manifest:
+        if not isinstance(item, dict) or type(item.get("faculty_id")) is not int:
+            raise IncompletePolicyExecutionCoverage("RELIEF source manifest snapshot contains an invalid faculty identity")
+        faculty_id = item["faculty_id"]
+        if faculty_id in eligible:
+            raise IncompletePolicyExecutionCoverage(f"RELIEF source manifest snapshot repeats faculty {faculty_id}")
+        eligible[faculty_id] = dict(item)
+    return eligible
+
+
 POLICY_TOPIC_ROUTES = {
-    "COUNSELLING": ("CP-SAT hardcoded WED P5 (exact values only)", "ConflictChecker HC-15"),
-    "YEAR3_SL": ("No approved-policy-driven solver input", "ConflictChecker P02-YEAR3_SL remains NOT_EVALUATED when applicable"),
-    "YEAR4_SL": ("No approved-policy-driven solver input", "ConflictChecker P02-YEAR4_SL remains NOT_EVALUATED when applicable"),
-    "CREDITS": ("No approved credit-to-period demand conversion", "ConflictChecker P02-CREDITS remains NOT_EVALUATED when applicable"),
+    "COUNSELLING": ("Approved coordinate checked against CP-SAT HC-15 legacy lock", "ConflictChecker HC-15"),
+    "YEAR3_SL": ("Approved slots annotate in-scope Year 3 SL rows; constrained by immutable HC-10 P5-P8", "ConflictChecker P02-YEAR3_SL"),
+    "YEAR4_SL": ("Approved slots annotate in-scope Year 4 SL rows; constrained by immutable HC-10 window", "ConflictChecker P02-YEAR4_SL"),
+    "CREDITS": ("Approved component manifest reconciles weekly periods; no credit conversion is inferred", "ConflictChecker P02-CREDITS"),
     "LIBRARY": ("Approved Library count/window annotates CP-SAT source component", "ConflictChecker HC-14 checks approved count and window"),
     "SAT_P8": ("Approved blocked coordinate prunes the tenant solver calendar", "ConflictChecker P02-SAT-P8 and R-07"),
     "LAB_SPAN": ("annotate_solver_subjects -> CP-SAT policy_max_continuous_periods", "ConflictChecker P02-LAB-SPAN"),
@@ -167,7 +217,7 @@ POLICY_TOPIC_ROUTES = {
     "MINORS": ("Approved weekday/period window plus explicit global-or-section-enrollment scope -> CP-SAT", "ConflictChecker HC-09 uses the same compiled scope"),
     "GPU_ROOMS": ("annotate_solver_subjects -> policy_allowed_room_codes", "ConflictChecker P02-GPU-ROOMS"),
     "TAS": ("Exact P02 section/component bindings -> CP-SAT shared assignment variables", "ConflictChecker HC-13 + aggregate shared enrollment capacity"),
-    "RELIEF": ("Legacy faculty cap inputs, not approved RELIEF limits", "SC-01 is NOT_EVALUATED when applicable"),
+    "RELIEF": ("Approved faculty manifest derives solver weekly caps", "ConflictChecker SC-01"),
     "BELL_TIMES": ("Wizard constructs solver domain from institution slots and checks exact approved grid", "ConflictChecker P02-BELL-TIMES"),
 }
 
@@ -660,15 +710,16 @@ def policy_topic_execution_coverage(
                         and len(section_ids) < total_active_sections
                     )
                     if is_partial_scope and len(credits_source_manifest) < (declared_count or 0):
-                        weekly_periods_by_key = {
-                            (item["section_id"], item["subject_code"], item["component_type"]): item["weekly_periods"]
-                            for item in credits_source_manifest
-                        }
-                        for item in section_subjects:
-                            row_section_id = _selected_row_section_id(item, section_ids, section_ids_by_name)
-                            identity = _component_identity(row_section_id or 0, item)
-                            if identity in weekly_periods_by_key:
-                                item["policy_credit_weekly_periods"] = weekly_periods_by_key[identity]
+                        # A full-manifest count/digest cannot prove that an
+                        # arbitrary subset is a member of the approved source.
+                        # Do not substitute current DB values as their own
+                        # approval: the independent checker would then certify
+                        # the same unverified subset as connected.
+                        solver_status = independent_status = "UNWIRED"
+                        reason = (
+                            "CREDITS partial-scope source rows cannot be verified against the full approved "
+                            "component manifest; approve a scope-matched manifest before solving this subset."
+                        )
                     elif len(credits_source_manifest) != declared_count or actual_digest != declared_digest:
                         solver_status = independent_status = "UNWIRED"
                         reason = (

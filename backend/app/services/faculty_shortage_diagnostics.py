@@ -14,6 +14,7 @@ from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.services.faculty_availability import FACULTY_AVAILABILITY_STATES, faculty_slot_state
 
 COMPONENT_FIELDS = {
     "L": ("lecture_slots_needed", "lecture_faculty_id"),
@@ -64,7 +65,9 @@ def apply_observed_version_load(profile: dict[str, Any], observed_periods: int) 
 def evaluate_candidate(profile: dict[str, Any], slots_needed: int,
                        placements: list[dict[str, Any]] | None,
                        faculty_busy: set[tuple[str, int]],
-                       section_conflicts: set[tuple[str, int]] | None = None) -> dict[str, Any]:
+                       section_conflicts: set[tuple[str, int]] | None = None,
+                       academic_year_id: int | None = None,
+                       shift_code: str | None = None) -> dict[str, Any]:
     """Check fixed target coordinates, not a guessed weekly block or global solve."""
     reasons: list[str] = []
     unchecked: list[str] = []
@@ -91,14 +94,30 @@ def evaluate_candidate(profile: dict[str, Any], slots_needed: int,
                 daily_existing[day] + count > daily_limit for day, count in daily_new.items()):
             reasons.append("daily_limit_reached")
         availability = profile.get("availability")
+        scoped_policy = isinstance(availability, dict) and availability.get("schema_version") == 2
         valid_availability = (isinstance(availability, dict) and bool(availability)
-                              and all(isinstance(day, str) and day in DAYS
-                                      and isinstance(periods, list)
-                                      and all(isinstance(p, int) and not isinstance(p, bool) and p > 0 for p in periods)
-                                      for day, periods in availability.items()))
-        if not valid_availability or any(day not in availability for day, _ in coords):
+                              and (scoped_policy or all(isinstance(day, str) and day in DAYS
+                                      and (isinstance(periods, list)
+                                           and all(isinstance(p, int) and not isinstance(p, bool) and 1 <= p <= 16 for p in periods)
+                                           or isinstance(periods, dict)
+                                           and all(str(period).isdigit() and 1 <= int(period) <= 16
+                                                   and str(state).upper() in FACULTY_AVAILABILITY_STATES
+                                                   for period, state in periods.items()))
+                                      for day, periods in availability.items())))
+        if scoped_policy:
+            try:
+                from app.schemas.faculty import FacultyUpdate
+                availability = FacultyUpdate(availability=availability).availability
+                valid_availability = bool(academic_year_id is not None and shift_code)
+            except (TypeError, ValueError):
+                valid_availability = False
+        if not valid_availability:
             unchecked.append("availability_unverified")
-        elif any(period not in availability[day] for day, period in coords):
+        # An omitted weekday is unrestricted in the persisted faculty policy;
+        # only an explicitly listed day constrains its allowed periods.
+        elif any(faculty_slot_state(
+                availability, day, period, academic_year_id=academic_year_id,
+                shift_code=shift_code) == "UNAVAILABLE" for day, period in coords):
             reasons.append("unavailable_time")
     reasons = list(dict.fromkeys(reasons))
     return {"status": "REJECTED" if reasons else "NOT_EVALUATED" if unchecked else "FEASIBLE_FOR_FIXED_PLACEMENTS",
@@ -114,10 +133,12 @@ async def load_diagnostic_context(db: AsyncSession, institution_id: int,
         FROM faculty WHERE institution_id=:inst ORDER BY id
     """), {"inst": institution_id})).fetchall()]
     sources = [dict(row._mapping) for row in (await db.execute(text("""
-        SELECT ss.*,s.name AS section_name,sub.code AS subject_code,
+        SELECT ss.*,s.name AS section_name,s.academic_year_id,
+               COALESCE(sp.shift_code,'REGULAR') AS shift_code,sub.code AS subject_code,
                sub.full_name AS subject_name,sub.slot_type AS subject_type
         FROM section_subjects ss
         JOIN sections s ON s.id=ss.section_id AND s.institution_id=ss.institution_id
+        LEFT JOIN section_profiles sp ON sp.section_id=s.id AND sp.institution_id=s.institution_id
         JOIN subjects sub ON sub.id=ss.subject_id AND sub.institution_id=ss.institution_id
         WHERE ss.institution_id=:inst AND s.is_active=true ORDER BY ss.id
     """), {"inst": institution_id})).fetchall()]
@@ -186,19 +207,23 @@ async def load_diagnostic_context(db: AsyncSession, institution_id: int,
     })
     if missing_source_ids:
         inactive_rows = [dict(row._mapping) for row in (await db.execute(text("""
-            SELECT ss.*,s.name AS section_name,sub.code AS subject_code,
+            SELECT ss.*,s.name AS section_name,s.academic_year_id,
+                   COALESCE(sp.shift_code,'REGULAR') AS shift_code,sub.code AS subject_code,
                    sub.full_name AS subject_name,sub.slot_type AS subject_type
             FROM section_subjects ss
             JOIN sections s ON s.id=ss.section_id AND s.institution_id=ss.institution_id
+            LEFT JOIN section_profiles sp ON sp.section_id=s.id AND sp.institution_id=s.institution_id
             JOIN subjects sub ON sub.id=ss.subject_id AND sub.institution_id=ss.institution_id
             WHERE ss.institution_id=:inst AND ss.id = ANY(:ids)
         """), {"inst": institution_id, "ids": missing_source_ids})).fetchall()] if False else []
         # Cross-dialect fallback for SQLite/PostgreSQL: load all institution sources only if needed.
         extra_rows = [dict(row._mapping) for row in (await db.execute(text("""
-            SELECT ss.*,s.name AS section_name,sub.code AS subject_code,
+            SELECT ss.*,s.name AS section_name,s.academic_year_id,
+                   COALESCE(sp.shift_code,'REGULAR') AS shift_code,sub.code AS subject_code,
                    sub.full_name AS subject_name,sub.slot_type AS subject_type
             FROM section_subjects ss
             JOIN sections s ON s.id=ss.section_id AND s.institution_id=ss.institution_id
+            LEFT JOIN section_profiles sp ON sp.section_id=s.id AND sp.institution_id=s.institution_id
             JOIN subjects sub ON sub.id=ss.subject_id AND sub.institution_id=ss.institution_id
             WHERE ss.institution_id=:inst ORDER BY ss.id
         """), {"inst": institution_id})).fetchall()]
@@ -267,7 +292,8 @@ def component_diagnostic(source: dict[str, Any], modality: str, context: dict[st
         if (source["subject_code"],modality) not in context["competency"].get(fid,set()):
             continue
         result = evaluate_candidate(profile,needed,context["placements"].get((source["id"],modality)),
-            context["faculty_busy"].get(fid,set()),context["section_conflicts"].get(source["section_id"],set()))
+            context["faculty_busy"].get(fid,set()),context["section_conflicts"].get(source["section_id"],set()),
+            academic_year_id=source.get("academic_year_id"), shift_code=source.get("shift_code"))
         candidates.append({"faculty_id":fid,"faculty_name":profile["name"],
             "match_quality":"RECORDED_EXACT_COURSE_COMPONENT", "surplus_capacity":profile["surplus"], **result})
     eligible = [c for c in candidates if c["status"]=="FEASIBLE_FOR_FIXED_PLACEMENTS"]

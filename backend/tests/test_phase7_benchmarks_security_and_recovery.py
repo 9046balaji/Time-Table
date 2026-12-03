@@ -35,6 +35,7 @@ def test_benchmark_small_gulf_10_sections_and_large_100_preflight():
     assert small["demand_completion_pct"] == 100.0
     assert small["checker_is_valid"] is True
     assert small["hard_violations"] == 0
+    assert small["shift_domains_valid"] is True
 
     # Verify Large 100-section / 150-faculty / 60-room Dual-Shift preflight & graph throughput
     large_wl = generate_workload("LARGE_DUALSHIFT_100", seed=42)
@@ -71,15 +72,19 @@ def test_benchmark_small_gulf_10_sections_and_large_100_preflight():
 @pytest.mark.slow
 @pytest.mark.no_db
 def test_benchmark_medium_44_and_large_100_cpsat_full_solve():
-    med = run_benchmark_tier("MEDIUM_MULTI_44", seed=42, timeout_seconds=45, use_hierarchical=True)
+    # Forty-five seconds is too close to the 44-stage sequential solve wall
+    # time on supported Windows/CI hosts; preserve a complete-demand budget.
+    med = run_benchmark_tier("MEDIUM_MULTI_44", seed=42, timeout_seconds=90, use_hierarchical=True)
     assert med["solver_status"] in {"OPTIMAL", "FEASIBLE"}
     assert med["demand_completion_pct"] == 100.0
     assert med["hard_violations"] == 0
+    assert med["shift_domains_valid"] is True
 
     large = run_benchmark_tier("LARGE_DUALSHIFT_100", seed=42, timeout_seconds=180, use_hierarchical=True)
     assert large["solver_status"] in {"OPTIMAL", "FEASIBLE"}
     assert large["demand_completion_pct"] == 100.0
     assert large["hard_violations"] == 0
+    assert large["shift_domains_valid"] is True
 
 
 @pytest.mark.asyncio

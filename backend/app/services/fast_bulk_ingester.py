@@ -19,7 +19,7 @@ class FastBulkIngester:
         entries: List[Dict[str, Any]],
         section_map: Dict[str, int],
         room_map: Dict[str, int],
-        slot_map: Dict[Tuple[str, int], int],
+        slot_map: Dict[Tuple[Any, ...], int],
         subject_map: Dict[str, int],
         db: Optional[AsyncSession] = None
     ) -> int:
@@ -35,6 +35,95 @@ class FastBulkIngester:
         institution_id = db.info.get("institution_id")
         if not isinstance(institution_id, int) or institution_id < 1:
             raise ValueError("Timetable publishing requires an authenticated institution context")
+        from sqlalchemy import select
+        from app.models.timetable import TimetableVersion
+        from app.models.campus import SectionProfile
+        from app.services.version_calendar_slots import resolve_version_calendar_time_slots
+
+        version = (await db.execute(select(TimetableVersion).where(
+            TimetableVersion.id == int(version_id),
+            TimetableVersion.institution_id == institution_id,
+        ))).scalar_one_or_none()
+        if version is None:
+            raise ValueError("Bulk publish version is unavailable in this institution")
+        snapshot = version.period_config_snapshot
+        if isinstance(snapshot, dict) and snapshot.get("schema_version") == 2:
+            shift_calendars = snapshot.get("shift_calendars")
+            if not isinstance(shift_calendars, dict) or not shift_calendars:
+                raise ValueError("Bulk publish version has no valid shift calendars")
+            selected_shifts = sorted(str(code).strip().upper() for code in shift_calendars)
+        else:
+            selected_shifts = [
+                str(snapshot.get("shift_code") or "REGULAR").strip().upper()
+                if isinstance(snapshot, dict) else "REGULAR"
+            ]
+
+        allowed_slot_map: Dict[Tuple[str, str, int], int] = {}
+        for shift in selected_shifts:
+            scoped_slots = await resolve_version_calendar_time_slots(
+                db,
+                institution_id=institution_id,
+                version_id=int(version_id),
+                shift_code=shift,
+            )
+            for slot in scoped_slots:
+                if slot.period is None:
+                    continue
+                key = (shift, str(slot.day).upper()[:3], int(slot.period))
+                if key in allowed_slot_map:
+                    raise ValueError(f"Version calendar contains a duplicate bulk-publish slot {key}")
+                allowed_slot_map[key] = int(slot.id)
+
+        normalized_slot_map: Dict[Tuple[str, str, int], int] = {}
+        for raw_key, raw_value in slot_map.items():
+            if not isinstance(raw_key, tuple) or len(raw_key) not in {2, 3}:
+                raise ValueError("Bulk publish slot-map keys must be (day, period) or (shift, day, period)")
+            if len(raw_key) == 2:
+                if len(selected_shifts) != 1:
+                    raise ValueError("Multi-shift bulk publish requires shift-qualified slot-map keys")
+                shift, raw_day, raw_period = selected_shifts[0], raw_key[0], raw_key[1]
+            else:
+                shift, raw_day, raw_period = str(raw_key[0] or "").strip().upper(), raw_key[1], raw_key[2]
+            day = str(raw_day or "").strip().upper()[:3]
+            if isinstance(raw_period, bool) or not isinstance(raw_period, int) or raw_period < 1:
+                raise ValueError(f"Invalid bulk publish period coordinate {raw_key!r}")
+            key = (shift, day, int(raw_period))
+            expected_id = allowed_slot_map.get(key)
+            if expected_id is None or expected_id != int(raw_value):
+                raise ValueError("Bulk publish slot map does not match the selected version calendar")
+            normalized_slot_map[key] = int(raw_value)
+
+        section_ids = sorted({int(value) for value in section_map.values() if value is not None})
+        section_shift_by_id: Dict[int, str] = {}
+        if section_ids:
+            profile_rows = (await db.execute(select(SectionProfile).where(
+                SectionProfile.institution_id == institution_id,
+                SectionProfile.section_id.in_(section_ids),
+            ))).scalars().all()
+            section_shift_by_id = {
+                int(row.section_id): str(row.shift_code or "REGULAR").strip().upper()
+                for row in profile_rows
+            }
+
+        normalized_section_map = {
+            str(key).replace(" ", "").replace("-", "").upper(): int(value)
+            for key, value in section_map.items() if value is not None
+        }
+
+        def resolve_slot_id(entry: Dict[str, Any], section_id: Optional[int]) -> Optional[int]:
+            day = str(entry.get("day", "MON")).strip().upper()[:3]
+            raw_period = entry.get("period", 1)
+            if isinstance(raw_period, bool):
+                raise ValueError("Bulk publish period cannot be boolean")
+            period = int(raw_period)
+            shift = str(
+                entry.get("shift_code")
+                or (section_shift_by_id.get(section_id) if section_id is not None else None)
+                or (selected_shifts[0] if len(selected_shifts) == 1 else "")
+            ).strip().upper()
+            if not shift or shift not in selected_shifts:
+                raise ValueError(f"Bulk publish entry has no shift in the version snapshot: {entry!r}")
+            return normalized_slot_map.get((shift, day, period))
 
         # Use COPY only through the connection already carrying the caller's
         # transaction-local tenant setting. Opening a second connection here
@@ -47,10 +136,8 @@ class FastBulkIngester:
             records = []
             for e in entries:
                 sec_raw = str(e.get("section", "")).replace(" ", "").replace("-", "").upper()
-                sec_id = section_map.get(sec_raw)
-                day = str(e.get("day", "MON")).upper()[:3]
-                period = int(e.get("period", 1))
-                slot_id = slot_map.get((day, period))
+                sec_id = normalized_section_map.get(sec_raw)
+                slot_id = resolve_slot_id(e, sec_id)
                 if not sec_id or not slot_id:
                     continue
 
@@ -93,10 +180,8 @@ class FastBulkIngester:
         entry_faculty_lists: List[List[int]] = []
         for e in entries:
             sec_raw = str(e.get("section", "")).replace(" ", "").replace("-", "").upper()
-            sec_id = section_map.get(sec_raw)
-            day = str(e.get("day", "MON")).upper()[:3]
-            period = int(e.get("period", 1))
-            slot_id = slot_map.get((day, period))
+            sec_id = normalized_section_map.get(sec_raw)
+            slot_id = resolve_slot_id(e, sec_id)
             if not sec_id or not slot_id:
                 continue
 

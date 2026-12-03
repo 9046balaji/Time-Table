@@ -264,6 +264,21 @@ export default function ExportPage() {
     window.URL.revokeObjectURL(url);
   };
 
+  const yearSectionCounts = useMemo(() => {
+    const counts = { YEAR_2: 0, YEAR_3: 0, YEAR_4: 0 };
+    for (const s of sectionList) {
+      const raw = String(s.year_level ?? s.year ?? '').toUpperCase();
+      if (raw === '2' || raw.includes('2ND') || raw === 'YEAR_2' || raw === 'II') {
+        counts.YEAR_2 += 1;
+      } else if (raw === '3' || raw.includes('3RD') || raw === 'YEAR_3' || raw === 'III') {
+        counts.YEAR_3 += 1;
+      } else if (raw === '4' || raw.includes('4TH') || raw === 'YEAR_4' || raw === 'IV') {
+        counts.YEAR_4 += 1;
+      }
+    }
+    return counts;
+  }, [sectionList]);
+
   // --- Handlers: Master & Section ---
   const handleExportMasterExcel = async () => {
     setDownloadingMasterExcel(true);
@@ -283,7 +298,7 @@ export default function ExportPage() {
     try {
       const response = await timetableApi.exportSectionPdfs(selectedVersionId);
       downloadBlobFile(response.data, `VFSTR_V${selectedVersionId}_All_Sections_Timetables.pdf`, 'application/pdf');
-      setSyncResult({ status: 'SUCCESS', message: `Downloaded 44-Page Section Notice Board PDF booklet (V${selectedVersionId}).`, synced_at: new Date().toLocaleTimeString() });
+      setSyncResult({ status: 'SUCCESS', message: `Downloaded ${sectionList.length || 'All'}-Section Notice Board PDF booklet (V${selectedVersionId}).`, synced_at: new Date().toLocaleTimeString() });
     } catch (err) {
       setSyncResult({ status: 'ERROR', message: 'Failed to export Section PDFs.', synced_at: new Date().toLocaleTimeString() });
     } finally {
@@ -888,11 +903,11 @@ export default function ExportPage() {
                 </div>
                 <h3 className="font-bold text-slate-900 dark:text-white text-sm mb-1">All Sections Timetable</h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed mb-3">
-                  Complete department timetable for all 44 sections across 2nd, 3rd, and 4th year.
+                  Complete department timetable for all {sectionList.length || 0} sections across configured academic years.
                 </p>
                 <div className="flex flex-wrap gap-1.5 mb-4">
                   <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                    44 Sections
+                    {sectionList.length || 0} Sections
                   </span>
                   <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                     Printable Notice Board
@@ -1039,9 +1054,9 @@ export default function ExportPage() {
                 {/* Compact Year Toggle Buttons */}
                 <div className="grid grid-cols-3 gap-2 mb-3">
                   {[
-                    { key: 'YEAR_2', label: '2nd Year (B.Tech II)', count: '20 Sections' },
-                    { key: 'YEAR_3', label: '3rd Year (B.Tech III)', count: '14 Sections' },
-                    { key: 'YEAR_4', label: '4th Year (B.Tech IV)', count: '10 Sections' }
+                    { key: 'YEAR_2', label: '2nd Year (B.Tech II)', count: `${yearSectionCounts.YEAR_2} Sections` },
+                    { key: 'YEAR_3', label: '3rd Year (B.Tech III)', count: `${yearSectionCounts.YEAR_3} Sections` },
+                    { key: 'YEAR_4', label: '4th Year (B.Tech IV)', count: `${yearSectionCounts.YEAR_4} Sections` }
                   ].map(y => (
                     <button
                       key={y.key}
@@ -1489,7 +1504,7 @@ export default function ExportPage() {
                   <span className="text-[11px] px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300 font-mono font-semibold">V{selectedVersionId}</span>
                 </div>
                 <h4 className="font-bold text-xs text-slate-900 dark:text-white mb-0.5">Department Calendar</h4>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-2 leading-tight">All 44 sections for administrators &amp; committee.</p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-2 leading-tight">All {sectionList.length || 0} sections for administrators &amp; committee.</p>
               </div>
 
               <div className="space-y-1.5 pt-2 border-t border-slate-100 dark:border-slate-800/80">
@@ -1497,7 +1512,7 @@ export default function ExportPage() {
                   onClick={() => setActiveCalendarModal({
                     type: 'master',
                     title: `Master Department Timetable (V${selectedVersionId})`,
-                    subtitle: 'Full academic schedule across all 44 sections and laboratory rooms.'
+                    subtitle: `Full academic schedule across all ${sectionList.length || 0} sections and laboratory rooms.`
                   })}
                   className="w-full inline-flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold px-2.5 py-1.5 rounded-xl text-xs transition-all shadow-sm cursor-pointer"
                 >

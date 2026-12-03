@@ -11,9 +11,11 @@ from app.core.exceptions import ConflictException, ResourceNotFoundException
 from app.core.tenant_context import current_institution_id
 from app.models.academic_year import AcademicYear
 from app.models.branch import Branch
+from app.models.campus import CalendarShift
 from app.models.combined_cohort import CombinedCohort
 from app.models.department import Department
 from app.models.faculty import Faculty
+from app.models.institution_config import InstitutionPeriodConfig
 from app.models.institutional_slot_lock import InstitutionalSlotLock
 from app.models.room import Room
 from app.models.section import Section
@@ -22,6 +24,7 @@ from app.models.section_subject import SectionSubject
 from app.models.time_slot import TimeSlot
 from app.models.timetable import TimetableEntry, TimetableVersion
 from app.services.configure_service import ConfigureService
+from app.services.period_config_scope_lock import lock_period_config_scope
 from app.schemas.institutional_configure import (
     AcademicYearCreate,
     AcademicYearResponse,
@@ -261,6 +264,9 @@ class InstitutionalConfigureService:
         await self._delete_if_unreferenced(AcademicYear, row_id, "Academic year", [
             ("student sections", select(func.count()).select_from(Section).where(Section.academic_year_id == row_id, Section.institution_id == tenant_id)),
             ("timetable versions", select(func.count()).select_from(TimetableVersion).where(TimetableVersion.academic_year_id == row_id, TimetableVersion.institution_id == tenant_id)),
+            ("calendar shifts", select(func.count()).select_from(CalendarShift).where(CalendarShift.academic_year_id == row_id, CalendarShift.institution_id == tenant_id)),
+            ("period configurations", select(func.count()).select_from(InstitutionPeriodConfig).where(InstitutionPeriodConfig.academic_year_id == row_id, InstitutionPeriodConfig.institution_id == tenant_id)),
+            ("time slots", select(func.count()).select_from(TimeSlot).where(TimeSlot.academic_year_id == row_id, TimeSlot.institution_id == tenant_id)),
         ])
 
     async def list_combined_cohorts(self) -> List[CombinedCohortResponse]:
@@ -274,8 +280,19 @@ class InstitutionalConfigureService:
             if primary is None:
                 raise ResourceNotFoundException("Primary section", values["primary_section_id"])
         else:
-            result = await self.db.execute(select(Section).where(Section.institution_id == tenant_id, Section.name == values["primary_section_name"]))
-            primary = result.scalar_one_or_none()
+            result = await self.db.execute(
+                select(Section).where(
+                    Section.institution_id == tenant_id,
+                    Section.name == values["primary_section_name"],
+                ).with_for_update()
+            )
+            primary_matches = result.scalars().all()
+            if len(primary_matches) > 1:
+                raise ConflictException(
+                    f"Primary section name '{values['primary_section_name']}' is ambiguous. "
+                    "Choose a section name that identifies one section uniquely."
+                )
+            primary = primary_matches[0] if primary_matches else None
         if primary is not None:
             values["primary_section_id"] = primary.id
             values["primary_section_name"] = primary.name
@@ -286,10 +303,17 @@ class InstitutionalConfigureService:
         if len(member_names) != len(set(member_names)):
             raise ConflictException("A section cannot appear more than once in the same combined cohort.")
         known_result = await self.db.execute(select(Section.name).where(Section.institution_id == tenant_id, Section.name.in_(member_names)))
-        known_names = set(known_result.scalars().all())
+        resolved_names = known_result.scalars().all()
+        known_names = set(resolved_names)
         missing = sorted(set(member_names) - known_names)
         if missing:
             raise ConflictException(f"Combined cohort references unknown section(s): {', '.join(missing)}.")
+        ambiguous = sorted(name for name in set(member_names) if resolved_names.count(name) > 1)
+        if ambiguous:
+            raise ConflictException(
+                f"Combined cohort section name(s) are ambiguous: {', '.join(ambiguous)}. "
+                "Rename the sections so each member can be identified uniquely."
+            )
 
         subject = (await self.db.execute(select(Subject).where(Subject.institution_id == tenant_id, func.upper(Subject.code) == values["subject_code"].upper()))).scalar_one_or_none()
         if subject is None:
@@ -417,8 +441,12 @@ class InstitutionalConfigureService:
             raise ConflictException("Student Mentoring & Counselling is a universal Wednesday period 5 lock.")
         if lock_type == "LIBRARY" and (day != "WED" or period not in {3, 4, 5} or year != 2):
             raise ConflictException("The second-year Library lock must be Wednesday period 3, 4, or 5.")
-        if lock_type in {"SELF_LEARNING", "SL_EL"} and (year != 4 or not (period in {1, 2} or day == "SAT" and period in {6, 7, 8})):
-            raise ConflictException("Fourth-year Self-Learning / Experiential Learning is protected to periods 1-2 Monday-Saturday and Saturday periods 6-8.")
+        if lock_type in {"SELF_LEARNING", "SL_EL"} and (
+            year != 4 or day not in {"MON", "TUE", "WED", "THU", "FRI", "SAT"} or period not in {1, 2}
+        ):
+            raise ConflictException(
+                "Fourth-year Self-Learning / Experiential Learning is protected to periods 1-2 Monday-Saturday."
+            )
 
     async def _ensure_unique_slot_lock(self, values: Dict[str, Any], except_id: int = -1) -> None:
         tenant_id = self._tenant_id()
@@ -440,11 +468,16 @@ class InstitutionalConfigureService:
         await self.db.delete(row)
         await self._commit("institutional_slot_locks")
 
-    async def list_time_slots(self) -> List[TimeSlotResponse]:
+    async def list_time_slots(self, academic_year_id: int | None = None, shift_code: str | None = None) -> List[TimeSlotResponse]:
         tenant_id = self._tenant_id()
-        rows = (await self.db.execute(select(TimeSlot).where(
+        stmt = select(TimeSlot).where(
             TimeSlot.institution_id == tenant_id,
-        ).order_by(TimeSlot.id.asc()))).scalars().all()
+        )
+        if academic_year_id is not None:
+            stmt = stmt.where(TimeSlot.academic_year_id == academic_year_id)
+        if shift_code:
+            stmt = stmt.where(TimeSlot.shift_code == shift_code.strip().upper())
+        rows = (await self.db.execute(stmt.order_by(TimeSlot.academic_year_id, TimeSlot.shift_code, TimeSlot.day, TimeSlot.period, TimeSlot.id.asc()))).scalars().all()
         return [TimeSlotResponse.model_validate(row) for row in rows]
 
     async def export_master_data(self) -> Dict[str, List[Dict[str, Any]]]:
@@ -476,6 +509,19 @@ class InstitutionalConfigureService:
 
     async def _validate_time_slot(self, values: Dict[str, Any], row_id: int | None = None) -> Dict[str, Any]:
         tenant_id = self._tenant_id()
+        values["shift_code"] = str(values.get("shift_code") or "REGULAR").strip().upper()
+        if values.get("academic_year_id") is not None:
+            year = await self.db.scalar(select(AcademicYear.id).where(
+                AcademicYear.id == values["academic_year_id"],
+                AcademicYear.institution_id == tenant_id,
+            ))
+            if year is None:
+                raise ConflictException("Academic year does not belong to the authenticated institution.")
+        scope_conditions = [TimeSlot.shift_code == values["shift_code"]]
+        if values.get("academic_year_id") is None:
+            scope_conditions.append(TimeSlot.academic_year_id.is_(None))
+        else:
+            scope_conditions.append(TimeSlot.academic_year_id == values["academic_year_id"])
         start = values.get("start_time")
         end = values.get("end_time")
         if start is None or end is None or end <= start:
@@ -483,9 +529,15 @@ class InstitutionalConfigureService:
         period = values.get("period")
         if period in (None, 0) and (not values.get("is_blocked") or not values.get("slot_label")):
             raise ConflictException("Break rows (period 0 or no period) require a label and must be marked blocked.")
+        coordinate_span = int(values.get("coordinate_span", 1) or 1)
+        if not 1 <= coordinate_span <= 16:
+            raise ConflictException("Coordinate span must be between 1 and 16.")
+        if values.get("is_blocked") and coordinate_span != 1:
+            raise ConflictException("Coordinate spans apply only to teaching intervals.")
         if period not in (None, 0):
             duplicate = await self.db.execute(select(TimeSlot.id).where(
                 TimeSlot.institution_id == tenant_id,
+                *scope_conditions,
                 TimeSlot.day == values["day"], TimeSlot.period == period, TimeSlot.id != (row_id or -1)
             ))
             if duplicate.scalar_one_or_none() is not None:
@@ -493,6 +545,7 @@ class InstitutionalConfigureService:
         elif period == 0:
             duplicate = await self.db.execute(select(TimeSlot.id).where(
                 TimeSlot.institution_id == tenant_id,
+                *scope_conditions,
                 TimeSlot.day == values["day"], TimeSlot.period == 0, TimeSlot.id != (row_id or -1)
             ))
             if duplicate.scalar_one_or_none() is not None:
@@ -500,6 +553,7 @@ class InstitutionalConfigureService:
         else:
             duplicate_break = await self.db.execute(select(TimeSlot.id).where(
                 TimeSlot.institution_id == tenant_id,
+                *scope_conditions,
                 TimeSlot.day == values["day"], TimeSlot.period.is_(None),
                 TimeSlot.slot_label == values.get("slot_label"), TimeSlot.id != (row_id or -1)
             ))
@@ -507,6 +561,7 @@ class InstitutionalConfigureService:
                 raise ConflictException(f"A {values.get('slot_label') or 'break'} row already exists for {values['day']}.")
         neighboring_slots = (await self.db.execute(select(TimeSlot).where(
             TimeSlot.institution_id == tenant_id,
+            *scope_conditions,
             TimeSlot.day == values["day"], TimeSlot.id != (row_id or -1)
         ))).scalars().all()
         for neighbor in neighboring_slots:
@@ -514,7 +569,32 @@ class InstitutionalConfigureService:
                 raise ConflictException(f"Time interval overlaps {neighbor.slot_label or f'period {neighbor.period}'} on {values['day']}.")
         return values
 
+    async def _lock_time_slot_write_scopes(
+        self,
+        scopes: List[tuple[int | None, str | None]],
+    ) -> None:
+        """Serialize all time-slot writers before their duplicate/overlap reads.
+
+        Updates may move a row between scopes. Lock both the old and new scope
+        in a stable order so inserts or other updates cannot race the checks and
+        concurrent scope moves cannot acquire the same locks in opposite order.
+        """
+        normalized = {
+            (year_id, str(shift_code or "REGULAR").strip().upper())
+            for year_id, shift_code in scopes
+        }
+        for year_id, shift_code in sorted(
+            normalized,
+            key=lambda scope: (-1 if scope[0] is None else scope[0], scope[1]),
+        ):
+            await lock_period_config_scope(
+                self.db, self._tenant_id(), year_id, shift_code,
+            )
+
     async def create_time_slot(self, payload: TimeSlotCreate) -> TimeSlotResponse:
+        await self._lock_time_slot_write_scopes([
+            (payload.academic_year_id, payload.shift_code),
+        ])
         values = await self._validate_time_slot(payload.model_dump())
         values["institution_id"] = self._tenant_id()
         row = TimeSlot(**values)
@@ -531,12 +611,22 @@ class InstitutionalConfigureService:
         ).with_for_update())).scalar_one_or_none()
         if row is None:
             raise ResourceNotFoundException("Time slot", row_id)
-        values = {key: getattr(row, key) for key in TimeSlotCreate.model_fields}
+        values = {
+            key: getattr(row, key, None if key == "academic_year_id" else "REGULAR" if key == "shift_code" else None)
+            for key in TimeSlotCreate.model_fields
+        }
         values.update(payload.model_dump(exclude_unset=True))
+        await self._lock_time_slot_write_scopes([
+            (row.academic_year_id, row.shift_code),
+            (values["academic_year_id"], values["shift_code"]),
+        ])
         timetable_count = (await self.db.execute(select(func.count()).select_from(TimetableEntry).where(
             TimetableEntry.institution_id == tenant_id, TimetableEntry.time_slot_id == row_id,
         ))).scalar() or 0
-        schedule_changed = any(values[key] != getattr(row, key) for key in ("day", "period", "start_time", "end_time", "is_blocked"))
+        schedule_changed = any(
+            values[key] != getattr(row, key, None if key == "academic_year_id" else "REGULAR" if key == "shift_code" else None)
+            for key in ("academic_year_id", "shift_code", "day", "period", "start_time", "end_time", "coordinate_span", "is_blocked")
+        )
         if timetable_count and schedule_changed:
             raise ConflictException(f"Time slot is used by {timetable_count} timetable entr{'y' if timetable_count == 1 else 'ies'}; schedule it for a later version before changing its day, time, period, or availability.")
         values = await self._validate_time_slot(values, row_id=row_id)
@@ -554,6 +644,12 @@ class InstitutionalConfigureService:
         ).with_for_update())).scalar_one_or_none()
         if row is None:
             raise ResourceNotFoundException("Time slot", row_id)
+        # Deletion is also a calendar write. Share the same scope lock as
+        # create/update so it cannot race a concurrent break-overlap check or
+        # another writer changing this calendar scope.
+        await self._lock_time_slot_write_scopes([
+            (row.academic_year_id, row.shift_code),
+        ])
         timetable_count = (await self.db.execute(select(func.count()).select_from(TimetableEntry).where(
             TimetableEntry.institution_id == tenant_id, TimetableEntry.time_slot_id == row_id,
         ))).scalar() or 0

@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Text, Integer, Boolean, ForeignKey, JSON, UniqueConstraint
+from sqlalchemy import Column, String, Text, Integer, Boolean, ForeignKey, ForeignKeyConstraint, JSON, UniqueConstraint
 from sqlalchemy.orm import relationship, synonym
 from app.models.base import BaseModel
 
@@ -20,9 +20,9 @@ class Subject(BaseModel):
     requires_consecutive = Column(Integer, nullable=True)
     title_aliases = Column(JSON, nullable=True)
 
-    department = relationship("Department", back_populates="subjects")
-    section_subjects = relationship("SectionSubject", back_populates="subject")
-    timetable_entries = relationship("TimetableEntry", back_populates="subject")
+    department = relationship("Department", back_populates="subjects", foreign_keys=[dept_id])
+    section_subjects = relationship("SectionSubject", back_populates="subject", foreign_keys="SectionSubject.subject_id")
+    timetable_entries = relationship("TimetableEntry", back_populates="subject", foreign_keys="TimetableEntry.subject_id")
 
     # Synonyms for backwards compatibility with legacy services and tests
     name = synonym("full_name")
@@ -30,5 +30,14 @@ class Subject(BaseModel):
 
     __table_args__ = (
         UniqueConstraint("institution_id", "code", name="uq_subjects_tenant_scope"),
+        # Matches the tenant-scoped candidate key already created by the
+        # Phase 1B migration and permits composite tenant-safe foreign keys.
+        UniqueConstraint("institution_id", "id", name="uq_subjects_inst_id"),
+        ForeignKeyConstraint(
+            ["institution_id", "dept_id"],
+            ["departments.institution_id", "departments.id"],
+            name="fk_subjects_dept_composite",
+            ondelete="RESTRICT",
+        ),
     )
 

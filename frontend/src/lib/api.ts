@@ -5,7 +5,7 @@ import type {
   AnalyticsDashboardPayload,
   AnalyticsVersionComparison,
 } from '@/lib/analyticsTypes';
-import { clearAuthToken, getAuthToken } from './auth';
+import { AUTH_STATE_EVENT, clearAuthToken, getAuthToken } from './auth';
 import {
   Section,
   Faculty,
@@ -38,6 +38,12 @@ import {
   BulkMasterStateResult,
   ValidationReport,
   ExcelImportResult,
+  SourceImportBatchResult,
+  ApprovalMappingsPreviewResult,
+  ApprovalMappingsCommitResult,
+  ApprovalMappingsLatestBatchResult,
+  ApprovalMappingReviewDecision,
+  ApprovalMappingReviewPage,
   TimetableGenerationRequest,
   WizardGenerationResponse,
   DragDropSwapRequest,
@@ -149,6 +155,13 @@ export function invalidateApiCache(prefix?: string): void {
   for (const key of pendingRequests.keys()) {
     if (key.startsWith(prefix)) pendingRequests.delete(key);
   }
+}
+
+// Cached GETs are tenant and role dependent because the auth token determines
+// the active institution session. Never reuse a prior session's response after
+// tenant switching, sign-in, or sign-out.
+if (typeof window !== 'undefined') {
+  window.addEventListener(AUTH_STATE_EVENT, () => invalidateApiCache());
 }
 
 async function cachedGet<T>(
@@ -379,7 +392,11 @@ export const timetableApi = {
     invalidateApiCache('/api/v1/configure');
     return api.delete(`/api/v1/configure/slot-locks/${id}`);
   },
-  getConfiguredTimeSlots: () => cachedGet<ConfiguredTimeSlot[]>('/api/v1/configure/time-slots'),
+  getConfiguredTimeSlots: (academicYearId?: number, shiftCode?: string) =>
+    cachedGet<ConfiguredTimeSlot[]>('/api/v1/configure/time-slots', {
+      ...(academicYearId ? { academic_year_id: academicYearId } : {}),
+      ...(shiftCode ? { shift_code: shiftCode } : {}),
+    }),
   createConfiguredTimeSlot: (data: Omit<ConfiguredTimeSlot, 'id'>) => {
     invalidateApiCache('/api/v1/configure');
     return api.post<ConfiguredTimeSlot>('/api/v1/configure/time-slots', data);
@@ -445,24 +462,40 @@ export const timetableApi = {
     invalidateApiCache('/api/v1/configure');
     return api.delete(`/api/v1/configure/regulations/${id}`);
   },
-  getCalendarShifts: () => cachedGet<CalendarShiftMaster[]>('/api/v1/configure/shifts'),
+  getCalendarShifts: (academicYearId?: number) => cachedGet<CalendarShiftMaster[]>('/api/v1/configure/shifts', academicYearId ? { academic_year_id: academicYearId } : undefined),
   createCalendarShift: (data: Omit<CalendarShiftMaster, 'id'>) => {
     invalidateApiCache('/api/v1/configure');
     return api.post<CalendarShiftMaster>('/api/v1/configure/shifts', data);
   },
-  deleteCalendarShift: (shiftCode: string) => {
+  updateCalendarShift: (id: number, data: Partial<Pick<CalendarShiftMaster, 'name' | 'is_default' | 'is_active'>>) => {
     invalidateApiCache('/api/v1/configure');
-    return api.delete(`/api/v1/configure/shifts/${encodeURIComponent(shiftCode)}`);
+    return api.put<CalendarShiftMaster>(`/api/v1/configure/shifts/${id}`, data);
   },
-  getPeriodConfigs: (shiftId?: string) =>
-    cachedGet<PeriodConfigSlot[]>('/api/v1/configure/period-configs', shiftId ? { shift_id: shiftId } : undefined),
-  upsertPeriodConfigSlot: (data: Omit<PeriodConfigSlot, 'id' | 'duration_minutes'>) => {
+  deleteCalendarShift: (shiftCode: string, academicYearId?: number) => {
     invalidateApiCache('/api/v1/configure');
-    return api.post<PeriodConfigSlot>('/api/v1/configure/period-configs/slot', data);
+    return api.delete(`/api/v1/configure/shifts/${encodeURIComponent(shiftCode)}`, { params: academicYearId ? { academic_year_id: academicYearId } : undefined });
+  },
+  getPeriodConfigs: (shiftId?: string, academicYearId?: number) =>
+    cachedGet<PeriodConfigSlot[]>('/api/v1/configure/period-configs', { ...(shiftId ? { shift_id: shiftId } : {}), ...(academicYearId ? { academic_year_id: academicYearId } : {}) }),
+  replacePeriodConfigCalendar: (data: {
+    academic_year_id?: number | null;
+    shift_id: string;
+    create_shift?: boolean;
+    shift_name?: string;
+    expected_working_days?: string[];
+    expected_periods_by_day?: Record<string, number[]>;
+    rows: Array<Pick<PeriodConfigSlot, 'day' | 'period' | 'slot_label' | 'start_time' | 'end_time' | 'coordinate_span' | 'is_blocked' | 'block_reason' | 'interval_type'>>;
+  }) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.put<PeriodConfigSlot[]>('/api/v1/configure/period-configs/calendar', data);
   },
   generateTimeGridFromPreset: (data: {
+    academic_year_id?: number | null;
     preset_key: 'INDIAN_AICTE_6X8' | 'INTERNATIONAL_5X7_MWF' | 'MIDDLE_EAST_SUN_THU' | 'DUAL_SHIFT_MORNING_EVENING' | 'CUSTOM';
     shift_code?: string;
+    shift_name?: string;
+    expected_working_days?: string[];
+    expected_periods_by_day?: Record<string, number[]>;
     working_days?: string[];
     daily_periods?: number;
     per_day_period_caps?: Record<string, number>;
@@ -470,7 +503,7 @@ export const timetableApi = {
     morning_start?: string;
     breaks?: Array<{
       label: string;
-      interval_type?: 'INSTITUTIONAL_BREAK' | 'MEAL_INTERVAL' | 'PRAYER_INTERVAL' | 'ASSEMBLY_INTERVAL';
+      interval_type?: 'TRANSITION' | 'INSTITUTIONAL_BREAK' | 'MEAL_INTERVAL' | 'PRAYER_INTERVAL' | 'ASSEMBLY_INTERVAL';
       after_period: number;
       duration_minutes: number;
       days?: string[];
@@ -493,6 +526,10 @@ export const timetableApi = {
     invalidateApiCache('/api/v1/configure');
     return api.post<ElectiveBasketMaster>('/api/v1/configure/elective-baskets', data);
   },
+  updateElectiveBasket: (id: number, data: Partial<Omit<ElectiveBasketMaster, 'id'>>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.put<ElectiveBasketMaster>(`/api/v1/configure/elective-baskets/${id}`, data);
+  },
   deleteElectiveBasket: (id: number) => {
     invalidateApiCache('/api/v1/configure');
     return api.delete(`/api/v1/configure/elective-baskets/${id}`);
@@ -502,6 +539,10 @@ export const timetableApi = {
   createSectionBatch: (data: Omit<SectionBatchMaster, 'id'>) => {
     invalidateApiCache('/api/v1/configure');
     return api.post<SectionBatchMaster>('/api/v1/configure/section-batches', data);
+  },
+  updateSectionBatch: (id: number, data: Partial<Omit<SectionBatchMaster, 'id'>>) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.put<SectionBatchMaster>(`/api/v1/configure/section-batches/${id}`, data);
   },
   deleteSectionBatch: (id: number) => {
     invalidateApiCache('/api/v1/configure');
@@ -552,7 +593,14 @@ export const timetableApi = {
   downloadCSVTemplate: (entityType: MasterImportEntity) => api.get<Blob>(`/api/v1/configure/import-csv/template?entity_type=${entityType}`, { responseType: 'blob' }),
   exportMasterData: () => api.get<Blob>('/api/v1/configure/export-data', { responseType: 'blob' }),
 
-  getVersions: () => api.get<TimetableVersionInfo[]>('/api/v1/timetable/versions?nocache=1'),
+  getVersions: () => api.get<TimetableVersionInfo[]>('/api/v1/timetable/versions'),
+  getVersionCalendar: (versionId: number | string) =>
+    api.get<{
+      version_id: number;
+      academic_year_id: number;
+      status: 'VERIFIED' | 'UNAVAILABLE_LEGACY' | 'UNVERIFIED';
+      snapshot: import('./historicalCalendar').PeriodCalendarSnapshot | null;
+    }>(`/api/v1/timetable/versions/${versionId}/calendar`),
   publishVersion: (versionId: number | string) => {
     invalidateApiCache('/api/v1/timetable');
     invalidateApiCache('/api/v1/validate');
@@ -626,6 +674,69 @@ export const timetableApi = {
     return api.post<ExcelImportResult>('/api/v1/import/excel', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
+  },
+  commitCollegeBSourceImport: (
+    file: File,
+    expectedSha256: string,
+    defaults: { sectionStrength: number; roomCapacity: number },
+  ) => {
+    invalidateApiCache();
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('institution_name', 'College B');
+    formData.append('institution_short_name', 'COLB');
+    formData.append('academic_year', '2026');
+    formData.append('semester', '1');
+    formData.append('department_code', 'CSE');
+    formData.append('branch_code', 'CSE');
+    formData.append('year_level', '4');
+    formData.append('section_strength', String(defaults.sectionStrength));
+    formData.append('room_capacity', String(defaults.roomCapacity));
+    formData.append('employee_id_prefix', 'COLB-FAC');
+    formData.append('expected_sha256', expectedSha256);
+    return api.post<SourceImportBatchResult>('/api/v1/import/excel/commit', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
+  getCollegeBSourceImportBatch: (batchId: number | string) =>
+    api.get<SourceImportBatchResult>(`/api/v1/import/excel/batches/${batchId}`),
+  previewCSE4ApprovalMappings: (file: File) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post<ApprovalMappingsPreviewResult>('/api/v1/import/excel/approval-mappings/preview', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
+  commitCSE4ApprovalMappings: (file: File, expectedSha256: string) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('expected_sha256', expectedSha256);
+    invalidateApiCache();
+    return api.post<ApprovalMappingsCommitResult>('/api/v1/import/excel/approval-mappings/commit', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
+  getLatestCSE4ApprovalMappingsBatch: () =>
+    api.get<ApprovalMappingsLatestBatchResult | null>('/api/v1/import/excel/approval-mappings/latest'),
+  getCSE4ApprovalReviewRecords: (batchId: number, options: { worksheet?: string; decision_status?: string; offset?: number; limit?: number } = {}) =>
+    api.get<ApprovalMappingReviewPage>(`/api/v1/import/excel/approval-mappings/batches/${batchId}/records`, {
+      params: options,
+    }),
+  saveCSE4ApprovalReviewDecision: (
+    batchId: number,
+    recordId: number,
+    payload: {
+      decision: Exclude<ApprovalMappingReviewDecision, 'PENDING'>;
+      approved_values: Record<string, string | number | boolean | null>;
+      reason: string;
+      revision?: boolean;
+    },
+  ) => {
+    invalidateApiCache();
+    return api.patch<ApprovalMappingReviewPage['records'][number]>(
+      `/api/v1/import/excel/approval-mappings/batches/${batchId}/records/${recordId}`,
+      payload,
+    );
   },
   generateFromWizard: async (payload: TimetableGenerationRequest, idempotencyKey: string) => {
     invalidateApiCache();
@@ -933,6 +1044,99 @@ export const constraintsApi = {
     invalidateApiCache('/api/v1/constraints');
     return api.post('/api/v1/constraints/reset/baseline');
   }
+};
+
+export type AcademicPolicyStatus = 'PROPOSED' | 'REVIEWED' | 'APPROVED' | 'REJECTED' | 'REVOKED' | 'SUPERSEDED';
+export interface AcademicPolicyScope {
+  program_codes: string[];
+  cohort_years: number[];
+  section_ids: number[];
+  components: Array<'L' | 'T' | 'P' | 'ACTIVITY'>;
+}
+export interface ApprovedBellCalendar {
+  working_days: string[];
+  daily_periods: number;
+  periods: Array<{ day: string; period: number }>;
+}
+export interface AcademicPolicyVersion {
+  id: number;
+  institution_id: number;
+  academic_year_id: number;
+  topic: string;
+  scope: AcademicPolicyScope;
+  scope_key: string;
+  revision: number;
+  rule_version: string;
+  effective_from: string;
+  effective_to: string;
+  parameters: {
+    working_days?: string[];
+    daily_periods?: number;
+    periods?: Array<{ day: string; period: number }>;
+    shift_calendars?: Record<string, ApprovedBellCalendar>;
+  };
+  exceptions: Array<Record<string, unknown>>;
+  source_authority: string;
+  proposal_reason: string;
+  proposer_user_id: number;
+  proposer_email: string;
+  supersedes_id: number | null;
+  content_hash: string;
+  status: AcademicPolicyStatus;
+  event_sequence: number;
+  solver_effective: boolean;
+  approval_provenance_status?: string;
+  history: Array<{
+    sequence: number;
+    action: string;
+    actor_user_id: number;
+    actor_email: string;
+    actor_role: string;
+    reason: string;
+    source_evidence: string;
+    created_at?: string | null;
+  }>;
+}
+export interface AcademicPolicyProposalPayload {
+  academic_year_id: number;
+  topic: string;
+  scope: AcademicPolicyScope;
+  rule_version: string;
+  effective_from: string;
+  effective_to: string;
+  parameters: Record<string, unknown>;
+  exceptions: [];
+  source_authority: string;
+  reason: string;
+  supersedes_id?: number | null;
+}
+export interface AcademicPolicyDecisionPayload {
+  action: 'REVIEWED' | 'APPROVED' | 'REJECTED' | 'REVOKED';
+  expected_sequence: number;
+  reason: string;
+  source_evidence: string;
+}
+
+export interface AcademicPolicyTopicMetadata {
+  topics: string[];
+  parameter_schemas: Record<string, {
+    required_keys: string[];
+    solver_route: string;
+    independent_route: string;
+  }>;
+  solver_effective: boolean;
+}
+
+export const academicPolicyApi = {
+  topics: () => api.get<AcademicPolicyTopicMetadata>('/api/v1/academic-policies/topics'),
+  list: (academicYearId: number, includeHistory = false, currentOnly = false) =>
+    api.get<AcademicPolicyVersion[]>('/api/v1/academic-policies', { params: { academic_year_id: academicYearId, include_history: includeHistory, current_only: currentOnly } }),
+  detail: (versionId: number) =>
+    api.get<AcademicPolicyVersion>(`/api/v1/academic-policies/${versionId}`),
+  propose: (payload: AcademicPolicyProposalPayload) =>
+    api.post<AcademicPolicyVersion>('/api/v1/academic-policies', payload),
+  decide: (versionId: number, payload: AcademicPolicyDecisionPayload) =>
+    api.post<AcademicPolicyVersion>(`/api/v1/academic-policies/${versionId}/decisions`, payload),
 };
 
 

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Users,
   ChevronLeft,
@@ -12,13 +12,16 @@ import {
   CheckCircle2,
   Loader2
 } from "lucide-react";
-import { Section } from "@/lib/types";
+import { PeriodConfigSlot, Section } from "@/lib/types";
+import { PeriodCalendarSnapshot, periodConfigsFromHistoricalSnapshot } from "@/lib/historicalCalendar";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 
 interface SectionDetailModalProps {
   selectedSection: Section | null;
   activeVersionLabel?: string;
   sectionSchedule: any[];
+  calendarSnapshot?: PeriodCalendarSnapshot | null;
+  calendarStatus?: 'loading' | 'VERIFIED' | 'UNAVAILABLE_LEGACY' | 'UNVERIFIED' | 'ERROR';
   loadingSchedule: boolean;
   scheduleError?: string | null;
   onRetrySchedule?: () => void;
@@ -30,23 +33,49 @@ interface SectionDetailModalProps {
   onOpenEdit: (sec: Section) => void;
 }
 
-const DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT"];
-const PERIODS = [1, 2, 3, 4, 5, 6, 7, 8];
-const PERIOD_TIMES: Record<number, string> = {
-  1: "08:15 – 09:05",
-  2: "09:05 – 09:55",
-  3: "10:10 – 11:00",
-  4: "11:00 – 11:50",
-  5: "11:50 – 12:40",
-  6: "13:40 – 14:30",
-  7: "14:30 – 15:20",
-  8: "15:20 – 16:05",
-};
+const DAY_ORDER = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
+
+function calendarShiftKeys(snapshot: PeriodCalendarSnapshot): string[] {
+  if (snapshot.schema_version === 2 && snapshot.shift_calendars) return Object.keys(snapshot.shift_calendars);
+  return snapshot.shift_code ? [snapshot.shift_code] : [];
+}
+
+function resolveSectionShift(snapshot: PeriodCalendarSnapshot, schedule: any[]): string | undefined {
+  const shifts = calendarShiftKeys(snapshot);
+  if (shifts.length === 1) return shifts[0];
+  const explicit = Array.from(new Set(schedule.map((entry) => String(entry.shift_code || entry.shift_id || '').trim().toUpperCase()).filter(Boolean)));
+  if (explicit.length === 1 && shifts.includes(explicit[0])) return explicit[0];
+  if (explicit.length > 1) return undefined;
+  const slotIds = new Set(schedule.map((entry) => Number(entry.time_slot_id)).filter((id) => Number.isInteger(id) && id > 0));
+  if (slotIds.size === 0) return undefined;
+  const matches = shifts.filter((shift) => {
+    const teaching = snapshot.schema_version === 2
+      ? snapshot.shift_calendars?.[shift]?.teaching_slots
+      : snapshot.teaching_slots;
+    return Array.isArray(teaching) && teaching.some((slot) => slotIds.has(Number(slot.id)));
+  });
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function formatTime(value?: string | null): string | null {
+  if (!value) return null;
+  const match = value.match(/^(\d{1,2}:\d{2})/);
+  return match?.[1] || null;
+}
+
+function formatTimeRange(slot?: Pick<PeriodConfigSlot, 'start_time' | 'end_time'> | null): string | null {
+  if (!slot) return null;
+  const start = formatTime(slot.start_time);
+  const end = formatTime(slot.end_time);
+  return start && end ? `${start}–${end}` : null;
+}
 
 export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
   selectedSection,
   activeVersionLabel,
   sectionSchedule,
+  calendarSnapshot = null,
+  calendarStatus = 'UNAVAILABLE_LEGACY',
   loadingSchedule,
   scheduleError = null,
   onRetrySchedule,
@@ -61,26 +90,81 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
   const [selectedSlotDetails, setSelectedSlotDetails] = useState<any | null>(null);
   const [copiedSchedule, setCopiedSchedule] = useState(false);
 
-  const dialogRef = useFocusTrap<HTMLDivElement>(Boolean(selectedSection), onClose);
-  if (!selectedSection) return null;
+  useEffect(() => {
+    setSelectedSlotDetails(null);
+  }, [selectedSection?.id, activeVersionLabel]);
 
-  const overlapCount = (() => {
+  const dialogRef = useFocusTrap<HTMLDivElement>(Boolean(selectedSection), onClose);
+  const effectiveCalendar = useMemo(() => {
+    if (calendarStatus !== 'VERIFIED' || !calendarSnapshot) return null;
+    const shift = resolveSectionShift(calendarSnapshot, sectionSchedule);
+    if (!shift) return null;
+    const resolved = periodConfigsFromHistoricalSnapshot(calendarSnapshot, shift, selectedSection?.academic_year_id);
+    if (!resolved) return null;
+    const teachingRows = resolved.rows.filter((row) => !row.is_blocked && Number(row.period) > 0);
+    if (teachingRows.length === 0) return null;
+    const days = Array.from(new Set(teachingRows.map((row) => row.day.toUpperCase()))).sort((a, b) => {
+      const ai = DAY_ORDER.indexOf(a);
+      const bi = DAY_ORDER.indexOf(b);
+      return (ai < 0 ? DAY_ORDER.length : ai) - (bi < 0 ? DAY_ORDER.length : bi) || a.localeCompare(b);
+    });
+    const slotsByDay = new Map<string, PeriodConfigSlot[]>();
+    for (const day of days) {
+      slotsByDay.set(day, teachingRows.filter((row) => row.day.toUpperCase() === day).sort((a, b) => a.period - b.period));
+    }
+    return { shiftId: resolved.shiftId, days, slotsByDay, capacity: teachingRows.length };
+  }, [calendarSnapshot, calendarStatus, sectionSchedule, selectedSection?.academic_year_id]);
+
+  const scheduledPeriodCount = useMemo(() => {
+    const occupied = new Set<string>();
+    for (const entry of sectionSchedule) {
+      const startPeriod = Number(entry.period);
+      const day = String(entry.day || '').trim().toUpperCase();
+      if (!day || !Number.isInteger(startPeriod) || startPeriod <= 0) continue;
+      const rawSpan = Number(entry.span_periods || entry.duration_periods || entry.span || 1);
+      const span = Number.isFinite(rawSpan) && rawSpan > 0 ? Math.floor(rawSpan) : 1;
+      for (let offset = 0; offset < span; offset += 1) occupied.add(`${day}-${startPeriod + offset}`);
+    }
+    return occupied.size;
+  }, [sectionSchedule]);
+
+  const overlapCount = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const s of sectionSchedule) {
-      const startP = Number(s.period);
-      const span = Math.max(1, Number((s as any).span_periods || (s as any).duration_periods || (s as any).span || 1));
-      const dayKey = String(s.day || "").toUpperCase();
-      for (let off = 0; off < span; off += 1) {
-        const key = `${dayKey}-${startP + off}`;
+    for (const entry of sectionSchedule) {
+      const startPeriod = Number(entry.period);
+      if (!Number.isInteger(startPeriod) || startPeriod <= 0) continue;
+      const rawSpan = Number(entry.span_periods || entry.duration_periods || entry.span || 1);
+      const span = Number.isFinite(rawSpan) && rawSpan > 0 ? Math.floor(rawSpan) : 1;
+      const day = String(entry.day || '').trim().toUpperCase();
+      for (let offset = 0; offset < span; offset += 1) {
+        const key = `${day}-${startPeriod + offset}`;
         counts.set(key, (counts.get(key) || 0) + 1);
       }
     }
-    return Array.from(counts.values()).filter((c) => c > 1).length;
-  })();
+    return Array.from(counts.values()).filter((count) => count > 1).length;
+  }, [sectionSchedule]);
+
+  if (!selectedSection) return null;
+
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    const tabs = ["schedule", "quotas", "compliance"] as const;
+    const currentIndex = tabs.indexOf(modalTab);
+    const nextIndex = event.key === "ArrowRight" ? (currentIndex + 1) % tabs.length
+      : event.key === "ArrowLeft" ? (currentIndex - 1 + tabs.length) % tabs.length
+        : event.key === "Home" ? 0
+          : event.key === "End" ? tabs.length - 1 : -1;
+    if (nextIndex < 0) return;
+    event.preventDefault();
+    const nextTab = tabs[nextIndex];
+    setModalTab(nextTab);
+    document.getElementById(`section-dossier-tab-${nextTab}`)?.focus();
+  };
 
   const handleCopySchedule = async () => {
-    const text = `VFSTR ACSE Cohort Timetable - Section ${selectedSection.name} (Year ${selectedSection.year_level}) [${activeVersionLabel || 'Active Schedule'}]\n` +
-      `Total Scheduled Slots: ${sectionSchedule.length}/48\n` +
+    const yearLabel = selectedSection.year_level == null ? 'Year not recorded' : `Year ${selectedSection.year_level}`;
+    const programLabel = selectedSection.branch?.trim() || 'Program not recorded';
+    const text = `Section ${selectedSection.name} Timetable - ${programLabel} (${yearLabel}) [${activeVersionLabel || 'Active Schedule'}]\n` +
+      `Total Scheduled Periods: ${scheduledPeriodCount}\n` +
       sectionSchedule.map(s => `${s.day} P${s.period}: ${s.subject || s.course_code || 'Class'} (${s.room_code || s.roomCode || s.room || 'Venue'}) - ${Array.isArray(s.faculty) ? s.faculty.join(', ') : s.faculty || 'Faculty'}`).join('\n');
     try {
       await navigator.clipboard.writeText(text);
@@ -93,18 +177,32 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
 
   const getScheduledSlot = (day: string, period: number) => {
     return sectionSchedule.find((s) => {
-      if (s.day !== day) return false;
+      if (String(s.day || '').toUpperCase() !== day) return false;
       const startP = Number(s.period);
       const span = Number((s as any).span_periods || (s as any).duration_periods || (s as any).span || 1);
       return period >= startP && period < startP + span;
     });
   };
 
+  const calendarUnavailableMessage = calendarStatus === 'loading'
+    ? 'Loading the saved timetable calendar…'
+    : calendarStatus === 'ERROR'
+      ? 'The saved calendar could not be checked. Free periods are not inferred.'
+      : calendarStatus === 'UNVERIFIED'
+        ? 'This version’s calendar did not pass verification. Free periods are not inferred.'
+        : calendarStatus === 'UNAVAILABLE_LEGACY'
+          ? 'This version has no verified calendar snapshot. Free periods are not inferred.'
+          : calendarSnapshot && calendarShiftKeys(calendarSnapshot).length > 1
+            ? 'This version has multiple shifts and this section’s shift could not be identified. Free periods are not inferred.'
+            : 'A verified teaching calendar is unavailable for this version. Free periods are not inferred.';
+
+  const programLabel = selectedSection.branch?.trim() || 'Program not recorded';
+
 
   return (
     <div 
       onClick={onClose}
-      className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200 motion-reduce:animate-none"
     >
       <div 
         ref={dialogRef}
@@ -113,7 +211,7 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
         aria-labelledby="section-detail-title"
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-4xl bg-white dark:bg-[#0f1011] rounded-2xl shadow-2xl border border-[#e3e8ee] dark:border-[#23252a] p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[90vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+        className="relative w-full max-w-4xl bg-white dark:bg-[#0f1011] rounded-2xl shadow-2xl border border-[#e3e8ee] dark:border-[#23252a] p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 motion-reduce:animate-none my-auto max-h-[90vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
       >
         {/* Modal Header Bar with Prev/Next Navigator & Prominent Edit Button */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-5 border-b border-[#e3e8ee] dark:border-[#23252a]">
@@ -127,20 +225,20 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
                   SECTION {selectedSection.name}
                 </span>
                 <span className="text-xs text-[#64748d] dark:text-[#8a8f98] font-semibold">
-                  Year {selectedSection.year_level || 2} B.Tech ACSE Cohort • {activeVersionLabel || "Active Schedule"}
+              {selectedSection.year_level == null ? "Year not recorded" : `Year ${selectedSection.year_level}`} · {programLabel} • {activeVersionLabel || "Active Schedule"}
                 </span>
               </div>
               <h2 id="section-detail-title" className="text-xl sm:text-2xl font-bold text-[#0d253d] dark:text-[#f7f8f8] mt-1">
                 {selectedSection.name} Master Dossier
               </h2>
               <p className="text-xs text-[#64748d] dark:text-[#8a8f98]">
-                {selectedSection.strength || 66} Enrolled Students • ACSE Department • {activeVersionLabel || "Current Version"}
+                {selectedSection.strength == null ? "Student count not recorded" : `${selectedSection.strength} Enrolled Students`} • {programLabel} • {activeVersionLabel || "Current Version"}
               </p>
             </div>
           </div>
 
           {/* Action Buttons in Modal Header */}
-          <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
             {/* Fast Section Switcher */}
             <div className="flex items-center bg-[#f6f9fc] dark:bg-[#141516] rounded-xl p-1 border border-[#e3e8ee] dark:border-[#23252a]">
               <button
@@ -201,80 +299,98 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div className="p-3 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a]">
             <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase">Cohort Strength</span>
-            <p className="text-lg font-bold tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">{selectedSection.strength || 66} Students</p>
+            <p className="text-lg font-bold tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">{selectedSection.strength == null ? 'Not recorded' : `${selectedSection.strength} Students`}</p>
           </div>
           <div className="p-3 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a]">
             <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase">Year Cohort</span>
-            <p className="text-lg font-bold tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">Year {selectedSection.year_level || 2}</p>
+            <p className="text-lg font-bold tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">{selectedSection.year_level == null ? 'Not recorded' : `Year ${selectedSection.year_level}`}</p>
           </div>
           <div className="p-3 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a]">
             <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase">Scheduled Load</span>
             <p className="text-lg font-bold tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">
-              {sectionSchedule.length} / 48 Slots
+              {scheduledPeriodCount} {effectiveCalendar ? `/ ${effectiveCalendar.capacity} available periods` : 'scheduled periods'}
             </p>
           </div>
           <div className="p-3 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a]">
-            <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase">Solver HC-03 Status</span>
+            <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase">Section overlap check</span>
             <p className={`text-lg font-bold flex items-center gap-1 ${
-              scheduleError ? 'text-[#64748d] dark:text-[#8a8f98]' : overlapCount > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'
+              loadingSchedule || scheduleError ? 'text-[#64748d] dark:text-[#8a8f98]' : overlapCount > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'
             }`}>
               <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-              {scheduleError ? 'Not evaluated' : overlapCount > 0 ? `${overlapCount} Overlap(s)` : 'Zero Clashes'}
+              {loadingSchedule || scheduleError ? 'Not evaluated' : `${overlapCount} overlapping cells`}
             </p>
+            <p className="mt-1 text-[10px] leading-4 text-[#64748d] dark:text-[#8a8f98]">Local section check; not a full solver validation.</p>
           </div>
         </div>
 
         {/* Internal Modal Navigation Tabs */}
-        <div role="tablist" aria-label="Section dossier sections" className="flex border-b border-slate-200 dark:border-slate-800 gap-6 text-xs font-bold">
+        <div role="tablist" aria-label="Section dossier sections" className="flex flex-wrap border-b border-slate-200 dark:border-slate-800 gap-x-6 gap-y-2 text-xs font-bold">
           <button
             type="button"
             role="tab"
+            id="section-dossier-tab-schedule"
+            aria-controls="section-dossier-panel-schedule"
+            tabIndex={modalTab === "schedule" ? 0 : -1}
             aria-selected={modalTab === "schedule"}
+            onKeyDown={handleTabKeyDown}
             onClick={() => setModalTab("schedule")}
-            className={`pb-3 transition-colors cursor-pointer ${
+            className={`pb-3 transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
               modalTab === "schedule"
-                ? "border-b-2 border-amber-600 text-amber-600 dark:text-amber-400"
-                : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                ? "border-b-2 border-amber-700 text-amber-700 dark:text-amber-300"
+                : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
             }`}
           >
-            Weekly Cohort Timetable ({sectionSchedule.length} Slots)
+            Timetable ({sectionSchedule.length} entries)
           </button>
           <button
             type="button"
             role="tab"
+            id="section-dossier-tab-quotas"
+            aria-controls="section-dossier-panel-quotas"
+            tabIndex={modalTab === "quotas" ? 0 : -1}
             aria-selected={modalTab === "quotas"}
+            onKeyDown={handleTabKeyDown}
             onClick={() => setModalTab("quotas")}
-            className={`pb-3 transition-colors cursor-pointer ${
+            className={`pb-3 transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
               modalTab === "quotas"
-                ? "border-b-2 border-amber-600 text-amber-600 dark:text-amber-400"
-                : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                ? "border-b-2 border-amber-700 text-amber-700 dark:text-amber-300"
+                : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
             }`}
           >
-            Production Quotas & Teaching Hours
+            Quota policy
           </button>
           <button
             type="button"
             role="tab"
+            id="section-dossier-tab-compliance"
+            aria-controls="section-dossier-panel-compliance"
+            tabIndex={modalTab === "compliance" ? 0 : -1}
             aria-selected={modalTab === "compliance"}
+            onKeyDown={handleTabKeyDown}
             onClick={() => setModalTab("compliance")}
-            className={`pb-3 transition-colors cursor-pointer ${
+            className={`pb-3 transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
               modalTab === "compliance"
-                ? "border-b-2 border-amber-600 text-amber-600 dark:text-amber-400"
-                : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                ? "border-b-2 border-amber-700 text-amber-700 dark:text-amber-300"
+                : "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
             }`}
           >
-            Solver Special Slot Constraints (HC-09 / HC-10)
+            Protected-time policy
           </button>
         </div>
 
         {/* TAB CONTENT 1: TIMETABLE GRID */}
         {modalTab === "schedule" && (
-          <div className="space-y-4">
+          <div id="section-dossier-panel-schedule" role="tabpanel" aria-labelledby="section-dossier-tab-schedule" tabIndex={0} className="space-y-4">
             <div className="flex items-center justify-between">
               <span className="text-xs text-slate-500 dark:text-slate-400">
                 Click on any class cell to inspect assigned instructor, venue, and subject details.
               </span>
-              {loadingSchedule && <Loader2 className="w-4 h-4 text-amber-600 animate-spin" />}
+              {loadingSchedule && (
+                <span role="status" className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+                  <Loader2 aria-hidden="true" className="w-4 h-4 text-amber-600 animate-spin motion-reduce:animate-none" />
+                  Loading timetable…
+                </span>
+              )}
             </div>
 
             {scheduleError && (
@@ -295,22 +411,26 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
               </div>
             )}
 
-            <div className="grid grid-cols-6 gap-2 bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800">
-              {DAYS.map((day) => (
+            {!loadingSchedule && !scheduleError && effectiveCalendar && <div role="region" aria-label="Verified timetable calendar, scroll horizontally" tabIndex={0} className="overflow-x-auto rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500">
+            <div className="grid min-w-max gap-2 bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800" style={{ gridTemplateColumns: `repeat(${effectiveCalendar.days.length}, minmax(112px, 1fr))` }}>
+              {effectiveCalendar.days.map((day) => (
                 <div key={day} className="text-center">
                   <span className="text-[11px] font-extrabold text-slate-700 dark:text-slate-300 block mb-2">{day}</span>
                   <div className="space-y-1.5">
-                    {PERIODS.map((p) => {
+                    {(effectiveCalendar.slotsByDay.get(day) || []).map((calendarSlot) => {
+                      const p = calendarSlot.period;
                       const slot = getScheduledSlot(day, p);
+                      const timeRange = formatTimeRange(calendarSlot);
                       if (slot) {
                         return (
                           <button
                             key={p}
                             type="button"
-                            onClick={() => setSelectedSlotDetails({ day, period: p, ...slot })}
+                            onClick={() => setSelectedSlotDetails({ day, period: p, timeRange, ...slot })}
                             className="w-full py-2 px-1 rounded-xl bg-gradient-to-b from-amber-600 to-orange-700 text-white text-[9px] font-extrabold shadow-sm hover:ring-2 hover:ring-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 leading-tight truncate cursor-pointer transition-shadow block"
                           >
                             <span className="block font-black">{slot.subject || `P${p}`}</span>
+                            {timeRange && <span className="block opacity-90 text-[8px] font-medium">{timeRange}</span>}
                             <span className="block opacity-90 text-[8px] font-medium">{slot.room_code || slot.roomCode || slot.room || "Room"}</span>
                             <span className="block opacity-75 text-[7.5px] font-mono truncate">{Array.isArray(slot.faculty) ? slot.faculty[0] : slot.faculty || ""}</span>
                           </button>
@@ -321,10 +441,12 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
                         <button
                           key={p}
                           type="button"
-                          onClick={() => setSelectedSlotDetails({ day, period: p, empty: true })}
+                            onClick={() => setSelectedSlotDetails({ day, period: p, timeRange, empty: true })}
+                            aria-label={`No class scheduled in ${day} period ${p}${timeRange ? `, ${timeRange}` : ''}`}
                           className="w-full py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[9px] text-slate-600 dark:text-slate-400 hover:border-amber-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 cursor-pointer transition-colors block"
                         >
-                          P{p} Free
+                          <span className="block">P{p} No class scheduled</span>
+                          {timeRange && <span className="mt-0.5 block text-[8px]">{timeRange}</span>}
                         </button>
                       );
                     })}
@@ -332,17 +454,30 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
                 </div>
               ))}
             </div>
+            </div>}
+
+            {!loadingSchedule && !scheduleError && !effectiveCalendar && <div className="space-y-3">
+              <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">{calendarUnavailableMessage}</p>
+              {sectionSchedule.length === 0 ? <p className="rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">No scheduled entries are recorded for this section in the selected version.</p> : <ul aria-label="Recorded scheduled placements" className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900">
+                {sectionSchedule.slice().sort((a, b) => String(a.day || '').localeCompare(String(b.day || '')) || Number(a.period || 0) - Number(b.period || 0)).map((slot, index) => <li key={`${slot.id ?? 'entry'}-${index}`}>
+                  <button type="button" onClick={() => setSelectedSlotDetails({ ...slot, day: String(slot.day || 'Day not recorded').toUpperCase(), period: Number(slot.period) || null })} className="flex w-full flex-wrap items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 dark:hover:bg-slate-800">
+                    <span className="font-semibold text-slate-800 dark:text-slate-100">{String(slot.day || 'Day not recorded').toUpperCase()} · {slot.period == null ? 'Period not recorded' : `P${slot.period}`} · {slot.subject || slot.course_code || 'Class'}</span>
+                    <span className="text-slate-600 dark:text-slate-300">{slot.room_code || slot.roomCode || slot.room || 'Venue not recorded'} · {Array.isArray(slot.faculty) ? slot.faculty.join(', ') || 'Instructor not recorded' : slot.faculty || 'Instructor not recorded'}</span>
+                  </button>
+                </li>)}
+              </ul>}
+            </div>}
 
             {/* Interactive Slot Detail Inspector */}
             {selectedSlotDetails && (
-              <div className="p-4 bg-amber-50/70 dark:bg-amber-950/40 rounded-2xl border border-amber-200 dark:border-amber-800/60 animate-in fade-in duration-150">
+              <div className="p-4 bg-amber-50/70 dark:bg-amber-950/40 rounded-2xl border border-amber-200 dark:border-amber-800/60 animate-in fade-in duration-150 motion-reduce:animate-none">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <span className="px-2 py-0.5 rounded-lg bg-amber-600 text-white text-[10px] font-bold">
-                      {selectedSlotDetails.day} Period {selectedSlotDetails.period} ({PERIOD_TIMES[selectedSlotDetails.period]})
+                      {selectedSlotDetails.day} {selectedSlotDetails.period ? `Period ${selectedSlotDetails.period}` : ''}{selectedSlotDetails.timeRange ? ` (${selectedSlotDetails.timeRange})` : ''}
                     </span>
                     <h4 className="text-xs font-bold text-slate-900 dark:text-white">
-                      {selectedSlotDetails.empty ? "Free Study / Recess Period" : `Course: ${selectedSlotDetails.subject || "Academic Session"}`}
+                      {selectedSlotDetails.empty ? "No class scheduled" : `Course: ${selectedSlotDetails.subject || "Academic Session"}`}
                     </h4>
                   </div>
                   <button
@@ -354,18 +489,14 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
                 </div>
 
                 {!selectedSlotDetails.empty && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-2.5 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2.5 text-xs">
                     <div className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-amber-100 dark:border-amber-900">
-                      <span className="text-[10px] text-slate-600 dark:text-slate-400 font-bold block">Assigned Venue</span>
-                      <span className="font-extrabold text-slate-900 dark:text-white">Room {selectedSlotDetails.room_code || selectedSlotDetails.roomCode || selectedSlotDetails.room || "ACSE Venue"}</span>
+                      <span className="text-[10px] text-slate-600 dark:text-slate-400 font-bold block">Venue</span>
+                      <span className="font-extrabold text-slate-900 dark:text-white">{selectedSlotDetails.room_code || selectedSlotDetails.roomCode || selectedSlotDetails.room || "Not recorded"}</span>
                     </div>
                     <div className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-amber-100 dark:border-amber-900">
                       <span className="text-[10px] text-slate-600 dark:text-slate-400 font-bold block">Course Instructor</span>
-                      <span className="font-extrabold text-slate-900 dark:text-white">{Array.isArray(selectedSlotDetails.faculty) ? selectedSlotDetails.faculty.join(', ') : selectedSlotDetails.faculty || "Department Faculty"}</span>
-                    </div>
-                    <div className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-amber-100 dark:border-amber-900">
-                      <span className="text-[10px] text-slate-600 dark:text-slate-400 font-bold block">Student Attendance</span>
-                      <span className="font-bold text-emerald-600">Zero Clash Passed</span>
+                      <span className="font-extrabold text-slate-900 dark:text-white">{Array.isArray(selectedSlotDetails.faculty) ? selectedSlotDetails.faculty.join(', ') : selectedSlotDetails.faculty || "Not recorded"}</span>
                     </div>
                   </div>
                 )}
@@ -374,53 +505,30 @@ export const SectionDetailModal: React.FC<SectionDetailModalProps> = ({
           </div>
         )}
 
-        {/* TAB CONTENT 2: PRODUCTION QUOTAS */}
+        {/* TAB CONTENT 2: QUOTA POLICY */}
         {modalTab === "quotas" && (
-          <div className="space-y-4">
+          <div id="section-dossier-panel-quotas" role="tabpanel" aria-labelledby="section-dossier-tab-quotas" tabIndex={0} className="space-y-4">
             <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
-              <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">Production Schedule Section Directives</h4>
-              
-              <div className="flex items-center justify-between text-xs py-1 border-b border-slate-200/60 dark:border-slate-700/60">
-                <span className="text-slate-600 dark:text-slate-400 font-semibold">2nd Year Target:</span>
-                <span className="font-bold text-slate-900 dark:text-white">36 filled teaching slots/wk (6 classes/day MON–SAT), 1 Library slot, 1 IIC slot</span>
-              </div>
-
-              <div className="flex items-center justify-between text-xs py-1 border-b border-slate-200/60 dark:border-slate-700/60">
-                <span className="text-slate-600 dark:text-slate-400 font-semibold">3rd Year Target:</span>
-                <span className="font-bold text-slate-900 dark:text-white">45 filled teaching slots/wk (7.5 classes/day MON–SAT), 0 Library slots</span>
-              </div>
-
-              <div className="flex items-center justify-between text-xs py-1">
-                <span className="text-slate-600 dark:text-slate-400 font-semibold">4th Year Target:</span>
-                <span className="font-bold text-slate-900 dark:text-white">39 filled teaching slots/wk (6.5 classes/day MON–SAT), 0 Library slots</span>
-              </div>
+              <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">Quota policy for this timetable version</h4>
+              <p className="text-sm leading-6 text-slate-600 dark:text-slate-300">An approved, section-scoped quota policy is not available in this section detail view. No target is inferred from the year label or current schedule.</p>
             </div>
           </div>
         )}
 
         {/* TAB CONTENT 3: SPECIAL SLOTS */}
         {modalTab === "compliance" && (
-          <div className="space-y-3.5">
+          <div id="section-dossier-panel-compliance" role="tabpanel" aria-labelledby="section-dossier-tab-compliance" tabIndex={0} className="space-y-3.5">
             <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
-              <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">Protected Time Windows</h4>
-              
-              <div className="flex items-center justify-between text-xs py-1 border-b border-slate-200/60 dark:border-slate-700/60">
-                <span className="text-slate-600 dark:text-slate-400 font-semibold">HC-09 Minors/Honors Slot:</span>
-                <span className="font-bold text-purple-600 dark:text-purple-400">WED P7-P8 & THU P7-P8 Cohort Block ONLY</span>
-              </div>
-
-              <div className="flex items-center justify-between text-xs py-1">
-                <span className="text-slate-600 dark:text-slate-400 font-semibold">HC-10 4th Year SL/EL Block:</span>
-                <span className="font-bold text-amber-600 dark:text-amber-400">P1-P2 (08:15–09:55) MON–SAT & SAT P6-P8 Afternoon Block ONLY</span>
-              </div>
+              <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">Protected-time policy for this timetable version</h4>
+              <p className="text-sm leading-6 text-slate-600 dark:text-slate-300">Verified, section-scoped protected-time rules are not available in this view. The values shown in the timetable come from the saved version calendar only.</p>
             </div>
           </div>
         )}
 
         {/* Modal Bottom Actions */}
-        <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
           <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-            Cohort parameters automatically synchronize across solver runs.
+            This dossier shows stored section and timetable data; it does not certify solver validation.
           </span>
           <div className="flex gap-2">
             <button

@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.core.database import get_db
 from app.services.export_service import ExportService
 from app.core.auth import get_current_user, require_roles
+from app.api.route_utils import api_route_by_method
 
 from fastapi import APIRouter, Depends, Query
 
@@ -27,6 +28,57 @@ def _canonical_calendar_http_error(exc: ValueError) -> HTTPException:
     return HTTPException(status_code=409, detail=str(exc))
 
 
+async def resolve_export_version_id(
+    version_id: Optional[int] = Query(default=None, gt=0),
+    db: AsyncSession = Depends(get_db),
+) -> int:
+    """Resolve an omitted export version only when the tenant has one active-year publication."""
+    if version_id is not None:
+        return version_id
+
+    from app.core.tenant_context import current_institution_id
+    from app.models.academic_year import AcademicYear
+    from app.models.timetable import TimetableVersion
+
+    institution_id = current_institution_id()
+    session_institution_id = getattr(db, "info", {}).get("institution_id")
+    if session_institution_id is not None and (
+        type(session_institution_id) is not int or session_institution_id < 1
+    ):
+        raise HTTPException(status_code=401, detail="Database institution scope is invalid for timetable exports.")
+    if institution_id is None:
+        institution_id = session_institution_id
+    elif session_institution_id is not None and session_institution_id != institution_id:
+        raise HTTPException(status_code=403, detail="Export database scope does not match authenticated institution.")
+    if type(institution_id) is not int or institution_id < 1:
+        raise HTTPException(status_code=401, detail="Authenticated institution scope is required for timetable exports.")
+
+    stmt = (
+        select(TimetableVersion.id)
+        .join(
+            AcademicYear,
+            (AcademicYear.id == TimetableVersion.academic_year_id)
+            & (AcademicYear.institution_id == TimetableVersion.institution_id),
+        )
+        .where(
+            TimetableVersion.institution_id == institution_id,
+            TimetableVersion.is_current.is_(True),
+            AcademicYear.institution_id == institution_id,
+            AcademicYear.is_current.is_(True),
+        )
+        .order_by(TimetableVersion.id.desc())
+        .limit(2)
+    )
+    current_ids = list((await db.execute(stmt)).scalars().all())
+    if len(current_ids) != 1:
+        if not current_ids:
+            detail = "No active published timetable version is available; provide version_id explicitly."
+        else:
+            detail = "Multiple active timetable versions are available; provide version_id explicitly."
+        raise HTTPException(status_code=409, detail=detail)
+    return int(current_ids[0])
+
+
 @router.get("/excel/cohorts")
 async def list_cohort_groups():
     from parser.excel_exporter import COHORT_GROUPS
@@ -42,8 +94,8 @@ def _safe_filename_part(val: Any) -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "_", str(val or ""))
 
 
-@router.api_route("/excel/cohort/{cohort_key}", methods=["GET", "POST", "HEAD"])
-async def export_cohort_excel_timetable(cohort_key: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+@api_route_by_method(router, "/excel/cohort/{cohort_key}", methods=("GET", "POST", "HEAD"))
+async def export_cohort_excel_timetable(cohort_key: str, version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_cohort_excel_export(db, cohort_key=cohort_key, version_id=version_id)
     safe_cohort = _safe_filename_part(cohort_key)
     return StreamingResponse(
@@ -53,8 +105,8 @@ async def export_cohort_excel_timetable(cohort_key: str, version_id: int = Query
     )
 
 
-@router.api_route("/pdf/cohort/{cohort_key}", methods=["GET", "POST", "HEAD"])
-async def export_cohort_pdf_timetable(cohort_key: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+@api_route_by_method(router, "/pdf/cohort/{cohort_key}", methods=("GET", "POST", "HEAD"))
+async def export_cohort_pdf_timetable(cohort_key: str, version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_cohort_pdf(db, cohort_key=cohort_key, version_id=version_id)
     safe_cohort = _safe_filename_part(cohort_key)
     return StreamingResponse(
@@ -64,8 +116,8 @@ async def export_cohort_pdf_timetable(cohort_key: str, version_id: int = Query(5
     )
 
 
-@router.api_route("/excel/year/{year_level}", methods=["GET", "POST", "HEAD"])
-async def export_year_excel_timetable(year_level: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+@api_route_by_method(router, "/excel/year/{year_level}", methods=("GET", "POST", "HEAD"))
+async def export_year_excel_timetable(year_level: str, version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_year_excel(db, year_level=year_level, version_id=version_id)
     safe_year = _safe_filename_part(year_level)
     return StreamingResponse(
@@ -75,8 +127,8 @@ async def export_year_excel_timetable(year_level: str, version_id: int = Query(5
     )
 
 
-@router.api_route("/pdf/year/{year_level}", methods=["GET", "POST", "HEAD"])
-async def export_year_pdf_timetable(year_level: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+@api_route_by_method(router, "/pdf/year/{year_level}", methods=("GET", "POST", "HEAD"))
+async def export_year_pdf_timetable(year_level: str, version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_year_pdf(db, year_level=year_level, version_id=version_id)
     safe_year = _safe_filename_part(year_level)
     return StreamingResponse(
@@ -86,10 +138,10 @@ async def export_year_pdf_timetable(year_level: str, version_id: int = Query(5),
     )
 
 
-@router.api_route("/excel/section/{section_identifier}", methods=["GET", "POST", "HEAD"])
+@api_route_by_method(router, "/excel/section/{section_identifier}", methods=("GET", "POST", "HEAD"))
 async def export_single_section_excel(
     section_identifier: str,
-    version_id: int = Query(5),
+    version_id: int = Depends(resolve_export_version_id),
     db: AsyncSession = Depends(get_db)
 ):
     content = await ExportService.generate_single_section_excel(db, section_id=section_identifier, version_id=version_id)
@@ -101,8 +153,8 @@ async def export_single_section_excel(
     )
 
 
-@router.api_route("/excel/faculty", methods=["GET", "POST", "HEAD"])
-async def export_all_faculty_excel(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+@api_route_by_method(router, "/excel/faculty", methods=("GET", "POST", "HEAD"))
+async def export_all_faculty_excel(version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_all_faculty_excel(db, version_id=version_id)
     return StreamingResponse(
         io.BytesIO(content),
@@ -111,8 +163,8 @@ async def export_all_faculty_excel(version_id: int = Query(5), db: AsyncSession 
     )
 
 
-@router.api_route("/excel/faculty/{faculty_id}", methods=["GET", "POST", "HEAD"])
-async def export_single_faculty_excel(faculty_id: int, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+@api_route_by_method(router, "/excel/faculty/{faculty_id}", methods=("GET", "POST", "HEAD"))
+async def export_single_faculty_excel(faculty_id: int, version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_single_faculty_excel(db, faculty_id=faculty_id, version_id=version_id)
     return StreamingResponse(
         io.BytesIO(content),
@@ -121,8 +173,8 @@ async def export_single_faculty_excel(faculty_id: int, version_id: int = Query(5
     )
 
 
-@router.api_route("/pdf/rooms", methods=["GET", "POST", "HEAD"])
-async def export_all_rooms_pdf(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+@api_route_by_method(router, "/pdf/rooms", methods=("GET", "POST", "HEAD"))
+async def export_all_rooms_pdf(version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_all_rooms_pdf(db, version_id=version_id)
     return StreamingResponse(
         io.BytesIO(content),
@@ -131,8 +183,8 @@ async def export_all_rooms_pdf(version_id: int = Query(5), db: AsyncSession = De
     )
 
 
-@router.api_route("/pdf/room/{room_code}", methods=["GET", "POST", "HEAD"])
-async def export_single_room_pdf(room_code: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+@api_route_by_method(router, "/pdf/room/{room_code}", methods=("GET", "POST", "HEAD"))
+async def export_single_room_pdf(room_code: str, version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_single_room_pdf(db, room_code=room_code, version_id=version_id)
     safe_room = _safe_filename_part(room_code)
     return StreamingResponse(
@@ -142,8 +194,8 @@ async def export_single_room_pdf(room_code: str, version_id: int = Query(5), db:
     )
 
 
-@router.api_route("/excel/rooms", methods=["GET", "POST", "HEAD"])
-async def export_all_rooms_excel(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+@api_route_by_method(router, "/excel/rooms", methods=("GET", "POST", "HEAD"))
+async def export_all_rooms_excel(version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_all_rooms_excel(db, version_id=version_id)
     return StreamingResponse(
         io.BytesIO(content),
@@ -152,8 +204,8 @@ async def export_all_rooms_excel(version_id: int = Query(5), db: AsyncSession = 
     )
 
 
-@router.api_route("/excel/room/{room_code}", methods=["GET", "POST", "HEAD"])
-async def export_single_room_excel(room_code: str, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+@api_route_by_method(router, "/excel/room/{room_code}", methods=("GET", "POST", "HEAD"))
+async def export_single_room_excel(room_code: str, version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_single_room_excel(db, room_code=room_code, version_id=version_id)
     safe_room = _safe_filename_part(room_code)
     return StreamingResponse(
@@ -163,8 +215,8 @@ async def export_single_room_excel(room_code: str, version_id: int = Query(5), d
     )
 
 
-@router.api_route("/excel/minors-honors", methods=["GET", "POST", "HEAD"])
-async def export_minors_honors_excel(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+@api_route_by_method(router, "/excel/minors-honors", methods=("GET", "POST", "HEAD"))
+async def export_minors_honors_excel(version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_minors_honors_excel_export(db, version_id=version_id)
     return StreamingResponse(
         io.BytesIO(content),
@@ -173,9 +225,8 @@ async def export_minors_honors_excel(version_id: int = Query(5), db: AsyncSessio
     )
 
 
-@router.api_route("/excel", methods=["GET", "POST", "HEAD"])
-@router.api_route("/excel/version/{version_id}", methods=["GET", "POST", "HEAD"])
-async def export_excel_timetable(version_id: int = 5, db: AsyncSession = Depends(get_db)):
+@api_route_by_method(router, "/excel", methods=("GET", "POST", "HEAD"))
+async def export_excel_timetable(version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_excel_export(db, version_id=version_id)
     return StreamingResponse(
         io.BytesIO(content),
@@ -184,10 +235,15 @@ async def export_excel_timetable(version_id: int = 5, db: AsyncSession = Depends
     )
 
 
-@router.api_route("/pdf", methods=["GET", "POST", "HEAD"])
-@router.api_route("/pdf/sections", methods=["GET", "POST", "HEAD"])
-@router.api_route("/pdf/department", methods=["GET", "POST", "HEAD"])
-async def export_sections_pdf(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+@api_route_by_method(router, "/excel/version/{version_id}", methods=("GET", "POST", "HEAD"))
+async def export_excel_timetable_version(version_id: int, db: AsyncSession = Depends(get_db)):
+    return await export_excel_timetable(version_id=version_id, db=db)
+
+
+@api_route_by_method(router, "/pdf", methods=("GET", "POST", "HEAD"))
+@api_route_by_method(router, "/pdf/sections", methods=("GET", "POST", "HEAD"))
+@api_route_by_method(router, "/pdf/department", methods=("GET", "POST", "HEAD"))
+async def export_sections_pdf(version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     pdf_bytes = await ExportService.generate_section_pdfs(db, version_id=version_id)
     return StreamingResponse(
         io.BytesIO(pdf_bytes),
@@ -196,10 +252,10 @@ async def export_sections_pdf(version_id: int = Query(5), db: AsyncSession = Dep
     )
 
 
-@router.api_route("/pdf/section/{section_identifier}", methods=["GET", "POST", "HEAD"])
+@api_route_by_method(router, "/pdf/section/{section_identifier}", methods=("GET", "POST", "HEAD"))
 async def export_single_section_pdf(
     section_identifier: str,
-    version_id: int = Query(5),
+    version_id: int = Depends(resolve_export_version_id),
     db: AsyncSession = Depends(get_db)
 ):
     pdf_bytes = await ExportService.generate_single_section_pdf(db, section_id=section_identifier, version_id=version_id)
@@ -211,8 +267,8 @@ async def export_single_section_pdf(
     )
 
 
-@router.api_route("/zip/sections", methods=["GET", "POST", "HEAD"])
-async def export_sections_zip(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+@api_route_by_method(router, "/zip/sections", methods=("GET", "POST", "HEAD"))
+async def export_sections_zip(version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     import zipfile
     pdf_bytes = await ExportService.generate_section_pdfs(db, version_id=version_id)
     zip_buffer = io.BytesIO()
@@ -226,8 +282,8 @@ async def export_sections_zip(version_id: int = Query(5), db: AsyncSession = Dep
     )
 
 
-@router.api_route("/pdf/faculty", methods=["GET", "POST", "HEAD"])
-async def export_faculty_pdf(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+@api_route_by_method(router, "/pdf/faculty", methods=("GET", "POST", "HEAD"))
+async def export_faculty_pdf(version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     pdf_bytes = await ExportService.generate_faculty_pdfs(db, version_id=version_id)
     return StreamingResponse(
         io.BytesIO(pdf_bytes),
@@ -236,8 +292,8 @@ async def export_faculty_pdf(version_id: int = Query(5), db: AsyncSession = Depe
     )
 
 
-@router.api_route("/pdf/faculty/{faculty_id}", methods=["GET", "POST", "HEAD"])
-async def export_single_faculty_pdf(faculty_id: int, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+@api_route_by_method(router, "/pdf/faculty/{faculty_id}", methods=("GET", "POST", "HEAD"))
+async def export_single_faculty_pdf(faculty_id: int, version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     pdf_bytes = await ExportService.generate_single_faculty_pdf(db, faculty_id=faculty_id, version_id=version_id)
     return StreamingResponse(
         io.BytesIO(pdf_bytes),
@@ -248,14 +304,14 @@ async def export_single_faculty_pdf(faculty_id: int, version_id: int = Query(5),
 
 
 @router.get("/json")
-async def export_json_timetable(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+async def export_json_timetable(version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     """Export complete raw JSON structure of timetable entries for API integrations."""
     from app.services.timetable_service import TimetableService
     return await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
 
 
 @router.get("/csv")
-async def export_csv_timetable(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+async def export_csv_timetable(version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     """Export flat RFC-4180 CSV of all scheduled timetable entries for spreadsheets and BI tools."""
     import csv
     from app.services.timetable_service import TimetableService
@@ -287,7 +343,7 @@ async def export_csv_timetable(version_id: int = Query(5), db: AsyncSession = De
 
 
 @router.get("/room-utilization")
-async def export_room_utilization_report(version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+async def export_room_utilization_report(version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     """Generate room utilization matrix across all 35 rooms and 48 slots/week."""
     content = await ExportService.generate_room_utilization_excel(db, version_id=version_id)
     return StreamingResponse(
@@ -298,7 +354,7 @@ async def export_room_utilization_report(version_id: int = Query(5), db: AsyncSe
 
 
 @router.get("/ical/faculty/{faculty_id}")
-async def export_faculty_ical(faculty_id: int, version_id: int = Query(5), db: AsyncSession = Depends(get_db)):
+async def export_faculty_ical(faculty_id: int, version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     """Generate iCal (.ics) calendar file for faculty member schedule sync."""
     try:
         ics_text = await ExportService.generate_ical_export(db, faculty_id=faculty_id, version_id=version_id)
@@ -314,7 +370,7 @@ async def export_faculty_ical(faculty_id: int, version_id: int = Query(5), db: A
 @router.get("/ical/section/{section_identifier}")
 async def export_section_ical(
     section_identifier: str,
-    version_id: int = Query(5),
+    version_id: int = Depends(resolve_export_version_id),
     db: AsyncSession = Depends(get_db)
 ):
     """Generate dynamic iCal (.ics) calendar subscription feed for an academic section."""
@@ -333,7 +389,7 @@ async def export_section_ical(
 @router.get("/ical/cohort/{cohort_key}")
 async def export_cohort_ical(
     cohort_key: str,
-    version_id: int = Query(5),
+    version_id: int = Depends(resolve_export_version_id),
     db: AsyncSession = Depends(get_db)
 ):
     """Generate dynamic iCal (.ics) calendar subscription feed for a year cohort (e.g. YEAR_2, YEAR_3, YEAR_4)."""
@@ -351,7 +407,7 @@ async def export_cohort_ical(
 
 @router.get("/ical/master")
 async def export_master_ical(
-    version_id: int = Query(5),
+    version_id: int = Depends(resolve_export_version_id),
     db: AsyncSession = Depends(get_db)
 ):
     """Generate full department master iCal (.ics) calendar subscription feed."""
@@ -474,7 +530,7 @@ async def export_series_exception_ical(
     )
 
 
-@router.api_route("/ical/entry/{entry_id}/exception", methods=["GET", "POST"])
+@api_route_by_method(router, "/ical/entry/{entry_id}/exception", methods=("GET", "POST"))
 async def get_entry_exception_ical(entry_id: int):
     """Keep legacy entry-based URLs fail-closed; canonical series can bind multiple rows."""
     raise HTTPException(

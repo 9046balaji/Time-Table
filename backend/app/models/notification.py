@@ -17,6 +17,7 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Integer,
     JSON,
     String,
@@ -27,6 +28,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import relationship
 
 from app.models.base import Base
+from app.models.constraints import TenantSetNullForeignKeyConstraint
 
 
 class NotificationChannel(str, enum.Enum):
@@ -40,6 +42,7 @@ class NotificationChannel(str, enum.Enum):
 class NotificationStatus(str, enum.Enum):
     PENDING = "PENDING"
     DELIVERED = "DELIVERED"
+    SIMULATED = "SIMULATED"
     FAILED = "FAILED"
     ACKNOWLEDGED = "ACKNOWLEDGED"
 
@@ -53,7 +56,8 @@ class NotificationDispatch(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
-    version_id = Column(Integer, nullable=False, index=True)
+    version_id = Column(Integer, nullable=True, index=True)
+    version_snapshot = Column(JSON, nullable=True)
     trigger_source = Column(String(64), nullable=False)        # e.g. "apply_timetable_change"
     change_summary = Column(Text, nullable=True)
     diff_json = Column(JSON, nullable=True)                    # State diff output
@@ -67,6 +71,12 @@ class NotificationDispatch(Base):
 
     __table_args__ = (
         UniqueConstraint("institution_id", "id", name="uq_notification_dispatches_inst_id"),
+        TenantSetNullForeignKeyConstraint(
+            ["institution_id", "version_id"],
+            ["timetable_versions.institution_id", "timetable_versions.id"],
+            name="fk_notification_dispatches_version_tenant",
+            set_null_columns=("version_id",),
+        ),
     )
 
     recipients = relationship(
@@ -160,3 +170,19 @@ class TimetableChangeSet(Base):
     error_detail = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+    __table_args__ = (
+        Index("uq_timetable_change_sets_inst_id", "institution_id", "id", unique=True),
+        ForeignKeyConstraint(
+            ["institution_id", "version_id"],
+            ["timetable_versions.institution_id", "timetable_versions.id"],
+            name="fk_change_sets_version_tenant",
+            ondelete="RESTRICT",
+        ),
+        TenantSetNullForeignKeyConstraint(
+            ["institution_id", "dispatch_id"],
+            ["notification_dispatches.institution_id", "notification_dispatches.id"],
+            name="fk_change_sets_dispatch_tenant",
+            set_null_columns=("dispatch_id",),
+        ),
+    )

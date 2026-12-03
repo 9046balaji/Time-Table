@@ -45,7 +45,18 @@ class DepartmentCreate(BaseModel):
     @field_validator("code")
     @classmethod
     def normalize_code(cls, value: str) -> str:
-        return value.strip().upper()
+        normalized = value.strip().upper()
+        if not normalized:
+            raise ValueError("Department code cannot be blank")
+        return normalized
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Department name cannot be blank")
+        return normalized
 
 
 class DepartmentUpdate(InstitutionalPatch):
@@ -58,7 +69,22 @@ class DepartmentUpdate(InstitutionalPatch):
     @field_validator("code")
     @classmethod
     def normalize_code(cls, value: Optional[str]) -> Optional[str]:
-        return value.strip().upper() if value is not None else None
+        if value is None:
+            return None
+        normalized = value.strip().upper()
+        if not normalized:
+            raise ValueError("Department code cannot be blank")
+        return normalized
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Department name cannot be blank")
+        return normalized
 
 
 class DepartmentResponse(DepartmentCreate):
@@ -75,7 +101,18 @@ class BranchCreate(BaseModel):
     @field_validator("code")
     @classmethod
     def normalize_code(cls, value: str) -> str:
-        return value.strip().upper()
+        normalized = value.strip().upper()
+        if not normalized:
+            raise ValueError("Branch code cannot be blank")
+        return normalized
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Branch name cannot be blank")
+        return normalized
 
 
 class BranchUpdate(InstitutionalPatch):
@@ -87,7 +124,22 @@ class BranchUpdate(InstitutionalPatch):
     @field_validator("code")
     @classmethod
     def normalize_code(cls, value: Optional[str]) -> Optional[str]:
-        return value.strip().upper() if value is not None else None
+        if value is None:
+            return None
+        normalized = value.strip().upper()
+        if not normalized:
+            raise ValueError("Branch code cannot be blank")
+        return normalized
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Branch name cannot be blank")
+        return normalized
 
 
 class BranchResponse(BranchCreate):
@@ -238,12 +290,15 @@ class InstitutionalSlotLockResponse(InstitutionalSlotLockCreate):
 
 
 class TimeSlotCreate(BaseModel):
+    academic_year_id: Optional[int] = Field(default=None, gt=0)
+    shift_code: str = Field(default="REGULAR", min_length=1, max_length=20)
     day: str
     # Blocked inter-period intervals may use period 0 or None alongside explicit clock bounds.
     period: Optional[int] = Field(default=None, ge=0, le=16)
     slot_label: Optional[str] = Field(default=None, max_length=20)
     start_time: time
     end_time: time
+    coordinate_span: int = Field(default=1, ge=1, le=16)
     is_blocked: bool = False
 
     @field_validator("day")
@@ -256,20 +311,28 @@ class TimeSlotCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_interval(self):
+        self.shift_code = self.shift_code.strip().upper()
+        if not self.shift_code:
+            raise ValueError("Calendar shift code is required")
         if self.end_time <= self.start_time:
             raise ValueError("Time slot end must be later than its start")
         if self.period in (None, 0) and (not self.is_blocked or not self.slot_label):
             raise ValueError("Break rows (period 0 or no period) require a label and must be marked blocked")
+        if self.is_blocked and self.coordinate_span != 1:
+            raise ValueError("Coordinate spans apply only to teaching intervals")
         return self
 
 
 class TimeSlotUpdate(InstitutionalPatch):
     required_values = ("day", "start_time", "end_time", "is_blocked")
+    academic_year_id: Optional[int] = Field(default=None, gt=0)
+    shift_code: Optional[str] = Field(default=None, min_length=1, max_length=20)
     day: Optional[str] = None
     period: Optional[int] = Field(default=None, ge=0, le=16)
     slot_label: Optional[str] = Field(default=None, max_length=20)
     start_time: Optional[time] = None
     end_time: Optional[time] = None
+    coordinate_span: Optional[int] = Field(default=None, ge=1, le=16)
     is_blocked: Optional[bool] = None
 
     @field_validator("day")
@@ -279,6 +342,15 @@ class TimeSlotUpdate(InstitutionalPatch):
             return value
         return TimeSlotCreate.normalize_day(value)
 
+    @field_validator("shift_code")
+    @classmethod
+    def normalize_shift(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        normalized = value.strip().upper()
+        if not normalized:
+            raise ValueError("Calendar shift code cannot be blank")
+        return normalized
 
 class TimeSlotResponse(TimeSlotCreate):
     id: int

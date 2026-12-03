@@ -40,6 +40,7 @@ class TimeGridTopology:
     blocked_intervals: List[Dict[str, Any]]
     slot_by_day_period: Dict[Tuple[str, int], Any]
     usable_periods_by_day: Dict[str, Set[int]]
+    coordinate_span_by_day_period: Dict[Tuple[str, int], int]
     break_guard_pairs_by_day: Dict[str, Set[Tuple[int, int]]]
     break_guard_pairs: Set[Tuple[int, int]]
 
@@ -52,8 +53,15 @@ class TimeGridTopology:
             guards = self.break_guard_pairs_by_day.get(day, set())
             starts: List[int] = []
             for p in sorted(periods):
+                coordinate_span = self.coordinate_span_by_day_period.get((day, p), 1)
                 if eff_span == 1:
+                    if coordinate_span == 1:
+                        starts.append(p)
+                    continue
+                if coordinate_span == eff_span:
                     starts.append(p)
+                    continue
+                if coordinate_span != 1:
                     continue
                 ok = True
                 for offset in range(eff_span - 1):
@@ -65,6 +73,30 @@ class TimeGridTopology:
                 if ok:
                     starts.append(p)
             out[day] = starts
+        return out
+
+    def consecutive_windows_by_day(self, span: int = 3) -> Dict[str, List[Tuple[int, ...]]]:
+        """Return period windows that are numerically adjacent and cross no break boundary."""
+        width = max(1, int(span))
+        out: Dict[str, List[Tuple[int, ...]]] = {}
+        for day in self.operating_days:
+            periods = self.usable_periods_by_day.get(day, set())
+            guards = self.break_guard_pairs_by_day.get(day, set())
+            windows: List[Tuple[int, ...]] = []
+            for start in sorted(periods):
+                coordinate_span = self.coordinate_span_by_day_period.get((day, start), 1)
+                if coordinate_span == width:
+                    windows.append(tuple(start + offset for offset in range(width)))
+                    continue
+                if coordinate_span != 1:
+                    continue
+                window = tuple(start + offset for offset in range(width))
+                if any(period not in periods for period in window):
+                    continue
+                if any((window[idx], window[idx + 1]) in guards for idx in range(width - 1)):
+                    continue
+                windows.append(window)
+            out[day] = windows
         return out
 
     def valid_lab_starts_union(self, span: int = 2) -> Set[int]:
@@ -80,12 +112,37 @@ class TimeGridTopology:
         guards = self.break_guard_pairs_by_day.get(d, set())
         if start_period not in periods:
             return False
+        coordinate_span = self.coordinate_span_by_day_period.get((d, start_period), 1)
+        if coordinate_span > 1:
+            return coordinate_span == eff_span
         for offset in range(eff_span - 1):
             p_cur = start_period + offset
             p_next = p_cur + 1
             if p_next not in periods or (p_cur, p_next) in guards:
                 return False
         return True
+
+    def time_slot_ids_for_span(self, day: str, start_period: int, span: int = 1) -> List[Any]:
+        """Return persisted slot IDs for one activity span.
+
+        A composite calendar row (for example P1-P2 with a single 120-minute
+        clock interval) has one persisted slot ID even though an activity
+        occupies multiple logical coordinates. Ordinary spans still require
+        one persisted row per adjacent period.
+        """
+        d = _canon_day(day)
+        eff_span = max(1, int(span))
+        if not self.is_valid_span(d, start_period, span=eff_span):
+            return []
+        start_key = (d, start_period)
+        start_id = self.slot_by_day_period.get(start_key)
+        if start_id is None:
+            return []
+        coordinate_span = self.coordinate_span_by_day_period.get(start_key, 1)
+        if coordinate_span > 1:
+            return [start_id] if coordinate_span == eff_span else []
+        ids = [self.slot_by_day_period.get((d, p)) for p in range(start_period, start_period + eff_span)]
+        return ids if all(slot_id is not None for slot_id in ids) else []
 
     @classmethod
     def from_time_slots(
@@ -99,6 +156,8 @@ class TimeGridTopology:
         present_days: Set[str] = set()
         slot_by_dp: Dict[Tuple[str, int], Any] = {}
         usable_periods_by_day: Dict[str, Set[int]] = defaultdict(set)
+        coordinate_span_by_day_period: Dict[Tuple[str, int], int] = {}
+        logical_coordinates: Dict[Tuple[str, str], Set[int]] = defaultdict(set)
         times_by_dp: Dict[Tuple[str, int], Tuple[int, int]] = {}
         blocked_windows_by_day: Dict[str, List[Tuple[int, int]]] = defaultdict(list)
 
@@ -126,10 +185,31 @@ class TimeGridTopology:
                     blocked_windows_by_day[day].append((s_min, e_min))
                 continue
 
-            max_p = max(max_p, period_int)
+            raw_coordinate_span = row.get("coordinate_span", 1)
+            if isinstance(raw_coordinate_span, bool):
+                raise ValueError("Calendar coordinate_span must be an integer from 1 to 16")
+            try:
+                coordinate_span = int(raw_coordinate_span)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError("Calendar coordinate_span must be an integer from 1 to 16") from exc
+            if str(raw_coordinate_span).strip() not in {str(coordinate_span), f"{coordinate_span}.0"} or not 1 <= coordinate_span <= 16:
+                raise ValueError("Calendar coordinate_span must be an integer from 1 to 16")
+            if period_int + coordinate_span - 1 > 16:
+                raise ValueError(f"Calendar coordinate span at {day} P{period_int} exceeds P16")
+            occupied_coordinates = set(range(period_int, period_int + coordinate_span))
+            logical_coordinate_scope = (
+                str(row.get("shift_id") or row.get("shift_code") or "REGULAR").strip().upper(),
+                day,
+            )
+            if occupied_coordinates & logical_coordinates[logical_coordinate_scope]:
+                raise ValueError(f"Overlapping logical teaching coordinates on {day} at P{period_int}")
+            logical_coordinates[logical_coordinate_scope].update(occupied_coordinates)
+
+            max_p = max(max_p, period_int + coordinate_span - 1)
             usable.append(dict(row))
             slot_by_dp[(day, period_int)] = row.get("id", f"{day}_{period_int}")
             usable_periods_by_day[day].add(period_int)
+            coordinate_span_by_day_period[(day, period_int)] = coordinate_span
             if s_min is not None and e_min is not None and e_min > s_min:
                 times_by_dp[(day, period_int)] = (s_min, e_min)
 
@@ -182,6 +262,7 @@ class TimeGridTopology:
             blocked_intervals=blocked,
             slot_by_day_period=slot_by_dp,
             usable_periods_by_day=dict(usable_periods_by_day),
+            coordinate_span_by_day_period=coordinate_span_by_day_period,
             break_guard_pairs_by_day=dict(guards_by_day),
             break_guard_pairs=union_guards,
         )
@@ -190,6 +271,7 @@ class TimeGridTopology:
 def is_room_eligible_for_profile(
     *,
     section_id: Any,
+    section_record_id: Any = None,
     subject_id: Any,
     room: Dict[str, Any],
     section_strength: int,
@@ -203,7 +285,7 @@ def is_room_eligible_for_profile(
     r_id = room.get("id")
     r_cap = int(room.get("capacity") or 0)
     r_prof = (room_profiles or {}).get(r_id) or {}
-    s_prof = (section_profiles or {}).get(section_id) or {}
+    s_prof = _section_profile_for(section_id, section_profiles, section_record_id)
     sub_key = raw_subject_id if raw_subject_id is not None else subject_id
     sub_prof = (subject_profiles or {}).get(sub_key) or (subject_profiles or {}).get(subject_id) or {}
 
@@ -247,6 +329,42 @@ def is_room_eligible_for_profile(
     return True
 
 
+def _section_profile_for(
+    section_id: Any,
+    section_profiles: Optional[Dict[Any, Dict[str, Any]]],
+    section_record_id: Any = None,
+) -> Dict[str, Any]:
+    """Resolve the profile by solver key first, then its persisted section key."""
+    profiles = section_profiles or {}
+    keys = [section_id, str(section_id)]
+    if section_record_id is not None:
+        keys.extend((section_record_id, str(section_record_id)))
+    for key in keys:
+        profile = profiles.get(key)
+        if profile is not None:
+            return profile
+    return {}
+
+
+def normalize_section_batches_for_solver_sections(
+    sections: Sequence[Dict[str, Any]],
+    section_batches: Optional[Dict[Any, List[Dict[str, Any]]]],
+) -> Dict[Any, List[Dict[str, Any]]]:
+    """Expose DB-keyed batch rows under the solver section keys they belong to."""
+    normalized = dict(section_batches or {})
+    for section in sections:
+        solver_id = section.get("id")
+        record_id = section.get("section_record_id")
+        if solver_id is None or record_id is None or solver_id in normalized:
+            continue
+        rows = normalized.get(record_id)
+        if rows is None:
+            rows = normalized.get(str(record_id))
+        if rows is not None:
+            normalized[solver_id] = rows
+    return normalized
+
+
 def preflight_pigeonhole_audit(
     sections: List[Dict[str, Any]],
     section_subjects: List[Dict[str, Any]],
@@ -265,7 +383,7 @@ def preflight_pigeonhole_audit(
     slots_by_shift: Dict[str, int] = defaultdict(int)
     for slot in topology.usable_teaching_slots:
         sh = str(slot.get("shift_id") or "REGULAR").strip().upper()
-        slots_by_shift[sh] += 1
+        slots_by_shift[sh] += int(slot.get("coordinate_span") or 1)
     total_usable_slots = len(topology.usable_teaching_slots)
 
     demand_by_section: Dict[Any, int] = defaultdict(int)
@@ -279,9 +397,14 @@ def preflight_pigeonhole_audit(
     for sec in sections:
         sid = sec.get("id")
         s_name = str(sec.get("name") or sid)
-        s_prof = (section_profiles or {}).get(sid) or {}
-        sec_shift = str(s_prof.get("shift_code") or "").strip().upper()
-        avail = slots_by_shift.get(sec_shift, 0) if (sec_shift and sec_shift in slots_by_shift) else total_usable_slots
+        s_prof = _section_profile_for(
+            sid, section_profiles, sec.get("section_record_id"),
+        )
+        sec_shift = str(sec.get("shift_code") or s_prof.get("shift_code") or "").strip().upper()
+        # An explicit section shift has no usable time when that shift is
+        # missing from the calendar. Falling back to the tenant-wide total
+        # falsely clears preflight for a different shift's slots.
+        avail = slots_by_shift.get(sec_shift, 0) if sec_shift else total_usable_slots
         sec_need = demand_by_section.get(sid, 0)
         if sec_need > avail:
             blockers.append({
@@ -308,6 +431,7 @@ def preflight_pigeonhole_audit(
                 r for r in rooms
                 if is_room_eligible_for_profile(
                     section_id=sid,
+                    section_record_id=sec.get("section_record_id"),
                     subject_id=ss.get("subject_id"),
                     room=r,
                     section_strength=s_strength,
@@ -342,20 +466,30 @@ def apply_cbcs_elective_basket_sync(
     elective_baskets: Iterable[Dict[str, Any]],
     usable_slots: Sequence[Dict[str, Any]],
     section_subjects: Sequence[Dict[str, Any]],
+    section_year_by_id: Optional[Dict[Any, Any]] = None,
 ) -> int:
     """Enforce CBCS parallel elective baskets so sibling electives run at the same time slots."""
     if not elective_baskets:
         return 0
 
-    sub_vars_by_slot: Dict[Tuple[Any, Any], List[Any]] = defaultdict(list)
+    sub_vars_by_slot: Dict[Tuple[Any, Any, Any], List[Any]] = defaultdict(list)
     raw_sub_id_map: Dict[Tuple[Any, Any], Any] = {}
+    section_years = section_year_by_id or {}
+    subject_years: Dict[Tuple[Any, Any], Any] = {}
     for ss in section_subjects:
         raw_id = ss.get("_raw_subject_id") or ss.get("subject_record_id") or ss.get("subject_id")
         raw_sub_id_map[(ss.get("section_id"), ss.get("subject_id"))] = raw_id
+        year_id = ss.get("academic_year_id")
+        if year_id is None:
+            year_id = section_years.get(ss.get("section_id"))
+        subject_years[(ss.get("section_id"), ss.get("subject_id"))] = year_id
 
     for (s_id, sub_id, _r_id, t_id), var in x.items():
         raw_sub = raw_sub_id_map.get((s_id, sub_id), sub_id)
-        sub_vars_by_slot[(raw_sub, t_id)].append(var)
+        year_id = subject_years.get((s_id, sub_id))
+        sub_vars_by_slot[(year_id, raw_sub, t_id)].append(var)
+        if year_id is not None:
+            sub_vars_by_slot[(None, raw_sub, t_id)].append(var)
 
     synced_constraints = 0
     slot_ids = [s.get("id") for s in usable_slots if s.get("id") is not None]
@@ -366,11 +500,15 @@ def apply_cbcs_elective_basket_sync(
         member_ids = [sid for sid in (basket.get("subject_ids") or []) if sid is not None]
         if len(member_ids) < 2:
             continue
+        basket_year_id = basket.get("academic_year_id")
+        # An academic-year basket must never synchronize sections from another
+        # year. Legacy baskets without a year retain their historical scope.
+        scoped_year_id = basket_year_id if basket_year_id is not None else None
 
         # Build indicator b_{sub, t} = (sum of assignments for subject sub in slot t >= 1)
         active_members = [
             m for m in member_ids
-            if any((m, tid) in sub_vars_by_slot for tid in slot_ids)
+            if any((scoped_year_id, m, tid) in sub_vars_by_slot for tid in slot_ids)
         ]
         if len(active_members) < 2:
             continue
@@ -378,7 +516,7 @@ def apply_cbcs_elective_basket_sync(
         anchor = active_members[0]
         anchor_indicators: Dict[Any, Any] = {}
         for tid in slot_ids:
-            a_vars = sub_vars_by_slot.get((anchor, tid), [])
+            a_vars = sub_vars_by_slot.get((scoped_year_id, anchor, tid), [])
             if not a_vars:
                 anchor_indicators[tid] = None
                 continue
@@ -390,7 +528,7 @@ def apply_cbcs_elective_basket_sync(
         for peer in active_members[1:]:
             for tid in slot_ids:
                 a_ind = anchor_indicators.get(tid)
-                p_vars = sub_vars_by_slot.get((peer, tid), [])
+                p_vars = sub_vars_by_slot.get((scoped_year_id, peer, tid), [])
                 if a_ind is None and p_vars:
                     model.add(sum(p_vars) == 0)
                     synced_constraints += 1

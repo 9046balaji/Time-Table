@@ -216,6 +216,84 @@ def test_hc09_preflight_proof_may_report_infeasible(monkeypatch):
     assert result["manifest"][0]["preflight_proof_code"] == "HC09_OVER_DEMAND"
 
 
+def test_hierarchical_hc09_preflight_uses_section_shift_calendar_topology():
+    section = {"id": 1, "name": "III SYN-A", "year_level": 3, "student_count": 30}
+    subject = {
+        "id": 10, "section_id": 1, "subject_id": 20, "subject_code": "MINOR101",
+        "subject_name": "Minor course", "subject_type": "L", "total_slots_needed": 2,
+        "faculty_name": "Faculty A",
+    }
+    slots = [
+        {"id": "m-wed-p7", "day": "WED", "period": 7, "shift_id": "MORNING"},
+        {"id": "e-wed-p7", "day": "WED", "period": 7, "shift_id": "EVENING"},
+        {"id": "e-wed-p8", "day": "WED", "period": 8, "shift_id": "EVENING"},
+        {"id": "e-thu-p7", "day": "THU", "period": 7, "shift_id": "EVENING"},
+        {"id": "e-thu-p8", "day": "THU", "period": 8, "shift_id": "EVENING"},
+    ]
+
+    result = CPSATSolver.solve_hierarchically(
+        [section], [subject], [{"id": 101, "code": "R101", "capacity": 40}], slots,
+        config=SolverConfig(timeout_seconds=3, use_hierarchical=True, algorithm="CP-SAT"),
+        combined_groups=[],
+        section_profiles={1: {"shift_code": "MORNING"}},
+    )
+
+    assert result["status"] == "INFEASIBLE"
+    assert result["manifest"][0]["preflight_proof_code"] == "HC09_OVER_DEMAND"
+
+
+def test_hierarchical_later_stage_blocks_shared_resources_across_overlapping_shift_clocks(monkeypatch):
+    from backend.solver.conflict_checker import ConflictChecker
+
+    monkeypatch.setattr(ConflictChecker, "detect", _no_clash)
+    sections = [
+        {"id": 1, "name": "II MORNING-A", "year_level": 2, "student_count": 30, "shift_code": "MORNING"},
+        {"id": 2, "name": "III EVENING-A", "year_level": 3, "student_count": 30, "shift_code": "EVENING"},
+    ]
+    subjects = [
+        {"id": 10, "section_id": 1, "subject_id": 110, "subject_code": "M101", "subject_type": "L",
+         "total_slots_needed": 1, "faculty_name": "Shared Faculty"},
+        {"id": 20, "section_id": 2, "subject_id": 120, "subject_code": "E101", "subject_type": "L",
+         "total_slots_needed": 1, "faculty_name": "Shared Faculty"},
+    ]
+    slots = [
+        {"id": "morning-mon-p4", "day": "MON", "period": 4, "shift_id": "MORNING",
+         "start_time": "09:00", "end_time": "10:00"},
+        {"id": "evening-mon-p1", "day": "MON", "period": 1, "shift_id": "EVENING",
+         "start_time": "09:30", "end_time": "10:30"},
+    ]
+    calls = []
+
+    def fake_solve(self, **kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            return {
+                "status": "FEASIBLE",
+                "runtime_seconds": 0.01,
+                "entries": [{
+                    "section_id": 1, "section": "II MORNING-A", "subject_id": 110,
+                    "subject_code": "M101", "entry_type": "L", "time_slot_id": "morning-mon-p4",
+                    "day": "MON", "period": 4, "room_id": 101, "room": "R101",
+                    "faculty": "Shared Faculty", "span_periods": 1,
+                }],
+            }
+        return {"status": "FEASIBLE", "runtime_seconds": 0.01, "entries": []}
+
+    monkeypatch.setattr(CPSATSolver, "solve", fake_solve)
+    CPSATSolver.solve_hierarchically(
+        sections,
+        subjects,
+        [{"id": 101, "code": "R101", "room_type": "classroom", "capacity": 40}],
+        slots,
+        config=SolverConfig(timeout_seconds=3, use_hierarchical=True, algorithm="CP-SAT"),
+        combined_groups=[],
+    )
+
+    assert len(calls) == 2
+    assert ("R101", "EVENING-MON-P1") in calls[1]["blocked_room_slots"]
+    assert ("SHARED FACULTY", "EVENING-MON-P1") in calls[1]["blocked_faculty_slots"]
+
+
 def test_missing_subjects_are_invalid_input_not_infeasible(monkeypatch):
     sections, _, rooms, slots = _case_inputs()
 

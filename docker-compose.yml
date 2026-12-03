@@ -361,7 +361,10 @@ services:
   # Free Self-Hosted WhatsApp REST API Gateway (WAHA)
   # ---------------------------------------------------------------------------
   whatsapp_gateway:
-    image: devlikeapro/waha:noweb-2026.10.1
+    image: vfstr-waha:noweb-2026.10.1-redacted
+    build:
+      context: ./docker/waha
+      dockerfile: Dockerfile
     container_name: vfstr_whatsapp_gateway
     restart: always
     logging: *default-logging
@@ -372,14 +375,14 @@ services:
       - WAHA_DASHBOARD_USERNAME=${WAHA_DASHBOARD_USERNAME:?Set WAHA_DASHBOARD_USERNAME in .env}
       - WAHA_DASHBOARD_PASSWORD=${WAHA_DASHBOARD_PASSWORD:?Set WAHA_DASHBOARD_PASSWORD in .env}
       - WAHA_LOG_LEVEL=error
-      - WAHA_HTTP_LOG_LEVEL=error
+      - WAHA_HTTP_LOG_LEVEL=info
       - WAHA_ZIP_LOGS=false
       - WAHA_DASHBOARD_ENABLED=true
       - WHATSAPP_SWAGGER_ENABLED=false
       - WHATSAPP_SWAGGER_USERNAME=${WAHA_DASHBOARD_USERNAME:-disabled}
       - WHATSAPP_SWAGGER_PASSWORD=${WAHA_DASHBOARD_PASSWORD:?Set WAHA_DASHBOARD_PASSWORD in .env}
       - WHATSAPP_HOOK_URL=http://backend:8000/api/v1/agent/substitute/webhook
-      - WHATSAPP_HOOK_EVENTS=message,poll.vote
+      - WHATSAPP_HOOK_EVENTS=message,poll.vote,message.ack
       - WHATSAPP_HOOK_HMAC_KEY=${WAHA_WEBHOOK_HMAC_KEY:?Set WAHA_WEBHOOK_HMAC_KEY in .env}
       - WHATSAPP_DEFAULT_ENGINE=NOWEB
       - WAHA_NOWEB_WA_VERSION=auto-web

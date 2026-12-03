@@ -1,5 +1,7 @@
 import asyncio
 import hashlib
+import re
+from pathlib import Path
 from typing import Dict, Any, Optional, List
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -10,6 +12,104 @@ except ImportError:
 
 from app.models.solver_run import SolverRun
 from app.models.timetable import TimetableVersion, TimetableEntry
+from app.services.assignment_demand_validation import (
+    InvalidAssignmentDemand,
+    invalid_assignment_demand_components,
+)
+
+
+class InvalidFacultyAvailability(ValueError):
+    """Persisted faculty availability cannot be safely applied to this solve."""
+
+
+class AmbiguousFacultyAvailability(InvalidFacultyAvailability):
+    """Persisted policies conflict for names the current solver treats as one faculty key."""
+
+
+def _compile_solver_faculty_availability(records) -> Dict[str, Dict[str, Any]]:
+    """Index policies by display name only when solver-equivalent records agree.
+
+    The non-wizard solve payload currently passes faculty display names to
+    CP-SAT. Its availability lookup strips punctuation and case, so DB IDs
+    cannot disambiguate labels such as ``Dr. Lee`` and ``Dr-Lee``.
+    """
+    from app.schemas.faculty import FacultyUpdate
+
+    result: Dict[str, Dict[str, Any]] = {}
+    canonical_by_solver_key: Dict[str, Any] = {}
+    name_by_solver_key: Dict[str, str] = {}
+    for faculty_id, raw_name, raw_policy in records:
+        name = str(raw_name or "").strip()
+        solver_key = re.sub(r"[^A-Z0-9]", "", name.upper())
+        if not solver_key:
+            continue
+        policy = raw_policy if isinstance(raw_policy, dict) else {}
+        try:
+            canonical_policy = FacultyUpdate.validate_availability(policy) or {}
+        except Exception as exc:
+            raise InvalidFacultyAvailability(
+                f"Persisted faculty availability is invalid for faculty_id={faculty_id}"
+            ) from exc
+
+        previous_policy = canonical_by_solver_key.get(solver_key)
+        if previous_policy is not None and previous_policy != canonical_policy:
+            previous_name = name_by_solver_key[solver_key]
+            raise AmbiguousFacultyAvailability(
+                "Faculty availability is ambiguous for solver-equivalent names "
+                f"{previous_name!r} and {name!r}; give each faculty member a distinct name "
+                "or align their availability policies."
+            )
+        canonical_by_solver_key[solver_key] = canonical_policy
+        name_by_solver_key.setdefault(solver_key, name)
+        if policy:
+            # Keep the ID key for any future ID-aware solver consumers. The
+            # display-name key remains necessary for today's solver payload.
+            result[str(faculty_id)] = policy
+            result[name] = policy
+    return result
+
+
+def _filter_sections_to_calendar_scope(sections, profiles, academic_year_id, shift_code):
+    """Select section records belonging to one requested solver calendar."""
+    normalized_shift = str(shift_code or "").strip().upper()
+    if academic_year_id is None and not normalized_shift:
+        return list(sections)
+    profiles_by_section = {int(profile.section_id): profile for profile in profiles}
+    return [
+        section for section in sections
+        if (academic_year_id is None or int(section.academic_year_id) == int(academic_year_id))
+        and (
+            not normalized_shift
+            or str(getattr(profiles_by_section.get(int(section.id)), "shift_code", None) or "REGULAR").strip().upper()
+            == normalized_shift
+        )
+    ]
+
+
+def _persist_run_workbook(institution_id: int, run_id: str, workbook: bytes) -> Path:
+    """Persist one solve artifact under a tenant- and run-scoped path.
+
+    The run identifier is hashed before use so external or malformed IDs can
+    never become path components. Replaying the same run is idempotent; a
+    different run or tenant receives a different filename/directory.
+    """
+    if type(institution_id) is not int or institution_id < 1:
+        raise ValueError("A positive authenticated institution ID is required for workbook export")
+    if not isinstance(run_id, str) or not run_id.strip():
+        raise ValueError("A non-empty solve run ID is required for workbook export")
+    if not isinstance(workbook, bytes) or not workbook:
+        raise ValueError("A non-empty workbook payload is required for workbook export")
+
+    run_token = hashlib.sha256(run_id.encode("utf-8")).hexdigest()
+    export_path = (
+        Path("time_table")
+        / "generated_exports"
+        / f"institution_{institution_id}"
+        / f"timetable_{run_token}.xlsx"
+    )
+    export_path.parent.mkdir(parents=True, exist_ok=True)
+    export_path.write_bytes(workbook)
+    return export_path
 
 
 class SolveService:
@@ -111,8 +211,11 @@ class SolveService:
             rooms_to_solve = []
             section_subjects = []
             faculty_map: Dict[str, List[str]] = {}
+            faculty_subject_preferences: Dict[str, List[str]] = {}
+            faculty_availability: Dict[str, Dict[str, Any]] = {}
             allow_seed_fallback = False
             time_slots = None
+            period_config_snapshot = None
             from app.services.solver_calendar_inputs import InvalidSolverCalendar
 
             try:
@@ -120,6 +223,7 @@ class SolveService:
                 from app.models.section import Section
                 from app.models.room import Room
                 from app.models.section_subject import SectionSubject
+                from app.models.faculty import Faculty
                 from sqlalchemy.orm import selectinload
                 from sqlalchemy import text
 
@@ -127,9 +231,32 @@ class SolveService:
                     session.info["institution_id"] = institution_id
                     bind = session.get_bind()
                     allow_seed_fallback = getattr(getattr(bind, "dialect", None), "name", None) == "sqlite"
+                    faculty_rows = (await session.execute(
+                        select(Faculty.id, Faculty.name, Faculty.subject_preferences, Faculty.availability)
+                        .where(Faculty.institution_id == institution_id, Faculty.name.isnot(None))
+                    )).all()
+                    faculty_availability = _compile_solver_faculty_availability(
+                        (faculty_id, faculty_name, availability)
+                        for faculty_id, faculty_name, _preferences, availability in faculty_rows
+                    )
+                    faculty_name_counts: Dict[str, int] = {}
+                    for _faculty_id, faculty_name, _preferences, _availability in faculty_rows:
+                        key = str(faculty_name or "").strip().casefold()
+                        if key:
+                            faculty_name_counts[key] = faculty_name_counts.get(key, 0) + 1
+                    faculty_subject_preferences: Dict[str, List[str]] = {}
+                    for faculty_id, faculty_name, preferences, availability in faculty_rows:
+                        if not isinstance(preferences, list) or not preferences or len(preferences) > 5:
+                            continue
+                        normalized = [str(code).strip().upper() for code in preferences]
+                        if any(not code for code in normalized) or len(set(normalized)) != len(normalized):
+                            continue
+                        if faculty_name_counts.get(str(faculty_name or "").strip().casefold()) == 1:
+                            faculty_subject_preferences[str(faculty_name).strip()] = normalized
+                        faculty_subject_preferences[str(faculty_id)] = normalized
                     from app.services.solver_calendar_inputs import (
                         build_synthetic_solver_time_slots,
-                        load_tenant_solver_calendar,
+                        load_tenant_solver_calendar_inputs,
                     )
 
                     from app.models.institution import Institution
@@ -150,11 +277,24 @@ class SolveService:
                     if use_dynamic_cal:
                         config = config.model_copy(update={"allow_dynamic_calendar": True})
                     try:
-                        time_slots = await load_tenant_solver_calendar(
+                        calendar_inputs = await load_tenant_solver_calendar_inputs(
                             session,
                             institution_id,
+                            shift_id=getattr(config, "shift_code", None),
+                            academic_year_id=getattr(config, "academic_year_id", None),
                             allow_dynamic=use_dynamic_cal,
                         )
+                        time_slots = calendar_inputs.teaching_slots
+                        if config.academic_year_id is not None and config.shift_code:
+                            from app.services.wizard_generation_provenance import build_period_config_snapshot
+                            period_config_snapshot = build_period_config_snapshot(
+                                institution_id=int(institution_id),
+                                academic_year_id=int(config.academic_year_id),
+                                shift_code=str(config.shift_code),
+                                calendar_status="CONFIGURED",
+                                teaching_slots=calendar_inputs.teaching_slots,
+                                blocked_intervals=calendar_inputs.blocked_intervals,
+                            )
                     except InvalidSolverCalendar:
                         # The old seed fallback is isolated to tenantless
                         # SQLite development/tests. A configured tenant with
@@ -174,19 +314,38 @@ class SolveService:
 
                     await ConstraintContextService.refresh_if_needed(session, force=True)
                     from app.services.advisory_lock_manager import AdvisoryLockManager
+                    selected_year_for_lock = getattr(config, "academic_year_id", None)
+                    if selected_year_for_lock is None:
+                        from app.models.academic_year import AcademicYear
+                        selected_year_for_lock = (await session.execute(select(AcademicYear.id).where(
+                            AcademicYear.institution_id == institution_id,
+                            AcademicYear.is_current.is_(True),
+                        ).limit(1))).scalar_one_or_none()
                     async with AdvisoryLockManager.acquire_timetable_generation_lock(
-                        session, academic_year_id=1, institution_id=institution_id
+                        session, academic_year_id=int(selected_year_for_lock or 1), institution_id=institution_id
                     ):
                         sec_q = await session.execute(select(Section).where(
                             Section.institution_id == institution_id,
                             Section.is_active.is_(True),
                         ))
                         db_secs = sec_q.scalars().all()
+                        selected_year_id = getattr(config, "academic_year_id", None)
+                        selected_shift = str(getattr(config, "shift_code", None) or "").strip().upper()
+                        if selected_year_id is not None or selected_shift:
+                            from app.models.campus import SectionProfile
+                            profile_rows = (await session.execute(select(SectionProfile).where(
+                                SectionProfile.institution_id == institution_id,
+                            ))).scalars().all()
+                            db_secs = _filter_sections_to_calendar_scope(
+                                db_secs, profile_rows, selected_year_id, selected_shift,
+                            )
                         if db_secs:
                             sections_raw = [
                                 {
                                     "id": str(s.name),
                                     "name": str(s.name),
+                                    "section_record_id": int(s.id),
+                                    "academic_year_id": int(s.academic_year_id) if s.academic_year_id is not None else None,
                                     "student_count": getattr(s, "strength", getattr(s, "student_count", 60)),
                                     "year_level": getattr(s, "year_level", 2)
                                 }
@@ -221,6 +380,13 @@ class SolveService:
                             ).where(SectionSubject.institution_id == institution_id)
                         )
                         db_ss = ss_q.scalars().all()
+                        if selected_year_id is not None or selected_shift:
+                            scoped_section_ids = {int(section.id) for section in db_secs}
+                            db_ss = [item for item in db_ss if int(item.section_id) in scoped_section_ids]
+                        for item in db_ss:
+                            invalid_demand = invalid_assignment_demand_components(item)
+                            if invalid_demand:
+                                raise InvalidAssignmentDemand(item.id, invalid_demand)
                         if db_ss:
                             for ss_item in db_ss:
                                 sec_name = ss_item.section.name if ss_item.section else ""
@@ -288,7 +454,9 @@ class SolveService:
             except Exception as ex:
                 import logging
                 logging.getLogger(__name__).warning("[SolveService DB Load Warning] %s", ex)
-                if not allow_seed_fallback or isinstance(ex, InvalidSolverCalendar):
+                if not allow_seed_fallback or isinstance(
+                    ex, (InvalidSolverCalendar, InvalidAssignmentDemand, InvalidFacultyAvailability)
+                ):
                     raise
 
             # Seed and synthetic data exist only for the isolated SQLite
@@ -311,25 +479,15 @@ class SolveService:
                     {"id": "II AIML-C", "student_count": 60},
                 ]
 
-            import re as _re
-            scope_str = str(getattr(config, "scope", "ALL") or "ALL").strip()
-            def _sec_label(s: Dict[str, Any]) -> str:
-                return str(s.get("name") or s.get("id") or "")
+            from app.services.solver_scope import select_sections_for_solver_scope
 
-            def _has_year_token(label: str, token: str) -> bool:
-                return bool(_re.match(rf"^{_re.escape(token)}(?:\b|[\s\-_])", label.strip().upper()))
-
-            if isinstance(getattr(config, "scope", None), (list, set, tuple)):
-                allowed = set(config.scope)
-                sections_to_solve = [s for s in sections_raw if _sec_label(s) in allowed or str(s.get("id")) in allowed]
-            elif scope_str.upper() != "ALL" and _re.search(r"\bIV\b", scope_str.upper()):
-                sections_to_solve = [s for s in sections_raw if _has_year_token(_sec_label(s), "IV")]
-            elif scope_str.upper() != "ALL" and _re.search(r"\bIII\b", scope_str.upper()):
-                sections_to_solve = [s for s in sections_raw if _has_year_token(_sec_label(s), "III")]
-            elif scope_str.upper() != "ALL" and _re.search(r"\bII\b", scope_str.upper()):
-                sections_to_solve = [s for s in sections_raw if _has_year_token(_sec_label(s), "II")]
-            else:
-                sections_to_solve = sections_raw
+            sections_to_solve = select_sections_for_solver_scope(
+                sections_raw, getattr(config, "scope", "ALL")
+            )
+            if not allow_seed_fallback and not sections_to_solve:
+                raise ValueError(
+                    "Solver scope did not select any tenant-visible active sections; no timetable was generated."
+                )
 
             if allow_seed_fallback and not rooms_to_solve:
                 rooms_to_solve = [{"id": f"60{i}", "capacity": 60, "room_type": "classroom"} for i in range(1, 10)]
@@ -400,6 +558,8 @@ class SolveService:
                 rooms=rooms_to_solve,
                 time_slots=time_slots,
                 faculty_subject_map=faculty_map,
+                faculty_subject_preferences=faculty_subject_preferences,
+                faculty_availability=faculty_availability,
                 elective_baskets=ConstraintContextService.get_elective_baskets(),
                 room_profiles=ConstraintContextService.get_room_profiles(),
                 section_profiles=ConstraintContextService.get_section_profiles(),
@@ -461,6 +621,7 @@ class SolveService:
                                 version_label=f"SOLVER-{hashlib.sha256(run_id.encode('utf-8')).hexdigest()[:13].upper()}",
                                 notes=f"Auto-generated via {config.algorithm} engine",
                                 solver_run_id=solver_run_record_id,
+                                period_config_snapshot=period_config_snapshot,
                             )
                             if (saved.get("persistence_status") != "COMMITTED"
                                     or saved.get("status") not in {"published", "draft"}
@@ -489,8 +650,6 @@ class SolveService:
                         # Export only the committed candidate; this may be a draft.
                         try:
                             from parser.excel_exporter import ExcelTimetableExporter
-                            import os
-                            import datetime
                             sec_names = list({str(e.get("section") or e.get("section_id")) for e in entries_list if e.get("section") or e.get("section_id")})
                             exp_payload = {
                                 "sections": [{"name": sn} for sn in sec_names],
@@ -508,30 +667,9 @@ class SolveService:
                             }
                             exporter = ExcelTimetableExporter()
                             excel_bytes = exporter.export_timetable(exp_payload)
-
-                            os.makedirs("time_table", exist_ok=True)
-                            os.makedirs(os.path.join("data", "test_outputs"), exist_ok=True)
-                            timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-
-                            primary_path = os.path.join("time_table", "VFSTR_ACSE_TIMETABLE_AI_WIZARD_GENERATED.xlsx")
-                            timestamped_path = os.path.join("time_table", f"VFSTR_ACSE_TIMETABLE_GENERATED_{timestamp}.xlsx")
-                            data_path = os.path.join("data", "test_outputs", "VFSTR_ACSE_TIMETABLE_AI_WIZARD_GENERATED.xlsx")
-
-                            export_paths = [timestamped_path, primary_path, data_path]
-                            written_paths = []
-                            for p in export_paths:
-                                try:
-                                    with open(p, "wb") as f:
-                                        f.write(excel_bytes)
-                                    written_paths.append(p)
-                                except Exception:
-                                    pass
-                            cls._solver_runs_memory[run_id]["excel_exported"] = len(written_paths) == len(export_paths)
-                            cls._solver_runs_memory[run_id]["excel_primary_path"] = primary_path if primary_path in written_paths else None
-                            if len(written_paths) != len(export_paths):
-                                cls._solver_runs_memory[run_id].setdefault("warnings", []).append(
-                                    f"Timetable committed; workbook export saved {len(written_paths)}/{len(export_paths)} requested files."
-                                )
+                            export_path = _persist_run_workbook(institution_id, run_id, excel_bytes)
+                            cls._solver_runs_memory[run_id]["excel_exported"] = True
+                            cls._solver_runs_memory[run_id]["excel_primary_path"] = str(export_path)
                         except Exception as _exp_exc:
                             import logging as _log
                             _log.getLogger(__name__).warning("[SolveService Excel Export Warning] %s", _exp_exc)

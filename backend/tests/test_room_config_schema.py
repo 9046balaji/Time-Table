@@ -1,8 +1,15 @@
+from types import SimpleNamespace
+
 import pytest
 from pydantic import ValidationError
 
-from app.schemas.configure import RoomCreate, RoomUpdate
-from app.schemas.room import RoomCreate as ApiRoomCreate, RoomUpdate as ApiRoomUpdate
+from app.schemas.configure import RoomCreate, RoomResponse, RoomUpdate
+from app.schemas.room import (
+    RoomCreate as ApiRoomCreate,
+    RoomResponse as ApiRoomResponse,
+    RoomUpdate as ApiRoomUpdate,
+)
+from app.services.configure_service import ConfigureService
 
 pytestmark = pytest.mark.no_db
 
@@ -33,6 +40,52 @@ def test_room_update_rejects_invalid_type_and_duplicate_aliases():
         RoomUpdate(room_type="auditorium_unknown")
     with pytest.raises(ValidationError):
         RoomUpdate(aliases=["NB607", "nb607"])
+
+
+@pytest.mark.parametrize("schema", [RoomResponse, ApiRoomResponse])
+def test_room_responses_preserve_unclassified_imported_rooms(schema):
+    room = schema(
+        id=1,
+        code=" n-110 ",
+        room_type="UNSPECIFIED",
+        capacity=60,
+        floor=None,
+        block="UNSPECIFIED",
+    )
+
+    assert room.code == "N-110"
+    assert room.room_type == "unspecified"
+
+
+@pytest.mark.parametrize("schema", [RoomCreate, RoomUpdate, ApiRoomCreate, ApiRoomUpdate])
+def test_room_write_schemas_keep_unclassified_type_rejected(schema):
+    with pytest.raises(ValidationError):
+        schema(code="N-110", room_type="unspecified")
+
+
+def test_configure_service_serializes_imported_unclassified_room():
+    room = SimpleNamespace(
+        id=44,
+        dept_id=2,
+        code="N-110",
+        room_type="unspecified",
+        capacity=60,
+        floor=None,
+        block="UNSPECIFIED",
+        gpu_capable=False,
+        is_available=True,
+        aliases=["n-110"],
+        occupied_slots=0,
+        session_count=0,
+        utilization_pct=0.0,
+        updated_at=None,
+    )
+
+    response = ConfigureService._room_response(room)
+
+    assert response.id == 44
+    assert response.room_type == "unspecified"
+    assert response.aliases == ["N-110"]
 
 
 @pytest.mark.parametrize("schema", [RoomCreate, RoomUpdate, ApiRoomCreate, ApiRoomUpdate])

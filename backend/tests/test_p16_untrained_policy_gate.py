@@ -6,6 +6,7 @@ from backend.solver import adaptive_lns_rl
 from backend.solver.adaptive_lns_rl import DestroyOperatorType, RepairOperatorType, RLAdaptiveLNS
 from backend.solver import neural_warm_start
 from backend.solver import preference_learning
+from backend.solver.conflict_checker import ClashDetail
 
 
 @pytest.mark.parametrize("torch_available", [True, False])
@@ -55,6 +56,19 @@ def test_same_seed_repeats_mab_operator_trace():
     assert first_trace == second_trace
     assert all(destroy in list(DestroyOperatorType) for destroy, _repair in first_trace)
     assert all(repair in list(RepairOperatorType) for _destroy, repair in first_trace)
+
+
+def test_state_features_normalize_sunday_and_period_sixteen():
+    report = adaptive_lns_rl.ClashReport(details=[ClashDetail(
+        clash_type="ROOM", day="SUN", period=16, key="SYNTH",
+        section_a="A", subject_a="X", section_b="B", subject_b="Y",
+        message="Synthetic room conflict",
+    )])
+
+    state = RLAdaptiveLNS.extract_state_features(report, [])
+
+    assert state[8] == 1.0
+    assert state[9] == 1.0
 
 
 def test_policy_status_explains_untrained_disable(monkeypatch):

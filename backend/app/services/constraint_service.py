@@ -133,7 +133,7 @@ BASELINE_CONSTRAINTS: List[Dict[str, Any]] = [
         "weight": 10000,
         "is_active": True,
         "is_locked": True,
-        "description": "4th Year Self-Learning / Experiential Learning locked to P1-P2 MON-SAT & SAT P6-P8.",
+        "description": "Year-4 SL/EL uses P1-P2 MON-SAT; other senior blank-morning cohorts retain the recorded HC-10 window.",
         "parameters": {"weekday_periods": [1, 2], "saturday_periods": [6, 7, 8]}
     },
     {
@@ -224,14 +224,14 @@ BASELINE_CONSTRAINTS: List[Dict[str, Any]] = [
     },
     {
         "code": "SC-03",
-        "name": "Faculty Subject Preference",
+        "name": "Faculty Subject Preference (advisory)",
         "type": "SOFT",
         "category": "FACULTY_WORKLOAD",
-        "default_weight": 25,
-        "weight": 25,
-        "is_active": True,
+        "default_weight": 0,
+        "weight": 0,
+        "is_active": False,
         "is_locked": False,
-        "description": "Match faculty to their top preferred subjects based on competency matrix.",
+        "description": "Not evaluated by the current solver. Saved preferences and competency ratings are advisory until approved ranking and qualification semantics are configured.",
         "parameters": {}
     },
     {
@@ -1353,3 +1353,56 @@ class ConstraintService:
         await ConstraintContextService.invalidate_cache_shared(institution_id)
 
         return await self.list_constraints()
+
+    @staticmethod
+    def classify_enforcement_mode(code: str, *, is_custom: bool = False) -> str:
+        """Honest classification of catalog rows matching constraint-effect-coverage.md."""
+        upper = str(code or "").strip().upper()
+        if is_custom:
+            return "EXECUTABLE_CUSTOM"
+        if upper == "SC-03":
+            return "ADVISORY"
+        if upper.startswith("HC-"):
+            return "EXECUTABLE_HARD"
+        if upper.startswith("SC-"):
+            return "EXECUTABLE_SOFT"
+        if upper in {"QUOTA-01", "QUOTA-02", "QUOTA-03"}:
+            return "EXECUTABLE_SOFT"
+        return "REFERENCE_METADATA"
+
+    async def get_constraint_impact(self, code: str) -> Dict[str, Any]:
+        """Return tenant-scoped entity counts and honest enforcement_mode for a constraint code."""
+        from app.models.faculty import Faculty
+        from app.models.room import Room
+        from app.models.section import Section
+
+        constraint = await self.get_constraint(code)
+        institution_id, _ = await self._tenant_filter()
+        enforcement_mode = self.classify_enforcement_mode(
+            constraint.code, is_custom=bool(constraint.is_custom)
+        )
+        sec_count = (
+            await self.db.execute(
+                select(func.count(Section.id)).where(
+                    Section.institution_id == institution_id, Section.is_active == True
+                )
+            )
+        ).scalar() or 0
+        fac_count = (
+            await self.db.execute(
+                select(func.count(Faculty.id)).where(Faculty.institution_id == institution_id)
+            )
+        ).scalar() or 0
+        room_count = (
+            await self.db.execute(
+                select(func.count(Room.id)).where(Room.institution_id == institution_id)
+            )
+        ).scalar() or 0
+        return {
+            "code": constraint.code,
+            "enforcement_mode": enforcement_mode,
+            "is_active": bool(constraint.is_active),
+            "affected_sections": int(sec_count),
+            "affected_faculty": int(fac_count),
+            "affected_rooms": int(room_count),
+        }

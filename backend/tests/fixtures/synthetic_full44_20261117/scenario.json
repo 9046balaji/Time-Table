@@ -125,9 +125,9 @@
         {"day": "WED", "period": 1}, {"day": "WED", "period": 2},
         {"day": "THU", "period": 1}, {"day": "THU", "period": 2},
         {"day": "FRI", "period": 1}, {"day": "FRI", "period": 2},
-        {"day": "SAT", "period": 6}, {"day": "SAT", "period": 7}, {"day": "SAT", "period": 8}
+        {"day": "SAT", "period": 1}, {"day": "SAT", "period": 2}
       ],
-      "rationale": "Synthetic candidate window follows the source audit's proposed Year-4 split; this test does not establish owner approval."
+      "rationale": "Synthetic candidate uses the 12 individual Year-4 SL periods in P1-P2 Monday-Saturday; this test does not establish owner approval."
     },
     "CREDITS": {
       "unit": "weekly_periods",

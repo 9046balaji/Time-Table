@@ -366,6 +366,31 @@ def test_credit_manifest_blocks_stale_digest_and_duplicate_source_key():
         build_credits_component_manifest([row, dict(row)], section_ids={1})
 
 
+def test_credit_full_manifest_cannot_authorize_unverified_partial_scope():
+    approved_full_manifest = [
+        {"section_id": 1, "subject_code": "SYNTH101", "component_type": "L", "weekly_periods": 2},
+        {"section_id": 2, "subject_code": "SYNTH202", "component_type": "P", "weekly_periods": 3},
+    ]
+    selected_row = {
+        "section_id": 1, "subject_code": "UNAPPROVED999", "subject_type": "L",
+        "total_slots_needed": 9,
+    }
+    result = policy_topic_execution_coverage(
+        _policy_bundle({"CREDITS": {
+            "unit": "weekly_periods", "coverage_scope": "all_selected_components",
+            "component_count": len(approved_full_manifest),
+            "component_manifest_sha256": credits_manifest_sha256(approved_full_manifest),
+            "source_ref": "synthetic://credits/full-academic-year-manifest-v1",
+        }}),
+        section_ids={1}, section_subjects=[selected_row],
+        calendar_coordinates={("MON", 1)}, total_active_sections=2,
+    )
+
+    blocker = next(item for item in result["blockers"] if item["topic"] == "CREDITS")
+    assert "partial-scope source rows cannot be verified" in blocker["reason"]
+    assert "policy_credit_weekly_periods" not in selected_row
+
+
 def test_year_three_explicit_slot_window_is_connected_and_annotated():
     subject = {"section_id": 1, "subject_id": "sl-1", "subject_code": "22SL401",
                "subject_type": "SL", "total_slots_needed": 1}
@@ -380,22 +405,25 @@ def test_year_three_explicit_slot_window_is_connected_and_annotated():
     assert subject["policy_sl_allowed_slots"] == [{"day": "MON", "period": 6}]
 
 
-def test_year_four_split_window_preserves_saturday_afternoon_coordinates():
+def test_year_four_policy_has_twelve_morning_slots_across_all_six_days():
     subject = {"section_id": 1, "subject_id": "sl-4", "subject_code": "SL_EL",
                "subject_type": "SL_EL", "total_slots_needed": 2}
     result = policy_topic_execution_coverage(
         _policy_bundle({"YEAR4_SL": {
             "applicable": True,
             "allowed_slots": [
-                {"day": "MON", "period": 1}, {"day": "MON", "period": 2},
-                {"day": "SAT", "period": 6}, {"day": "SAT", "period": 7}, {"day": "SAT", "period": 8},
+                {"day": day, "period": period}
+                for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT")
+                for period in (1, 2)
             ],
         }}),
         section_ids={1}, section_years_by_id={1: 4}, section_subjects=[subject],
-        calendar_coordinates={("MON", 1), ("MON", 2), ("SAT", 6), ("SAT", 7), ("SAT", 8)},
+        calendar_coordinates={(day, period) for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT") for period in (1, 2)},
     )
     assert not any(item["topic"] == "YEAR4_SL" for item in result["blockers"])
-    assert len(subject["policy_sl_allowed_slots"]) == 5
+    assert set(map(tuple, ((row["day"], row["period"]) for row in subject["policy_sl_allowed_slots"]))) == {
+        (day, period) for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT") for period in (1, 2)
+    }
 
 
 def test_relief_requires_complete_faculty_ids_and_returns_net_caps():
@@ -660,7 +688,7 @@ def test_sat_p8_approved_block_prunes_solver_and_fails_independent_validation(mo
     assert matrix["is_valid"] is False
 
 
-def test_hc10_year_four_sl_el_can_use_sat_p8_when_unblocked(monkeypatch):
+def test_hc10_year_four_sl_el_uses_only_the_two_saturday_starting_periods(monkeypatch):
     from app.services.academic_policy_solver_bridge import apply_sat_p8_policy_to_calendar
     from app.services.constraint_context_service import ConstraintContextService
     from backend.solver.conflict_checker import ConflictChecker
@@ -668,7 +696,11 @@ def test_hc10_year_four_sl_el_can_use_sat_p8_when_unblocked(monkeypatch):
 
     monkeypatch.setattr(ConstraintContextService, "get_active_custom_rules", staticmethod(lambda: []))
     snapshot = _policy_bundle({"SAT_P8": {"blocked": False, "day": "SAT", "period": 8}})
-    slots = [{"id": 1, "day": "SAT", "period": 8, "is_blocked": False}]
+    slots = [
+        {"id": 1, "day": "SAT", "period": 1, "is_blocked": False},
+        {"id": 2, "day": "SAT", "period": 2, "is_blocked": False},
+        {"id": 3, "day": "SAT", "period": 8, "is_blocked": False},
+    ]
     apply_sat_p8_policy_to_calendar(slots, snapshot)
     subject = {"section_id": 1, "subject_id": 102, "subject_code": "SL_EL",
                "subject_type": "SL", "total_slots_needed": 1, "faculty_name": "F1"}
@@ -682,13 +714,16 @@ def test_hc10_year_four_sl_el_can_use_sat_p8_when_unblocked(monkeypatch):
     if solver_result["status"] == "PARTIAL":
         assert solver_result["is_complete"] is False
         assert solver_result["demand_report"] is not None
-    assert [(row["day"], row["period"]) for row in solver_result["entries"]] == [("SAT", 8)]
+    assert len(solver_result["entries"]) == 1
+    assert (solver_result["entries"][0]["day"], solver_result["entries"][0]["period"]) in {
+        ("SAT", 1), ("SAT", 2),
+    }
 
     matrix = ConflictChecker().generate_constraint_satisfaction_matrix(
         [_sat8_row(section="IV AIML-A", subject="SL_EL", subject_type="SL")],
         context={"approved_policy_snapshot": snapshot},
     )
-    assert matrix["rules"]["HC-10"]["status"] == "PASS"
+    assert matrix["rules"]["HC-10"]["status"] == "FAIL"
     assert matrix["rules"]["P02-SAT-P8"]["status"] == "PASS"
 
 

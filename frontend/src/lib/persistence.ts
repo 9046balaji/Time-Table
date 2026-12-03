@@ -101,6 +101,30 @@ export function saveActiveVersion(
   } catch (_) {}
 }
 
+/** Clear globally cached version choices when the authenticated tenant changes. */
+export function clearActiveVersion(): void {
+  if (typeof window === 'undefined') return;
+  for (const key of [
+    GLOBAL_VERSION_STORAGE_KEY,
+    GLOBAL_VERSION_LABEL_KEY,
+    GLOBAL_VERSION_TS_KEY,
+    'vfstr_dashboard_version',
+    'vfstr_selected_version_id',
+    'vfstr_selected_version',
+    'vfstr_schedule_version',
+    'vfstr_analytics_version',
+    'vfstr_export_version',
+  ]) {
+    try { localStorage.removeItem(key); } catch { /* best effort */ }
+  }
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('version_id');
+    window.history.replaceState(null, '', url.pathname + url.search);
+    window.dispatchEvent(new CustomEvent('vfstr-version-change', { detail: { id: '', label: '', ts: '' } }));
+  } catch { /* persistence is optional in restricted browser contexts */ }
+}
+
 /**
  * Resolves the active version with strict precedence:
  * 1. Explicit URL parameter (`urlVersionId`)

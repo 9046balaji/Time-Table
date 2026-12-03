@@ -279,7 +279,8 @@ export function getFacultyGridEntries(
  */
 export function computeComparisonInsights(
   entries: SlotEntry[],
-  compareEntries: SlotEntry[]
+  compareEntries: SlotEntry[],
+  calendarDomain?: { days: string[]; periods: number[]; dayPeriods?: Record<string, number[]> },
 ): ComparisonInsights {
   const facA = new Set<string>();
   entries.forEach(e => {
@@ -306,15 +307,21 @@ export function computeComparisonInsights(
   let commonFreePeriods = 0;
   let simultaneousLabs = 0;
 
-  const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'] as const;
-  const PERIOD_IDS = [1, 2, 3, 4, 5, 6, 7, 8];
+  const DAYS = calendarDomain?.days?.length
+    ? calendarDomain.days
+    : Array.from(new Set([...entries, ...compareEntries].map((entry) => entry.day.toUpperCase())));
+  const PERIOD_IDS = calendarDomain?.periods?.length
+    ? calendarDomain.periods
+    : Array.from(new Set([...entries, ...compareEntries].map((entry) => entry.period)
+      .filter((period) => Number.isInteger(period) && period > 0)));
 
   DAYS.forEach(day => {
-    PERIOD_IDS.forEach(period => {
+    const periodsForDay = calendarDomain?.dayPeriods?.[day] || PERIOD_IDS;
+    periodsForDay.forEach(period => {
       const a = slotMapA.get(`${day}_${period}`);
       const b = slotMapB.get(`${day}_${period}`);
 
-      if (!a && !b) {
+      if (!a && !b && calendarDomain) {
         commonFreePeriods++;
       }
 

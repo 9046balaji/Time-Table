@@ -30,6 +30,11 @@ from backend.solver.combined_cohorts import OFFICIAL_COMBINED_COHORT_DIRECTIVES,
 from backend.solver.campus_spatial_matrix import _TRANSIT_COST
 from backend.parser.normalizer import SUBJECT_TITLE_TO_CODE, extract_individual_faculty_names
 from app.services.constraint_context_service import ConstraintContextService
+from app.services.period_config_scope_lock import lock_period_config_scope
+from app.core.seed_safety import (
+    DISPOSABLE_TARGET_ALLOWLIST_ENV,
+    authorize_forced_seed,
+)
 from app.core.seed_cache import get_seed_data
 from app.core.seed_loader import (
     load_json_seed,
@@ -51,13 +56,211 @@ def _resolve_faculty_ids(names, faculty_map, faculty_by_identity):
             resolved.append(fid)
     return resolved
 
+
+def _section_anchor_room_update(section_id: int, room_id: int, institution_id: int):
+    return update(Section).where(
+        Section.id == section_id,
+        Section.institution_id == institution_id,
+    ).values(anchor_room_id=room_id)
+
+
+def _unset_current_timetable_versions(academic_year_id: int, institution_id: int):
+    return update(TimetableVersion).where(
+        TimetableVersion.academic_year_id == academic_year_id,
+        TimetableVersion.institution_id == institution_id,
+    ).values(is_current=False)
+
+
+async def _lock_tenant_timetable_outputs(db: AsyncSession, institution_id: int) -> None:
+    """Lock all existing version outputs before a tenant seed/reset changes them."""
+    version_ids = (await db.execute(
+        select(TimetableVersion.id)
+        .where(TimetableVersion.institution_id == institution_id)
+        .order_by(TimetableVersion.id)
+    )).scalars().all()
+    from app.services.timetable_output_integrity import lock_timetable_output_version
+    for version_id in sorted(int(value) for value in version_ids):
+        await lock_timetable_output_version(
+            db,
+            institution_id=int(institution_id),
+            version_id=version_id,
+        )
+
+_SEED_RESET_MODELS = (
+    TimetableEntryFaculty,
+    TimetableEntry,
+    TimetableVersion,
+    SectionSubject,
+    ClashReport,
+    CombinedCohort,
+    BlockTransitCost,
+    InstitutionalSlotLock,
+    Section,
+    Faculty,
+    Room,
+    Subject,
+)
+
+
 class SeedService:
     # Aliases are now maintained dynamically in physical_venues.json and Room.aliases
     CUSTOM_SEED_ALIASES: Dict[str, List[str]] = {}
 
+    @staticmethod
+    async def _ensure_default_time_slots(db: AsyncSession, institution_id: int) -> Dict[Tuple[str, int], int]:
+        """Ensure the legacy global calendar while sharing its writer lock.
+
+        Bootstrap can be invoked by the explicit seed CLI while the API is
+        running. Use the same tenant/year/shift transaction lock as editor and
+        calendar-generation writes before checking or inserting break rows.
+        """
+        await lock_period_config_scope(db, institution_id, None, "REGULAR")
+        result = await db.execute(select(TimeSlot).where(
+            TimeSlot.institution_id == institution_id,
+            TimeSlot.academic_year_id.is_(None),
+            TimeSlot.shift_code == "REGULAR",
+        ))
+        existing_slots = result.scalars().all()
+        slot_map: Dict[Tuple[str, int], int] = {}
+        if existing_slots:
+            for slot in existing_slots:
+                if slot.period is not None:
+                    slot_map[(str(slot.day), int(slot.period))] = int(slot.id)
+            return slot_map
+
+        days = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
+        times = [
+            (1, time(8, 15), time(9, 5), False),
+            (2, time(9, 5), time(9, 55), False),
+            (None, time(9, 55), time(10, 10), True),
+            (3, time(10, 10), time(11, 0), False),
+            (4, time(11, 0), time(11, 50), False),
+            (5, time(11, 50), time(12, 40), False),
+            (None, time(12, 40), time(13, 40), True),
+            (6, time(13, 40), time(14, 30), False),
+            (7, time(14, 30), time(15, 20), False),
+            (8, time(15, 20), time(16, 5), False),
+        ]
+        for day in days:
+            for period, start, end, is_blocked in times:
+                slot = TimeSlot(
+                    institution_id=institution_id,
+                    academic_year_id=None,
+                    shift_code="REGULAR",
+                    day=day,
+                    period=period,
+                    start_time=start,
+                    end_time=end,
+                    is_blocked=is_blocked,
+                    slot_label=(
+                        "TEA BREAK" if period is None and start == time(9, 55)
+                        else "LUNCH BREAK" if is_blocked
+                        else f"Period {period}"
+                    ),
+                )
+                db.add(slot)
+                await db.flush()
+                if period is not None:
+                    slot_map[(day, period)] = int(slot.id)
+        return slot_map
 
     @staticmethod
-    async def auto_seed_if_empty(db: AsyncSession, force: bool = False, institution_id: int = 1) -> bool:
+    async def _clear_seed_rows_if_forced(
+        db: AsyncSession,
+        *,
+        force: bool,
+        institution_id: int,
+    ) -> bool:
+        """Delete only this tenant's seed rows, and only after explicit force."""
+        if not force:
+            return False
+
+        # Validate the entire reset set before issuing any statement. A newly
+        # added shared/unscoped model must never silently become a global delete.
+        unscoped_models = [
+            model.__name__
+            for model in _SEED_RESET_MODELS
+            if not hasattr(model, "institution_id")
+        ]
+        if unscoped_models:
+            raise RuntimeError(
+                "Refusing forced seed reset for models without institution_id: "
+                + ", ".join(sorted(unscoped_models))
+            )
+
+        # A force reset is explicitly authorized maintenance. Retire the
+        # tenant's current timetable versions before deleting their entries;
+        # output-integrity triggers correctly reject mutations to published
+        # artifacts, including this controlled reset path.
+        await _lock_tenant_timetable_outputs(db, institution_id)
+        await db.execute(
+            update(TimetableVersion)
+            .where(TimetableVersion.institution_id == institution_id)
+            .values(is_current=False)
+        )
+        await db.flush()
+
+        for model in _SEED_RESET_MODELS:
+            await db.execute(delete(model).where(model.institution_id == institution_id))
+        return True
+
+
+    @staticmethod
+    async def auto_seed_if_empty(
+        db: AsyncSession,
+        force: bool = False,
+        institution_id: int = 1,
+        force_target_confirmation: Optional[str] = None,
+    ) -> bool:
+        """Seed atomically so a failed forced reset restores the prior tenant rows."""
+        try:
+            seeded = await SeedService._auto_seed_if_empty_impl(
+                db,
+                force=force,
+                institution_id=institution_id,
+                force_target_confirmation=force_target_confirmation,
+            )
+            if seeded:
+                await db.commit()
+            else:
+                rollback = getattr(db, "rollback", None)
+                if callable(rollback):
+                    await rollback()
+            return seeded
+        except BaseException:
+            rollback = getattr(db, "rollback", None)
+            if callable(rollback):
+                await rollback()
+            raise
+
+    @staticmethod
+    async def _auto_seed_if_empty_impl(
+        db: AsyncSession,
+        force: bool = False,
+        institution_id: int = 1,
+        force_target_confirmation: Optional[str] = None,
+    ) -> bool:
+        if type(institution_id) is not int or institution_id < 1:
+            raise ValueError("Seeding requires an explicit positive institution ID")
+        if force:
+            bind = db.bind
+            database_url = getattr(bind, "url", None)
+            if database_url is None:
+                database_url = db.get_bind().url
+            authorize_forced_seed(
+                database_url,
+                confirmation=force_target_confirmation,
+                allowlist=os.environ.get(DISPOSABLE_TARGET_ALLOWLIST_ENV),
+            )
+        # This seeder is an explicitly invoked trusted maintenance path. Bind
+        # the chosen tenant before any query so PostgreSQL RLS and ORM write
+        # guards use the same scope as the seed's explicit filters.
+        session_info = getattr(db, "info", None)
+        if isinstance(session_info, dict):
+            session_info["institution_id"] = institution_id
+        elif force:
+            raise RuntimeError("Forced seed reset requires an AsyncSession with tenant context support")
+
         if not force:
             # Check if sections, faculty, rooms, subjects, and section_subjects tables have full records for this institution
             res_sec = await db.execute(select(func.count(Section.id)).where(Section.institution_id == institution_id))
@@ -77,31 +280,35 @@ class SeedService:
 
             reference_counts = []
             for model in (Department, Branch, AcademicYear, TimetableVersion):
-                if hasattr(model, "institution_id"):
-                    reference_counts.append((await db.execute(select(func.count(model.id)).where(model.institution_id == institution_id))).scalar() or 0)
-                else:
-                    reference_counts.append((await db.execute(select(func.count(model.id)))).scalar() or 0)
+                if not hasattr(model, "institution_id"):
+                    raise RuntimeError(
+                        f"Refusing unscoped seed-state check for {model.__name__}"
+                    )
+                reference_counts.append((await db.execute(
+                    select(func.count(model.id)).where(model.institution_id == institution_id)
+                )).scalar() or 0)
 
             if any((sec_count, fac_count, room_count, sub_count, ss_count, *reference_counts)):
                 print("[Auto-Seed] Existing institutional/master data found. Preserving records and timetable history.")
                 return False
 
+            if not isinstance(session_info, dict):
+                raise RuntimeError("Seed writes require an AsyncSession with tenant context support")
+
             print("[Auto-Seed] Empty database detected. Initializing the baseline master dataset.")
         
-        for model in (
-            TimetableEntryFaculty, TimetableEntry, TimetableVersion, SectionSubject,
-            ClashReport, CombinedCohort, BlockTransitCost, InstitutionalSlotLock,
-            Section, Faculty, Room, Subject,
-        ):
-            if hasattr(model, "institution_id"):
-                await db.execute(delete(model).where(model.institution_id == institution_id))
-            else:
-                await db.execute(delete(model))
-        await db.commit()
+        await SeedService._clear_seed_rows_if_forced(
+            db,
+            force=force,
+            institution_id=institution_id,
+        )
 
 
         # 1. Seed Department
-        dept_stmt = select(Department).where(Department.code == "ACSE")
+        dept_stmt = select(Department).where(
+            Department.institution_id == institution_id,
+            Department.code == "ACSE",
+        )
         res = await db.execute(dept_stmt)
         dept = res.scalar_one_or_none()
         if not dept:
@@ -111,11 +318,15 @@ class SeedService:
                 program_type="UG"
             )
             db.add(dept)
-            await db.commit()
+            await db.flush()
             await db.refresh(dept)
 
         # 2. Seed Academic Year
-        ay_stmt = select(AcademicYear).where(AcademicYear.year == 2026, AcademicYear.semester == 1)
+        ay_stmt = select(AcademicYear).where(
+            AcademicYear.institution_id == institution_id,
+            AcademicYear.year == 2026,
+            AcademicYear.semester == 1,
+        )
         res = await db.execute(ay_stmt)
         ay = res.scalar_one_or_none()
         if not ay:
@@ -126,7 +337,7 @@ class SeedService:
                 is_current=True
             )
             db.add(ay)
-            await db.commit()
+            await db.flush()
             await db.refresh(ay)
 
         # 3. Seed Branches (Full 9 Programs)
@@ -143,13 +354,16 @@ class SeedService:
         ]
         branch_map = {}
         for code, bname in branches_data:
-            stmt = select(Branch).where(Branch.code == code)
+            stmt = select(Branch).where(
+                Branch.institution_id == institution_id,
+                Branch.code == code,
+            )
             res = await db.execute(stmt)
             br = res.scalar_one_or_none()
             if not br:
                 br = Branch(code=code, name=bname, dept_id=dept.id)
                 db.add(br)
-                await db.commit()
+                await db.flush()
                 await db.refresh(br)
             branch_map[code] = br.id
 
@@ -221,7 +435,7 @@ class SeedService:
                 is_active=True
             )
             db.add(sec)
-            await db.commit()
+            await db.flush()
             await db.refresh(sec)
             section_map[sname] = sec.id
 
@@ -238,16 +452,6 @@ class SeedService:
             # Drop legend placeholders like "***" that name no real person.
             if name and re.search(r"[A-Za-z]{2}", name)
         }
-        for sname_json in ["original_v5_faculty.json", "original_v4_faculty.json"]:
-            f_data = load_json_seed(sname_json)
-            if isinstance(f_data, dict):
-                raw_faculty_names.update(f_data.keys())
-            elif isinstance(f_data, list):
-                for fitem in f_data:
-                    fn = fitem.get("name") if isinstance(fitem, dict) else str(fitem)
-                    if fn:
-                        raw_faculty_names.add(fn)
-
         # CRITICAL: Always unpack multiline / composite strings into individual normalized faculty
         all_faculty_names = set()
         for raw_fn in raw_faculty_names:
@@ -278,7 +482,7 @@ class SeedService:
                 is_external=False
             )
             db.add(fac)
-            await db.commit()
+            await db.flush()
             await db.refresh(fac)
             faculty_map[fname] = int(fac.id)
             faculty_by_identity[faculty_identity_key(fname)] = int(fac.id)
@@ -303,7 +507,10 @@ class SeedService:
             rgpu = bool(vdata.get("gpu_capable", False))
             r_aliases = list(set(vdata.get("aliases", [rcode])))
 
-            res_existing = await db.execute(select(Room).where(Room.code == rcode))
+            res_existing = await db.execute(select(Room).where(
+                Room.institution_id == institution_id,
+                Room.code == rcode,
+            ))
             existing_room = res_existing.scalar_one_or_none()
             if not existing_room:
                 room = Room(
@@ -323,18 +530,20 @@ class SeedService:
             else:
                 room_map[rcode] = existing_room.id
 
-        await db.commit()
+        await db.flush()
 
         # Link Section.anchor_room_id now that rooms are committed
         for sname, sec_id in section_map.items():
             anchor_c = get_section_anchor_room(sname)
             if anchor_c and anchor_c in room_map:
                 await db.execute(
-                    update(Section)
-                    .where(Section.id == sec_id)
-                    .values(anchor_room_id=room_map[anchor_c])
+                    _section_anchor_room_update(
+                        sec_id,
+                        room_map[anchor_c],
+                        institution_id,
+                    )
                 )
-        await db.commit()
+        await db.flush()
 
         # Seed Combined Cohorts (The 26 Directives)
         for d in OFFICIAL_COMBINED_COHORT_DIRECTIVES:
@@ -353,7 +562,7 @@ class SeedService:
                 is_active=True
             )
             db.add(cc)
-        await db.commit()
+        await db.flush()
 
         # Seed Campus Block Transit Costs
         for (b_from, b_to), penalty in _TRANSIT_COST.items():
@@ -365,7 +574,7 @@ class SeedService:
                 walking_minutes=walk_min
             )
             db.add(tc)
-        await db.commit()
+        await db.flush()
 
         # Seed Institutional Slot Locks
         locks_data: List[Tuple[str, str, int, Optional[int], str]] = [
@@ -391,7 +600,7 @@ class SeedService:
                 is_active=True
             )
             db.add(sl)
-        await db.commit()
+        await db.flush()
 
         # Invalidate constraint context cache so it refreshes with freshly seeded data
         try:
@@ -399,44 +608,10 @@ class SeedService:
         except Exception:
             pass
 
-        # 8. Seed Default Time Slots (MON-SAT, Periods 1-8 + Breaks)
-        slot_map: Dict[Tuple[str, int], int] = {}
-        res_ts = await db.execute(select(TimeSlot))
-        existing_slots = res_ts.scalars().all()
-
-        if existing_slots:
-            for ts in existing_slots:
-                if ts.period is not None:
-                    slot_map[(str(ts.day), int(ts.period))] = int(ts.id)
-        else:
-            days = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
-            times = [
-                (1, time(8, 15), time(9, 5), False),
-                (2, time(9, 5), time(9, 55), False),
-                (None, time(9, 55), time(10, 10), True), # Tea Break
-                (3, time(10, 10), time(11, 0), False),
-                (4, time(11, 0), time(11, 50), False),
-                (5, time(11, 50), time(12, 40), False),
-                (None, time(12, 40), time(13, 40), True), # Lunch Break
-                (6, time(13, 40), time(14, 30), False),
-                (7, time(14, 30), time(15, 20), False),
-                (8, time(15, 20), time(16, 5), False),
-            ]
-            for d in days:
-                for p, st, et, is_b in times:
-                    ts = TimeSlot(
-                        day=d,
-                        period=p,
-                        start_time=st,
-                        end_time=et,
-                        is_blocked=is_b,
-                        slot_label="TEA BREAK" if p is None and st == time(9, 55) else ("LUNCH BREAK" if is_b else f"Period {p}")
-                    )
-                    db.add(ts)
-                    await db.commit()
-                    await db.refresh(ts)
-                    if p is not None:
-                        slot_map[(d, p)] = int(ts.id)
+        # 8. Seed Default Time Slots (MON-SAT, Periods 1-8 + Breaks).
+        # The helper takes the same tenant/global/REGULAR scope lock used by
+        # editor writes before it reads or inserts any break intervals.
+        slot_map = await SeedService._ensure_default_time_slots(db, institution_id)
 
 
         # 9. Seed Subjects from Master Subject Catalog & Curriculum
@@ -449,7 +624,10 @@ class SeedService:
             c_code = (c.get("code") or "").strip()
             if not c_code:
                 continue
-            sub_res = await db.execute(select(Subject).where(Subject.code == c_code))
+            sub_res = await db.execute(select(Subject).where(
+                Subject.institution_id == institution_id,
+                Subject.code == c_code,
+            ))
             existing_sub = sub_res.scalar_one_or_none()
             if not existing_sub:
                 new_sub = Subject(
@@ -498,7 +676,7 @@ class SeedService:
             await db.flush()
             subject_map[code] = int(sub.id)
 
-        await db.commit()
+        await db.flush()
 
         # Seed SectionSubject mappings per section
         for sname, sec_slots in parsed_result.sections.items():
@@ -568,55 +746,37 @@ class SeedService:
                     lab_consecutive_override=consec if is_lab else None
                 )
                 db.add(ss_obj)
-        await db.commit()
+        await db.flush()
 
-        # 10. Create V7 current baseline and empty historical version placeholders.
+        # 10. Create the sole supported V7 current baseline.
         # Unset any current active version before setting V7 as current
+        await _lock_tenant_timetable_outputs(db, institution_id)
         await db.execute(
-            update(TimetableVersion)
-            .where(TimetableVersion.academic_year_id == ay.id)
-            .values(is_current=False)
+            _unset_current_timetable_versions(ay.id, institution_id)
         )
-        await db.commit()
+        await db.flush()
 
         # Seed V7 (Active Baseline)
         tv7 = TimetableVersion(
             academic_year_id=ay.id,
             version_label="V7",
             valid_from=date(2026, 8, 17),
-            is_current=True,
+            # Keep the version a draft while its entries/faculty links are
+            # seeded. The output-integrity trigger rejects writes to a current
+            # version; promotion happens only after the artifact is complete.
+            is_current=False,
             source="IMPORTED",
             notes="Official baseline imported from V7 Excel dataset (ACSE_TIMETABLE_V7.xlsx)"
         )
         db.add(tv7)
-        await db.commit()
+        await db.flush()
         await db.refresh(tv7)
-
-        # Seed V5 (Historical)
-        tv5 = TimetableVersion(
-            academic_year_id=ay.id,
-            version_label="V5",
-            valid_from=date(2026, 7, 15),
-            is_current=False,
-            source="IMPORTED",
-            notes="Historical version placeholder; retired source workbook is unavailable"
+        from app.services.timetable_output_integrity import lock_timetable_output_version
+        await lock_timetable_output_version(
+            db,
+            institution_id=int(institution_id),
+            version_id=int(tv7.id),
         )
-        db.add(tv5)
-        await db.commit()
-        await db.refresh(tv5)
-
-        # Seed V3 (Historical)
-        tv3 = TimetableVersion(
-            academic_year_id=ay.id,
-            version_label="V3",
-            valid_from=date(2026, 7, 13),
-            is_current=False,
-            source="IMPORTED",
-            notes="Historical version placeholder; source workbook is unavailable"
-        )
-        db.add(tv3)
-        await db.commit()
-        await db.refresh(tv3)
 
         # 11. Seed Timetable Entries for V7 (Current Baseline)
         entries_count = 0
@@ -653,10 +813,12 @@ class SeedService:
                     )
                     db.add(tef)
                 entries_count += 1
-        await db.commit()
+        await db.flush()
 
-        await db.commit()
+        await db.flush()
         print(f"[Auto-Seed Complete] Loaded {entries_count} timetable entries from the V7 baseline into PostgreSQL.")
+        tv7.is_current = True
+        await db.flush()
         return True
 
     @classmethod
@@ -739,7 +901,10 @@ class SeedService:
             rgpu = bool(vdata.get("gpu_capable", False))
             r_aliases = list(set(vdata.get("aliases", [rcode])))
 
-            res_existing = await db.execute(select(Room).where(Room.code == rcode))
+            res_existing = await db.execute(select(Room).where(
+                Room.institution_id == institution_id,
+                Room.code == rcode,
+            ))
             existing_room = res_existing.scalar_one_or_none()
             if not existing_room:
                 room = Room(
@@ -764,9 +929,11 @@ class SeedService:
             anchor_c = get_section_anchor_room(sname)
             if anchor_c and anchor_c in room_map:
                 await db.execute(
-                    update(Section)
-                    .where(Section.id == sec_id)
-                    .values(anchor_room_id=room_map[anchor_c])
+                    _section_anchor_room_update(
+                        sec_id,
+                        room_map[anchor_c],
+                        institution_id,
+                    )
                 )
         await db.flush()
 
@@ -882,53 +1049,23 @@ class SeedService:
         await db.flush()
 
         # 8. Time Slots
-        slot_map: Dict[Tuple[str, int], int] = {}
-        res_ts = await db.execute(select(TimeSlot))
-        existing_slots = res_ts.scalars().all()
-        if existing_slots:
-            for ts in existing_slots:
-                if ts.period is not None:
-                    slot_map[(str(ts.day), int(ts.period))] = int(ts.id)
-        else:
-            days = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
-            times = [
-                (1, time(8, 15), time(9, 5), False),
-                (2, time(9, 5), time(9, 55), False),
-                (None, time(9, 55), time(10, 10), True),
-                (3, time(10, 10), time(11, 0), False),
-                (4, time(11, 0), time(11, 50), False),
-                (5, time(11, 50), time(12, 40), False),
-                (None, time(12, 40), time(13, 40), True),
-                (6, time(13, 40), time(14, 30), False),
-                (7, time(14, 30), time(15, 20), False),
-                (8, time(15, 20), time(16, 5), False),
-            ]
-            for d in days:
-                for p, st, et, is_b in times:
-                    ts = TimeSlot(
-                        day=d,
-                        period=p,
-                        start_time=st,
-                        end_time=et,
-                        is_blocked=is_b,
-                        slot_label="TEA BREAK" if p is None and st == time(9, 55) else ("LUNCH BREAK" if is_b else f"Period {p}")
-                    )
-                    db.add(ts)
-                    await db.flush()
-                    if p is not None:
-                        slot_map[(d, p)] = int(ts.id)
+        slot_map = await SeedService._ensure_default_time_slots(db, institution_id)
 
-        # 9. Timetable Version V5
-        tv5 = TimetableVersion(
+        # 9. Timetable Version V7 (development fallback data)
+        tv7 = TimetableVersion(
             academic_year_id=ay.id,
-            version_label="V5",
-            valid_from=date(2026, 7, 15),
-            is_current=True,
+            version_label="V7",
+            valid_from=date(2026, 8, 17),
+            # Seed all timetable rows while this version is still a draft;
+            # promote after entries and faculty links have been flushed.
+            is_current=False,
             source="IMPORTED",
-            notes="Baseline imported from git-tracked master JSON seed"
+            notes="Development V7 baseline fallback from git-tracked master JSON; not the official V7 workbook import"
         )
-        db.add(tv5)
+        db.add(tv7)
         await db.flush()
+        await db.refresh(tv7)
+        await _lock_tenant_timetable_outputs(db, int(dept.institution_id))
 
         # 10. Timetable Entries & TimetableEntryFaculty
         entries_count = 0
@@ -946,7 +1083,7 @@ class SeedService:
                 fac_ids = _resolve_faculty_ids(fac_names, faculty_map, faculty_by_identity)
 
                 entry = TimetableEntry(
-                    timetable_version_id=tv5.id,
+                    timetable_version_id=tv7.id,
                     section_id=sec_id,
                     time_slot_id=ts_id,
                     room_id=rm_id,
@@ -971,7 +1108,10 @@ class SeedService:
 
                 entries_count += 1
 
-        await db.commit()
+        await db.flush()
+        await db.execute(_unset_current_timetable_versions(ay.id, int(dept.institution_id)))
+        tv7.is_current = True
+        await db.flush()
         print(f"[Auto-Seed Complete] Loaded {entries_count} timetable entries from master JSON seed into PostgreSQL.")
 
         try:

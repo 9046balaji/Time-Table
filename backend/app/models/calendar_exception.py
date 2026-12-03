@@ -10,6 +10,9 @@ from app.models.base import BaseModel
 class CalendarEventSeries(BaseModel):
     __tablename__ = "calendar_event_series"
 
+    # PostgreSQL already indexes a primary key; avoid BaseModel's redundant
+    # standalone id index for this event table.
+    id = Column(Integer, primary_key=True, index=False, autoincrement=True)
     institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     version_id = Column(Integer, nullable=False)
     publication_approval_id = Column(Integer, nullable=False)
@@ -44,6 +47,7 @@ class CalendarEventSeries(BaseModel):
 class CalendarPublicationApproval(BaseModel):
     __tablename__ = "calendar_publication_approvals"
 
+    id = Column(Integer, primary_key=True, index=False, autoincrement=True)
     institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     version_id = Column(Integer, nullable=False)
     approval_ref = Column(String(128), nullable=False)
@@ -62,6 +66,7 @@ class CalendarPublicationApproval(BaseModel):
 class CalendarOccurrenceMutation(BaseModel):
     __tablename__ = "calendar_occurrence_mutations"
 
+    id = Column(Integer, primary_key=True, index=False, autoincrement=True)
     institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     series_id = Column(Integer, nullable=False)
     occurrence_start = Column(DateTime(timezone=True), nullable=False)
@@ -114,6 +119,7 @@ class CalendarOccurrenceMutation(BaseModel):
 class CalendarExceptionOutbox(BaseModel):
     __tablename__ = "calendar_exception_outbox"
 
+    id = Column(Integer, primary_key=True, index=False, autoincrement=True)
     institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     mutation_id = Column(Integer, nullable=False)
     sequence = Column(Integer, nullable=False)

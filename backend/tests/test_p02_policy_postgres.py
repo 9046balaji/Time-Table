@@ -32,7 +32,8 @@ async def test_disposable_postgres_policy_http_rls_append_only_and_concurrency(m
     url = os.environ.get("MASTER_TEST_POSTGRES_URL")
     assert url, "Run through the automatic pytest router to provision disposable master PostgreSQL"
     parsed = make_url(url)
-    assert (parsed.host in {"127.0.0.1", "localhost"} and parsed.port == 15433
+    assert (parsed.host in {"127.0.0.1", "localhost"}
+            and parsed.port == int(os.getenv("TIMETABLE_TEST_POSTGRES_PORT", "15433"))
             and parsed.database == "master_test" and parsed.username == "codex"), "Only the disposable master is permitted"
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     config.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))

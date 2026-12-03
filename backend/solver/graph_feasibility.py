@@ -58,7 +58,12 @@ class TimetableConflictGraph:
         for ss in self.section_subjects:
             s_id = str(ss.get("section_id") or ss.get("sectionId") or "")
             sub_id = str(ss.get("subject_id") or ss.get("subjectId") or "")
-            needed = int(ss.get("total_slots_needed") or ss.get("required_slots") or ss.get("slots_needed") or 3)
+            raw_needed = next(
+                (ss.get(key) for key in ("total_slots_needed", "required_slots", "slots_needed")
+                 if ss.get(key) is not None),
+                3,
+            )
+            needed = int(raw_needed)
             fac_name = str(ss.get("faculty_name") or ss.get("faculty") or "").strip()
             co_facs = [str(f).strip() for f in ss.get("co_faculty", []) if str(f).strip()]
 

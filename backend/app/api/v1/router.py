@@ -1,8 +1,10 @@
 from fastapi import APIRouter, Depends
+from fastapi.routing import APIRoute
 from app.core.auth import get_current_user, require_roles
 from app.core.database import establish_tenant_context
 from app.api.v1.sections import router as sections_router
 from app.api.v1.faculty import router as faculty_router
+from app.api.v1.faculty_subject_competency import router as faculty_subject_competency_router
 from app.api.v1.rooms import router as rooms_router
 from app.api.v1.timetable import router as timetable_router
 from app.api.v1.validate import router as validate_router
@@ -56,7 +58,27 @@ api_v1_router.include_router(scenario_router, prefix="/scenario", tags=["What-If
 
 # Administrative Configuration & Import Endpoints (Role Restricted)
 api_v1_router.include_router(configure_router, prefix="/configure", tags=["Master Configuration"], dependencies=[Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])), Depends(establish_tenant_context)])
-api_v1_router.include_router(configure_router, prefix="", tags=["Master Configuration Direct Aliases"], dependencies=[Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])), Depends(establish_tenant_context)])
+api_v1_router.include_router(faculty_subject_competency_router, prefix="/configure", tags=["Faculty Competencies"], dependencies=[Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])), Depends(establish_tenant_context)])
+configure_direct_alias_router = APIRouter()
+_canonical_master_list_paths = {"/faculty", "/rooms", "/sections"}
+for _route in configure_router.routes:
+    if (
+        isinstance(_route, APIRoute)
+        and _route.path in _canonical_master_list_paths
+        and "GET" in _route.methods
+    ):
+        # These list APIs are already mounted from the canonical resource
+        # routers above. Omitting only their duplicate aliases keeps the
+        # remaining direct configuration aliases available.
+        continue
+    configure_direct_alias_router.routes.append(_route)
+
+api_v1_router.include_router(
+    configure_direct_alias_router,
+    prefix="",
+    tags=["Master Configuration Direct Aliases"],
+    dependencies=[Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])), Depends(establish_tenant_context)],
+)
 api_v1_router.include_router(wizard_defaults_router, prefix="/configure", tags=["Wizard Configuration"], dependencies=tenant_dependencies)
 api_v1_router.include_router(import_excel_router, prefix="/import/excel", tags=["Import"], dependencies=[Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN", "DEPT_COORDINATOR"])), Depends(establish_tenant_context)])
 

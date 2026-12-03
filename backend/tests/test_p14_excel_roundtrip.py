@@ -6,6 +6,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 import openpyxl
+import pytest
 
 from backend.main import app
 from backend.parser.excel_exporter import ExcelTimetableExporter
@@ -159,6 +160,84 @@ def test_exported_workbook_roundtrips_through_import_upload_without_semantic_los
     }
 
 
+def test_dynamic_v2_roundtrip_preserves_sunday_period_16():
+    section = {"name": "IV CSBS-A", "shift_code": "EVENING"}
+    slot = {
+        "section": section["name"],
+        "shift_code": "EVENING",
+        "subject": "Advanced Systems",
+        "subject_code": "CSBS416",
+        "subject_type": "L",
+        "room": "E101",
+        "day": "SUN",
+        "period": 16,
+        "spanPeriods": 1,
+        "teaching_session_id": "dynamic-sunday-p16",
+    }
+    workbook_bytes = ExcelTimetableExporter().export_timetable({
+        "sections": [section],
+        "shift_calendars": {
+            "EVENING": {
+                "operating_days": ["SUN"],
+                "time_slots": [{
+                    "shift_id": "EVENING",
+                    "day": "SUN",
+                    "period": 16,
+                    "start_time": "20:00",
+                    "end_time": "20:50",
+                    "is_blocked": False,
+                }],
+            },
+        },
+        "slots": [slot],
+    })
+
+    with tempfile.TemporaryDirectory(prefix=".pytest-p14-dynamic-roundtrip-") as temp_dir:
+        path = Path(temp_dir) / "dynamic-sunday-p16.xlsx"
+        path.write_bytes(workbook_bytes)
+        parsed = ExcelTimetableParser().parse_file(str(path))
+
+    assert parsed.import_fidelity_status == "CANONICAL_ROUNDTRIP"
+    assert len(parsed.raw_entries) == 1
+    assert (
+        parsed.raw_entries[0].day,
+        parsed.raw_entries[0].period,
+        parsed.raw_entries[0].shift_code,
+        parsed.raw_entries[0].teaching_session_id,
+    ) == ("SUN", 16, "EVENING", "dynamic-sunday-p16")
+
+    response = TestClient(app).post(
+        "/api/v1/import/excel",
+        files={
+            "file": (
+                "dynamic-sunday-p16.xlsx",
+                workbook_bytes,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    )
+    assert response.status_code == 200, response.text
+    imported = response.json()
+    assert imported["total_slots"] == 1
+    assert imported["import_fidelity"]["status"] == "CANONICAL_ROUNDTRIP"
+
+
+def test_roundtrip_v1_keeps_legacy_period_limit():
+    workbook_bytes = ExcelTimetableExporter().export_timetable({
+        "sections": SYNTHETIC_SECTIONS,
+        "slots": [dict(SYNTHETIC_SLOTS[0], period=9)],
+    })
+    workbook = openpyxl.load_workbook(io.BytesIO(workbook_bytes))
+    metadata = workbook[ROUNDTRIP_METADATA_SHEET]
+    metadata.cell(1, 2, 1)
+
+    with tempfile.TemporaryDirectory(prefix=".pytest-p14-v1-domain-") as temp_dir:
+        path = Path(temp_dir) / "legacy-v1-period-9.xlsx"
+        workbook.save(path)
+        with pytest.raises(ValueError, match="Invalid section, subject, day, or period span"):
+            ExcelTimetableParser().parse_file(str(path))
+
+
 def test_legacy_display_workbook_is_explicitly_marked_lossy():
     with tempfile.TemporaryDirectory(prefix=".pytest-p14-legacy-") as temp_dir:
         workbook = openpyxl.Workbook()
@@ -171,11 +250,12 @@ def test_legacy_display_workbook_is_explicitly_marked_lossy():
 
         assert parsed.import_fidelity_status == "LEGACY_DISPLAY_ONLY"
         assert parsed.roundtrip_metadata_present is False
-        assert len(parsed.import_fidelity_warnings) == 1
+        assert len(parsed.import_fidelity_warnings) == 2
         warning = parsed.import_fidelity_warnings[0]
         assert ROUNDTRIP_METADATA_SHEET in warning
         assert "stable session IDs" in warning
         assert "not a lossless round-trip" in warning
+        assert any("Break intervals" in item for item in parsed.import_fidelity_warnings)
 
         response = TestClient(app).post(
             "/api/v1/import/excel",
@@ -190,4 +270,6 @@ def test_legacy_display_workbook_is_explicitly_marked_lossy():
         assert response.status_code == 200, response.text
         assert response.json()["import_fidelity"]["status"] == "LEGACY_DISPLAY_ONLY"
         assert response.json()["import_fidelity"]["roundtrip_metadata_present"] is False
-        assert len(response.json()["import_fidelity"]["warnings"]) == 1
+        warnings = response.json()["import_fidelity"]["warnings"]
+        assert len(warnings) == 2
+        assert any("Break intervals" in item for item in warnings)

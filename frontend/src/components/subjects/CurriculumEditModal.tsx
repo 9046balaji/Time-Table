@@ -4,7 +4,7 @@ import { confirmMasterDeletion } from '@/lib/master-delete-review';
 import { MasterRecordHistory } from "@/components/ui/MasterRecordHistory";
 import { useDirtyForm, confirmDiscardMasterChanges } from "@/hooks/useDirtyForm";
 import { formatApiError } from "@/lib/api-errors";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   BookOpen,
   Sparkles,
@@ -31,6 +31,9 @@ function getMutationError(error: unknown): string {
   return formatApiError(error);
 }
 
+const STANDARD_SLOT_TYPES = ["L", "P", "T", "T&P"] as const;
+const SUPPORTED_SPECIAL_SLOT_TYPES = new Set(["LIBRARY", "IIC", "SL_EL", "OE", "CRT", "IDP", "M_H"]);
+
 export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
   isOpen,
   editingSubject,
@@ -41,8 +44,6 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
   const [formData, setFormData, resetForm] = useDirtyForm({
     code: "",
     full_name: "",
-    year_level: "II Year",
-    branch: "CSE (AIML)",
     lecture_hours: 3,
     tutorial_hours: 0,
     lab_hours: 0,
@@ -53,30 +54,45 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
+  const mutationErrorRef = useRef<HTMLParagraphElement>(null);
+  const [categoryNeedsReview, setCategoryNeedsReview] = useState(false);
+  const [categoryConfirmed, setCategoryConfirmed] = useState(false);
+
+  useEffect(() => {
+    if (mutationError) mutationErrorRef.current?.focus();
+  }, [mutationError]);
 
   useEffect(() => {
     setMutationError(null);
     setIsSaving(false);
     setIsDeleting(false);
     if (editingSubject) {
+      const category = editingSubject.slot_type || (editingSubject.is_lab ? "P" : "L");
+      const categoryRequiresLab = category === "P" || category === "T&P";
+      const isStandardCategory = STANDARD_SLOT_TYPES.includes(category as (typeof STANDARD_SLOT_TYPES)[number]);
+      setCategoryNeedsReview(
+        isStandardCategory && (
+          Boolean(editingSubject.is_lab) !== categoryRequiresLab ||
+          Boolean(editingSubject.lab_hours) !== categoryRequiresLab
+        )
+      );
+      setCategoryConfirmed(false);
       resetForm({
         code: editingSubject.code || "",
         full_name: editingSubject.full_name || (editingSubject as Partial<Subject> & { name?: string }).name || "",
-        year_level: String(editingSubject.year_level || "II Year"),
-        branch: editingSubject.branch || "CSE (AIML)",
         lecture_hours: editingSubject.lecture_hours ?? 3,
         tutorial_hours: editingSubject.tutorial_hours ?? 0,
         lab_hours: editingSubject.lab_hours ?? 0,
-        slot_type: editingSubject.slot_type || (editingSubject.is_lab ? "P" : "L"),
+        slot_type: category,
         requires_consecutive: editingSubject.requires_consecutive ?? 2,
         gpu_required: editingSubject.gpu_required ?? false
       });
     } else {
+      setCategoryNeedsReview(false);
+      setCategoryConfirmed(false);
       resetForm({
         code: "",
         full_name: "",
-        year_level: "II Year",
-        branch: "CSE (AIML)",
         lecture_hours: 3,
         tutorial_hours: 0,
         lab_hours: 0,
@@ -122,14 +138,24 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
         requires_consecutive: consecutive
       };
     });
+    setCategoryConfirmed(true);
+    setMutationError(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSaving || isDeleting) return;
+    if (categoryNeedsReview && !categoryConfirmed) {
+      setMutationError("The saved slot category conflicts with the lab requirement. Choose a category to review and resolve this before saving.");
+      return;
+    }
     setIsSaving(true);
     setMutationError(null);
-    const isLab = formData.slot_type === "P" || formData.lab_hours > 0;
+    const originalCategory = editingSubject?.slot_type || (editingSubject?.is_lab ? "P" : "L");
+    const categoryIsUnchanged = Boolean(editingSubject) && formData.slot_type === originalCategory;
+    const isLab = categoryIsUnchanged
+      ? Boolean(editingSubject?.is_lab)
+      : formData.slot_type === "P" || formData.slot_type === "T&P";
     try {
       await onSave({
         code: formData.code,
@@ -173,7 +199,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
   return (
     <div 
       onClick={handleClose}
-      className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200 motion-reduce:animate-none"
     >
       <div 
         ref={dialogRef}
@@ -182,7 +208,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
         aria-labelledby="curriculum-edit-title"
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-2xl bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-2xl shadow-2xl p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+        className="relative w-full max-w-2xl bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-2xl shadow-2xl p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 motion-reduce:animate-none my-auto max-h-[92vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
       >
         {/* MODAL HEADER WITH LIVE PREVIEW */}
         <div className="flex items-start justify-between pb-5 border-b border-slate-200 dark:border-slate-800">
@@ -255,13 +281,14 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
               {/* Course Code */}
               <div className="space-y-1.5 sm:col-span-1">
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                  Course Code <span className="text-red-500">*</span>
+                  Course Code <span className="text-red-600">*</span>
                 </label>
                 <div className="relative">
                   <Hash className="w-4 h-4 absolute left-3.5 top-3 text-slate-500 dark:text-slate-400" />
                   <input
                     type="text"
                     required
+                    maxLength={30}
                     placeholder="e.g. DS, AI, WT"
                     value={formData.code}
                     onChange={(e) => setFormData({ ...formData, code: e.target.value.toUpperCase() })}
@@ -273,7 +300,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
               {/* Full Course Title */}
               <div className="space-y-1.5 sm:col-span-2">
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                  Full Course Title <span className="text-red-500">*</span>
+                  Full Course Title <span className="text-red-600">*</span>
                 </label>
                 <div className="relative">
                   <BookOpen className="w-4 h-4 absolute left-3.5 top-3 text-slate-500 dark:text-slate-400" />
@@ -295,7 +322,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
               Pedagogy Slot Category & Delivery Type
             </label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5" aria-label="Pedagogy slot category">
               {[
                 {
                   type: "L",
@@ -324,10 +351,12 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
               ].map((item) => {
                 const isSelected = formData.slot_type === item.type;
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={item.type}
+                    aria-pressed={isSelected}
                     onClick={() => handleSelectSlotType(item.type as "L" | "P" | "T" | "T&P")}
-                    className={`p-3 rounded-2xl border transition-colors motion-reduce:transition-none cursor-pointer flex flex-col justify-between ${
+                    className={`p-3 rounded-2xl border transition-colors motion-reduce:transition-none cursor-pointer flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
                       isSelected
                         ? "bg-purple-50/90 dark:bg-purple-950/60 border-purple-600 dark:border-purple-500 ring-2 ring-purple-500/20 shadow-sm"
                         : "bg-slate-50/70 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600"
@@ -346,10 +375,22 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                     <span className="text-xs text-slate-500 dark:text-slate-400 mt-2 font-medium">
                       {item.desc}
                     </span>
-                  </div>
+                  </button>
                 );
               })}
             </div>
+            {editingSubject?.slot_type && !STANDARD_SLOT_TYPES.includes(editingSubject.slot_type as (typeof STANDARD_SLOT_TYPES)[number]) && (
+              <p role="status" className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-medium text-sky-900 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-200">
+                {SUPPORTED_SPECIAL_SLOT_TYPES.has(editingSubject.slot_type)
+                  ? `Saved catalog category “${editingSubject.slot_type}” is preserved unless you explicitly choose a standard category.`
+                  : `Unknown legacy category “${editingSubject.slot_type}” will be kept unchanged unless you explicitly choose a standard category.`}
+              </p>
+            )}
+            {categoryNeedsReview && !categoryConfirmed && (
+              <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+                The saved slot category, practical hours, and lab requirement disagree. Choose a category to resolve the conflict before saving. Lecture or tutorial clears practical hours; practical or combined requires lab delivery.
+              </p>
+            )}
           </div>
 
           {/* SECTION 3: L-T-P CREDIT DISTRIBUTION INTERACTIVE STEPPERS */}
@@ -404,7 +445,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
               <div className="space-y-2">
                 <div className="flex justify-between items-center text-xs">
                   <span className="font-bold text-slate-700 dark:text-slate-300">Tutorial (T) Hrs</span>
-                  <span className="font-semibold text-amber-600 dark:text-amber-400">{formData.tutorial_hours} h/wk</span>
+                  <span className="font-semibold text-amber-700 dark:text-amber-400">{formData.tutorial_hours} h/wk</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
@@ -504,7 +545,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
             <div className={`w-11 h-6 rounded-full transition-colors relative flex items-center p-0.5 shrink-0 ${
               formData.gpu_required ? "bg-purple-600" : "bg-slate-300 dark:bg-slate-700"
             }`}>
-              <div className={`w-5 h-5 rounded-full bg-white shadow-md transform transition-transform ${
+              <div className={`w-5 h-5 rounded-full bg-white shadow-md transform transition-transform motion-reduce:transition-none ${
                 formData.gpu_required ? "translate-x-5" : "translate-x-0"
               }`} />
             </div>
@@ -512,25 +553,25 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
 
           {/* MODAL FOOTER ACTIONS BAR */}
           {mutationError && (
-            <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+            <p ref={mutationErrorRef} role="alert" tabIndex={-1} className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
               {mutationError}
             </p>
           )}
 
-          <div className="flex items-center justify-between pt-5 border-t border-slate-200 dark:border-slate-800 gap-3">
+          <div className="flex flex-wrap items-center justify-between pt-5 border-t border-slate-200 dark:border-slate-800 gap-3">
             {editingSubject && onDelete ? (
               <button
                 type="button"
                 onClick={handleDelete}
                 disabled={isSaving || isDeleting}
-                className="px-4 py-2.5 bg-red-50 hover:bg-red-100 dark:bg-red-950/50 dark:hover:bg-red-900/60 text-red-600 dark:text-red-400 rounded-2xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors motion-reduce:transition-none border border-red-200 dark:border-red-900 shadow-sm hover:shadow-sm"
+                className="px-4 py-2.5 bg-red-50 hover:bg-red-100 dark:bg-red-950/50 dark:hover:bg-red-900/60 text-red-700 dark:text-red-400 rounded-2xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors motion-reduce:transition-none border border-red-200 dark:border-red-900 shadow-sm hover:shadow-sm"
               >
                 <Trash2 className="w-4 h-4" />
                 <span>{isDeleting ? "Deleting…" : "Delete Course"}</span>
               </button>
             ) : <div />}
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center justify-end gap-2.5">
               <button
                 type="button"
                 onClick={handleClose}
@@ -545,7 +586,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                 disabled={isSaving || isDeleting}
                 className="it-button it-button-primary"
               >
-                {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                {isSaving ? <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" /> : <Sparkles className="w-4 h-4" />}
                 <span>{isSaving ? "Saving…" : editingSubject ? "Update Course Specification" : "Register Master Course"}</span>
               </button>
             </div>

@@ -37,8 +37,15 @@ class AnalyticsService:
     @classmethod
     def _tenant_id(cls, db: AsyncSession) -> Optional[int]:
         from app.core.tenant_context import current_institution_id
-        inst_id = (getattr(db, "info", {}) or {}).get("institution_id") or current_institution_id()
-        return inst_id if (type(inst_id) is int and inst_id >= 1) else None
+        info = getattr(db, "info", None)
+        inst_id = info.get("institution_id") if isinstance(info, dict) else None
+        if inst_id is None:
+            inst_id = current_institution_id()
+        if inst_id is None:
+            return None
+        if type(inst_id) is not int or inst_id < 1:
+            raise ValueError("Analytics reads require a valid institution scope")
+        return inst_id
 
     @classmethod
     async def _resolve_version_id(cls, db: AsyncSession, version_id: Optional[int] = None) -> Optional[int]:
@@ -66,6 +73,37 @@ class AnalyticsService:
             q_latest = q_latest.filter(TimetableVersion.institution_id == tenant_id)
         res_latest = await db.execute(q_latest.order_by(TimetableVersion.id.desc()).limit(1))
         return res_latest.scalar()
+
+    @classmethod
+    async def _version_calendar_slot_ids(cls, db: AsyncSession, tenant_id: Optional[int], version_id: Optional[int]) -> Optional[list[int]]:
+        if tenant_id is None:
+            return None
+        if version_id is None:
+            from app.models.time_slot import TimeSlot
+            rows = (await db.execute(select(TimeSlot.id).where(
+                TimeSlot.institution_id == tenant_id,
+                TimeSlot.academic_year_id.is_(None),
+                TimeSlot.shift_code == "REGULAR",
+            ))).scalars().all()
+            return [int(value) for value in rows]
+        version = (await db.execute(select(TimetableVersion.period_config_snapshot).where(
+            TimetableVersion.id == version_id,
+            TimetableVersion.institution_id == tenant_id,
+        ))).scalar_one_or_none()
+        # Older analytics fixtures/versions sometimes carry a non-calendar
+        # policy blob in this column. Keep the pre-snapshot inventory behavior
+        # for those legacy records; v2 snapshots always go through integrity
+        # verification and explicit per-shift resolution below.
+        if isinstance(version, dict) and version.get("schema_version") != 2 \
+                and not version.get("shift_code") and not version.get("teaching_slots"):
+            return None
+        from app.services.version_calendar_scope import resolve_all_version_calendar_slots
+        rows = await resolve_all_version_calendar_slots(
+            db,
+            institution_id=tenant_id,
+            version_id=version_id,
+        )
+        return [int(row.id) for row in rows]
 
     @classmethod
     async def get_overview(cls, db: AsyncSession, version_id: Optional[int] = None) -> Dict[str, Any]:
@@ -100,6 +138,15 @@ class AnalyticsService:
             available_room_q = available_room_q.filter(Room.institution_id == tenant_id)
         available_room_res = await db.execute(available_room_q)
         available_rooms = int(available_room_res.scalar() or 0)
+
+        # Resolve the selected version's exact calendar once, then use those
+        # persisted slot IDs for both sides of the occupancy calculation. A
+        # same-tenant entry can still reference a slot from another academic
+        # year/shift when the database contains inconsistent legacy data.
+        calendar_slot_ids = (
+            await cls._version_calendar_slot_ids(db, tenant_id, vid)
+            if vid is not None else None
+        )
 
         # 4. Total Curriculum Subjects
         sub_q = select(func.count(Subject.id))
@@ -146,7 +193,7 @@ class AnalyticsService:
             )
             period_total = period_total_res.scalar()
             scheduled_periods = period_total if period_total is not None else 0
-            occupied_res = await db.execute(
+            occupied_stmt = (
                 select(Room.id, TimeSlot.day, TimeSlot.period, TimetableEntry.span_periods)
                 .join(TimetableEntry, TimetableEntry.room_id == Room.id)
                 .join(TimeSlot, TimetableEntry.time_slot_id == TimeSlot.id)
@@ -158,6 +205,11 @@ class AnalyticsService:
                     Room.is_available == True,
                 )
             )
+            if calendar_slot_ids is not None:
+                occupied_stmt = occupied_stmt.filter(
+                    TimeSlot.id.in_(calendar_slot_ids or [-1])
+                )
+            occupied_res = await db.execute(occupied_stmt)
             occupied_room_period_keys: set[Tuple[int, str, int]] = set()
             for room_id, day, period, span in occupied_res.all():
                 if period is not None:
@@ -167,10 +219,17 @@ class AnalyticsService:
                     )
             occupied_room_periods = len(occupied_room_period_keys)
 
-        # 6. Room utilization against the actual persisted tenant calendar.
-        calendar_slot_count = await db.scalar(
-            select(func.count(TimeSlot.id)).filter(TimeSlot.period.is_not(None), TimeSlot.is_blocked == False, TimeSlot.institution_id == tenant_id)
+        # 6. Room utilization against the selected version's persisted calendar.
+        # A tenant can have calendars for several academic years and shifts;
+        # counting all of them inflates the denominator for a single version.
+        calendar_slots_stmt = select(func.count(TimeSlot.id)).filter(
+            TimeSlot.period.is_not(None),
+            TimeSlot.is_blocked == False,
+            TimeSlot.institution_id == tenant_id,
         )
+        if calendar_slot_ids is not None:
+            calendar_slots_stmt = calendar_slots_stmt.filter(TimeSlot.id.in_(calendar_slot_ids or [-1]))
+        calendar_slot_count = await db.scalar(calendar_slots_stmt)
         max_possible_slots = available_rooms * (calendar_slot_count or 0)
         occupancy_rate = (
             round((occupied_room_periods / max_possible_slots) * 100, 1)
@@ -179,7 +238,7 @@ class AnalyticsService:
         )
 
         # Calculate SL/EL protected hours dynamically from 4th-year entries
-        slel_res = await db.execute(
+        slel_stmt = (
             select(func.sum(TimetableEntry.span_periods))
             .join(Section, TimetableEntry.section_id == Section.id)
             .join(TimeSlot, TimetableEntry.time_slot_id == TimeSlot.id)
@@ -193,6 +252,9 @@ class AnalyticsService:
                 TimetableEntry.entry_type == "SL_EL",
             )
         )
+        if calendar_slot_ids is not None:
+            slel_stmt = slel_stmt.filter(TimeSlot.id.in_(calendar_slot_ids or [-1]))
+        slel_res = await db.execute(slel_stmt)
         sl_el_value = slel_res.scalar()
         sl_el_hours = sl_el_value if vid is not None and sl_el_value is not None else None
 
@@ -234,6 +296,7 @@ class AnalyticsService:
     ) -> Dict[str, Any]:
         """Domain 1: Physical Space, Venue Capacity Fit & 6x8 Period Heatmap."""
         vid = await cls._resolve_version_id(db, version_id)
+        calendar_slot_ids = await cls._version_calendar_slot_ids(db, cls._tenant_id(db), vid)
 
         # Keep full inventory counts, but use only currently available rooms in
         # occupancy denominators and occupied-room utilization.
@@ -288,6 +351,7 @@ class AnalyticsService:
             if scheduled_entries == 0
             else "PARTIAL" if roomless_entries else "MEASURED"
         )
+        has_room_occupancy_evidence = room_assigned_entries > 0
 
         # Scatter Fit: Section Strength vs Room Capacity
         scatter_data = []
@@ -348,14 +412,19 @@ class AnalyticsService:
             if r_code in gpu_hours or room.gpu_capable:
                 gpu_hours[r_code] = gpu_hours.get(r_code, 0) + 1
 
-        # Build heatmap coordinates from this tenant's persisted calendar.
-        calendar_res = await db.execute(
-            select(TimeSlot.day, TimeSlot.period)
-            .filter(TimeSlot.period.is_not(None), TimeSlot.is_blocked == False, TimeSlot.institution_id == tenant_id)
-            .distinct()
-            .order_by(TimeSlot.day, TimeSlot.period)
-        )
-        calendar_coordinates = calendar_res.all()
+        # A calendar grid alone is not occupancy evidence. Do not report every
+        # slot as 0% occupied when this version has no room-assigned entries.
+        if has_room_occupancy_evidence:
+            calendar_res = await db.execute(
+                select(TimeSlot.day, TimeSlot.period)
+                .filter(TimeSlot.period.is_not(None), TimeSlot.is_blocked == False, TimeSlot.institution_id == tenant_id)
+                .filter(TimeSlot.id.in_(calendar_slot_ids) if calendar_slot_ids is not None else True)
+                .distinct()
+                .order_by(TimeSlot.day, TimeSlot.period)
+            )
+            calendar_coordinates = calendar_res.all()
+        else:
+            calendar_coordinates = []
         periods_by_day: Dict[str, List[int]] = {}
         for day, period in calendar_coordinates:
             periods_by_day.setdefault(str(day), []).append(int(period))
@@ -408,7 +477,11 @@ class AnalyticsService:
             b_cap = sum(r.capacity for r in b_rooms) if all(r.capacity is not None for r in b_rooms) else None
             b_hours = block_hours.get(b, 0)
             max_b_slots = len(b_available_rooms) * len(calendar_coordinates)
-            b_occ = round((b_hours / max_b_slots) * 100, 1) if max_b_slots else None
+            b_occ = (
+                round((b_hours / max_b_slots) * 100, 1)
+                if has_room_occupancy_evidence and max_b_slots
+                else None
+            )
 
             building_blocks.append({
                 "name": b,
@@ -453,6 +526,7 @@ class AnalyticsService:
     ) -> Dict[str, Any]:
         """Domain 2: Faculty Workload, AICTE Cadre Ceilings, Fatigue & Diurnal Curve."""
         vid = await cls._resolve_version_id(db, version_id)
+        calendar_slot_ids = await cls._version_calendar_slot_ids(db, cls._tenant_id(db), vid)
         tenant_id = cls._tenant_id(db)
         version_entry_count = (
             (await db.scalar(select(func.count(TimetableEntry.id)).filter(TimetableEntry.timetable_version_id == vid, TimetableEntry.institution_id == tenant_id)) or 0)
@@ -616,7 +690,10 @@ class AnalyticsService:
 
         # Daily Fatigue Histogram (SC-02)
         fatigue_by_day = []
-        day_res = await db.execute(select(TimeSlot.day).filter(TimeSlot.institution_id == tenant_id).distinct().order_by(TimeSlot.day))
+        day_stmt = select(TimeSlot.day).filter(TimeSlot.institution_id == tenant_id)
+        if calendar_slot_ids is not None:
+            day_stmt = day_stmt.filter(TimeSlot.id.in_(calendar_slot_ids))
+        day_res = await db.execute(day_stmt.distinct().order_by(TimeSlot.day))
         days_order = [str(row[0]) for row in day_res.all()]
         for d in days_order:
             light, moderate, heavy, overload = 0, 0, 0, 0
@@ -644,7 +721,10 @@ class AnalyticsService:
 
         # Diurnal Teaching Curve (HC-11 Verification)
         diurnal_curve = []
-        periods_res = await db.execute(select(TimeSlot.period).filter(TimeSlot.period.is_not(None), TimeSlot.institution_id == tenant_id).distinct().order_by(TimeSlot.period))
+        periods_stmt = select(TimeSlot.period).filter(TimeSlot.period.is_not(None), TimeSlot.institution_id == tenant_id)
+        if calendar_slot_ids is not None:
+            periods_stmt = periods_stmt.filter(TimeSlot.id.in_(calendar_slot_ids))
+        periods_res = await db.execute(periods_stmt.distinct().order_by(TimeSlot.period))
         periods = [int(row[0]) for row in periods_res.all()]
         for p in periods:
             p_counts = period_cadre_counts.get(p, {"Senior Leadership": 0, "Faculty / Lab Instructors": 0})
@@ -798,7 +878,7 @@ class AnalyticsService:
             {
                 "code": "HC-10",
                 "name": "4th Year SL/EL Protection",
-                "window": "Mon-Sat P1-P2 & Sat P6-P8",
+                "window": "P1-P2 Monday-Saturday (12 single periods)",
                 "status": "NOT_EVALUATED",
                 "satisfied": None,
                 "definition_status": "PROPOSED_UNAPPROVED",
@@ -860,6 +940,7 @@ class AnalyticsService:
         """Domain 4: Student Diurnal Rhythm, Cognitive Load & Campus Transit."""
         vid = await cls._resolve_version_id(db, version_id)
         tenant_id = cls._tenant_id(db)
+        calendar_slot_ids = await cls._version_calendar_slot_ids(db, tenant_id, vid)
         version_entry_count = (
             (await db.scalar(select(func.count(TimetableEntry.id)).filter(TimetableEntry.timetable_version_id == vid, TimetableEntry.institution_id == tenant_id)) or 0)
             if vid is not None else 0
@@ -915,6 +996,7 @@ class AnalyticsService:
         calendar_days_result = await db.execute(
             select(TimeSlot.day, TimeSlot.period)
             .filter(TimeSlot.period.is_not(None), TimeSlot.is_blocked == False, TimeSlot.institution_id == tenant_id)
+            .filter(TimeSlot.id.in_(calendar_slot_ids) if calendar_slot_ids is not None else True)
             .distinct()
         )
         available_by_day: Dict[str, set[int]] = {}
@@ -1009,13 +1091,9 @@ class AnalyticsService:
         # Keep all versions; filtering to hard-coded labels hides evidence.
 
         # 2. 15 Hard + 12 Soft Constraint Compliance Radar for active version
-        curr_clashes_res = await db.execute(
-            select(ClashReport.clash_type, func.count(ClashReport.id))
-            .filter(ClashReport.timetable_version_id == vid, ClashReport.institution_id == tenant_id)
-            .filter(ClashReport.institution_id == tenant_id)
-            .group_by(ClashReport.clash_type)
-        )
-        curr_clash_dict = dict(curr_clashes_res.all())
+        # Reuse the tenant-scoped grouped aggregate above instead of issuing a
+        # second query for the selected version's rows.
+        curr_clash_dict = clash_by_v.get(vid, {})
         constraint_radar = [
             {"constraint": rule_code, "name": name, "score": None,
              "violations": curr_clash_dict.get(clash_type), "type": "Hard",

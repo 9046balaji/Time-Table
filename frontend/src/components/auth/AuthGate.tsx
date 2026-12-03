@@ -8,6 +8,14 @@ import { getApiBaseUrl } from '@/lib/api';
 type GateState = 'checking' | 'signed-out' | 'signed-in';
 type LoginResponse = { access_token: string };
 
+const QUICK_SIGN_IN = {
+  collegeA: { username: 'demo@local.test', password: 'Demo123!' },
+  collegeB: {
+    username: 'collegeb.admin.b97d07a56f@demo.local',
+    password: 'A7htl6VU45xFhHnij6Ccca8Dp5N9OPKl',
+  },
+} as const;
+
 async function getErrorDetail(response: Response): Promise<string | null> {
   try {
     const payload: unknown = await response.json();
@@ -138,20 +146,36 @@ export function AuthGate({ children }: { children: ReactNode }) {
         </p>
 
         <form className="mt-7 space-y-5" onSubmit={handleSubmit}>
-          <div className="flex items-center justify-between rounded-xl border border-blue-100 bg-blue-50/80 p-3 text-xs text-blue-900 dark:border-blue-900/50 dark:bg-blue-950/30 dark:text-blue-200">
-            <div>
-              <span className="font-semibold text-blue-950 dark:text-blue-100">Quick Sign-in:</span> demo@local.test · Demo123!
+          <div className="space-y-3 rounded-xl border border-blue-100 bg-blue-50/80 p-3 text-xs text-blue-900 dark:border-blue-900/50 dark:bg-blue-950/30 dark:text-blue-200">
+            <p className="font-semibold text-blue-950 dark:text-blue-100">Quick Sign-in</p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                aria-label="Fill College A demo login"
+                onClick={() => {
+                  setUsername(QUICK_SIGN_IN.collegeA.username);
+                  setPassword(QUICK_SIGN_IN.collegeA.password);
+                }}
+                className="min-h-11 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 dark:bg-blue-500 dark:hover:bg-blue-400"
+              >
+                College A demo
+              </button>
+              <button
+                type="button"
+                aria-label="Fill College B admin login"
+                onClick={() => {
+                  setUsername(QUICK_SIGN_IN.collegeB.username);
+                  setPassword(QUICK_SIGN_IN.collegeB.password);
+                }}
+                className="min-h-11 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 dark:bg-blue-500 dark:hover:bg-blue-400"
+              >
+                College B admin
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setUsername('demo@local.test');
-                setPassword('Demo123!');
-              }}
-              className="rounded-lg bg-blue-600 px-2.5 py-1 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400"
-            >
-              Reset
-            </button>
+            <div className="space-y-1 break-all text-[11px] leading-4">
+              <p><span className="font-semibold">College A:</span> {QUICK_SIGN_IN.collegeA.username} · {QUICK_SIGN_IN.collegeA.password}</p>
+              <p><span className="font-semibold">College B:</span> {QUICK_SIGN_IN.collegeB.username} · {QUICK_SIGN_IN.collegeB.password}</p>
+            </div>
           </div>
 
           {error && (

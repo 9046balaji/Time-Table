@@ -44,10 +44,31 @@ def test_dst_nonexistent_wall_time_moves_forward_by_gap():
     assert (local.hour, local.minute) == (3, 30)
 
 
+def test_dst_gap_is_resolved_before_checking_whether_this_weeks_run_is_due():
+    # On spring-forward Sunday, 02:30 resolves to 03:30. At 03:00 local this
+    # occurrence is still in the future and must not be skipped a full week.
+    now = datetime(2026, 3, 8, 7, 0, tzinfo=timezone.utc)
+    result = next_occurrence(now, "weekly", 6, None, time(2, 30), "America/New_York")
+    local = result.astimezone(ZoneInfo("America/New_York"))
+    assert result == datetime(2026, 3, 8, 7, 30, tzinfo=timezone.utc)
+    assert (local.hour, local.minute) == (3, 30)
+
+
 def test_dst_ambiguous_wall_time_uses_first_fold():
     now = datetime(2026, 10, 1, tzinfo=timezone.utc)
     result = next_occurrence(now, "weekly", 6, None, time(1, 30), "America/New_York")
     local = result.astimezone(ZoneInfo("America/New_York"))
+    assert local.fold == 0
+
+
+def test_dst_second_fold_does_not_return_the_already_passed_first_fold():
+    # 01:15 fold=1 is 06:15 UTC. The weekly 01:30 fold=0 occurrence was at
+    # 05:30 UTC, so the next run must be the following Sunday.
+    now = datetime(2026, 11, 1, 6, 15, tzinfo=timezone.utc)
+    result = next_occurrence(now, "weekly", 6, None, time(1, 30), "America/New_York")
+    local = result.astimezone(ZoneInfo("America/New_York"))
+    assert result > now
+    assert local.date().isoformat() == "2026-11-08"
     assert local.fold == 0
 
 
@@ -83,6 +104,30 @@ def test_delivery_period_has_tenant_schedule_unique_constraint():
     constraints = [constraint for constraint in AnalyticsReportDelivery.__table__.constraints if constraint.name == "uq_analytics_report_deliveries_period"]
     assert len(constraints) == 1
     assert tuple(column.name for column in constraints[0].columns) == ("institution_id", "schedule_id", "period_key")
+
+
+def test_analytics_report_metadata_preserves_migration_integrity_guards_and_worker_indexes():
+    from app.models.analytics_report_schedule import AnalyticsReportDelivery, AnalyticsReportSchedule
+
+    schedule_checks = {
+        constraint.name: str(constraint.sqltext)
+        for constraint in AnalyticsReportSchedule.__table__.constraints
+        if constraint.__class__.__name__ == "CheckConstraint"
+    }
+    delivery_checks = {
+        constraint.name: str(constraint.sqltext)
+        for constraint in AnalyticsReportDelivery.__table__.constraints
+        if constraint.__class__.__name__ == "CheckConstraint"
+    }
+    assert "schedule_revision > 0" in schedule_checks.values()
+    for column in ("recipient_count", "delivered_count", "failed_count", "attempt_count"):
+        assert f"{column} >= 0" in delivery_checks.values()
+
+    schedule_indexes = {index.name for index in AnalyticsReportSchedule.__table__.indexes}
+    delivery_indexes = {index.name for index in AnalyticsReportDelivery.__table__.indexes}
+    assert "ix_analytics_report_schedules_institution" in schedule_indexes
+    assert "ix_analytics_report_schedules_due" in schedule_indexes
+    assert "ix_analytics_report_deliveries_due" in delivery_indexes
 
 
 @pytest.mark.asyncio

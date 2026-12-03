@@ -11,12 +11,13 @@
   --color-success:        #059669;   /* No-clash green */
   --color-warning:        #D97706;   /* Soft constraint amber */
   --color-danger:         #DC2626;   /* Hard constraint clash red */
+  --color-danger-text:    #B91C1C;   /* Text-safe danger red on light surfaces */
   --color-surface:        #F6F9FC;   /* Page background */
   --color-card:           #FFFFFF;
   --color-border:         #E3E8EE;
   --color-border-subtle:  #EEF2F7;
   --color-text-primary:   #0D253D;
-  --color-text-muted:     #64748D;
+  --color-text-muted:     #64738B;   /* 4.55:1 on the default page surface */
   --color-outcome-surface: var(--color-surface);
   --color-outcome-border:  var(--color-border);
   --color-outcome-text:    var(--color-text-primary);
@@ -73,6 +74,7 @@
   --color-border-subtle:  #18191B;
   --color-text-primary:   #F7F8F8;
   --color-text-muted:     #8A8F98;
+  --color-danger-text:    #F87171;   /* Text-safe danger red on dark surfaces */
   --color-outcome-surface: var(--color-surface);
   --color-outcome-border:  var(--color-border);
   --color-outcome-text:    var(--color-text-primary);

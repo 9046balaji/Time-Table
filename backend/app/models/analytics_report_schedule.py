@@ -54,6 +54,7 @@ class AnalyticsReportSchedule(BaseModel):
         CheckConstraint("frequency IN ('weekly','monthly')", name="ck_analytics_report_schedules_frequency"),
         CheckConstraint("channel = 'EMAIL'", name="ck_analytics_report_schedules_channel"),
         CheckConstraint("status IN ('PAUSED','ACTIVE','DELETED')", name="ck_analytics_report_schedules_status"),
+        CheckConstraint("schedule_revision > 0", name="analytics_report_schedules_schedule_revision_check"),
         CheckConstraint(
             "((frequency = 'weekly' AND day_of_week BETWEEN 0 AND 6 AND day_of_month IS NULL) "
             "OR (frequency = 'monthly' AND day_of_month BETWEEN 1 AND 28 AND day_of_week IS NULL))",
@@ -65,10 +66,15 @@ class AnalyticsReportSchedule(BaseModel):
             name="ck_analytics_report_schedules_version_scope",
         ),
         Index(
+            "ix_analytics_report_schedules_institution",
+            "institution_id",
+        ),
+        Index(
             "ix_analytics_report_schedules_due",
             "status",
             "next_run_at",
             postgresql_where=text("status = 'ACTIVE'"),
+            sqlite_where=text("status = 'ACTIVE'"),
         ),
     )
 
@@ -130,5 +136,16 @@ class AnalyticsReportDelivery(BaseModel):
             "status IN ('PENDING','SENDING','SENT','PARTIAL','FAILED','SKIPPED','UNKNOWN')",
             name="ck_analytics_report_deliveries_status",
         ),
+        CheckConstraint("recipient_count >= 0", name="analytics_report_deliveries_recipient_count_check"),
+        CheckConstraint("delivered_count >= 0", name="analytics_report_deliveries_delivered_count_check"),
+        CheckConstraint("failed_count >= 0", name="analytics_report_deliveries_failed_count_check"),
+        CheckConstraint("attempt_count >= 0", name="analytics_report_deliveries_attempt_count_check"),
         Index("ix_analytics_report_deliveries_schedule", "institution_id", "schedule_id", "created_at"),
+        Index(
+            "ix_analytics_report_deliveries_due",
+            "status",
+            "claimed_at",
+            postgresql_where=text("status IN ('PENDING', 'SENDING')"),
+            sqlite_where=text("status IN ('PENDING', 'SENDING')"),
+        ),
     )

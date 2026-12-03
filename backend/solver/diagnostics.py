@@ -69,7 +69,7 @@ def build_status_demotion_reasons(
         conflict_examples.append({
             "rule_id": str(conflict.get("rule_id") or "HC-10")[:80],
             "day": str(conflict.get("day") or "")[:8],
-            "window_periods": [max(1, min(8, int(period))) for period in
+            "window_periods": [max(1, min(16, int(period))) for period in
                                conflict.get("window_periods", [])[:4]],
             "prior_committed_count": max(0, int(conflict.get("prior_committed_count") or 0)),
             "max_allowed": max(0, int(conflict.get("max_allowed") or 0)),

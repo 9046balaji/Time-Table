@@ -774,9 +774,11 @@ class ConstraintRules:
         Library classes must NOT come first (Period 1 banned).
         Self-Learning (SL) classes must NOT come first for Years 1-3 and PG/BS (Period 1 banned).
         In 4th Year, SL/EL is explicitly designated for P1-P2 (HC-10) and is permitted.
-        Named exception: IV DS Thursday P1 (TSAF)."""
+        Named exception: IV DS Thursday P1 (TSAF), except where Year-4 HC-10 reserves the period for SL/EL."""
         if period == 1:
-            if section_name and cls.is_named_blank_morning_exception(section_name, day, period, subject_code):
+            is_senior = is_4th_year or (section_name and cls.is_blank_morning_cohort(section_name))
+            if (not is_senior and section_name
+                    and cls.is_named_blank_morning_exception(section_name, day, period, subject_code)):
                 return True
             if cls.is_oe_subject(subject_code, subject_type, name):
                 return False
@@ -790,20 +792,12 @@ class ConstraintRules:
     def check_4th_year_slel_slot_protection(
         cls, day: str, period: int, subject_code: Optional[str], is_4th_year: bool = False, section_name: Optional[str] = None
     ) -> bool:
-        """HC-13 / HC-10 / Rule G9: 4th Year & PG SL/EL Fixed Block Protection (P1-P2 MON-SAT, SAT P6-P8)."""
+        """HC-10: Year-4 SL/EL occupies P1-P2 on each of the six teaching days."""
         is_senior = is_4th_year or (section_name and cls.is_blank_morning_cohort(section_name))
         if not is_senior:
             return True
         if not cls.is_constraint_active("HC-10", default=True):
             return True
-
-        # Rule G8: Named exception for IV DS Thursday P1
-        if section_name and cls.is_named_blank_morning_exception(section_name, day, period, subject_code):
-            return True
-
-        cfg = cls.get_slel_config()
-        base_periods = cfg.get("periods", [1, 2])
-        sat_periods = cfg.get("sat_periods", [6, 7, 8])
 
         code_norm = cls.normalize_string(subject_code)
         is_slel_code = (
@@ -811,12 +805,14 @@ class ConstraintRules:
             or code_norm in ("SL", "EL")
         )
 
-        # Rule Gap 8 / Action List 18: IV AIML-E has 7 confirmed empirical SL blocks across the week
-        sec_norm = cls.normalize_string(section_name) if section_name else ""
-        sec_tokens = set(re.sub(r"[-_/.,]", " ", sec_norm).split())
-        is_iv_aiml_e = "IV" in sec_tokens and "AIML" in sec_tokens and "E" in sec_tokens
-        if is_iv_aiml_e and is_slel_code:
-            return True
+        # The Year-4 contract is fixed to the first two periods of every day.
+        # Keep the older split window only for other senior blank-morning cohorts.
+        if is_4th_year:
+            return period in (1, 2) if is_slel_code else period not in (1, 2)
+
+        cfg = cls.get_slel_config()
+        base_periods = cfg.get("periods", [1, 2])
+        sat_periods = cfg.get("sat_periods", [6, 7, 8])
 
         if not is_slel_code:
             # HC-10: Regular subjects banned from P1-P2 in senior cohorts (unless explicitly whitelisted)
@@ -825,7 +821,9 @@ class ConstraintRules:
             return True
 
         day_norm = cls.normalize_string(day)
-        is_allowed_period = (period in base_periods) or (day_norm in ("SAT", "SATURDAY") and period in sat_periods)
+        is_allowed_period = (period in base_periods) or (
+            day_norm in ("SAT", "SATURDAY") and period in sat_periods
+        )
         if not is_allowed_period:
             return False
         return True

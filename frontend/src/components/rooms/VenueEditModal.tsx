@@ -47,9 +47,9 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
   const [formData, setFormData, resetForm] = useDirtyForm({
     code: "",
     room_type: "classroom",
-    capacity: 66,
+    capacity: 60,
     floor: "6",
-    block: "Aryabhatta Bhavan / U-Block",
+    block: "U-Block",
     gpu_capable: false,
     is_available: true,
     aliases: ""
@@ -67,7 +67,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
         room_type: editingRoom.room_type || editingRoom.type || "classroom",
         capacity: editingRoom.capacity ?? 60,
         floor: String(editingRoom.floor || "6"),
-        block: editingRoom.block || "Aryabhatta Bhavan / U-Block",
+        block: editingRoom.block || "U-Block",
         gpu_capable: editingRoom.gpu_capable ?? false,
         is_available: editingRoom.is_available ?? true,
         aliases: (editingRoom.aliases || []).join(", ")
@@ -76,9 +76,9 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
       resetForm({
         code: "",
         room_type: "classroom",
-        capacity: 66,
+        capacity: 60,
         floor: "6",
-        block: "Aryabhatta Bhavan / U-Block",
+        block: "U-Block",
         gpu_capable: false,
         is_available: true,
         aliases: ""
@@ -118,7 +118,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
   return (
     <div 
       onClick={closeWhenIdle}
-      className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200 motion-reduce:animate-none"
     >
       <div 
         ref={dialogRef}
@@ -127,7 +127,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
         aria-labelledby="venue-edit-title"
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-2xl bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-2xl shadow-2xl p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+        className="relative w-full max-w-2xl bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-2xl shadow-2xl p-4 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 motion-reduce:animate-none my-auto max-h-[92vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
       >
         {/* MODAL HEADER WITH LIVE PREVIEW */}
         <div className="flex items-start justify-between pb-5 border-b border-slate-200 dark:border-slate-800">
@@ -181,7 +181,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
             onClick={closeWhenIdle}
             disabled={isSaving || isDeleting}
             aria-label="Close modal"
-            className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+            className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 flex items-center justify-center transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
           >
             <X className="w-4 h-4" />
           </button>
@@ -201,7 +201,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
               {/* Room Code */}
               <div className="space-y-1.5">
                 <label htmlFor="venue-code" className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                  Room Code <span className="text-red-500">*</span>
+                  Room Code <span className="text-red-600">*</span>
                 </label>
                 <div className="relative">
                   <Hash className="w-4 h-4 absolute left-3.5 top-3 text-slate-500 dark:text-slate-400" />
@@ -334,13 +334,42 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
                   <div
                     key={item.type}
                     role="radio"
-                    tabIndex={0}
+                    data-room-type={item.type}
+                    tabIndex={isSelected ? 0 : -1}
                     aria-checked={isSelected}
                     onClick={() => handleSelectRoomType(item.type)}
                     onKeyDown={(event) => {
                       if (event.key === "Enter" || event.key === " ") {
                         event.preventDefault();
                         handleSelectRoomType(item.type);
+                        return;
+                      }
+
+                      const radioCards = Array.from(
+                        event.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="radio"]') || [],
+                      );
+                      const currentIndex = radioCards.indexOf(event.currentTarget);
+                      if (currentIndex < 0 || radioCards.length === 0) return;
+
+                      let nextIndex: number | null = null;
+                      if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+                        nextIndex = (currentIndex + 1) % radioCards.length;
+                      } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+                        nextIndex = (currentIndex - 1 + radioCards.length) % radioCards.length;
+                      } else if (event.key === "Home") {
+                        nextIndex = 0;
+                      } else if (event.key === "End") {
+                        nextIndex = radioCards.length - 1;
+                      }
+
+                      if (nextIndex !== null) {
+                        event.preventDefault();
+                        const nextRadio = radioCards[nextIndex];
+                        const nextType = nextRadio.dataset.roomType;
+                        if (nextType) {
+                          handleSelectRoomType(nextType);
+                          nextRadio.focus();
+                        }
                       }
                     }}
                     className={`p-3.5 rounded-2xl border transition-colors motion-reduce:transition-none cursor-pointer flex flex-col justify-between ${
@@ -388,7 +417,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
                 <Users className="w-4 h-4 text-teal-600 dark:text-teal-400" />
                 <span>Seating Capacity & Section Suitability</span>
               </div>
-              <span className="font-semibold text-xs text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/80 px-2.5 py-0.5 rounded-lg border border-emerald-200 dark:border-emerald-800">
+              <span className="font-semibold text-xs text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/80 px-2.5 py-0.5 rounded-lg border border-emerald-200 dark:border-emerald-800">
                 {formData.capacity} Seats Allotted
               </span>
             </div>
@@ -397,25 +426,29 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
               <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => setFormData({ ...formData, capacity: Math.max(10, formData.capacity - 2) })}
-                  className="w-8 h-8 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center font-bold text-xs hover:bg-slate-100 cursor-pointer"
+                  aria-label="Decrease venue seating capacity"
+                  disabled={formData.capacity <= 1}
+                  onClick={() => setFormData({ ...formData, capacity: Math.max(1, formData.capacity - 1) })}
+                  className="w-8 h-8 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center font-bold text-xs hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                 >
                   -
                 </button>
                 <input
                   type="range"
                   aria-label="Venue seating capacity"
-                  min={20}
-                  max={500}
-                  step={2}
+                  min={1}
+                  max={5000}
+                  step={1}
                   value={formData.capacity}
                   onChange={(e) => setFormData({ ...formData, capacity: Number(e.target.value) })}
                   className="flex-1 h-2 bg-slate-200 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-emerald-600"
                 />
                 <button
                   type="button"
-                  onClick={() => setFormData({ ...formData, capacity: Math.min(500, formData.capacity + 2) })}
-                  className="w-8 h-8 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center font-bold text-xs hover:bg-slate-100 cursor-pointer"
+                  aria-label="Increase venue seating capacity"
+                  disabled={formData.capacity >= 5000}
+                  onClick={() => setFormData({ ...formData, capacity: Math.min(5000, formData.capacity + 1) })}
+                  className="w-8 h-8 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center font-bold text-xs hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                 >
                   +
                 </button>
@@ -468,6 +501,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
                 <input
                   aria-label="Venue floor"
                   type="text"
+                  maxLength={10}
                   placeholder="e.g. 6, 2, AFTF, Ground"
                   value={formData.floor}
                   onChange={(e) => setFormData({ ...formData, floor: e.target.value })}
@@ -572,14 +606,14 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
             {editingRoom && onDelete ? (
               confirmingDelete ? (
                 <div className="flex items-center gap-2" role="group" aria-label="Confirm venue deletion">
-                  <button type="button" disabled={isSaving || isDeleting} onClick={() => setConfirmingDelete(false)} className="inline-flex min-h-10 items-center rounded-lg border border-slate-200 px-3 text-sm font-semibold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200">Keep Venue</button>
-                  <button type="button" disabled={isSaving || isDeleting} onClick={() => void handleDelete()} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-red-300 bg-red-50 px-3 text-sm font-semibold text-red-700 disabled:opacity-50 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
-                    {isDeleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                  <button type="button" disabled={isSaving || isDeleting} onClick={() => setConfirmingDelete(false)} className="inline-flex min-h-10 items-center rounded-lg border border-slate-200 px-3 text-sm font-semibold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]">Keep Venue</button>
+                  <button type="button" disabled={isSaving || isDeleting} onClick={() => void handleDelete()} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-red-300 bg-red-50 px-3 text-sm font-semibold text-red-700 disabled:opacity-50 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500">
+                    {isDeleting ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : <Trash2 className="h-4 w-4" />}
                     {isDeleting ? 'Deleting…' : 'Confirm delete'}
                   </button>
                 </div>
               ) : (
-                <button type="button" disabled={isSaving || isDeleting} onClick={() => setConfirmingDelete(true)} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-red-200 px-3 text-sm font-semibold text-red-700 disabled:opacity-50 dark:border-red-900 dark:text-red-300">
+                <button type="button" disabled={isSaving || isDeleting} onClick={() => setConfirmingDelete(true)} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-red-200 px-3 text-sm font-semibold text-red-700 disabled:opacity-50 dark:border-red-900 dark:text-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500">
                   <Trash2 className="h-4 w-4" />Delete Venue
                 </button>
               )
@@ -590,7 +624,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
                 type="button"
                 onClick={closeWhenIdle}
                 disabled={isSaving || isDeleting}
-                className="px-5 py-2.5 border border-slate-200 dark:border-slate-700 rounded-2xl text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+                className="px-5 py-2.5 border border-slate-200 dark:border-slate-700 rounded-2xl text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
               >
                 Cancel
               </button>
@@ -600,7 +634,7 @@ export const VenueEditModal: React.FC<VenueEditModalProps> = ({
                 disabled={isSaving || isDeleting}
                 className="it-button it-button-primary"
               >
-                {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                {isSaving ? <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" /> : <Sparkles className="w-4 h-4" />}
                 <span>{isSaving ? "Saving venue…" : editingRoom ? "Update Venue Specifications" : "Register Master Venue"}</span>
               </button>
             </div>

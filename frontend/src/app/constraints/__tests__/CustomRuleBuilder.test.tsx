@@ -57,4 +57,67 @@ describe('CustomRuleBuilder', () => {
     expect(JSON.parse(onChange.mock.calls[0][0]).day).toBe('SUN');
     expect(JSON.parse(onChange.mock.calls[1][0]).period).toBe(12);
   });
+
+  it('preserves P9-P16 when saving allowed-period and daily-cap rules', () => {
+    const windowChange = vi.fn();
+    render(
+      <CustomRuleBuilder
+        parametersJson={JSON.stringify({ kind: 'time_window', section: 'II CSE-A', allowed_days: ['MON'] })}
+        ruleType="HARD"
+        onChange={windowChange}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'P12' }));
+    expect(JSON.parse(windowChange.mock.calls[0][0]).allowed_periods).toEqual([12]);
+  });
+
+  it('preserves daily caps through P16 and exposes compiler-supported year levels', () => {
+    const onChange = vi.fn();
+    render(
+      <CustomRuleBuilder
+        parametersJson={JSON.stringify({ kind: 'max_daily_periods', section: 'II CSE-A', max_periods: 3 })}
+        ruleType="HARD"
+        onChange={onChange}
+      />
+    );
+
+    fireEvent.change(screen.getByLabelText(/Max Periods Per Day/i), { target: { value: '16' } });
+    expect(JSON.parse(onChange.mock.calls[0][0]).max_periods).toBe(16);
+
+    fireEvent.change(screen.getByLabelText('Year Level'), { target: { value: '8' } });
+    expect(JSON.parse(onChange.mock.calls[1][0]).year_level).toBe(8);
+  });
+
+  it('offers tenant-loaded faculty names for preference and availability rules while allowing custom text', () => {
+    const onChange = vi.fn();
+    const view = render(
+      <CustomRuleBuilder
+        parametersJson={JSON.stringify({ kind: 'prefer_day', faculty_name: 'Dr. Rao', allowed_days: ['MON'] })}
+        ruleType="SOFT"
+        facultyNames={['Dr. Rao', 'Prof. Example']}
+        onChange={onChange}
+      />
+    );
+
+    const facultyField = screen.getByLabelText(/Faculty Name/i);
+    expect(facultyField).toHaveAttribute('list');
+    const listId = facultyField.getAttribute('list');
+    const suggestedNames = Array.from(document.querySelectorAll(`#${listId} option`)).map((option) => option.getAttribute('value'));
+    expect(suggestedNames).toEqual(['Dr. Rao', 'Prof. Example']);
+    fireEvent.change(facultyField, { target: { value: 'Prof. Example' } });
+    const selectedJson = onChange.mock.calls.at(-1)![0] as string;
+    expect(JSON.parse(selectedJson).faculty_name).toBe('Prof. Example');
+    view.rerender(
+      <CustomRuleBuilder
+        parametersJson={selectedJson}
+        ruleType="SOFT"
+        facultyNames={['Dr. Rao', 'Prof. Example']}
+        onChange={onChange}
+      />
+    );
+    expect(screen.getByLabelText(/Faculty Name/i)).toHaveValue('Prof. Example');
+    fireEvent.change(screen.getByLabelText(/Faculty Name/i), { target: { value: 'New Faculty Name' } });
+    expect(JSON.parse(onChange.mock.calls.at(-1)![0]).faculty_name).toBe('New Faculty Name');
+  });
 });

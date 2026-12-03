@@ -86,9 +86,15 @@ def _expected_frozen_forward_delta() -> list[tuple[Any, ...]]:
         for column in ("id", "institution_id"):
             expected.append(("add_index", name, f"ix_{name}_{column}", (column,)))
     expected.append(("add_constraint", "UniqueConstraint", "academic_years",
-                     "uq_academic_years_policy_tenant_id", ("institution_id", "id")))
+                     "uq_academic_years_inst_id", ("institution_id", "id")))
     expected.append(("add_column", "timetable_versions", "session_contract_snapshot"))
     expected.append(("add_column", "solver_runs", "solve_job_id"))
+    expected.extend([
+        ("add_column", "timetable_versions_backup", "solver_run_id"),
+        ("add_column", "timetable_versions_backup", "period_config_snapshot"),
+        ("add_column", "timetable_versions_backup", "constraint_config_snapshot"),
+        ("add_column", "timetable_versions_backup", "session_contract_snapshot"),
+    ])
     # `solve_jobs` is a newly introduced table relative to the frozen Phase 1
     # clone, so Alembic represents its columns/check constraints as part of
     # `add_table`, not as separate add_column/add_constraint operations.
@@ -123,7 +129,9 @@ def _assert_frozen_forward_delta(diffs):
             actual.append((kind, obj.name))
         elif kind == "add_column":
             string_values = [value for value in diff[1:] if isinstance(value, str)]
-            table_name = next((value for value in string_values if value in {"timetable_versions", "solver_runs", "solve_jobs"}), None)
+            table_name = next((value for value in string_values if value in {
+                "timetable_versions", "solver_runs", "solve_jobs", "timetable_versions_backup",
+            }), None)
             column_name = next(
                 (getattr(value, "name", None) for value in diff[1:] if getattr(value, "name", None)),
                 None,

@@ -44,9 +44,13 @@ def result(rows):
 async def test_shared_courses_are_sorted_review_candidates_not_equivalences():
     directive = SimpleNamespace(code="X", subject_code="MISSING", subject_name="Target",
                                 primary_section_name="A", secondary_section_names=["B"])
-    courses = [SimpleNamespace(code="Z", full_name="Z course"),
-               SimpleNamespace(code="A", full_name="A course")]
-    db = SimpleNamespace(execute=AsyncMock(side_effect=[result([directive]), result(courses), result(courses[::-1])]))
+    courses = [
+        SimpleNamespace(section_name="A", code="Z", full_name="Z course"),
+        SimpleNamespace(section_name="A", code="A", full_name="A course"),
+        SimpleNamespace(section_name="B", code="A", full_name="A course"),
+        SimpleNamespace(section_name="B", code="Z", full_name="Z course"),
+    ]
+    db = SimpleNamespace(execute=AsyncMock(side_effect=[result([directive]), result(courses)]))
     report = await CohortParityReconciler.reconcile_cohort_directives(db, institution_id=2)
     assert report["aligned_by_curriculum_count"] == 0
     assert report["review_required_count"] == 1
@@ -55,6 +59,7 @@ async def test_shared_courses_are_sorted_review_candidates_not_equivalences():
     assert finding["status"] == "REVIEW_REQUIRED"
     assert finding["shared_courses"] == ["A", "Z"]
     assert finding["recommended_aligned_code"] is None
+    assert db.execute.await_count == 2  # directive query plus one batched section-course query
     for call in db.execute.call_args_list:
         assert call.args[1]["inst_id"] == 2
 
@@ -63,7 +68,10 @@ async def test_shared_courses_are_sorted_review_candidates_not_equivalences():
 async def test_single_member_does_not_pass_directive():
     directive = SimpleNamespace(code="X", subject_code="A", subject_name="Course",
                                 primary_section_name="A", secondary_section_names=[])
-    db = SimpleNamespace(execute=AsyncMock(side_effect=[result([directive]), result([SimpleNamespace(code="A", full_name="Course")])]))
+    db = SimpleNamespace(execute=AsyncMock(side_effect=[
+        result([directive]),
+        result([SimpleNamespace(section_name="A", code="A", full_name="Course")]),
+    ]))
     report = await CohortParityReconciler.reconcile_cohort_directives(db)
     assert report["exact_pass_count"] == 0
     assert report["findings"][0]["status"] == "CURRICULUM_MISMATCH"

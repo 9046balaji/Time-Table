@@ -1,6 +1,7 @@
 """Pure interval-based examination planner. No persistence or forced fallback."""
 from collections import Counter, defaultdict
 from datetime import date, time, timedelta
+from time import monotonic
 from typing import Any
 from ortools.sat.python import cp_model
 from backend.solver.constraints import ExamRules
@@ -330,6 +331,58 @@ def audit_exams(exams, max_per_day=1, expected_count=None, room_inventory=None) 
     return {**counters, "hard_violations": total, "is_valid": total == 0, "violations": violations}
 
 
+def _assign_exam_duties(tasks, faculty, canonical_faculty_indexes, solver, starts, room_choices, time_limit):
+    """Find a valid invigilator/examiner assignment for one fixed paper schedule."""
+    duty_model = cp_model.CpModel()
+    duty_intervals, duties = defaultdict(list), defaultdict(list)
+    allocations, duty_choices, examiner_choices = [], {}, {}
+    for i, task in enumerate(tasks):
+        when = solver.value(starts[i])
+        selected = [(j, cap) for j, chosen, cap in room_choices[i] if solver.value(chosen)]
+        allocations.append(selected)
+        for j, _ in selected:
+            candidates = []
+            course_teacher_keys = {_faculty_name_key(name) for name in task["course_teachers"]}
+            for f in canonical_faculty_indexes:
+                member = faculty[f]
+                if _faculty_name_key(member["name"]) in course_teacher_keys:
+                    continue
+                chosen = duty_model.new_bool_var(f"duty_{i}_{j}_{f}")
+                duty_intervals[f].append(duty_model.new_optional_interval_var(when, 1, when + 1, chosen, f"inv_{i}_{j}_{f}"))
+                duties[f].append(chosen)
+                candidates.append((f, chosen))
+            if not candidates:
+                return cp_model.INFEASIBLE, None, None, None, None, f"No independent invigilator for {task['subject']}."
+            duty_model.add_exactly_one(c for _, c in candidates)
+            duty_choices[i, j] = candidates
+        if "approved_examiners" in task:
+            examiners = []
+            approved_examiner_keys = {_faculty_name_key(name) for name in task["approved_examiners"]}
+            for f in canonical_faculty_indexes:
+                member = faculty[f]
+                if _faculty_name_key(member["name"]) not in approved_examiner_keys:
+                    continue
+                chosen = duty_model.new_bool_var(f"examiner_{i}_{f}")
+                duty_intervals[f].append(duty_model.new_optional_interval_var(when, 1, when + 1, chosen, f"assessment_{i}_{f}"))
+                duties[f].append(chosen)
+                examiners.append((f, chosen))
+            if not examiners:
+                return cp_model.INFEASIBLE, None, None, None, None, f"No approved examiner for practical paper {task['subject']}."
+            duty_model.add_exactly_one(choice for _, choice in examiners)
+            examiner_choices[i] = examiners
+    for intervals in duty_intervals.values():
+        duty_model.add_no_overlap(intervals)
+    max_duties = duty_model.new_int_var(0, len(tasks), "maximum_duty_load")
+    for choices in duties.values():
+        duty_model.add(sum(choices) <= max_duties)
+    duty_model.minimize(max_duties)
+    duty_solver = cp_model.CpSolver()
+    duty_solver.parameters.max_time_in_seconds = max(0.1, min(20, time_limit))
+    duty_solver.parameters.num_search_workers = 8
+    status = duty_solver.solve(duty_model)
+    return status, duty_solver, allocations, duty_choices, examiner_choices, None
+
+
 def plan_exams(tasks, rooms, faculty, options):
     validate_options(options)
     dates = exam_dates(options)
@@ -339,8 +392,8 @@ def plan_exams(tasks, rooms, faculty, options):
     rooms = [r for r in rooms if r.get("is_available", True) and "virtual" not in r.get("room_type", "").lower() and int(r.get("capacity", 0)) > 0]
     base = {"exam_type": options.get("exam_type", "MID_TERM_1"), "spacing_factor": spacing, "max_exams_per_day": daily_cap, "requested_papers": len(tasks)}
 
-    def failure(reason):
-        return {**base, "status": "INFEASIBLE", "metrics_status": "NOT_MEASURED",
+    def failure(reason, *, status="INFEASIBLE"):
+        return {**base, "status": status, "metrics_status": "NOT_MEASURED",
                 "diagnostics": [reason], "scheduled_exams": [], "total_exams_scheduled": 0,
                 "hard_violations": None,
                 "audit_report": {"is_valid": False, "metrics_status": "NOT_MEASURED",
@@ -404,12 +457,14 @@ def plan_exams(tasks, rooms, faculty, options):
     solver.parameters.num_search_workers = 8
     status = solver.solve(model)
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        return failure("No feasible allocation within the window and resource limits. Increase days, reduce selected papers, or provide suitable rooms.")
+        return failure(
+            "No feasible allocation within the window and resource limits. Increase days, reduce selected papers, or provide suitable rooms."
+            if status == cp_model.INFEASIBLE else
+            "The solver could not confirm a feasible allocation within its time limit.",
+            status="INFEASIBLE" if status == cp_model.INFEASIBLE else "UNKNOWN",
+        )
 
     # Match one independent invigilator per allocated room, balancing duties.
-    duty_model = cp_model.CpModel()
-    duty_intervals, duties = defaultdict(list), defaultdict(list)
-    allocations, duty_choices, examiner_choices = [], {}, {}
     # The database normally provides one row per faculty ID. Synthetic/legacy
     # callers may repeat an ID with spelling variants, so create only one set
     # of CP-SAT duty variables for each real identity.
@@ -422,51 +477,50 @@ def plan_exams(tasks, rooms, faculty, options):
             continue
         seen_faculty_identities.add(identity)
         canonical_faculty_indexes.append(f)
-    for i, task in enumerate(tasks):
-        when = solver.value(starts[i])
-        selected = [(j, cap) for j, chosen, cap in room_choices[i] if solver.value(chosen)]
-        allocations.append(selected)
-        for j, _ in selected:
-            candidates = []
-            course_teacher_keys = {_faculty_name_key(name) for name in task["course_teachers"]}
-            for f in canonical_faculty_indexes:
-                member = faculty[f]
-                if _faculty_name_key(member["name"]) in course_teacher_keys:
-                    continue
-                chosen = duty_model.new_bool_var(f"duty_{i}_{j}_{f}")
-                duty_intervals[f].append(duty_model.new_optional_interval_var(when, 1, when + 1, chosen, f"inv_{i}_{j}_{f}"))
-                duties[f].append(chosen)
-                candidates.append((f, chosen))
-            if not candidates:
-                return failure(f"No independent invigilator for {task['subject']}.")
-            duty_model.add_exactly_one(c for _, c in candidates)
-            duty_choices[i, j] = candidates
-        if "approved_examiners" in task:
-            examiners = []
-            approved_examiner_keys = {_faculty_name_key(name) for name in task["approved_examiners"]}
-            for f in canonical_faculty_indexes:
-                member = faculty[f]
-                if _faculty_name_key(member["name"]) not in approved_examiner_keys:
-                    continue
-                chosen = duty_model.new_bool_var(f"examiner_{i}_{f}")
-                duty_intervals[f].append(duty_model.new_optional_interval_var(when, 1, when + 1, chosen, f"assessment_{i}_{f}"))
-                duties[f].append(chosen)
-                examiners.append((f, chosen))
-            if not examiners:
-                return failure(f"No approved examiner for practical paper {task['subject']}.")
-            duty_model.add_exactly_one(choice for _, choice in examiners)
-            examiner_choices[i] = examiners
-    for intervals in duty_intervals.values():
-        duty_model.add_no_overlap(intervals)
-    max_duties = duty_model.new_int_var(0, len(tasks), "maximum_duty_load")
-    for choices in duties.values():
-        duty_model.add(sum(choices) <= max_duties)
-    duty_model.minimize(max_duties)
-    duty_solver = cp_model.CpSolver()
-    duty_solver.parameters.max_time_in_seconds = 20
-    duty_solver.parameters.num_search_workers = 8
-    if duty_solver.solve(duty_model) not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        return failure("No independent, non-overlapping invigilation assignment. Reduce simultaneous papers or increase the window.")
+    retry_deadline = monotonic() + 20.0
+    reschedule_attempts = 0
+    while True:
+        remaining = retry_deadline - monotonic()
+        if remaining <= 0:
+            return failure(
+                "A feasible paper allocation was found, but invigilation could not be resolved within the bounded rescheduling budget.",
+                status="UNKNOWN",
+            )
+        duty_status, duty_solver, allocations, duty_choices, examiner_choices, duty_error = _assign_exam_duties(
+            tasks, faculty, canonical_faculty_indexes, solver, starts, room_choices, remaining,
+        )
+        if duty_error:
+            return failure(duty_error)
+        if duty_status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            break
+        if duty_status != cp_model.INFEASIBLE:
+            return failure(
+                "The solver could not confirm a feasible invigilation assignment within its time limit.",
+                status="UNKNOWN",
+            )
+        if reschedule_attempts >= 8:
+            return failure(
+                "A feasible paper allocation was found, but invigilation remained infeasible after bounded rescheduling.",
+                status="UNKNOWN",
+            )
+        attempted_start_values = [solver.value(start) for start in starts]
+        model.add_forbidden_assignments(starts, [attempted_start_values])
+        reschedule_attempts += 1
+        remaining = retry_deadline - monotonic()
+        if remaining <= 0:
+            return failure(
+                "A feasible paper allocation was found, but invigilation could not be resolved within the bounded rescheduling budget.",
+                status="UNKNOWN",
+            )
+        solver.parameters.max_time_in_seconds = remaining
+        status = solver.solve(model)
+        if status == cp_model.INFEASIBLE:
+            return failure("No feasible allocation satisfies the paper, room, and invigilation constraints.")
+        if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+            return failure(
+                "The solver could not confirm an alternate paper allocation within its time limit.",
+                status="UNKNOWN",
+            )
     exams = []
     for i, task in enumerate(tasks):
         when = solver.value(starts[i])

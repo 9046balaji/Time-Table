@@ -46,12 +46,15 @@ def _issue_authenticated_token(user_profile: Dict[str, Any]) -> TokenResponse:
     institution_id = user_profile.get("institution_id")
     if not isinstance(institution_id, int) or institution_id < 1:
         raise ValueError("Authenticated profile is missing a valid institution membership")
-    token_data = {
+    token_data: Dict[str, Any] = {
         "sub": username,
         "role": role,
         "dept_id": user_profile.get("dept_id", 1),
         "institution_id": institution_id,
     }
+    home_institution_id = user_profile.get("home_institution_id")
+    if role == "SUPER_ADMIN" and isinstance(home_institution_id, int) and home_institution_id >= 1:
+        token_data["home_institution_id"] = home_institution_id
     access_token = create_access_token(token_data, expires_delta=timedelta(hours=24))
     return TokenResponse(
         access_token=access_token,
@@ -134,6 +137,7 @@ async def read_current_user_profile(
         "role": current_user.get("role", "STUDENT"),
         "department_id": current_user.get("dept_id", 1),
         "institution_id": institution_id,
+        "home_institution_id": current_user.get("home_institution_id"),
         "status": "ACTIVE",
         "authenticated": True,
     }

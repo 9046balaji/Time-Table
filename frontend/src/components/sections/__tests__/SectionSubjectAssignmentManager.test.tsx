@@ -107,6 +107,106 @@ describe('SectionSubjectAssignmentManager', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent('Foundations of Computing');
   });
 
+  it('does not enforce an unapproved hard-coded section quota when adding curriculum demand', async () => {
+    getSectionSubjectAssignments.mockResolvedValue({ data: [{
+      id: 2,
+      section_id: 7,
+      section_name: 'II AIML-A',
+      subject_id: 21,
+      subject_code: 'CS101',
+      subject_name: 'Foundations of Computing',
+      lecture_faculty_id: null,
+      tutorial_faculty_id: null,
+      lab_lead_faculty_id: null,
+      lab_co_faculty_ids: [],
+      lecture_slots_needed: 35,
+      tutorial_slots_needed: 0,
+      lab_slots_needed: 0,
+      total_slots: 35,
+    }] });
+    const availableSubjects = [...subjects, { id: 22, code: 'CS102', full_name: 'Systems Design', lecture_hours: 4, tutorial_hours: 0, lab_hours: 0, is_lab: false, gpu_required: false, slot_type: 'L' }];
+
+    render(<SectionSubjectAssignmentManager sectionList={sections} facultyList={faculty} subjectList={availableSubjects} />);
+    const weeklyDemandLabel = await screen.findByText('Weekly demand');
+    expect(weeklyDemandLabel.parentElement).toHaveTextContent('35periods');
+    expect(screen.queryByText(/above this section’s weekly limit/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add course', exact: true }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Course' }), { target: { value: '22' } });
+
+    const submit = screen.getByRole('button', { name: 'Add course to section' });
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+
+    await waitFor(() => expect(batchAssignSectionSubject).toHaveBeenCalledWith(expect.objectContaining({
+      section_id: 7,
+      subject_id: 22,
+      lecture_slots_needed: 4,
+    })));
+  });
+
+  it('labels the summary count as courses needing instructor links', async () => {
+    getSectionSubjectAssignments.mockResolvedValue({ data: [{
+      id: 2,
+      section_id: 7,
+      section_name: 'II AIML-A',
+      subject_id: 21,
+      subject_code: 'CS101',
+      subject_name: 'Foundations of Computing',
+      lecture_faculty_id: null,
+      tutorial_faculty_id: null,
+      lab_lead_faculty_id: null,
+      lab_co_faculty_ids: [],
+      lecture_slots_needed: 3,
+      tutorial_slots_needed: 0,
+      lab_slots_needed: 0,
+      total_slots: 3,
+    }] });
+
+    render(<SectionSubjectAssignmentManager sectionList={sections} facultyList={faculty} subjectList={subjects} />);
+
+    expect(await screen.findByText('Courses needing links')).toBeInTheDocument();
+    expect(screen.getByText('Courses needing links').parentElement).toHaveTextContent('1');
+  });
+
+  it('does not invent an instructor workload cap when the persisted cap is missing', async () => {
+    getSectionSubjectAssignments.mockResolvedValue({ data: [{
+      id: 6,
+      section_id: 7,
+      section_name: 'II AIML-A',
+      subject_id: 21,
+      subject_code: 'CS101',
+      subject_name: 'Foundations of Computing',
+      lecture_faculty_id: 13,
+      tutorial_faculty_id: null,
+      lab_lead_faculty_id: null,
+      lab_co_faculty_ids: [],
+      lecture_slots_needed: 17,
+      tutorial_slots_needed: 0,
+      lab_slots_needed: 0,
+      total_slots: 17,
+    }] });
+    const facultyWithMissingCap = [{ id: 13, name: 'Dr. Cap Not Recorded' }];
+
+    render(<SectionSubjectAssignmentManager sectionList={sections} facultyList={facultyWithMissingCap} subjectList={subjects} />);
+
+    const workloadSummary = await screen.findByText('0 linked instructors above cap');
+    expect(workloadSummary).toBeInTheDocument();
+  });
+
+  it('includes a new course draft instructor in the section workload review', async () => {
+    getSectionSubjectAssignments.mockResolvedValue({ data: [] });
+    const facultyNearCap = [{ ...faculty[0], max_hours_per_week: 2 }];
+    render(<SectionSubjectAssignmentManager sectionList={sections} facultyList={facultyNearCap} subjectList={subjects} />);
+
+    expect(await screen.findByText(/No courses are assigned/)).toBeInTheDocument();
+    expect(screen.getByText('0 linked instructors above cap')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add course', exact: true }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Course' }), { target: { value: '21' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Lecture faculty for new course' }), { target: { value: '12' } });
+
+    expect(await screen.findByText('1 linked instructors above cap')).toBeInTheDocument();
+  });
+
   it('copies a curriculum template from a matching branch and year', async () => {
     render(
       <SectionSubjectAssignmentManager
@@ -131,6 +231,31 @@ describe('SectionSubjectAssignmentManager', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Student section' }), { target: { value: '7' } });
     await waitFor(() => expect(getSectionSubjectAssignments).toHaveBeenCalledWith({ section_id: 7 }));
     expect(screen.getByRole('combobox', { name: 'Student section' })).toHaveValue('7');
+  });
+
+  it('clears readiness course focus when switching to a different section', async () => {
+    const firstSectionCourse = {
+      id: 31, section_id: 7, section_name: 'II AIML-A', subject_id: 21,
+      subject_code: 'CS101', subject_name: 'Course in section A', lecture_faculty_id: 12,
+      tutorial_faculty_id: null, lab_lead_faculty_id: null, lab_co_faculty_ids: [],
+      lecture_slots_needed: 3, tutorial_slots_needed: 0, lab_slots_needed: 0, total_slots: 3,
+    };
+    const secondSectionCourse = {
+      ...firstSectionCourse, id: 32, section_id: 8, section_name: 'II AIML-B', subject_id: 22,
+      subject_code: 'CS102', subject_name: 'Course in section B',
+    };
+    getSectionSubjectAssignments.mockImplementation((params?: { section_id?: number }) => Promise.resolve({
+      data: params?.section_id === 7 ? [firstSectionCourse] : params?.section_id === 8 ? [secondSectionCourse] : [firstSectionCourse, secondSectionCourse],
+    }));
+
+    render(<SectionSubjectAssignmentManager sectionList={sections} facultyList={faculty} subjectList={subjects} initialSectionId={7} initialCourseId={21} />);
+    expect(await screen.findByText('Course in section A')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Student section' }), { target: { value: '8' } });
+
+    expect(await screen.findByText('Course in section B')).toBeInTheDocument();
+    expect(screen.queryByText('No matching courses')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Clear issue focus/ })).not.toBeInTheDocument();
   });
 
   it('shows when section filters are active and resets them without changing the selected section', async () => {
@@ -180,7 +305,7 @@ describe('SectionSubjectAssignmentManager', () => {
     expect(await screen.findByText('CS101 removed from the section curriculum.')).toBeInTheDocument();
   });
 
-  it('allows an unchanged legacy over-quota correction and preserves its lab override', async () => {
+  it('allows changes above an unverified quota and preserves its lab override', async () => {
     const row = { id: 2, section_id: 7, section_name: 'II AIML-A', subject_id: 21, subject_code: 'CS101', subject_name: 'Foundations of Computing', lecture_slots_needed: 37, tutorial_slots_needed: 0, lab_slots_needed: 0, lecture_faculty_id: null, tutorial_faculty_id: null, lab_lead_faculty_id: null, lab_co_faculty_ids: [], lab_consecutive_override: 1, total_slots: 37 };
     getSectionSubjectAssignments.mockResolvedValue({ data: [row] });
     render(<SectionSubjectAssignmentManager sectionList={sections} facultyList={faculty} subjectList={subjects} />);
@@ -188,11 +313,10 @@ describe('SectionSubjectAssignmentManager', () => {
     const save = screen.getByRole('button', { name: 'Save assignment' });
     expect(save).toBeEnabled();
     fireEvent.change(screen.getByLabelText('CS101 lecture slots'), { target: { value: '38' } });
-    expect(save).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('CS101 lecture slots'), { target: { value: '37' } });
+    expect(save).toBeEnabled();
     fireEvent.change(screen.getByLabelText('CS101 faculty for lectures'), { target: { value: '12' } });
     fireEvent.click(save);
-    await waitFor(() => expect(batchAssignSectionSubject).toHaveBeenCalledWith(expect.objectContaining({ lecture_slots_needed: 37, lecture_faculty_id: 12, lab_consecutive_override: 1 })));
+    await waitFor(() => expect(batchAssignSectionSubject).toHaveBeenCalledWith(expect.objectContaining({ lecture_slots_needed: 38, lecture_faculty_id: 12, lab_consecutive_override: 1 })));
   });
 
   it('does not let an earlier section response replace the newly selected curriculum', async () => {

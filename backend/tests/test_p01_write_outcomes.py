@@ -41,6 +41,42 @@ async def draft_input(monkeypatch):
                           lecture_slots_needed=1, tutorial_slots_needed=0, lab_slots_needed=0))
     from wizard_persistence_support import ensure_synthetic_calendar, seed_approved_policy_bundle
     await ensure_synthetic_calendar(db, institution_id=1, academic_year_id=1)
+    calendar_rows = (await db.execute(select(TimeSlot).where(
+        TimeSlot.institution_id == 1, TimeSlot.academic_year_id.is_(None),
+        TimeSlot.shift_code == "REGULAR", TimeSlot.period.is_not(None),
+    ))).scalars().all()
+    from app.services.version_calendar_slots import ensure_version_calendar_time_slots
+    await ensure_version_calendar_time_slots(
+        db, institution_id=1, academic_year_id=1, shift_code="REGULAR",
+        teaching_slots=[{
+            "day": row.day, "period": int(row.period), "slot_name": row.slot_label,
+            "start_time": row.start_time.isoformat(), "end_time": row.end_time.isoformat(),
+            "shift_id": "REGULAR", "is_blocked": bool(row.is_blocked),
+        } for row in calendar_rows],
+    )
+    calendar_rows = (await db.execute(select(TimeSlot).where(
+        TimeSlot.institution_id == 1, TimeSlot.academic_year_id == 1,
+        TimeSlot.shift_code == "REGULAR", TimeSlot.period.is_not(None),
+    ))).scalars().all()
+    from app.services.wizard_generation_provenance import build_period_config_snapshot
+    source.period_config_snapshot = build_period_config_snapshot(
+        institution_id=1,
+        academic_year_id=1,
+        shift_code="REGULAR",
+        calendar_status="CONFIGURED",
+        teaching_slots=[{
+            "id": int(row.id), "day": row.day, "period": int(row.period),
+            "slot_name": row.slot_label, "start_time": row.start_time.isoformat(),
+            "end_time": row.end_time.isoformat(), "is_blocked": bool(row.is_blocked),
+            "shift_id": "REGULAR",
+        } for row in calendar_rows],
+        blocked_intervals=[{
+            "id": "synthetic-lunch", "day": "TUE", "period": None,
+            "slot_name": "LUNCH", "interval_type": "MEAL_INTERVAL",
+            "start_time": "12:40", "end_time": "13:40",
+            "duration_minutes": 60, "is_blocked": True, "shift_id": "REGULAR",
+        }],
+    )
     await db.flush()
     await seed_approved_policy_bundle(
         db, institution_id=1, academic_year_id=1, section_ids={section.id},
@@ -76,6 +112,28 @@ async def test_cache_failure_does_not_hide_committed_draft_and_audit(draft_input
     assert len(actions) == 1 and actions[0].result["version_id"] == version.id
     assert actions[0].result["publication_status"] == "DRAFT"
     assert len((await db.execute(select(TimetableEntry))).scalars().all()) == 1
+
+
+@pytest.mark.asyncio
+async def test_initial_draft_persists_the_exact_supplied_calendar_snapshot(draft_input):
+    db, arguments = draft_input
+    source = await db.get(TimetableVersion, arguments["source_version_id"])
+    snapshot = source.period_config_snapshot
+    arguments = {key: value for key, value in arguments.items() if key != "source_version_id"}
+
+    result = await write_tools.publish_schedule(
+        db,
+        **arguments,
+        period_config_snapshot=snapshot,
+    )
+
+    assert result["persistence_status"] == "COMMITTED"
+    created = await db.get(TimetableVersion, result["version_id"])
+    assert created.academic_year_id == snapshot["academic_year_id"]
+    assert created.period_config_snapshot["teaching_slots"] == snapshot["teaching_slots"]
+    assert created.period_config_snapshot["blocked_intervals"][0]["slot_name"] == "LUNCH"
+    assert created.period_config_snapshot["blocked_intervals"][0]["start_time"] == "12:40"
+    assert created.period_config_snapshot["blocked_intervals"][0]["end_time"] == "13:40"
 
 
 @pytest.mark.asyncio

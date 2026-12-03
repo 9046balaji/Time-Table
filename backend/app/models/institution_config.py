@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Integer, Boolean, Time, ForeignKey, ForeignKeyConstraint, UniqueConstraint, JSON
+from sqlalchemy import CheckConstraint, Column, String, Integer, Boolean, Time, ForeignKey, ForeignKeyConstraint, UniqueConstraint, Index, JSON
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 from app.models.base import BaseModel
@@ -8,9 +8,11 @@ class InstitutionPeriodConfig(BaseModel):
     __tablename__ = "institution_period_config"
 
     institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True)
+    academic_year_id = Column(Integer, nullable=True)
     shift_id = Column(String(20), default="REGULAR", nullable=False)
     day = Column(String(3), nullable=False)
     period = Column(Integer, nullable=False)
+    coordinate_span = Column(Integer, nullable=False, default=1, server_default="1")
     slot_label = Column(String(20), nullable=True)
     start_time = Column(Time, nullable=False)
     end_time = Column(Time, nullable=False)
@@ -19,7 +21,16 @@ class InstitutionPeriodConfig(BaseModel):
     block_reason = Column(String(50), nullable=True)
 
     __table_args__ = (
-        UniqueConstraint("institution_id", "shift_id", "day", "period", name="uq_period_config"),
+        CheckConstraint("coordinate_span BETWEEN 1 AND 16", name="ck_period_config_coordinate_span"),
+        CheckConstraint("NOT is_blocked OR coordinate_span = 1", name="ck_period_config_blocked_span_one"),
+        Index("uq_period_config_global", "institution_id", "shift_id", "day", "period", unique=True, postgresql_where=academic_year_id.is_(None), sqlite_where=academic_year_id.is_(None)),
+        Index("uq_period_config_year", "institution_id", "academic_year_id", "shift_id", "day", "period", unique=True, postgresql_where=academic_year_id.is_not(None), sqlite_where=academic_year_id.is_not(None)),
+        ForeignKeyConstraint(
+            ["institution_id", "academic_year_id"],
+            ["academic_years.institution_id", "academic_years.id"],
+            name="fk_period_config_year_tenant",
+            ondelete="RESTRICT",
+        ),
     )
 
 
@@ -70,6 +81,13 @@ class ElectiveBasket(BaseModel):
 
     __table_args__ = (
         UniqueConstraint("institution_id", "academic_year_id", "code", name="uq_elective_basket"),
+        UniqueConstraint("institution_id", "id", name="uq_elective_baskets_inst_id"),
+        ForeignKeyConstraint(
+            ["institution_id", "academic_year_id"],
+            ["academic_years.institution_id", "academic_years.id"],
+            name="fk_elec_baskets_ay_composite",
+            ondelete="RESTRICT",
+        ),
     )
 
 
@@ -82,6 +100,18 @@ class ElectiveBasketSubject(BaseModel):
 
     __table_args__ = (
         UniqueConstraint("institution_id", "basket_id", "subject_id", name="uq_basket_subject"),
+        ForeignKeyConstraint(
+            ["institution_id", "basket_id"],
+            ["elective_baskets.institution_id", "elective_baskets.id"],
+            name="fk_ebs_basket_composite",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["institution_id", "subject_id"],
+            ["subjects.institution_id", "subjects.id"],
+            name="fk_ebs_subject_composite",
+            ondelete="CASCADE",
+        ),
     )
 
 
@@ -95,4 +125,10 @@ class SectionBatch(BaseModel):
 
     __table_args__ = (
         UniqueConstraint("institution_id", "section_id", "batch_name", name="uq_section_batch"),
+        ForeignKeyConstraint(
+            ["institution_id", "section_id"],
+            ["sections.institution_id", "sections.id"],
+            name="fk_sec_batches_section_composite",
+            ondelete="CASCADE",
+        ),
     )

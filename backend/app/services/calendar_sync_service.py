@@ -2,7 +2,7 @@ import time
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timedelta, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import func, select
 from app.services.calendar_exception_contract import (
     RecurringMaster, SingleOccurrenceChange, build_single_occurrence_exception,
     fold_content_line,
@@ -154,7 +154,7 @@ class CalendarSyncService:
     async def generate_section_ical(
         db: AsyncSession,
         section_identifier: str,
-        version_id: int = 5
+        version_id: int
     ) -> str:
         """Generates dynamic .ics calendar stream for a single academic section."""
         tt_res = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
@@ -190,7 +190,7 @@ class CalendarSyncService:
     async def generate_cohort_ical(
         db: AsyncSession,
         cohort_key: str,
-        version_id: int = 5
+        version_id: int
     ) -> str:
         """Generates dynamic .ics calendar for an entire academic year cohort (e.g. 'YEAR_2', 'YEAR_3', 'YEAR_4')."""
         tt_res = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
@@ -242,7 +242,7 @@ class CalendarSyncService:
     @staticmethod
     async def generate_master_ical(
         db: AsyncSession,
-        version_id: int = 5
+        version_id: int
     ) -> str:
         """Generates full department master .ics calendar stream."""
         tt_res = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
@@ -415,6 +415,17 @@ class CalendarSyncService:
         )).scalar_one_or_none()
         if series is None:
             raise CalendarExceptionContractUnavailable("Published recurring master was not found in this tenant.")
+        from app.services.calendar_sequence_lock import lock_calendar_uid_sequence
+        await lock_calendar_uid_sequence(db, int(institution_id), str(series.uid))
+        # Sequence is shared by a stable UID across version-scoped series rows.
+        # Re-read the tenant-wide high-water mark after acquiring the same lock
+        # used by version publication, so a concurrent version cannot allocate
+        # the same iCalendar SEQUENCE value.
+        current_sequence = await db.scalar(select(func.max(CalendarEventSeries.sequence)).where(
+            CalendarEventSeries.institution_id == institution_id,
+            CalendarEventSeries.uid == series.uid,
+        ))
+        current_sequence = int(current_sequence or 0)
         # Re-read and lock the decision after taking the series lock. The
         # approval workflow uses the same lock order, so sequence allocation
         # cannot race a proposal decision.
@@ -486,7 +497,7 @@ class CalendarSyncService:
             if replacement_start.tzinfo is None or replacement_end.tzinfo is None:
                 raise ValueError("replacement bounds must be timezone-aware")
             master = RecurringMaster(
-                uid=series.uid, timezone_name=series.timezone_name, sequence=series.sequence,
+                uid=series.uid, timezone_name=series.timezone_name, sequence=current_sequence,
                 local_start_time=local_start, weekdays_iso=weekdays,
                 starts_on=series.starts_on, ends_on=series.ends_on,
             )
@@ -500,7 +511,7 @@ class CalendarSyncService:
         except (ValueError, TypeError) as exc:
             raise CalendarExceptionContractUnavailable(f"Approved occurrence data is not a supported recurrence exception: {exc}") from exc
 
-        next_sequence = series.sequence + 1
+        next_sequence = current_sequence + 1
         # Ensure the constructed payload uses the allocated sequence.
         if f"SEQUENCE:{next_sequence}\r\n" not in payload:
             raise CalendarExceptionContractUnavailable("Calendar sequence allocation did not match the serialized payload.")

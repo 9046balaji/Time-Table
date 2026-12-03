@@ -6,6 +6,7 @@ import {
   Search,
   Plus,
   Edit,
+  Eye,
   Trash2,
   Cpu,
   Users,
@@ -38,6 +39,27 @@ interface VenueMasterProfileProps {
   onExportRooms?: () => Promise<void>;
 }
 
+const roomTypeFor = (room: Room) => (room.room_type || room.type || "").trim().toLowerCase();
+const hasPendingRoomClassification = (room: Room) =>
+  ["", "unspecified", "unknown", "unclassified"].includes(roomTypeFor(room));
+const roomTypeLabel = (room: Room) => {
+  const type = roomTypeFor(room);
+  if (hasPendingRoomClassification(room)) return "Needs classification";
+  if (type === "gpu_lab" || room.gpu_capable) return "GPU Compute Rig";
+  if (type === "computer_lab") return "Computer Lab";
+  if (type === "virtual_room") return "Virtual Study Venue";
+  if (type === "project_room") return "Project Innovation Lab";
+  if (type === "activity_room") return "Activity / Seminar Hall";
+  if (type === "classroom") return "Lecture Classroom";
+  return type.replaceAll("_", " ");
+};
+const roomBlockLabel = (room: Room) => {
+  const block = (room.block || "").trim();
+  return !block || ["UNSPECIFIED", "UNKNOWN"].includes(block.toUpperCase())
+    ? "Location not recorded"
+    : block;
+};
+
 export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
   roomList,
   initialSearch = "",
@@ -53,11 +75,27 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
   onImportRooms,
   onExportRooms
 }) => {
+  const isVirtualVenue = (room: Room) => ["virtual", "virtual_room", "online", "external"].includes((room.room_type || room.type || "").trim().toLowerCase());
+  const virtualScheduleLabel = (room: Room) => room.session_count !== undefined
+    ? `N/A (virtual) · ${room.session_count} scheduled sessions`
+    : `N/A (virtual) · ${room.occupied_slots ?? 0} scheduled periods`;
   const countLabel = (count: number) => loading ? '…' : loadError ? '—' : String(count);
   const [searchQuery, setSearchQuery] = useState(initialSearch || "");
   const [viewMode, setViewMode] = useState<"grid" | "table">("table");
-  const [quickFilter, setQuickFilter] = useState<"ALL" | "CLASS" | "LAB" | "GPU" | "SPECIAL">("ALL");
+  const manuallySelectedView = useRef(false);
+  const [quickFilter, setQuickFilter] = useState<"ALL" | "CLASS" | "LAB" | "GPU" | "SPECIAL" | "UNCLASSIFIED">("ALL");
   const [sortBy, setSortBy] = useState<"CODE_ASC" | "CAPACITY_DESC" | "CAPACITY_ASC" | "BLOCK_ASC">("CODE_ASC");
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const compactViewport = window.matchMedia("(max-width: 1023px)");
+    const applyResponsiveView = () => {
+      if (!manuallySelectedView.current) setViewMode(compactViewport.matches ? "grid" : "table");
+    };
+    applyResponsiveView();
+    compactViewport.addEventListener?.("change", applyResponsiveView);
+    return () => compactViewport.removeEventListener?.("change", applyResponsiveView);
+  }, []);
 
   useEffect(() => {
     if (initialSearch) {
@@ -157,14 +195,17 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
           const matchCode = (rm.code || "").toLowerCase().includes(q);
           const matchBlock = (rm.block || "").toLowerCase().includes(q);
           const matchType = (rm.room_type || rm.type || "").toLowerCase().includes(q);
+          const matchClassificationStatus = hasPendingRoomClassification(rm)
+            && "needs classification pending unclassified".includes(q);
           const matchCap = String(rm.capacity || "").includes(q);
           const matchFloor = String(rm.floor || "").toLowerCase().includes(q);
           const matchAlias = (rm.aliases || []).some((alias) => alias.toLowerCase().includes(q));
           const matchGpu = rm.gpu_capable && 'gpu'.includes(q);
-          if (!matchCode && !matchBlock && !matchType && !matchCap && !matchFloor && !matchGpu && !matchAlias) return false;
+          if (!matchCode && !matchBlock && !matchType && !matchClassificationStatus && !matchCap && !matchFloor && !matchGpu && !matchAlias) return false;
         }
 
-        const normType = (rm.room_type || rm.type || "").toLowerCase();
+        const normType = roomTypeFor(rm);
+        if (quickFilter === "UNCLASSIFIED") return hasPendingRoomClassification(rm);
         if (quickFilter === "CLASS") {
           return normType.includes("class") && !rm.gpu_capable;
         }
@@ -284,6 +325,21 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
     }
   };
 
+  const handleDeleteVenueFromList = async (room: Room) => {
+    if (!onDeleteRoom || !room.id) return;
+    setIsDeleting(true);
+    setBulkActionError(null);
+    try {
+      if (!await confirmMasterDeletion("rooms", room.id, `venue ${room.code || room.id}`)) return;
+      await onDeleteRoom(room.id);
+      if (selectedRoom?.id === room.id) setSelectedRoom(null);
+    } catch (error) {
+      setBulkActionError(error instanceof Error ? error.message : "Unable to delete this venue.");
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
   return (
     <div className="space-y-3.5">
       {/* HEADER ACTION & SEARCH TOOLBAR */}
@@ -347,7 +403,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
             <div className="flex h-9 items-center bg-[#f6f9fc] dark:bg-[#141516] p-0.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a]">
               <button
                 type="button"
-                onClick={() => setViewMode("grid")}
+                onClick={() => { manuallySelectedView.current = true; setViewMode("grid"); }}
                 title="Grid View"
                 aria-label="Show venues as cards"
                 aria-pressed={viewMode === "grid"}
@@ -361,7 +417,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setViewMode("table")}
+                onClick={() => { manuallySelectedView.current = true; setViewMode("table"); }}
                 title="Table View"
                 aria-label="Show venues as a table"
                 aria-pressed={viewMode === "table"}
@@ -446,6 +502,18 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
           >
             Special / Virtual ({countLabel(roomList.filter((r) => ["virtual", "project", "activity", "seminar"].some((k) => (r.room_type || "").toLowerCase().includes(k))).length)})
           </button>
+          <button
+            type="button"
+            onClick={() => { setQuickFilter("UNCLASSIFIED"); setCurrentPage(1); }}
+            aria-pressed={quickFilter === "UNCLASSIFIED"}
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
+              quickFilter === "UNCLASSIFIED"
+                ? "bg-amber-700 text-white shadow-sm"
+                : "bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70"
+            }`}
+          >
+            Needs classification ({countLabel(roomList.filter(hasPendingRoomClassification).length)})
+          </button>
         </div>
       </div>
 
@@ -457,7 +525,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
 
       {loading && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-label="Loading venues">
-          {Array.from({ length: 8 }, (_, index) => <div key={index} className="h-48 animate-pulse rounded-xl bg-slate-200 dark:bg-slate-800" />)}
+          {Array.from({ length: 8 }, (_, index) => <div key={index} className="h-48 animate-pulse motion-reduce:animate-none rounded-xl bg-slate-200 dark:bg-slate-800" />)}
         </div>
       )}
 
@@ -486,15 +554,8 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
             const isGpu = Boolean(rm.gpu_capable);
             const cap = rm.capacity;
 
-            const venueTypeLabel = (() => {
-              const t = (rm.room_type || rm.type || "").toLowerCase();
-              if (t === "gpu_lab" || isGpu) return "GPU Compute Rig";
-              if (t === "computer_lab") return "Computer Lab";
-              if (t === "virtual_room") return "Virtual Study Venue";
-              if (t === "project_room") return "Project Innovation Lab";
-              if (t === "activity_room") return "Activity / Seminar Hall";
-              return "Standard Classroom";
-            })();
+            const pendingClassification = hasPendingRoomClassification(rm);
+            const venueType = roomTypeLabel(rm);
 
             return (
               <div
@@ -522,28 +583,41 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                         <Cpu className="w-3 h-3 text-amber-600" aria-hidden="true" /> GPU Compute Rig
                       </span>
                     ) : (
-                      <span className="text-xs font-semibold text-[#64748d] dark:text-[#8a8f98]">
-                        {venueTypeLabel}
+                      <span className={`text-xs font-semibold px-2 py-0.5 rounded-md border ${pendingClassification
+                        ? "text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800"
+                        : "text-[#64748d] dark:text-[#8a8f98] border-transparent"
+                      }`}>
+                        {venueType}
                       </span>
                     )}
                   </div>
 
                   <h3 className="font-semibold text-[#0d253d] dark:text-[#f7f8f8] text-base group-hover:text-[#533afd] dark:group-hover:text-indigo-300 transition-colors motion-reduce:transition-none">
-                    {rm.block || "Block not recorded"}
+                    {roomBlockLabel(rm)}
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                     {rm.floor ? `Floor ${rm.floor}` : "Floor not recorded"} • {rm.is_available === false ? "Unavailable" : "Available"}
                   </p>
+                  {!!rm.aliases?.length && (
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                      <span className="font-semibold">Also known as:</span> {rm.aliases.join(", ")}
+                    </p>
+                  )}
 
                   {/* Seat Specs Pill & Live Occupancy Load */}
                   <div className="mt-3.5 space-y-2">
                     <div className="flex items-center justify-between text-xs font-bold">
                       <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700">
-                        <Users className="w-3.5 h-3.5 text-slate-500" />
-                        <span>{cap} Seats</span>
+                        <Users className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                        <span>{isVirtualVenue(rm) ? "N/A (virtual capacity)" : `${cap} Seats`}</span>
                       </div>
 
-                      {rm.occupied_slots !== undefined && (
+                      {rm.occupied_slots !== undefined && isVirtualVenue(rm) && (
+                        <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                          <span>{virtualScheduleLabel(rm)}</span>
+                        </div>
+                      )}
+                      {rm.occupied_slots !== undefined && !isVirtualVenue(rm) && (
                         <div className={`flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs font-semibold border ${
                           rm.occupied_slots === 0
                             ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700'
@@ -558,7 +632,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                     </div>
 
                     {/* Progress Bar */}
-                    {rm.occupied_slots !== undefined && (
+                    {rm.occupied_slots !== undefined && !isVirtualVenue(rm) && (
                       <div className="w-full bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none ${
@@ -578,7 +652,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                 </div>
 
                 {/* Action Hint */}
-                <div className="mt-4 pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-emerald-600 dark:text-emerald-400 font-bold group-hover:translate-x-0.5 transition-transform">
+                <div className="mt-4 pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-emerald-700 dark:text-emerald-400 font-bold group-hover:translate-x-0.5 transition-transform">
                   <span>Inspect Occupancy & Specs</span>
                   <span>→</span>
                 </div>
@@ -593,6 +667,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
               <thead className="bg-[#f6f9fc] dark:bg-[#141516] border-b border-[#e3e8ee] dark:border-[#23252a] text-[#64748d] dark:text-[#8a8f98] uppercase text-xs font-bold tracking-wider">
                 <tr>
                   <th className="py-3.5 px-4">Room Code</th>
+                  <th className="py-3.5 px-4">Aliases</th>
                   <th className="py-3.5 px-4">Venue Type</th>
                   <th className="py-3.5 px-4">Block & Floor</th>
                   <th className="py-3.5 px-4">Capacity</th>
@@ -604,27 +679,13 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-200 font-medium">
                 {paginatedRooms.map((rm) => {
                   const isGpu = Boolean(rm.gpu_capable);
-                  const venueTypeLabel = (() => {
-                    const t = (rm.room_type || rm.type || "").toLowerCase();
-                    if (t === "gpu_lab" || isGpu) return "GPU Compute Cluster";
-                    if (t === "computer_lab") return "Computer Lab";
-                    if (t === "virtual_room") return "Virtual Study Venue";
-                    if (t === "project_room") return "Project Innovation Lab";
-                    if (t === "activity_room") return "Activity / Seminar Hall";
-                    return "Lecture Classroom";
-                  })();
+                  const pendingClassification = hasPendingRoomClassification(rm);
+                  const venueType = roomTypeLabel(rm);
 
                   return (
                     <tr
                       key={rm.id || rm.code}
-                      tabIndex={0}
                       onClick={() => setSelectedRoom(rm)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" || event.key === " ") {
-                          event.preventDefault();
-                          setSelectedRoom(rm);
-                        }
-                      }}
                       className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
                     >
                       <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
@@ -632,28 +693,34 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                           {rm.code}
                         </span>
                       </td>
+                      <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400">
+                        {rm.aliases?.length ? rm.aliases.join(", ") : "—"}
+                      </td>
                       <td className="py-3.5 px-4">
-                        <span className="font-semibold text-slate-800 dark:text-slate-200">
-                          {venueTypeLabel}
+                        <span className={`font-semibold ${pendingClassification
+                          ? "text-amber-800 dark:text-amber-300"
+                          : "text-slate-800 dark:text-slate-200"
+                        }`}>
+                          {venueType}
                         </span>
                       </td>
                       <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400">
-                        {rm.block || "Not recorded"} ({rm.floor ? `Fl. ${rm.floor}` : "floor not recorded"})
+                        {roomBlockLabel(rm)} ({rm.floor ? `Fl. ${rm.floor}` : "floor not recorded"})
                       </td>
                       <td className="py-3.5 px-4 font-bold">
                         <div className="flex items-center gap-1.5">
                           <Users className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                          <span>{rm.capacity} seats</span>
+                          <span>{isVirtualVenue(rm) ? 'N/A (virtual capacity)' : `${rm.capacity} seats`}</span>
                         </div>
                       </td>
                       <td className="py-3.5 px-4 font-bold">
                         <div className="flex flex-col gap-0.5">
                           <span className="text-xs text-slate-900 dark:text-white font-semibold">
-                            {rm.occupied_slots !== undefined ? `${rm.occupied_slots} / 48 slots` : '—'}
+                            {rm.occupied_slots === undefined ? '—' : isVirtualVenue(rm) ? virtualScheduleLabel(rm) : `${rm.occupied_slots} / 48 slots`}
                           </span>
-                          {rm.utilization_pct !== undefined && (
+                          {rm.utilization_pct !== undefined && !isVirtualVenue(rm) && (
                             <span className={`text-xs font-bold ${
-                              rm.occupied_slots && rm.occupied_slots > 48 ? 'text-amber-600' : 'text-slate-500'
+                              rm.occupied_slots && rm.occupied_slots > 48 ? 'text-amber-700' : 'text-slate-500'
                             }`}>
                               {rm.utilization_pct}% utilization
                             </span>
@@ -666,11 +733,20 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                             <Cpu className="w-3 h-3 text-amber-600" /> GPU Compute Rig
                           </span>
                         ) : (
-                          <span className="text-slate-500 dark:text-slate-400 text-xs">Standard Rig</span>
+                          <span className="text-slate-500 dark:text-slate-400 text-xs">{pendingClassification ? "Hardware not verified" : "Standard Rig"}</span>
                         )}
                       </td>
                       <td className="py-3.5 px-4 text-right">
                         <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedRoom(rm)}
+                            className="p-2 text-[#64748d] dark:text-[#8a8f98] hover:text-[#533afd] dark:hover:text-indigo-300 hover:bg-[#f6f9fc] dark:hover:bg-[#18191a] rounded-lg transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+                            aria-label={`View details for venue ${rm.code}`}
+                            title="View Venue Details"
+                          >
+                            <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleOpenEditModal(rm)}
@@ -683,10 +759,11 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                           {onDeleteRoom && (
                             <button
                               type="button"
-                              onClick={() => handleOpenEditModal(rm)}
+                              onClick={(event) => { event.stopPropagation(); void handleDeleteVenueFromList(rm); }}
                               className="p-2 text-[#64748d] dark:text-[#8a8f98] hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                               aria-label={`Delete venue ${rm.code}`}
                               title="Delete Venue"
+                              disabled={isDeleting}
                             >
                               <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>

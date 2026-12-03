@@ -479,6 +479,7 @@ class ConstraintContextService:
                     state["elective_baskets"] = [
                         {
                             "id": b.id,
+                            "academic_year_id": int(b.academic_year_id),
                             "code": b.code,
                             "name": b.name,
                             "year_level": b.year_level,
@@ -741,8 +742,8 @@ class ConstraintContextService:
     @classmethod
     def get_slel_config(cls) -> Dict[str, Any]:
         """
-        Dynamically fetches the allowed slots for 4th-Year Self/Experiential Learning from HC-10.
-        Default: weekday morning periods [1, 2], saturday periods [6, 7, 8].
+        Fetches the legacy HC-10 window used by non-Year-4 blank-morning cohorts.
+        Year-4 enforcement is separately fixed to P1-P2 on all six days.
         """
         p_hc10 = cls.get_constraint_parameters("HC-10")
         periods = p_hc10.get("weekday_periods", p_hc10.get("periods", [1, 2]))

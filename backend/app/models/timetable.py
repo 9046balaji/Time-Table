@@ -3,6 +3,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 from sqlalchemy.ext.hybrid import hybrid_property
 from app.models.base import BaseModel
+from app.models.constraints import TenantSetNullForeignKeyConstraint
 
 
 class TimetableVersion(BaseModel):
@@ -26,20 +27,26 @@ class TimetableVersion(BaseModel):
         Index('uq_active_version_per_institution_year', 'institution_id', 'academic_year_id', unique=True, postgresql_where=(is_current == True), sqlite_where=(is_current == True)),
         UniqueConstraint("institution_id", "id", name="uq_timetable_versions_inst_id"),
         ForeignKeyConstraint(
+            ["institution_id", "academic_year_id"],
+            ["academic_years.institution_id", "academic_years.id"],
+            name="fk_versions_academic_year_composite",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
             ["institution_id", "solver_run_id"],
             ["solver_runs.institution_id", "solver_runs.id"],
             name="fk_timetable_versions_solver_run_tenant",
         ),
     )
 
-    academic_year = relationship("AcademicYear", back_populates="timetable_versions")
+    academic_year = relationship("AcademicYear", back_populates="timetable_versions", foreign_keys=[academic_year_id])
     solver_run = relationship(
         "SolverRun",
         back_populates="timetable_versions",
         foreign_keys=[solver_run_id],
         primaryjoin="and_(TimetableVersion.institution_id == SolverRun.institution_id, TimetableVersion.solver_run_id == SolverRun.id)",
     )
-    entries = relationship("TimetableEntry", back_populates="timetable_version")
+    entries = relationship("TimetableEntry", back_populates="timetable_version", foreign_keys="TimetableEntry.timetable_version_id")
 
     @hybrid_property
     def version_number(self):
@@ -77,21 +84,51 @@ class TimetableEntry(BaseModel):
     version_token = Column(Integer, default=1, nullable=False)  # Optimistic Concurrency Control (OCC) token
 
     __table_args__ = (
+        Index("uq_timetable_entries_inst_id", "institution_id", "id", unique=True),
         UniqueConstraint('institution_id', 'timetable_version_id', 'section_id', 'time_slot_id', name='uq_entry_section_slot'),
         Index('idx_tt_entries_room_slot', 'timetable_version_id', 'room_id', 'time_slot_id'),
-        Index('idx_tt_entries_section_slot', 'timetable_version_id', 'section_id', 'time_slot_id'),
         Index('idx_tt_entries_covering', 'timetable_version_id', 'section_id', 'time_slot_id'),
         Index('idx_tt_entries_room_version', 'room_id', 'timetable_version_id', 'time_slot_id'),
         Index('idx_tt_entries_faculty_ids_gin', 'faculty_ids', postgresql_using='gin', postgresql_ops={'faculty_ids': 'jsonb_path_ops'}),
         CheckConstraint("span_periods BETWEEN 1 AND 4", name="chk_span_periods_range"),
+        ForeignKeyConstraint(
+            ["institution_id", "timetable_version_id"],
+            ["timetable_versions.institution_id", "timetable_versions.id"],
+            name="fk_entries_version_composite",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["institution_id", "section_id"],
+            ["sections.institution_id", "sections.id"],
+            name="fk_entries_section_composite",
+            ondelete="CASCADE",
+        ),
+        TenantSetNullForeignKeyConstraint(
+            ["institution_id", "room_id"],
+            ["rooms.institution_id", "rooms.id"],
+            name="fk_entries_room_composite",
+            set_null_columns=("room_id",),
+        ),
+        ForeignKeyConstraint(
+            ["institution_id", "subject_id"],
+            ["subjects.institution_id", "subjects.id"],
+            name="fk_entries_subject_composite",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["institution_id", "time_slot_id"],
+            ["time_slots.institution_id", "time_slots.id"],
+            name="fk_entries_time_slot_composite",
+            ondelete="RESTRICT",
+        ),
     )
 
-    timetable_version = relationship("TimetableVersion", back_populates="entries")
-    section = relationship("Section", back_populates="timetable_entries")
-    subject = relationship("Subject", back_populates="timetable_entries")
-    room = relationship("Room", back_populates="timetable_entries")
-    time_slot = relationship("TimeSlot", back_populates="timetable_entries")
-    faculty_assignments = relationship("TimetableEntryFaculty", back_populates="timetable_entry", cascade="all, delete-orphan")
+    timetable_version = relationship("TimetableVersion", back_populates="entries", foreign_keys=[timetable_version_id])
+    section = relationship("Section", back_populates="timetable_entries", foreign_keys=[section_id])
+    subject = relationship("Subject", back_populates="timetable_entries", foreign_keys=[subject_id])
+    room = relationship("Room", back_populates="timetable_entries", foreign_keys=[room_id])
+    time_slot = relationship("TimeSlot", back_populates="timetable_entries", foreign_keys=[time_slot_id])
+    faculty_assignments = relationship("TimetableEntryFaculty", back_populates="timetable_entry", cascade="all, delete-orphan", foreign_keys="TimetableEntryFaculty.timetable_entry_id")
 
     @hybrid_property
     def version_id(self):

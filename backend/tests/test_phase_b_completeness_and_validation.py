@@ -554,6 +554,9 @@ def test_canonical_conservation_equation_demand_reconciliation():
     assert override_sum == 13  # 1 lib + 12 sl/el
     assert norm_sum == 19  # 6 + 13
     assert norm_sum == raw_sum + override_sum
+    year4_sl = next(item for item in ledger.items if item.subject_code == "SL_EL")
+    assert year4_sl.normalized_solver_demand == 12
+    assert year4_sl.span_periods == 1
 
 
 def test_fieldwise_parity_mismatch_raises_rollback():

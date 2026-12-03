@@ -144,6 +144,32 @@ def test_preflight_catches_lab_2h_and_pigeonhole_deficits_fast():
     assert "YEAR_QUOTA_PIGEONHOLE_DEFICIT" in b_types
 
 
+def test_preflight_uses_each_section_shift_calendar_capacity():
+    sections = [
+        {"id": "A", "name": "A", "year_level": 1, "shift_code": "MORNING"},
+        {"id": "B", "name": "B", "year_level": 1, "shift_code": "EVENING"},
+    ]
+    section_subjects = [
+        {"section_id": "A", "subject_id": "A1", "total_slots_needed": 2, "faculty_name": "FA"},
+        {"section_id": "B", "subject_id": "B1", "total_slots_needed": 2, "faculty_name": "FB"},
+    ]
+    rooms = [
+        {"id": f"R{i}", "room_type": "classroom", "capacity": 100}
+        for i in range(4)
+    ]
+    time_slots = [
+        {"id": "M1", "shift_id": "MORNING", "day": "MON", "period": 1, "is_blocked": False},
+        {"id": "E1", "shift_id": "EVENING", "day": "MON", "period": 1, "is_blocked": False},
+    ]
+
+    report = PreflightAnalyzer.analyze_request(sections, section_subjects, rooms, time_slots)
+
+    assert report["is_feasible"] is False
+    section_deficit = next(item for item in report["bottlenecks"] if item["type"] == "SECTION_SLOT_DEFICIT")
+    assert "Section A (2 slots/week > 1 max cap)" in section_deficit["sections"]
+    assert "Section B (2 slots/week > 1 max cap)" in section_deficit["sections"]
+
+
 def test_bounded_mpr_cascade_repair_and_suggest():
     """Stage 4 CP-SAT MPR cascade resolves multi-hop conflicts and suggest_cascade_moves ranks 0-clash swaps."""
     rooms = [

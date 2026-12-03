@@ -12,7 +12,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
@@ -53,6 +53,43 @@ class CohortParityReconciler:
         """), {"inst_id": institution_id})
         cohorts = res.fetchall()
 
+        # Load all member curricula in one round trip instead of querying once
+        # per section in the nested directive/member loop below.
+        all_member_names: List[str] = []
+        for cohort in cohorts:
+            if not isinstance(cohort.primary_section_name, str) or not cohort.primary_section_name.strip():
+                raise ValueError(f"Invalid primary member for directive {cohort.code}")
+            secondary = (
+                json.loads(cohort.secondary_section_names)
+                if isinstance(cohort.secondary_section_names, str)
+                else (cohort.secondary_section_names or [])
+            )
+            if not isinstance(secondary, list) or not all(
+                isinstance(name, str) and name.strip() for name in secondary
+            ):
+                raise ValueError(f"Invalid secondary members for directive {cohort.code}")
+            all_member_names.extend([cohort.primary_section_name, *secondary])
+        normalized_member_names = sorted({name.strip().casefold() for name in all_member_names})
+        courses_by_section: Dict[str, Dict[str, str]] = {}
+        if normalized_member_names:
+            member_courses_query = text("""
+                SELECT sec.name AS section_name, sub.code, sub.full_name
+                FROM sections sec
+                JOIN section_subjects ss ON sec.id = ss.section_id
+                JOIN subjects sub ON sub.id = ss.subject_id
+                WHERE LOWER(sec.name) IN :section_names
+                  AND sec.institution_id = :inst_id AND sec.is_active = true
+                  AND ss.institution_id = :inst_id AND sub.institution_id = :inst_id
+                  AND (ss.lecture_slots_needed > 0 OR ss.tutorial_slots_needed > 0 OR ss.lab_slots_needed > 0)
+            """).bindparams(bindparam("section_names", expanding=True))
+            course_rows = await db.execute(
+                member_courses_query,
+                {"section_names": normalized_member_names, "inst_id": institution_id},
+            )
+            for row in course_rows.fetchall():
+                section_key = str(row.section_name).strip().casefold()
+                courses_by_section.setdefault(section_key, {})[row.code] = row.full_name
+
         findings: List[CohortReconciliationFinding] = []
         passing_count = 0
         aligned_count = 0
@@ -68,19 +105,11 @@ class CohortParityReconciler:
                 raise ValueError(f"Invalid secondary members for directive {c.code}")
             all_members = list(dict.fromkeys([c.primary_section_name] + sec_names))
 
-            # Collect subjects for all members
-            member_courses: Dict[str, Dict[str, str]] = {}
-            for m in all_members:
-                sub_res = await db.execute(text("""
-                    SELECT sub.code, sub.full_name
-                    FROM section_subjects ss
-                    JOIN sections sec ON sec.id = ss.section_id
-                    JOIN subjects sub ON sub.id = ss.subject_id
-                    WHERE LOWER(sec.name) = LOWER(:sec_name) AND sec.institution_id = :inst_id AND sec.is_active = true
-                      AND ss.institution_id = :inst_id AND sub.institution_id = :inst_id
-                      AND (ss.lecture_slots_needed > 0 OR ss.tutorial_slots_needed > 0 OR ss.lab_slots_needed > 0)
-                """), {"sec_name": m, "inst_id": institution_id})
-                member_courses[m] = {r.code: r.full_name for r in sub_res.fetchall()}
+            # All member course rows were fetched in one tenant-scoped query.
+            member_courses = {
+                member: courses_by_section.get(member.strip().casefold(), {})
+                for member in all_members
+            }
 
             target_cf = str(c.subject_code or "").strip().casefold()
             # Check exact code match (case-insensitive) across all members

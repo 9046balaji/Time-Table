@@ -219,12 +219,12 @@ async def test_solve_service_completion_requires_confirmed_persistence(monkeypat
             return b"P01 workbook fixture"
         raise RuntimeError("P01 no filesystem export in state-only test")
 
-    def fail_file(*args, **kwargs):
+    def fail_workbook_persist(*args, **kwargs):
         raise OSError("P01 workbook file failure")
 
     monkeypatch.setattr(write_tools, "publish_schedule", publish)
     monkeypatch.setattr(ExcelTimetableExporter, "export_timetable", export)
-    monkeypatch.setattr(solve_service, "open", fail_file, raising=False)
+    monkeypatch.setattr(solve_service, "_persist_run_workbook", fail_workbook_persist)
     from app.services import solver_calendar_inputs
 
     async def test_calendar(_session, _institution_id):

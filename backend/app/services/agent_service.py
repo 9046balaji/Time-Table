@@ -12,21 +12,22 @@ from app.models.timetable import TimetableEntry, TimetableVersion
 
 class AgentService:
     @staticmethod
-    def _tenant_id(db: AsyncSession) -> Optional[int]:
+    def _tenant_id(db: AsyncSession) -> int:
         info = getattr(db, "info", {})
         inst_id = info.get("institution_id") if isinstance(info, dict) else None
         if inst_id is None:
             from app.core.tenant_context import current_institution_id
             inst_id = current_institution_id()
-        return inst_id if isinstance(inst_id, int) and not isinstance(inst_id, bool) and inst_id >= 1 else None
+        if type(inst_id) is not int or inst_id < 1:
+            raise ValueError("Authenticated institution scope is required")
+        return inst_id
 
     @classmethod
     def _session_stmt(cls, db: AsyncSession, session_id: int):
-        stmt = select(AgentSession).where(AgentSession.id == session_id)
-        inst_id = cls._tenant_id(db)
-        if inst_id is not None:
-            stmt = stmt.where(AgentSession.institution_id == inst_id)
-        return stmt
+        return select(AgentSession).where(
+            AgentSession.id == session_id,
+            AgentSession.institution_id == cls._tenant_id(db),
+        )
 
     @staticmethod
     def _serialize_datetime(value: Optional[datetime]) -> Optional[str]:

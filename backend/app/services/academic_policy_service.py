@@ -3,7 +3,7 @@ import hashlib
 import json
 from datetime import date
 from fastapi import HTTPException
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from app.models.academic_policy import AcademicPolicyVersion as Version, AcademicPolicyEvent as Event
 from app.models.academic_year import AcademicYear
 from app.models.section import Section
@@ -138,6 +138,17 @@ class AcademicPolicyService:
     async def propose(self, payload):
         actor = await self.actor()
         await self._year(payload.academic_year_id)
+        # Reject malformed topic payloads before they become reviewable
+        # approval records. The compiler remains the execution authority, but
+        # its exact schema must also guard the proposal boundary.
+        from app.services.academic_policy_compiler import (
+            IncompleteAcademicPolicy,
+            _validate_policy_parameters,
+        )
+        try:
+            _validate_policy_parameters(payload.topic.value, payload.parameters)
+        except IncompleteAcademicPolicy as exc:
+            raise HTTPException(422, str(exc)) from exc
         scope = payload.scope.model_dump(mode="json")
         section_ids = set(scope["section_ids"])
         for exception in payload.exceptions:
@@ -219,19 +230,31 @@ class AcademicPolicyService:
         if content_digest(value) != version.content_hash or content_digest(version.scope) != version.scope_key:
             raise HTTPException(409, "Policy content integrity verification failed")
         previous = version.content_hash
+        previous_action = None
+        allowed_next_actions = {
+            "PROPOSED": {"REVIEWED", "REJECTED"},
+            "REVIEWED": {"APPROVED", "REJECTED"},
+            "APPROVED": {"REVOKED", "SUPERSEDED"},
+            "REJECTED": set(),
+            "REVOKED": set(),
+            "SUPERSEDED": set(),
+        }
         for sequence, event in enumerate(history, 1):
             payload = {name: getattr(event, name) for name in ("institution_id", "policy_version_id", "sequence", "action",
                 "actor_user_id", "actor_email", "actor_role", "reason", "source_evidence", "previous_hash")}
             if event.sequence != sequence or event.previous_hash != previous or event.event_hash != content_digest(payload):
                 raise HTTPException(409, "Policy decision history integrity verification failed")
+            if sequence == 1:
+                if event.action != "PROPOSED":
+                    raise HTTPException(409, "Policy proposal history is missing")
+            elif event.action not in allowed_next_actions.get(previous_action, set()):
+                raise HTTPException(409, "Policy decision history contains an invalid state transition")
             previous = event.event_hash
-        if not history or history[0].action != "PROPOSED":
+            previous_action = event.action
+        if not history:
             raise HTTPException(409, "Policy proposal history is missing")
 
-    async def detail(self, version_id):
-        await self.actor()
-        version = await self._get(version_id)
-        history = await self._events(version.id)
+    def _serialize_version(self, version, history, include_history=True):
         self._verify_history(version, history)
         fields = ("id", "institution_id", "academic_year_id", "topic", "scope", "scope_key", "revision",
             "rule_version", "effective_from", "effective_to", "parameters", "exceptions", "source_authority",
@@ -240,17 +263,45 @@ class AcademicPolicyService:
         result.update(status=history[-1].action if history else "MISSING_HISTORY",
             event_sequence=history[-1].sequence if history else 0, solver_effective=False,
             approval_provenance_status=policy_approval_provenance_status(version, history),
-            compiler_integration="PENDING_P05", history=[{name: getattr(e, name) for name in (
+            compiler_integration="P05_TYPED_SNAPSHOT", history=[{name: getattr(e, name) for name in (
                 "sequence", "action", "actor_user_id", "actor_email", "actor_role", "reason", "source_evidence",
-                "previous_hash", "event_hash", "created_at")} for e in history])
+                "previous_hash", "event_hash", "created_at")} for e in history] if include_history else [])
         return result
 
-    async def listing(self, year_id):
+    async def detail(self, version_id):
+        await self.actor()
+        version = await self._get(version_id)
+        history = await self._events(version.id)
+        return self._serialize_version(version, history)
+
+    async def listing(self, year_id, include_history=True, current_only=False):
         await self.actor()
         await self._year(year_id)
-        versions = (await self.db.execute(select(Version).where(Version.institution_id == self.tenant,
-            Version.academic_year_id == year_id).order_by(Version.id))).scalars().all()
-        return [await self.detail(v.id) for v in versions]
+        statement = select(Version).where(
+            Version.institution_id == self.tenant,
+            Version.academic_year_id == year_id,
+        )
+        if current_only:
+            latest_action = (select(Event.action).where(
+                Event.institution_id == self.tenant,
+                Event.policy_version_id == Version.id,
+            ).order_by(Event.sequence.desc()).limit(1).scalar_subquery())
+            statement = statement.where(or_(
+                latest_action.in_(("PROPOSED", "REVIEWED", "APPROVED")),
+                latest_action.is_(None),
+            ))
+        versions = (await self.db.execute(statement.order_by(Version.id))).scalars().all()
+        if not versions:
+            return []
+        events = (await self.db.execute(select(Event).where(
+            Event.institution_id == self.tenant,
+            Event.policy_version_id.in_([version.id for version in versions]),
+        ).order_by(Event.policy_version_id, Event.sequence))).scalars().all()
+        histories = {version.id: [] for version in versions}
+        for event in events:
+            histories[event.policy_version_id].append(event)
+        return [self._serialize_version(version, histories[version.id], include_history)
+                for version in versions]
 
     async def readiness(self, year_id, scope, on_date: date):
         versions = await self.listing(year_id)
@@ -343,12 +394,13 @@ class AcademicPolicyService:
                     compiler_error = str(exc)
             if not compiler_ready:
                 blocking_reasons.append("POLICY_SNAPSHOT_NOT_COMPILABLE")
-        # Compilation proves a complete typed snapshot, but the current
-        # implementation does not yet prove every topic is enforced by every
-        # generation/publication route. Keep the final acceptance gates closed.
-        blocking_reasons.append("POLICY_EXECUTION_COVERAGE_INCOMPLETE_P05")
+        # This endpoint lacks canonical subject/room/faculty inputs required by
+        # policy_topic_execution_coverage. Report that coverage was not
+        # evaluated; do not imply it failed, and do not open either gate.
+        blocking_reasons.append("POLICY_EXECUTION_COVERAGE_NOT_EVALUATED_P05")
         return {"institution_id": self.tenant, "academic_year_id": year_id, "scope": scope.model_dump(),
                 "on_date": on_date, "approved_topics": by_topic, "missing_topics": missing,
                 "approval_records_complete": not missing, "compiler_ready": compiler_ready,
-                "compiler_error": compiler_error, "solver_effective": False,
+                "compiler_error": compiler_error, "execution_coverage_status": "NOT_EVALUATED",
+                "solver_effective": False,
                 "publication_ready": False, "blocking_reasons": blocking_reasons}

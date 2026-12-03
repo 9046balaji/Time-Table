@@ -193,7 +193,29 @@ class ConflictChecker:
             or time_slots is not None
         )
         self._topology = None
+        self._calendar_slots_by_id: Dict[str, Dict[str, Any]] = {}
+        self._ambiguous_calendar_slot_ids: Set[str] = set()
+        self._calendar_slots_by_coordinate: Dict[Tuple[str, str, int], Dict[str, Any]] = {}
+        self._calendar_shifts: Set[str] = set()
         if time_slots is not None:
+            for row in time_slots:
+                if not isinstance(row, dict):
+                    continue
+                shift = str(row.get("shift_id") or row.get("shift_code") or "REGULAR").strip().upper()
+                day = self._DAY_ALIASES.get(str(row.get("day") or "").strip().upper(), str(row.get("day") or "").strip().upper()[:3])
+                period = row.get("period")
+                if shift:
+                    self._calendar_shifts.add(shift)
+                raw_id = row.get("id")
+                if raw_id is not None:
+                    slot_key = str(raw_id)
+                    if slot_key in self._calendar_slots_by_id:
+                        self._ambiguous_calendar_slot_ids.add(slot_key)
+                    else:
+                        self._calendar_slots_by_id[slot_key] = row
+                if (shift and day and isinstance(period, int) and not isinstance(period, bool)
+                        and period > 0 and not row.get("is_blocked", False)):
+                    self._calendar_slots_by_coordinate[(shift, day, period)] = row
             from backend.solver.dynamic_constraint_compiler import TimeGridTopology
             self._topology = TimeGridTopology.from_time_slots(time_slots, working_days=operating_days)
             self.operating_days: Tuple[str, ...] = self._topology.operating_days
@@ -215,6 +237,31 @@ class ConflictChecker:
             val = slot.get(key)
             return val if val is not None else default
         return getattr(slot, key, default)
+
+    @staticmethod
+    def _clock_minutes(value: Any) -> Optional[int]:
+        if isinstance(value, int) and not isinstance(value, bool):
+            return value if 0 <= value < 24 * 60 else None
+        if hasattr(value, "hour") and hasattr(value, "minute"):
+            try:
+                return int(value.hour) * 60 + int(value.minute)
+            except (TypeError, ValueError, OverflowError):
+                return None
+        if not isinstance(value, str):
+            return None
+        match = re.fullmatch(r"\s*(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?\s*", value)
+        if not match:
+            return None
+        hour, minute = int(match.group(1)), int(match.group(2))
+        if hour > 23 or minute > 59:
+            return None
+        return hour * 60 + minute
+
+    @staticmethod
+    def _clock_intervals_overlap(left: Sequence[Tuple[int, int]], right: Sequence[Tuple[int, int]]) -> bool:
+        return any(max(left_start, right_start) < min(left_end, right_end)
+                   for left_start, left_end in left
+                   for right_start, right_end in right)
 
     @classmethod
     def _normalize_candidate_coordinates(
@@ -419,6 +466,117 @@ class ConflictChecker:
             eff_topology = TimeGridTopology.from_time_slots(ctx_time_slots, working_days=ctx_days)
 
         eff_dynamic = bool(self.allow_dynamic_calendar or ctx_dynamic or ctx_days is not None or ctx_max_period is not None or ctx_time_slots is not None)
+        calendar_slots_by_id = dict(self._calendar_slots_by_id)
+        ambiguous_calendar_slot_ids = set(self._ambiguous_calendar_slot_ids)
+        calendar_slots_by_coordinate = dict(self._calendar_slots_by_coordinate)
+        calendar_shifts = set(self._calendar_shifts)
+        if isinstance(ctx_time_slots, (list, tuple)):
+            calendar_slots_by_id = {}
+            ambiguous_calendar_slot_ids = set()
+            calendar_slots_by_coordinate = {}
+            calendar_shifts = set()
+            for calendar_row in ctx_time_slots:
+                if not isinstance(calendar_row, dict):
+                    continue
+                shift = str(calendar_row.get("shift_id") or calendar_row.get("shift_code") or "REGULAR").strip().upper()
+                raw_day = str(calendar_row.get("day") or "").strip().upper()
+                day = self._DAY_ALIASES.get(raw_day, raw_day[:3])
+                raw_period = calendar_row.get("period")
+                if shift:
+                    calendar_shifts.add(shift)
+                if calendar_row.get("id") is not None:
+                    slot_key = str(calendar_row["id"])
+                    if slot_key in calendar_slots_by_id:
+                        ambiguous_calendar_slot_ids.add(slot_key)
+                    else:
+                        calendar_slots_by_id[slot_key] = calendar_row
+                if (shift and day and isinstance(raw_period, int) and not isinstance(raw_period, bool)
+                        and raw_period > 0 and not calendar_row.get("is_blocked", False)):
+                    calendar_slots_by_coordinate[(shift, day, raw_period)] = calendar_row
+        candidate_shift_codes = {
+            str(self._get_attr(candidate, "shift_code", "") or "").strip().upper()
+            for candidate in slots
+            if str(self._get_attr(candidate, "shift_code", "") or "").strip()
+        }
+        candidate_entry_index_by_identity = {id(candidate): index for index, candidate in enumerate(slots)}
+        clock_overlap_validation = len(calendar_shifts) > 1 or len(candidate_shift_codes) > 1
+        clock_intervals_by_candidate: Dict[int, List[Tuple[int, int]]] = {}
+        clock_validation_recorded: Set[int] = set()
+        clock_validation_failures = 0
+
+        def record_clock_validation_gap(candidate: Any, reason: str) -> None:
+            nonlocal clock_validation_failures
+            candidate_key = id(candidate)
+            if candidate_key in clock_validation_recorded:
+                return
+            clock_validation_recorded.add(candidate_key)
+            clock_validation_failures += 1
+            report.candidate_coordinate_unevaluated_items += 1
+            report.candidate_coordinate_details.append({
+                "entry_index": candidate_entry_index_by_identity.get(candidate_key),
+                "entry_id": str(self._get_attr(candidate, "id")) if self._get_attr(candidate, "id") is not None else None,
+                "section": str(self._get_attr(candidate, "section", "") or ""),
+                "subject": str(self._get_attr(candidate, "subject_code", "") or self._get_attr(candidate, "subject", "") or ""),
+                "raw_day": self._get_attr(candidate, "day"),
+                "raw_period": self._get_attr(candidate, "period"),
+                "reasons": [f"Cross-shift clock-overlap validation unavailable: {reason}"],
+            })
+
+        def resolve_clock_intervals(candidate: Any, day: str, period: int, span: int) -> Optional[List[Tuple[int, int]]]:
+            raw_slot_id = self._get_attr(candidate, "time_slot_id", self._get_attr(candidate, "slot_id"))
+            if raw_slot_id is None:
+                record_clock_validation_gap(candidate, "candidate has no time_slot_id")
+                return None
+            slot_key = str(raw_slot_id)
+            if slot_key in ambiguous_calendar_slot_ids or slot_key not in calendar_slots_by_id:
+                record_clock_validation_gap(candidate, "time_slot_id is missing or ambiguous in the supplied calendar")
+                return None
+            base_row = calendar_slots_by_id[slot_key]
+            base_shift = str(base_row.get("shift_id") or base_row.get("shift_code") or "REGULAR").strip().upper()
+            requested_shift = str(self._get_attr(candidate, "shift_code", "") or "").strip().upper()
+            if not requested_shift or requested_shift != base_shift:
+                record_clock_validation_gap(candidate, "candidate shift_code does not match its persisted slot")
+                return None
+            base_day_raw = str(base_row.get("day") or "").strip().upper()
+            base_day = self._DAY_ALIASES.get(base_day_raw, base_day_raw[:3])
+            base_period = base_row.get("period")
+            if base_day != day or base_period != period:
+                record_clock_validation_gap(candidate, "candidate coordinates do not match its persisted slot")
+                return None
+
+            try:
+                base_coordinate_span = int(base_row.get("coordinate_span") or 1)
+            except (TypeError, ValueError):
+                record_clock_validation_gap(candidate, "persisted slot has an invalid coordinate span")
+                return None
+            if base_coordinate_span > 1:
+                if base_coordinate_span != max(1, span):
+                    record_clock_validation_gap(
+                        candidate,
+                        "candidate span does not match the composite calendar coordinate",
+                    )
+                    return None
+                start = self._clock_minutes(base_row.get("start_time") or base_row.get("start_minutes"))
+                end = self._clock_minutes(base_row.get("end_time") or base_row.get("end_minutes"))
+                if start is None or end is None or start >= end:
+                    record_clock_validation_gap(candidate, "composite calendar coordinate has invalid clock bounds")
+                    return None
+                return [(start, end)]
+
+            intervals: List[Tuple[int, int]] = []
+            for occupied_period in range(period, period + max(1, span)):
+                calendar_row = calendar_slots_by_coordinate.get((base_shift, day, occupied_period))
+                if calendar_row is None:
+                    record_clock_validation_gap(candidate, f"shift calendar has no teaching slot at {day} P{occupied_period}")
+                    return None
+                start = self._clock_minutes(calendar_row.get("start_time") or calendar_row.get("start_minutes"))
+                end = self._clock_minutes(calendar_row.get("end_time") or calendar_row.get("end_minutes"))
+                if start is None or end is None or start >= end:
+                    record_clock_validation_gap(candidate, f"shift calendar has invalid clock bounds at {day} P{occupied_period}")
+                    return None
+                intervals.append((start, end))
+            return intervals
+
         if eff_topology is not None:
             eff_allowed_days = set(eff_topology.operating_days)
             eff_max_period = int(ctx_max_period or eff_topology.max_period)
@@ -501,6 +659,18 @@ class ConflictChecker:
                 if span == 1 or has_explicit_sibling_row
                 else [p for p in range(period, min(eff_max_period, period + span - 1) + 1)]
             )
+
+            if clock_overlap_validation:
+                # Solver output may either project a multi-period lab into one
+                # row per occupied period (each row retains the session span),
+                # or represent the full session as one compact row. A projected
+                # sibling row describes only its own clock interval; expanding
+                # it again from that row misreads the final morning period as a
+                # new cross-shift span into the evening calendar.
+                clock_span = 1 if has_explicit_sibling_row else span
+                resolved_intervals = resolve_clock_intervals(slot, day_norm, period, clock_span)
+                if resolved_intervals is not None:
+                    clock_intervals_by_candidate[id(slot)] = resolved_intervals
 
             if not has_explicit_sibling_row and period + span - 1 > eff_max_period:
                 report.lab_continuity_clashes += 1
@@ -817,6 +987,23 @@ class ConflictChecker:
                         section_map[sec_key] = []
                     section_map[sec_key].append(slot)
 
+        def candidate_clock_overlap(slot_a: Any, slot_b: Any) -> bool:
+            if not clock_overlap_validation:
+                return True
+            intervals_a = clock_intervals_by_candidate.get(id(slot_a))
+            intervals_b = clock_intervals_by_candidate.get(id(slot_b))
+            # Missing or malformed slot provenance was already recorded as
+            # unevaluated. Retaining the conflict is fail-closed behavior.
+            if intervals_a is None or intervals_b is None:
+                return True
+            return self._clock_intervals_overlap(intervals_a, intervals_b)
+
+        def candidate_pair_key(slot_a: Any, slot_b: Any) -> Tuple[int, int]:
+            return tuple(sorted((id(slot_a), id(slot_b))))
+
+        room_bucket_pair_ids: Set[Tuple[int, int]] = set()
+        faculty_bucket_pair_ids: Set[Tuple[int, int]] = set()
+
         # =============================================================
         # Process Room Clashes (HC-01)
         # =============================================================
@@ -836,6 +1023,9 @@ class ConflictChecker:
                 for i in range(len(conflicting_slots)):
                     for j in range(i + 1, len(conflicting_slots)):
                         sa, sb = conflicting_slots[i], conflicting_slots[j]
+                        if not candidate_clock_overlap(sa, sb):
+                            continue
+                        room_bucket_pair_ids.add(candidate_pair_key(sa, sb))
                         report.room_clashes += 1
 
                         sub_a_code = self._get_attr(sa, "subject_code", "") or self._get_attr(sa, "subject", "") or ""
@@ -911,6 +1101,9 @@ class ConflictChecker:
                 for i in range(len(conflicting_slots)):
                     for j in range(i + 1, len(conflicting_slots)):
                         sa, sb = conflicting_slots[i], conflicting_slots[j]
+                        if not candidate_clock_overlap(sa, sb):
+                            continue
+                        faculty_bucket_pair_ids.add(candidate_pair_key(sa, sb))
                         sub_a_code = self._get_attr(sa, "subject_code", "") or self._get_attr(sa, "subject", "") or ""
                         sub_b_code = self._get_attr(sb, "subject_code", "") or self._get_attr(sb, "subject", "") or ""
                         sec_a = self._get_attr(sa, "section", "")
@@ -950,6 +1143,155 @@ class ConflictChecker:
                                 message=f"[FACULTY_CLASH] {day} Period-{period}, Faculty {fac} → {self._get_attr(sa, 'section', '')}: {sub_a_code} AND {self._get_attr(sb, 'section', '')}: {sub_b_code}",
                             )
                         )
+
+        # The coordinate buckets above preserve legacy section checks, but
+        # shared rooms/faculty can conflict across different period numbers
+        # when shifts use different clock grids. Independently compare those
+        # exact persisted intervals. Same-(day, period) pairs are handled by
+        # the bucket pass above to avoid double-counting them.
+        if clock_overlap_validation:
+            def candidate_day_period(candidate: Any) -> Tuple[str, Optional[int]]:
+                raw_day = str(self._get_attr(candidate, "day", "") or "").strip().upper()
+                day = self._DAY_ALIASES.get(raw_day, raw_day[:3])
+                raw_period = self._get_attr(candidate, "period")
+                try:
+                    period = int(raw_period) if not isinstance(raw_period, bool) else None
+                except (TypeError, ValueError, OverflowError):
+                    period = None
+                return day, period
+
+            def candidate_faculty_ids(candidate: Any) -> Dict[str, str]:
+                raw = self._get_attr(candidate, "faculty_list", None)
+                if not raw:
+                    raw = (
+                        self._get_attr(candidate, "faculty")
+                        or self._get_attr(candidate, "faculty_name")
+                        or self._get_attr(candidate, "facultyNames")
+                        or []
+                    )
+                if isinstance(raw, str):
+                    values = [part.strip() for part in raw.split(",") if part.strip()]
+                elif isinstance(raw, (list, tuple, set)):
+                    values = [str(part).strip() for part in raw if str(part).strip()]
+                else:
+                    values = []
+                co_faculty = self._get_attr(candidate, "co_faculty", None)
+                if isinstance(co_faculty, str):
+                    values.extend(part.strip() for part in co_faculty.split(",") if part.strip())
+                elif isinstance(co_faculty, (list, tuple, set)):
+                    values.extend(str(part).strip() for part in co_faculty if str(part).strip())
+                return {key: value for value in values if (key := faculty_identity_key(value))}
+
+            shared_resource_buckets: Dict[Tuple[str, str, str], List[Any]] = defaultdict(list)
+            for candidate in position_valid_slots:
+                if id(candidate) not in clock_intervals_by_candidate:
+                    continue
+                candidate_shift = str(self._get_attr(candidate, "shift_code", "") or "").strip().upper()
+                candidate_day, _candidate_period = candidate_day_period(candidate)
+                if not candidate_shift or not candidate_day:
+                    continue
+                raw_room = self._get_attr(candidate, "room") or self._get_attr(candidate, "room_code") or ""
+                room_code = ConstraintRules.canonical_room_code(raw_room)
+                room_is_virtual = bool(
+                    room_code and (
+                        "VIRTUAL" in room_code
+                        or room_code in self.IGNORED_ROOM_CODES
+                        or "__CLASS_ONLY__" in room_code
+                        or room_code.startswith("ROOM-PENDING")
+                    )
+                )
+                if room_code and not room_is_virtual:
+                    shared_resource_buckets[("ROOM", candidate_day, room_code)].append(candidate)
+                for faculty_id in candidate_faculty_ids(candidate):
+                    shared_resource_buckets[("FACULTY", candidate_day, faculty_id)].append(candidate)
+
+            cross_shift_pair_candidates: Dict[Tuple[int, int], Tuple[Any, Any]] = {}
+            for (_resource_type, _resource_day, _resource_id), resource_slots in shared_resource_buckets.items():
+                if len(resource_slots) <= 1:
+                    continue
+                for index, slot_a in enumerate(resource_slots):
+                    shift_a = str(self._get_attr(slot_a, "shift_code", "") or "").strip().upper()
+                    day_a, period_a = candidate_day_period(slot_a)
+                    for slot_b in resource_slots[index + 1:]:
+                        shift_b = str(self._get_attr(slot_b, "shift_code", "") or "").strip().upper()
+                        if not shift_b or shift_a == shift_b:
+                            continue
+                        day_b, period_b = candidate_day_period(slot_b)
+                        if day_a != day_b or period_a is None or period_b is None or period_a == period_b:
+                            continue
+                        if not candidate_clock_overlap(slot_a, slot_b):
+                            continue
+                        normalized_pair_key = candidate_pair_key(slot_a, slot_b)
+                        cross_shift_pair_candidates.setdefault(normalized_pair_key, (slot_a, slot_b))
+
+            for normalized_pair_key, (slot_a, slot_b) in cross_shift_pair_candidates.items():
+                shift_a = str(self._get_attr(slot_a, "shift_code", "") or "").strip().upper()
+                shift_b = str(self._get_attr(slot_b, "shift_code", "") or "").strip().upper()
+                day_a, period_a = candidate_day_period(slot_a)
+                sec_a = str(self._get_attr(slot_a, "section", "") or self._get_attr(slot_a, "section_id", ""))
+                sec_b = str(self._get_attr(slot_b, "section", "") or self._get_attr(slot_b, "section_id", ""))
+                subject_a = str(self._get_attr(slot_a, "subject_code", "") or self._get_attr(slot_a, "subject", ""))
+                subject_b = str(self._get_attr(slot_b, "subject_code", "") or self._get_attr(slot_b, "subject", ""))
+                room_a = ConstraintRules.canonical_room_code(
+                    self._get_attr(slot_a, "room") or self._get_attr(slot_a, "room_code") or ""
+                )
+                room_b = ConstraintRules.canonical_room_code(
+                    self._get_attr(slot_b, "room") or self._get_attr(slot_b, "room_code") or ""
+                )
+                same_physical_room = bool(room_a and room_a == room_b)
+                virtual_room = bool(
+                    room_a and (
+                        "VIRTUAL" in room_a
+                        or room_a in self.IGNORED_ROOM_CODES
+                        or "__CLASS_ONLY__" in room_a
+                        or room_a.startswith("ROOM-PENDING")
+                    )
+                )
+                if (same_physical_room and not virtual_room
+                        and normalized_pair_key not in room_bucket_pair_ids):
+                    authorized_joint = solver_binding_authorizes_joint_pair(slot_a, slot_b, room_a)
+                    if not authorized_joint:
+                        report.room_clashes += 1
+                        report.physical_room_clashes += 1
+                        report.details.append(ClashDetail(
+                            clash_type="ROOM",
+                            day=day_a,
+                            period=period_a,
+                            key=room_a,
+                            section_a=sec_a,
+                            subject_a=subject_a,
+                            section_b=sec_b,
+                            subject_b=subject_b,
+                            message=(
+                                f"[ROOM_CLASH] {day_a} overlapping clock intervals across shifts "
+                                f"{shift_a} P{period_a} and {shift_b} P{period_b} use Room {room_a}"
+                            ),
+                        ))
+
+                faculty_a = candidate_faculty_ids(slot_a)
+                faculty_b = candidate_faculty_ids(slot_b)
+                for shared_faculty_id in sorted(set(faculty_a) & set(faculty_b)):
+                    if normalized_pair_key in faculty_bucket_pair_ids:
+                        continue
+                    same_joint_room = bool(room_a and room_a == room_b)
+                    if same_joint_room and solver_binding_authorizes_joint_pair(slot_a, slot_b, room_a):
+                        continue
+                    report.faculty_clashes += 1
+                    report.details.append(ClashDetail(
+                        clash_type="FACULTY",
+                        day=day_a,
+                        period=period_a,
+                        key=faculty_a[shared_faculty_id],
+                        section_a=sec_a,
+                        subject_a=subject_a,
+                        section_b=sec_b,
+                        subject_b=subject_b,
+                        message=(
+                            f"[FACULTY_CLASH] {day_a} overlapping clock intervals across shifts "
+                            f"{shift_a} P{period_a} and {shift_b} P{period_b} assign "
+                            f"{faculty_a[shared_faculty_id]} to both sections"
+                        ),
+                    ))
 
         # =============================================================
         # Process Student Section Clashes (HC-03)
@@ -995,6 +1337,7 @@ class ConflictChecker:
             + report.student_clashes
             + report.break_clashes
             + report.capacity_clashes
+            + clock_validation_failures
         )
         if check_extended_rules:
             # Normalize entries to dict format for constraint auditors
@@ -2046,10 +2389,26 @@ class ConflictChecker:
         }
 
         bell_record, bell_params, bell_na, bell_reason = topic_policy_status("BELL_TIMES")
-        bell_allowed = {(str(item["day"]).upper()[:3], int(item["period"]))
-                        for item in bell_params.get("periods", [])} if bell_record and not bell_na else set()
+        bell_shift_calendars = bell_params.get("shift_calendars", {}) if bell_record and not bell_na else {}
+        bell_allowed = (
+            {
+                shift: {
+                    (str(item["day"]).upper()[:3], int(item["period"]))
+                    for item in calendar.get("periods", [])
+                }
+                for shift, calendar in bell_shift_calendars.items()
+            }
+            if bell_shift_calendars else
+            ({"*": {(str(item["day"]).upper()[:3], int(item["period"]))
+                    for item in bell_params.get("periods", [])}} if bell_record and not bell_na else {})
+        )
         bell_violations = []
         if bell_record and not bell_na:
+            section_shift_codes = (context or {}).get("section_shift_codes_by_name", {})
+            section_shift_codes = {
+                str(section).strip().upper(): str(shift).strip().upper()
+                for section, shift in section_shift_codes.items()
+            } if isinstance(section_shift_codes, dict) else {}
             for row in dict_slots:
                 day = str(row.get("day") or "").strip().upper()[:3]
                 raw_period = row.get("period")
@@ -2057,15 +2416,25 @@ class ConflictChecker:
                     period = int(raw_period) if not isinstance(raw_period, bool) else None
                 except (TypeError, ValueError):
                     period = None
-                if (day, period) not in bell_allowed:
+                if bell_shift_calendars:
+                    section = str(row.get("section") or "").strip().upper()
+                    shift = str(row.get("shift_code") or section_shift_codes.get(section) or "").strip().upper()
+                    shift_grid = bell_allowed.get(shift)
+                    valid = shift_grid is not None and (day, period) in shift_grid
+                    scope = f"shift {shift or 'UNKNOWN'} "
+                else:
+                    valid = (day, period) in bell_allowed.get("*", set())
+                    scope = ""
+                if not valid:
                     bell_violations.append(
-                        f"Candidate slot {row.get('day')} P{raw_period} is outside the approved bell-time grid"
+                        f"Candidate slot {row.get('day')} P{raw_period} is outside the approved {scope}bell-time grid"
                     )
+        approved_coordinate_count = sum(len(value) for value in bell_allowed.values())
         rules["P02-BELL-TIMES"] = {
             "code": "P02-BELL-TIMES", "name": "Approved teaching calendar coordinates", "category": "HARD",
             "status": ("NOT_EVALUATED" if not bell_record else "NOT_APPLICABLE" if bell_na else "FAIL" if bell_violations else "PASS"),
             "violations_count": len(bell_violations), "evaluated_items_count": total_slots if bell_record else 0,
-            "evidence": (f"Checked all {total_slots} candidate periods against {len(bell_allowed)} approved calendar coordinates."
+            "evidence": (f"Checked all {total_slots} candidate periods against {approved_coordinate_count} approved calendar coordinates across {len(bell_allowed)} calendar scope(s)."
                          if bell_record and not bell_na else f"Approved policy declares BELL_TIMES not applicable: {bell_reason}."
                          if bell_na else "BELL_TIMES was not independently evaluated."),
             "details": bell_violations[:10],

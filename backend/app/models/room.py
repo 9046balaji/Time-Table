@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Integer, Boolean, ForeignKey, JSON, Index, UniqueConstraint, func
+from sqlalchemy import Column, String, Integer, Boolean, ForeignKey, ForeignKeyConstraint, JSON, Index, UniqueConstraint, func
 from sqlalchemy.orm import relationship
 from app.models.base import BaseModel
 
@@ -18,10 +18,16 @@ class Room(BaseModel):
     is_available = Column(Boolean, default=True, nullable=False)
     aliases = Column(JSON, nullable=True)  # e.g. ["607", "NB607"]
 
-    department = relationship("Department", back_populates="rooms")
-    timetable_entries = relationship("TimetableEntry", back_populates="room")
+    department = relationship("Department", back_populates="rooms", foreign_keys=[dept_id])
+    timetable_entries = relationship("TimetableEntry", back_populates="room", foreign_keys="TimetableEntry.room_id")
 
     __table_args__ = (
         Index("uq_rooms_tenant_scope", institution_id, func.upper(code), unique=True),
         UniqueConstraint("institution_id", "id", name="uq_rooms_inst_id"),
+        ForeignKeyConstraint(
+            ["institution_id", "dept_id"],
+            ["departments.institution_id", "departments.id"],
+            name="fk_rooms_dept_composite",
+            ondelete="RESTRICT",
+        ),
     )

@@ -39,12 +39,133 @@ from app.testing.frozen_schema_bootstrap import (
 )
 
 
+AUTH_LOOKUP_ROLE = "timetable_auth_lookup"
+AUTH_LOOKUP_ROLE_FLAGS = {
+    "rolcanlogin": False,
+    "rolsuper": False,
+    "rolcreatedb": False,
+    "rolcreaterole": False,
+    "rolbypassrls": False,
+    "rolinherit": False,
+    "rolreplication": False,
+    "rolconnlimit": -1,
+}
+APP_ROLE_FLAGS = {
+    "rolcanlogin": True,
+    "rolsuper": False,
+    "rolcreatedb": False,
+    "rolcreaterole": False,
+    "rolbypassrls": False,
+    "rolinherit": False,
+    "rolreplication": False,
+    "rolconnlimit": -1,
+}
+
+
+async def _ensure_auth_lookup_role(connection) -> bool:
+    """Prepare the role referenced by the frozen schema's RLS policy.
+
+    The schema-only dump intentionally excludes cluster roles. Since this
+    bootstrap stamps past the migration that normally creates the role,
+    provision only its empty least-privilege identity before loading the dump.
+    Later migrations establish database-scoped grants and policies. Never
+    repair an existing role here: unexpected attributes/memberships fail closed.
+    """
+    role = await connection.fetchrow(
+        """SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
+                  rolbypassrls, rolinherit, rolreplication, rolconnlimit
+             FROM pg_roles WHERE rolname=$1""",
+        AUTH_LOOKUP_ROLE,
+    )
+    created = role is None
+    if created:
+        await connection.execute(
+            "CREATE ROLE timetable_auth_lookup NOLOGIN NOSUPERUSER NOCREATEDB "
+            "NOCREATEROLE NOBYPASSRLS NOINHERIT NOREPLICATION"
+        )
+        role = await connection.fetchrow(
+            """SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
+                      rolbypassrls, rolinherit, rolreplication, rolconnlimit
+                 FROM pg_roles WHERE rolname=$1""",
+            AUTH_LOOKUP_ROLE,
+        )
+    actual = dict(role) if role is not None else {}
+    if actual != AUTH_LOOKUP_ROLE_FLAGS:
+        raise RuntimeError(
+            "Refusing bootstrap: timetable_auth_lookup is absent or has unsafe role attributes"
+        )
+    memberships = await connection.fetchval(
+        """SELECT count(*) FROM pg_auth_members
+             WHERE roleid=(SELECT oid FROM pg_roles WHERE rolname=$1)
+                OR member=(SELECT oid FROM pg_roles WHERE rolname=$1)""",
+        AUTH_LOOKUP_ROLE,
+    )
+    if memberships:
+        raise RuntimeError("Refusing bootstrap: timetable_auth_lookup has role memberships")
+    return created
+
+
+def _validate_app_password(password: str) -> None:
+    if len(password) < 32 or not password.isascii() or not password.isalnum():
+        raise RuntimeError(
+            "TIMETABLE_APP_PASSWORD must be a random ASCII alphanumeric secret of at least 32 characters"
+        )
+
+
+async def _ensure_app_role(connection) -> bool:
+    """Create the restricted runtime login identity without a password.
+
+    The stamped schema predates the role-creation migrations. The migration
+    chain will assign the supplied test password and reassert privileges; this
+    bootstrap step only creates a no-superuser, no-bypass, no-inherit login so
+    later schema loading/migrations have the expected role name. It never
+    changes an existing cluster role.
+    """
+    role = await connection.fetchrow(
+        """SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
+                  rolbypassrls, rolinherit, rolreplication, rolconnlimit
+             FROM pg_roles WHERE rolname=$1""",
+        "timetable_app",
+    )
+    created = role is None
+    if created:
+        await connection.execute(
+            "CREATE ROLE timetable_app LOGIN NOSUPERUSER NOCREATEDB "
+            "NOCREATEROLE NOBYPASSRLS NOINHERIT NOREPLICATION"
+        )
+        role = await connection.fetchrow(
+            """SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
+                      rolbypassrls, rolinherit, rolreplication, rolconnlimit
+                 FROM pg_roles WHERE rolname=$1""",
+            "timetable_app",
+        )
+    actual = dict(role) if role is not None else {}
+    if actual != APP_ROLE_FLAGS:
+        raise RuntimeError("Refusing bootstrap: timetable_app is absent or has unsafe role attributes")
+    memberships = await connection.fetchval(
+        """SELECT count(*) FROM pg_auth_members
+             WHERE roleid=(SELECT oid FROM pg_roles WHERE rolname=$1)
+                OR member=(SELECT oid FROM pg_roles WHERE rolname=$1)""",
+        "timetable_app",
+    )
+    if memberships:
+        raise RuntimeError("Refusing bootstrap: timetable_app has role memberships")
+    return created
+
+
 def _target_url() -> str:
     raw = os.environ.get("P07_BOOTSTRAP_DATABASE_URL", "")
     if not raw:
         raise RuntimeError("Set P07_BOOTSTRAP_DATABASE_URL to the explicitly named fresh disposable database")
     url = make_url(raw)
-    local_lane = url.host in {"127.0.0.1", "localhost"} and url.port == 15433
+    configured_port = os.environ.get("TIMETABLE_TEST_POSTGRES_PORT", "15433")
+    try:
+        local_test_port = int(configured_port)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("TIMETABLE_TEST_POSTGRES_PORT must be a designated loopback test port") from exc
+    if local_test_port not in {15433, 15434, 16433}:
+        raise RuntimeError("TIMETABLE_TEST_POSTGRES_PORT must be a designated loopback test port")
+    local_lane = url.host in {"127.0.0.1", "localhost"} and url.port == local_test_port
     p10_internal_lane = (
         url.host == "p10-postgres"
         and url.port == 5432
@@ -54,7 +175,7 @@ def _target_url() -> str:
             or not re.fullmatch(r"p07_fresh_[0-9a-f]{12}", url.database or "")
             or url.username not in {"codex", "postgres"}):
         raise RuntimeError(
-            "Refusing bootstrap: target must be a local PostgreSQL test DB on port 15433 "
+            f"Refusing bootstrap: target must be a local PostgreSQL test DB on port {local_test_port} "
             "or a P10-labelled p10-postgres target on the isolated container network, "
             "named p07_fresh_<12 hex>"
         )
@@ -64,8 +185,23 @@ def _target_url() -> str:
 
 def _bootstrap() -> dict:
     url = _target_url()
+    app_password = os.environ.get("TIMETABLE_APP_PASSWORD", "")
+    _validate_app_password(app_password)
     # Keep the asyncpg portions outside Alembic's sync entry points: env.py uses
     # asyncio.run() itself when Alembic opens an async PostgreSQL connection.
+    async def prepare_role_baseline() -> dict[str, bool]:
+        connection = await asyncpg.connect(_asyncpg_url(url))
+        try:
+            # Do not create a cluster-wide role until the guarded target has
+            # been proven empty. The frozen schema loader repeats this check.
+            await _is_empty(connection)
+            auth_created = await _ensure_auth_lookup_role(connection)
+            app_created = await _ensure_app_role(connection)
+            return {"timetable_auth_lookup": auth_created, "timetable_app": app_created}
+        finally:
+            await connection.close()
+
+    roles_created = asyncio.run(prepare_role_baseline())
     expected = asyncio.run(_load_baseline(url))
     config = Config(str(BACKEND / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND / "alembic"))
@@ -96,6 +232,7 @@ def _bootstrap() -> dict:
                 "baseline_revision": SOURCE_REVISION,
                 "alembic_revisions": [row["version_num"] for row in revisions],
                 "baseline_sha256": BASELINE_SHA256,
+                "baseline_roles_created": roles_created,
                 "manifest_object_groups": {key: len(value) for key, value in expected["objects"].items()},
                 "head_count": len(head_values),
                 "status": "upgraded_to_head" if head_values else "missing_revision",

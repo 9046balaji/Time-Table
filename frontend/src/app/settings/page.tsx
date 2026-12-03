@@ -50,8 +50,10 @@ import {
   ArrowDownUp,
 } from 'lucide-react';
 import Link from 'next/link';
-import { timetableApi } from '@/lib/api';
+import { getApiBaseUrl, timetableApi } from '@/lib/api';
 import { authenticatedFetch } from '@/lib/auth';
+import { PlatformWahaSessionGate } from '@/components/settings/PlatformWahaSessionGate';
+import { describeWhatsAppTestOutcome } from '@/lib/whatsappTestOutcome';
 import { useTelemetryStore } from '@/lib/telemetryStore';
 import { LiveSystemStreamChart } from '@/components/telemetry/LiveSystemStreamChart';
 import { ContainerFleetGrid } from '@/components/telemetry/ContainerFleetGrid';
@@ -410,6 +412,7 @@ export default function SettingsPage() {
   // WhatsApp Gateway State (WAHA / Console)
   const [gatewayMode, setGatewayMode] = useState<'waha' | 'console'>('waha');
   const [gatewayStatus, setGatewayStatus] = useState<any>(null);
+  const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
   const [loadingGateway, setLoadingGateway] = useState(false);
   const [qrKey, setQrKey] = useState<number>(Date.now());
   const [qrImageUrl, setQrImageUrl] = useState<string | null>(null);
@@ -443,6 +446,13 @@ export default function SettingsPage() {
 
   useEffect(() => {
     if (activeTab === 'webhooks') {
+      void authenticatedFetch(`${getApiBaseUrl()}/api/v1/auth/me`)
+        .then(async (response) => {
+          if (!response.ok) throw new Error('Could not verify platform role');
+          const identity = await response.json();
+          setIsPlatformAdmin(String(identity?.role || '').toUpperCase() === 'SUPER_ADMIN');
+        })
+        .catch(() => setIsPlatformAdmin(false));
       fetchGatewayStatus();
       const interval = setInterval(() => {
         fetchGatewayStatus();
@@ -452,13 +462,15 @@ export default function SettingsPage() {
   }, [activeTab]);
 
   const handleModeChange = async (mode: 'waha' | 'console') => {
-    setGatewayMode(mode);
     try {
-      await timetableApi.setWhatsAppMode(mode);
+      const res = await timetableApi.setWhatsAppMode(mode);
+      const data = res.data || res;
+      setGatewayMode(data.mode || mode);
       toast.success('Gateway Mode Updated', `Switched WhatsApp Gateway to ${mode.toUpperCase()} mode.`);
       fetchGatewayStatus();
     } catch (err: any) {
       toast.error('Gateway Error', `Failed to switch gateway mode: ${err.message || 'Unknown error'}`);
+      fetchGatewayStatus();
     }
   };
 
@@ -477,7 +489,7 @@ export default function SettingsPage() {
   };
 
   useEffect(() => {
-    if (activeTab !== 'webhooks' || gatewayMode !== 'waha' || gatewayStatus?.status === 'WORKING') {
+    if (activeTab !== 'webhooks' || gatewayMode !== 'waha' || gatewayStatus?.status === 'WORKING' || !isPlatformAdmin) {
       setQrImageUrl(null);
       setQrLoadError(null);
       return;
@@ -501,7 +513,7 @@ export default function SettingsPage() {
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [activeTab, gatewayMode, gatewayStatus?.status, qrKey]);
+  }, [activeTab, gatewayMode, gatewayStatus?.status, qrKey, isPlatformAdmin]);
 
   const handleSendTestMessage = async () => {
     if (!testPhone.trim() || testPhone.trim() === '+91') {
@@ -510,8 +522,10 @@ export default function SettingsPage() {
     }
     setSendingTest(true);
     try {
-      await timetableApi.sendTestWhatsApp(testPhone.trim());
-      toast.success('Test Dispatched', `Test WhatsApp message dispatched to ${testPhone.trim()}!`);
+      const response = await timetableApi.sendTestWhatsApp(testPhone.trim());
+      const data = response.data || response;
+      const outcome = describeWhatsAppTestOutcome(data.status, 'text', testPhone.trim(), data.message);
+      toast[outcome.kind](outcome.title, outcome.message);
     } catch (err: any) {
       toast.error('Dispatch Failed', `Failed to dispatch test message: ${err.message || 'Unknown error'}`);
     } finally {
@@ -527,8 +541,10 @@ export default function SettingsPage() {
     }
     setSendingTestFile(fileType);
     try {
-      await timetableApi.sendWhatsAppTestFile(target, fileType);
-      toast.success('File Dispatched', `Dispatched test ${fileType.toUpperCase()} file to ${target} via WhatsApp!`);
+      const response = await timetableApi.sendWhatsAppTestFile(target, fileType);
+      const data = response.data || response;
+      const outcome = describeWhatsAppTestOutcome(data.status, fileType.toUpperCase(), target, data.message);
+      toast[outcome.kind](outcome.title, outcome.message);
     } catch (err: any) {
       toast.error('Send Failed', `Failed to send test ${fileType}: ${err?.message || 'Unknown error'}`);
     } finally {
@@ -1847,6 +1863,49 @@ export default function SettingsPage() {
             {/* WAHA SELF-HOSTED GATEWAY PANEL */}
             {gatewayMode === 'waha' && (
               <div className="space-y-4">
+                {gatewayStatus?.status && gatewayStatus.status !== 'WORKING' && (
+                  <div
+                    role={gatewayStatus.status === 'FAILED' || gatewayStatus.status === 'UNREACHABLE' ? 'alert' : 'status'}
+                    className={`rounded-xl border px-4 py-3 text-sm ${
+                      gatewayStatus.status === 'FAILED' || gatewayStatus.status === 'UNREACHABLE'
+                        ? 'border-rose-300 bg-rose-50 text-rose-950 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-100'
+                        : 'border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-100'
+                    }`}
+                  >
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div>
+                        <p className="font-bold">
+                          {gatewayStatus.status === 'FAILED'
+                            ? 'WhatsApp session failed'
+                            : gatewayStatus.status === 'SCAN_QR_CODE'
+                              ? 'WhatsApp is waiting for device pairing'
+                              : gatewayStatus.status === 'UNREACHABLE'
+                                ? 'WhatsApp gateway status could not be reached'
+                                : `WhatsApp session is ${String(gatewayStatus.status).toLowerCase().replaceAll('_', ' ')}`}
+                        </p>
+                        <p className="mt-1 text-xs">
+                          {isPlatformAdmin
+                            ? gatewayStatus.status === 'FAILED'
+                              ? 'Request a session restart. After it recovers, refresh and scan the QR code if pairing is requested.'
+                              : gatewayStatus.status === 'SCAN_QR_CODE'
+                                ? 'A platform administrator must scan the current QR code from the WhatsApp account’s Linked Devices screen.'
+                                : 'Check the WhatsApp gateway service, then refresh this status. Pairing and restart controls require platform administrator access.'
+                            : 'Pairing and restart controls require a platform administrator. Ask one to restore the shared session; WhatsApp dispatch may remain unavailable until it is connected.'}
+                        </p>
+                      </div>
+                      {isPlatformAdmin && gatewayStatus.status === 'FAILED' && (
+                        <button
+                          type="button"
+                          onClick={handleRestartSession}
+                          disabled={restartingSession}
+                          className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-lg border border-current/20 bg-white/70 px-3 py-2 text-xs font-bold hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-slate-900/60 dark:hover:bg-slate-900"
+                        >
+                          {restartingSession ? 'Restarting…' : 'Restart session'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
                 {gatewayStatus?.status === 'WORKING' ? (
                   /* Connected State Card */
                   <div className="p-4 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-500/30 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
@@ -1871,18 +1930,21 @@ export default function SettingsPage() {
                     </div>
 
                     <div className="flex items-center gap-2.5 w-full md:w-auto justify-end">
-                      <button
-                        type="button"
-                        onClick={handleRestartSession}
-                        disabled={restartingSession}
-                        className="min-h-10 px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 bg-slate-200/70 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
-                      >
-                        {restartingSession ? 'Restarting...' : 'Unlink / Re-pair'}
-                      </button>
+                      <PlatformWahaSessionGate isPlatformAdmin={isPlatformAdmin}>
+                        <button
+                          type="button"
+                          onClick={handleRestartSession}
+                          disabled={restartingSession}
+                          className="min-h-10 px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 bg-slate-200/70 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2"
+                        >
+                          {restartingSession ? 'Restarting...' : 'Unlink / Re-pair'}
+                        </button>
+                      </PlatformWahaSessionGate>
                     </div>
                   </div>
                 ) : (
                   /* QR Code Pairing Card */
+                  <PlatformWahaSessionGate isPlatformAdmin={isPlatformAdmin}>
                   <div className="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2.5">
@@ -1929,6 +1991,7 @@ export default function SettingsPage() {
                       </div>
                     </div>
                   </div>
+                  </PlatformWahaSessionGate>
                 )}
 
                 {/* Test Dispatch Sub-Bar */}
@@ -1941,7 +2004,7 @@ export default function SettingsPage() {
                         id="whatsapp-test-phone"
                         type="tel"
                         inputMode="tel"
-                        placeholder="8309636226"
+                        placeholder="+919876543210"
                         value={testPhone}
                         onChange={e => setTestPhone(e.target.value)}
                         className="w-full sm:w-48 min-w-0 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -2077,7 +2140,7 @@ export default function SettingsPage() {
                       type="text"
                       value={pdfTestOverride}
                       onChange={e => setPdfTestOverride(e.target.value)}
-                      placeholder="e.g. 8309636226"
+                      placeholder="e.g. +919876543210"
                       className="w-full sm:w-64 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-mono text-xs font-bold"
                     />
                     <span className="text-[11px] text-slate-500 dark:text-slate-400">All faculty schedules will be sent only to this number with faculty header tags.</span>

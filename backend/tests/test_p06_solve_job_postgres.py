@@ -43,7 +43,8 @@ async def test_authenticated_api_worker_lifecycle_reconnects_from_postgres(monke
     raw_url = os.environ.get("MASTER_TEST_POSTGRES_URL")
     assert raw_url, "Run through automatic pytest routing to provision disposable master PostgreSQL"
     parsed = make_url(raw_url)
-    assert (parsed.host in {"127.0.0.1", "localhost"} and parsed.port == 15433
+    assert (parsed.host in {"127.0.0.1", "localhost"}
+            and parsed.port == int(os.getenv("TIMETABLE_TEST_POSTGRES_PORT", "15433"))
             and parsed.database == "master_test" and parsed.username == "codex"), \
         "Only the disposable master PostgreSQL database is permitted"
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
@@ -66,7 +67,7 @@ async def test_authenticated_api_worker_lifecycle_reconnects_from_postgres(monke
         # no live Celery task or timetable publication is triggered.
         return None
 
-    async def synthetic_solver_execution(run_id, _config, _institution_id, _session_id):
+    async def synthetic_solver_execution(run_id, _config, _institution_id, _session_id, **_kwargs):
         # Exercise the real worker orchestration and database lifecycle without
         # invoking CP-SAT or publishing a timetable. The synthetic solver has
         # no accepted candidate, so persistence must remain unattempted.
@@ -81,6 +82,10 @@ async def test_authenticated_api_worker_lifecycle_reconnects_from_postgres(monke
 
     from app.api.v1 import solve_jobs as solve_jobs_api
     monkeypatch.setattr(solve_jobs_api, "dispatch_job", suppress_external_celery_dispatch)
+    async def scope_ready(_db, _institution_id, _config):
+        return None
+
+    monkeypatch.setattr(solve_jobs_api, "_require_solve_config_readiness", scope_ready)
     monkeypatch.setattr(SolveService, "_execute_solver_async", synthetic_solver_execution)
     institution_id = None
     foreign_institution_id = None
@@ -115,7 +120,8 @@ async def test_authenticated_api_worker_lifecycle_reconnects_from_postgres(monke
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://p06-disposable-test") as client:
             enqueued = await client.post("/api/v1/solve/jobs", headers=headers,
                                          json={"algorithm": "CP-SAT", "scope": "P06-SYNTHETIC",
-                                               "timeout_seconds": 5})
+                                               "timeout_seconds": 5, "academic_year_id": 1,
+                                               "shift_code": "REGULAR"})
             assert enqueued.status_code == 202, enqueued.text
             queued = enqueued.json()
             job_id = queued["run_id"]
@@ -198,13 +204,15 @@ async def test_p06_worker_persists_approved_synthetic_candidate_and_redelivery_i
     assert raw_url, "Run through automatic pytest routing to provision disposable master PostgreSQL"
     parsed = make_url(raw_url)
     assert os.environ.get("TIMETABLE_PYTEST_CHILD") == "1", "Worker process test must use routed disposable services"
-    assert (parsed.host in {"127.0.0.1", "localhost"} and parsed.port == 15433
+    assert (parsed.host in {"127.0.0.1", "localhost"}
+            and parsed.port == int(os.getenv("TIMETABLE_TEST_POSTGRES_PORT", "15433"))
             and parsed.database == "master_test" and parsed.username == "codex"), \
         "Only the routed disposable master PostgreSQL database is permitted"
     test_redis_url = os.environ.get("REDIS_URL", "")
     redis_parts = urlsplit(test_redis_url)
     assert (redis_parts.scheme == "redis" and redis_parts.hostname in {"127.0.0.1", "localhost"}
-            and redis_parts.port == 16379 and redis_parts.path == "/0"), \
+            and redis_parts.port == int(os.getenv("TIMETABLE_TEST_REDIS_PORT", "16379"))
+            and redis_parts.path == "/0"), \
         "Worker process must use the routed disposable Redis database"
 
     def safe_broker_target(value: str) -> str:
@@ -273,7 +281,11 @@ async def test_p06_worker_persists_approved_synthetic_candidate_and_redelivery_i
                 ))
             tenant = await _seed_tenant(
                 conn, prefix, 0, working_days=("TUE", "WED"), daily_periods=3,
-                section_name_prefix="III", demand_slots=1,
+                section_name_prefix="III", demand_slots=1, version_is_current=False,
+            )
+            foreign_tenant = await _seed_tenant(
+                conn, prefix, 1, working_days=("TUE", "WED"), daily_periods=3,
+                section_name_prefix="III", demand_slots=1, version_is_current=False,
             )
 
         token = create_access_token({
@@ -393,7 +405,27 @@ async def test_p06_worker_persists_approved_synthetic_candidate_and_redelivery_i
                     f"task_broker={safe_broker_target(execute_durable_solve_job.app.conf.broker_url)!r}, "
                     f"queue_state={queue_state}, broker_keys={broker_state}, worker_log={worker_log_text()}"
                 )
-            assert completed["status"] in {"draft", "published"}, completed
+            result = completed.get("outcome") or {}
+            if completed.get("status") not in {"draft", "published"}:
+                publish_diagnostics = [
+                    line for line in worker_log_text().splitlines()
+                    if any(marker in line for marker in (
+                        "SolveService Publish Warning", "Traceback", "ERROR", "Exception",
+                    ))
+                ][-30:]
+            else:
+                publish_diagnostics = []
+            assert completed["status"] in {"draft", "published"}, (
+                f"Durable solve rejected: status={completed.get('status')!r}, "
+                f"error_code={completed.get('error_code')!r}, "
+                f"validation={result.get('validation_status')!r}, "
+                f"persistence={result.get('persistence_status')!r}, "
+                f"publication={result.get('publication_status')!r}, "
+                f"unscheduled={result.get('unscheduled_demand')!r}, "
+                f"hard_violations={result.get('hard_violations')!r}, "
+                f"demand_report={result.get('demand_report')!r}, "
+                f"worker_publish_diagnostics={publish_diagnostics!r}"
+            )
             assert completed["attempt_count"] == 1
             assert completed["outcome"]["validation_status"] == "VALIDATED"
             assert completed["outcome"]["persistence_status"] == "COMMITTED"
@@ -411,6 +443,75 @@ async def test_p06_worker_persists_approved_synthetic_candidate_and_redelivery_i
                 row.get("section_name") or row.get("section")
                 for row in readback.json()["entries"]
             } == {tenant["section_name"]}
+
+            # Carry this exact worker-committed version through the independent
+            # validation and consumer export APIs. Compare IDs/content instead
+            # of only checking that the endpoints return successful responses.
+            validation = await client.get(f"/api/v1/validate/{version_id}", headers=headers)
+            assert validation.status_code == 200, validation.text
+            validation_body = validation.json()
+            assert validation_body["version_id"] == version_id
+            assert validation_body["status"] == "VALID"
+            assert validation_body["hard_violations"] == 0
+
+            json_export = await client.get(
+                f"/api/v1/export/json?version_id={version_id}", headers=headers,
+            )
+            assert json_export.status_code == 200, json_export.text
+            json_body = json_export.json()
+            assert json_body["version_id"] == version_id
+            readback_ids = sorted(int(row["id"]) for row in readback.json()["entries"])
+            export_ids = sorted(int(row["id"]) for row in json_body["entries"])
+            assert export_ids == readback_ids
+            assert {
+                row.get("section_name") or row.get("section")
+                for row in json_body["entries"]
+            } == {tenant["section_name"]}
+
+            workbook_export = await client.get(
+                f"/api/v1/export/excel?version_id={version_id}", headers=headers,
+            )
+            assert workbook_export.status_code == 200, workbook_export.text
+            assert workbook_export.headers["content-type"].startswith(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            )
+            assert f"V{version_id}" in workbook_export.headers.get("content-disposition", "")
+            import io
+            import openpyxl
+            workbook = openpyxl.load_workbook(io.BytesIO(workbook_export.content), data_only=True)
+            workbook_values = [
+                str(cell.value)
+                for sheet in workbook.worksheets
+                for row in sheet.iter_rows()
+                for cell in row
+                if cell.value is not None
+            ]
+            # The workbook displays the persisted subject title; the catalogue
+            # code is checked in JSON export above via persisted entry identity.
+            assert any(tenant["subject_name"] in value for value in workbook_values)
+            assert any(tenant["section_name"] in value for value in workbook_values)
+
+            foreign_token = create_access_token({
+                "sub": foreign_tenant["email"],
+                "institution_id": foreign_tenant["tenant"],
+                "role": "ADMIN",
+            })
+            foreign_headers = {"Authorization": f"Bearer {foreign_token}"}
+            foreign_validation = await client.get(
+                f"/api/v1/validate/{version_id}", headers=foreign_headers,
+            )
+            assert foreign_validation.status_code == 404, foreign_validation.text
+            foreign_export = await client.get(
+                f"/api/v1/export/json?version_id={version_id}", headers=foreign_headers,
+            )
+            assert foreign_export.status_code == 200, foreign_export.text
+            assert foreign_export.json()["version_id"] is None
+            assert foreign_export.json()["entries"] == []
+            foreign_workbook_export = await client.get(
+                f"/api/v1/export/excel?version_id={version_id}", headers=foreign_headers,
+            )
+            assert foreign_workbook_export.status_code == 404, foreign_workbook_export.text
+
             after_count = await version_count(int(tenant["tenant"]))
             assert after_count == before_count + 1
 
@@ -527,7 +628,8 @@ async def test_dispatch_reconciler_least_privilege_claim_fencing_and_backoff():
     url = os.environ.get("MASTER_TEST_POSTGRES_URL")
     assert url, "Run through automatic pytest routing to provision disposable master PostgreSQL"
     parsed = make_url(url)
-    assert (parsed.host in {"127.0.0.1", "localhost"} and parsed.port == 15433
+    assert (parsed.host in {"127.0.0.1", "localhost"}
+            and parsed.port == int(os.getenv("TIMETABLE_TEST_POSTGRES_PORT", "15433"))
             and parsed.database == "master_test" and parsed.username == "codex"), \
         "Only the routed disposable master PostgreSQL database is permitted"
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
@@ -619,14 +721,14 @@ async def test_dispatch_reconciler_least_privilege_claim_fencing_and_backoff():
 
         async with dispatcher_engine.begin() as conn:
             await conn.execute(text("SET LOCAL ROLE timetable_dispatcher"))
-            result = await conn.execute(text("""SELECT institution_id,job_id,dispatch_attempt
+            result = await conn.execute(text("""SELECT institution_id,job_id,dispatch_attempts
                 FROM public.claim_due_solve_dispatches(10,30)"""))
             claimed = [dict(row._mapping) for row in result]
-            assert set(result.keys()) == {"institution_id", "job_id", "dispatch_attempt"}
+            assert set(result.keys()) == {"institution_id", "job_id", "dispatch_attempts"}
         assert {(row["institution_id"], row["job_id"]) for row in claimed} == {
             (tenant_ids[0], job_ids["a"]), (tenant_ids[1], job_ids["b"]),
         }
-        assert all(row["dispatch_attempt"] == 1 for row in claimed)
+        assert all(row["dispatch_attempts"] == 1 for row in claimed)
 
         # Exhausted work is marked with a durable event, while not-yet-due
         # work is neither returned nor modified.
@@ -652,8 +754,8 @@ async def test_dispatch_reconciler_least_privilege_claim_fencing_and_backoff():
                                {"id": job_ids["b"]})
         async with dispatcher_engine.begin() as conn:
             await conn.execute(text("SET LOCAL ROLE timetable_dispatcher"))
-            recovered = (await conn.execute(text("SELECT institution_id,job_id,dispatch_attempt FROM public.claim_due_solve_dispatches(10,30)"))).mappings().all()
-        assert [(r["job_id"], r["dispatch_attempt"]) for r in recovered] == [(job_ids["b"], 2)]
+            recovered = (await conn.execute(text("SELECT institution_id,job_id,dispatch_attempts FROM public.claim_due_solve_dispatches(10,30)"))).mappings().all()
+        assert [(r["job_id"], r["dispatch_attempts"]) for r in recovered] == [(job_ids["b"], 2)]
 
         # Old attempts are fenced; broker failure schedules backoff; successful
         # retry is idempotently finalized with the matching attempt.
@@ -681,8 +783,8 @@ async def test_dispatch_reconciler_least_privilege_claim_fencing_and_backoff():
                                {"id": job_ids["b"]})
         async with dispatcher_engine.begin() as conn:
             await conn.execute(text("SET LOCAL ROLE timetable_dispatcher"))
-            retried = (await conn.execute(text("SELECT institution_id,job_id,dispatch_attempt FROM public.claim_due_solve_dispatches(10,30)"))).mappings().all()
-            assert [(r["job_id"], r["dispatch_attempt"]) for r in retried] == [(job_ids["b"], 3)]
+            retried = (await conn.execute(text("SELECT institution_id,job_id,dispatch_attempts FROM public.claim_due_solve_dispatches(10,30)"))).mappings().all()
+            assert [(r["job_id"], r["dispatch_attempts"]) for r in retried] == [(job_ids["b"], 3)]
             sent = (await conn.execute(text("SELECT public.finish_solve_dispatch(:tenant,:job,3,NULL)"),
                                        {"tenant": tenant_ids[1], "job": job_ids["b"]})).scalar_one()
             assert sent is True
@@ -693,8 +795,8 @@ async def test_dispatch_reconciler_least_privilege_claim_fencing_and_backoff():
                                {"id": job_ids["a"]})
         async with dispatcher_engine.begin() as conn:
             await conn.execute(text("SET LOCAL ROLE timetable_dispatcher"))
-            recovered_a = (await conn.execute(text("SELECT institution_id,job_id,dispatch_attempt FROM public.claim_due_solve_dispatches(10,30)"))).mappings().all()
-            assert [(r["job_id"], r["dispatch_attempt"]) for r in recovered_a] == [(job_ids["a"], 2)]
+            recovered_a = (await conn.execute(text("SELECT institution_id,job_id,dispatch_attempts FROM public.claim_due_solve_dispatches(10,30)"))).mappings().all()
+            assert [(r["job_id"], r["dispatch_attempts"]) for r in recovered_a] == [(job_ids["a"], 2)]
             assert (await conn.execute(text("SELECT public.finish_solve_dispatch(:tenant,:job,2,NULL)"),
                                        {"tenant": tenant_ids[0], "job": job_ids["a"]})).scalar_one() is True
         async with admin.connect() as conn:
@@ -713,7 +815,8 @@ async def test_solve_job_rls_and_event_history_as_restricted_role(monkeypatch):
     url = os.environ.get("MASTER_TEST_POSTGRES_URL")
     assert url, "Run through automatic pytest routing to provision disposable master PostgreSQL"
     parsed = make_url(url)
-    assert (parsed.host in {"127.0.0.1", "localhost"} and parsed.port == 15433
+    assert (parsed.host in {"127.0.0.1", "localhost"}
+            and parsed.port == int(os.getenv("TIMETABLE_TEST_POSTGRES_PORT", "15433"))
             and parsed.database == "master_test" and parsed.username == "codex"), \
         "Only the disposable master PostgreSQL database is permitted"
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))

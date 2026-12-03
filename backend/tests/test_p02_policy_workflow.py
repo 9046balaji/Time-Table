@@ -78,6 +78,15 @@ async def test_strict_payload_and_all_thirteen_topics():
         proposal(parameters={"value": float("nan")})
 
 
+async def test_proposal_rejects_topic_parameters_before_entering_review_queue(policy_db):
+    invalid = proposal(parameters={"day": "WED", "period": 9})
+    with pytest.raises(HTTPException) as error:
+        await service(policy_db).propose(invalid)
+    assert error.value.status_code == 422
+    assert "COUNSELLING period" in error.value.detail
+    assert (await policy_db.execute(select(AcademicPolicyVersion))).scalars().all() == []
+
+
 async def test_scope_normalization_has_stable_identity():
     first = PolicyScope(program_codes=["DS", "CS", "DS"], cohort_years=[3, 2])
     second = PolicyScope(program_codes=["CS", "DS"], cohort_years=[2, 3])
@@ -132,6 +141,26 @@ async def test_proposal_snapshot_and_readiness_fail_closed(policy_db):
     ready = await service(policy_db).readiness(1, PolicyScope(), date(2026, 6, 1))
     assert len(ready["missing_topics"]) == 13
     assert ready["publication_ready"] is False and ready["solver_effective"] is False
+
+
+async def test_listing_bulk_loads_and_validates_history_without_returning_it_when_not_requested(policy_db):
+    created = await service(policy_db).propose(proposal())
+    await service(policy_db, 2).decide(created["id"], decision("REVIEWED", 1))
+
+    compact = await service(policy_db).listing(1, include_history=False)
+    assert len(compact) == 1
+    assert compact[0]["status"] == "REVIEWED"
+    assert compact[0]["event_sequence"] == 2
+    assert compact[0]["history"] == []
+
+    detailed = await service(policy_db).listing(1)
+    assert [event["action"] for event in detailed[0]["history"]] == ["PROPOSED", "REVIEWED"]
+
+    closed = await service(policy_db).propose(proposal(reason="Second synthetic proposal for current-only listing"))
+    await service(policy_db, 2).decide(closed["id"], decision("REJECTED", 1))
+    current = await service(policy_db).listing(1, include_history=False, current_only=True)
+    assert [item["id"] for item in current] == [created["id"]]
+    assert current[0]["status"] == "REVIEWED"
 
 
 async def test_no_self_review_or_approval(policy_db):
@@ -251,9 +280,46 @@ async def test_tampered_content_or_history_fails_closed(policy_db):
         await service(policy_db).detail(created["id"])
 
 
+async def test_hash_valid_approval_cannot_skip_required_review_transition(policy_db):
+    created = await service(policy_db).propose(proposal())
+    version = await policy_db.get(AcademicPolicyVersion, created["id"])
+    events = await service(policy_db)._events(version.id)
+    approver = await service(policy_db, 2).actor()
+
+    # Model a persisted, correctly hashed event inserted outside the guarded
+    # transition API. Hash-chain validity alone must not make it an approval.
+    service(policy_db, 2)._append(
+        version, events, "APPROVED", approver,
+        "Synthetic invalid direct approval", "Synthetic test evidence",
+    )
+    await policy_db.flush()
+
+    from app.services.academic_policy_compiler import compile_approved_policy_snapshot
+
+    with pytest.raises(HTTPException) as compiler_rejected:
+        await compile_approved_policy_snapshot(
+            policy_db,
+            institution_id=1,
+            academic_year_id=1,
+            as_of=date(2026, 6, 1),
+            section_ids={99},
+            year_levels={2},
+            program_codes=set(),
+            components=set(),
+        )
+    assert compiler_rejected.value.status_code == 409
+
+    with pytest.raises(HTTPException) as invalid_history:
+        await service(policy_db).detail(version.id)
+    assert invalid_history.value.status_code == 409
+    assert "invalid state transition" in invalid_history.value.detail
+
+
 async def test_all_topics_approved_remain_not_solver_or_publication_ready(policy_db):
     for topic in PolicyTopic:
-        await approved(policy_db, proposal(topic=topic.value))
+        await approved(policy_db, proposal(topic=topic.value, parameters={
+            "applicable": False, "not_applicable_reason": "Synthetic fixture",
+        }))
     ready = await service(policy_db).readiness(1, PolicyScope(), date(2026, 6, 1))
     assert ready["approval_records_complete"] is True
     assert ready["missing_topics"] == [] and len(ready["approved_topics"]) == 13
@@ -261,7 +327,8 @@ async def test_all_topics_approved_remain_not_solver_or_publication_ready(policy
     assert ready["compiler_ready"] is False
     assert "POLICY_COMPILER_INTEGRATION_PENDING_P05" not in ready["blocking_reasons"]
     assert "POLICY_SNAPSHOT_NOT_COMPILABLE" in ready["blocking_reasons"]
-    assert "POLICY_EXECUTION_COVERAGE_INCOMPLETE_P05" in ready["blocking_reasons"]
+    assert ready["execution_coverage_status"] == "NOT_EVALUATED"
+    assert "POLICY_EXECUTION_COVERAGE_NOT_EVALUATED_P05" in ready["blocking_reasons"]
 
 
 async def test_compilable_approved_snapshot_reports_compiler_ready_but_stays_gated(policy_db):
@@ -304,4 +371,5 @@ async def test_compilable_approved_snapshot_reports_compiler_ready_but_stays_gat
     assert ready["compiler_error"] is None
     assert ready["solver_effective"] is False and ready["publication_ready"] is False
     assert "POLICY_SNAPSHOT_NOT_COMPILABLE" not in ready["blocking_reasons"]
-    assert "POLICY_EXECUTION_COVERAGE_INCOMPLETE_P05" in ready["blocking_reasons"]
+    assert ready["execution_coverage_status"] == "NOT_EVALUATED"
+    assert "POLICY_EXECUTION_COVERAGE_NOT_EVALUATED_P05" in ready["blocking_reasons"]

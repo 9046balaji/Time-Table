@@ -14,18 +14,31 @@ from backend.solver.constraints import ExamRules
 
 
 async def operational_report(db, kind, version_id, scope=None, compare_id=None):
-    if not await db.get(TimetableVersion, version_id):
+    from app.core.tenant_context import current_institution_id
+    tenant_id = (getattr(db, "info", {}) or {}).get("institution_id") or current_institution_id()
+    version_stmt = select(TimetableVersion).where(TimetableVersion.id == version_id)
+    if tenant_id is not None:
+        version_stmt = version_stmt.where(TimetableVersion.institution_id == tenant_id)
+    version = (await db.execute(version_stmt)).scalar_one_or_none()
+    if version is None:
         raise ValueError("The selected timetable version does not exist")
+    tenant_id = int(version.institution_id)
     entries = (await db.execute(
         select(TimetableEntry, TimeSlot, Section, Subject, Room)
         .join(TimeSlot, TimetableEntry.time_slot_id == TimeSlot.id)
         .join(Section, TimetableEntry.section_id == Section.id)
         .outerjoin(Subject, TimetableEntry.subject_id == Subject.id)
         .outerjoin(Room, TimetableEntry.room_id == Room.id)
-        .where(TimetableEntry.timetable_version_id == version_id)
+        .where(TimetableEntry.timetable_version_id == version_id, TimetableEntry.institution_id == tenant_id)
     )).all()
-    slots = {(s.day, s.period) for s in (await db.scalars(select(TimeSlot))).all()
-             if s.period is not None and not s.is_blocked}
+    from app.services.version_calendar_scope import resolve_all_version_calendar_slots
+    version_slots = await resolve_all_version_calendar_slots(
+        db, institution_id=tenant_id, version_id=int(version_id)
+    )
+    slots = {
+        (str(s.shift_code or "REGULAR").strip().upper(), s.day, s.period)
+        for s in version_slots if s.period is not None and not s.is_blocked
+    }
     scoped = [row for row in entries if not scope or row[2].name == scope]
     if kind == "protected":
         year = None
@@ -42,7 +55,11 @@ async def operational_report(db, kind, version_id, scope=None, compare_id=None):
         booked = defaultdict(set)
         for entry, slot, _, _, room in scoped:
             if room and slot.period:
-                booked[room.id].update((slot.day, p) for p in range(slot.period, slot.period + (entry.span_periods or 1)))
+                shift = str(slot.shift_code or "REGULAR").strip().upper()
+                booked[room.id].update(
+                    (shift, slot.day, p)
+                    for p in range(slot.period, slot.period + (entry.span_periods or 1))
+                )
         return [{"Room": r.code, "Building": r.block, "Type": r.room_type, "Seats": r.capacity,
                  "Booked periods": len(booked[r.id] & slots), "Unbooked periods": len(slots - booked[r.id])}
                 for r in (await db.scalars(select(Room).where(Room.is_available.is_(True)))).all()
@@ -55,7 +72,8 @@ async def operational_report(db, kind, version_id, scope=None, compare_id=None):
         for e, slot, sec, subject, _ in scoped:
             if subject and slot.period:
                 assigned[sec.id, subject.id, e.entry_type].update(
-                    (slot.day, p) for p in range(slot.period, slot.period + (e.span_periods or 1)))
+                    (str(slot.shift_code or "REGULAR").strip().upper(), slot.day, p)
+                    for p in range(slot.period, slot.period + (e.span_periods or 1)))
         return [{"Section": sec.name, "Course": subject.code, "Component": label,
                  "Required": required, "Assigned": actual, "Difference": actual - required}
                 for row, sec, subject in curriculum if not scope or sec.name == scope
@@ -88,22 +106,47 @@ async def operational_report(db, kind, version_id, scope=None, compare_id=None):
         busy = defaultdict(set)
         for entry_id, (entry, slot) in by_entry.items():
             if slot.period:
+                shift = str(slot.shift_code or "REGULAR").strip().upper()
                 for fid in links[entry_id] | set(entry.faculty_ids or []):
-                    busy[fid].update((slot.day, p) for p in range(slot.period, slot.period + (entry.span_periods or 1)))
+                    busy[fid].update(
+                        (shift, slot.day, p)
+                        for p in range(slot.period, slot.period + (entry.span_periods or 1))
+                    )
         result = []
         for f in faculty.values():
-            available = {(d, p) for d, p in slots if p in (f.availability or {}).get(d, [p])}
+            from app.services.faculty_availability import faculty_slots_available
+            available = {
+                (shift, d, p) for shift, d, p in slots
+                if faculty_slots_available(
+                    f.availability, d, [p],
+                    academic_year_id=version.academic_year_id,
+                    shift_code=shift,
+                )
+            }
             free = available - busy[f.id]
             cap = max(0, f.max_hours_per_week - (f.relief_hours or 0))
-            result.append({"Faculty": f.name, "Booked periods": len(busy[f.id] & slots),
-                           "Weekly limit": cap, "Remaining workload": cap - len(busy[f.id] & slots),
-                           "Free periods": "; ".join(f"{d} P{p}" for d, p in sorted(free, key=lambda x: (("MON","TUE","WED","THU","FRI","SAT","SUN").index(x[0]), x[1])))})
+            booked_periods = len(busy[f.id] & slots)
+            result.append({"Faculty": f.name, "Booked periods": booked_periods,
+                           "Weekly limit": cap, "Remaining workload": cap - booked_periods,
+                           "Free periods": "; ".join(
+                               f"{shift} {d} P{p}"
+                               for shift, d, p in sorted(
+                                   free,
+                                   key=lambda x: (("MON","TUE","WED","THU","FRI","SAT","SUN").index(x[1]), x[2], x[0]),
+                               )
+                           )})
         return result
     if kind == "comparison":
-        if compare_id is None or not await db.get(TimetableVersion, compare_id):
+        compare_stmt = select(TimetableVersion).where(
+            TimetableVersion.id == compare_id,
+            TimetableVersion.institution_id == tenant_id,
+        ) if compare_id is not None else None
+        compare_version = (await db.execute(compare_stmt)).scalar_one_or_none() if compare_stmt is not None else None
+        if compare_version is None:
             raise ValueError("Select an existing version to compare")
         def snapshot(rows):
-            return Counter((sec.name, subject.code if subject else e.raw_subject_text or "", slot.day,
+            return Counter((sec.name, subject.code if subject else e.raw_subject_text or "",
+                str(slot.shift_code or "REGULAR").strip().upper(), slot.day,
                 slot.period or 0, room.code if room else e.raw_room_text or "", e.entry_type,
                 "; ".join(sorted(faculty[f].name for f in (e.faculty_ids or []) if f in faculty)))
                 for e, slot, sec, subject, room in rows if not scope or sec.name == scope)
@@ -113,9 +156,12 @@ async def operational_report(db, kind, version_id, scope=None, compare_id=None):
             .join(Section, TimetableEntry.section_id == Section.id)
             .outerjoin(Subject, TimetableEntry.subject_id == Subject.id)
             .outerjoin(Room, TimetableEntry.room_id == Room.id)
-            .where(TimetableEntry.timetable_version_id == compare_id))).all()
+            .where(
+                TimetableEntry.timetable_version_id == compare_id,
+                TimetableEntry.institution_id == tenant_id,
+            ))).all()
         before, after = snapshot(entries), snapshot(other)
-        return [dict(zip(("Section", "Course", "Day", "Period", "Room", "Type", "Faculty"), key),
+        return [dict(zip(("Section", "Course", "Shift", "Day", "Period", "Room", "Type", "Faculty"), key),
                      Change=label, Count=count)
                 for delta, label in [(before-after, "Removed"), (after-before, "Added")]
                 for key, count in sorted(delta.items())]

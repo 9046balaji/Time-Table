@@ -37,6 +37,27 @@ describe('TimetableGrid Component', () => {
     expect(screen.getByText('WED')).toBeInTheDocument();
   });
 
+  it('does not invent a default weekday or eight-period calendar when no calendar or entries exist', () => {
+    render(<TimetableGrid sectionName="Empty section" entries={[]} />);
+
+    expect(screen.queryByText('MON')).not.toBeInTheDocument();
+    expect(screen.queryByText('SAT')).not.toBeInTheDocument();
+    expect(screen.queryByText('8')).not.toBeInTheDocument();
+  });
+
+  it('does not show another day’s extra configured periods as free slots', () => {
+    const periodConfigs = [
+      { id: 1, shift_id: 'CUSTOM', day: 'SUN', period: 1, start_time: '08:00:00', end_time: '08:50:00', is_blocked: false },
+      { id: 2, shift_id: 'CUSTOM', day: 'THU', period: 1, start_time: '08:00:00', end_time: '08:50:00', is_blocked: false },
+      { id: 3, shift_id: 'CUSTOM', day: 'THU', period: 10, start_time: '16:00:00', end_time: '16:50:00', is_blocked: false },
+    ];
+
+    render(<TimetableGrid sectionName="Y2-CUSTOM" entries={[]} periodConfigs={periodConfigs} />);
+
+    expect(screen.getByTestId('slot-cell-THU-10')).toBeInTheDocument();
+    expect(screen.queryByTestId('slot-cell-SUN-10')).not.toBeInTheDocument();
+  });
+
   it('displays lecture and lab slot cells with proper badges', () => {
     render(<TimetableGrid sectionName="II AIML-A" entries={sampleEntries} />);
     

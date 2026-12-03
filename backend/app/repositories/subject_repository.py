@@ -17,7 +17,7 @@ class SubjectRepository(BaseRepository[Subject]):
         gpu_required: Optional[bool] = None,
         search: Optional[str] = None
     ) -> List[Subject]:
-        query = select(Subject)
+        query = self._scope_query(select(Subject))
         if slot_type:
             query = query.where(Subject.slot_type == slot_type)
         if is_lab is not None:
@@ -33,6 +33,6 @@ class SubjectRepository(BaseRepository[Subject]):
         return list(result.scalars().all())
 
     async def get_by_code(self, code: str) -> Optional[Subject]:
-        query = select(Subject).where(Subject.code == code)
+        query = self._scope_query(select(Subject).where(Subject.code == code))
         result = await self.db.execute(query)
         return result.scalar_one_or_none()

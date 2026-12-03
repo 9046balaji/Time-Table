@@ -26,7 +26,7 @@ class HierarchicalDecomposer:
     @staticmethod
     async def solve_hierarchically(
         db: AsyncSession,
-        version_id: int = 5,
+        version_id: Optional[int] = None,
         timeout_seconds: int = 30
     ) -> Dict[str, Any]:
         """

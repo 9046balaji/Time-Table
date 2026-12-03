@@ -4,7 +4,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
 from app.models.constraint_definition import ConstraintDefinition
-from app.schemas.constraint import ConstraintUpdate
+from app.schemas.constraint import ConstraintResponse, ConstraintUpdate
 from app.services.constraint_service import ConstraintService
 from app.services.constraint_service import _reject_nonrelaxable_hard_constraint_deactivation
 from app.services.constraint_context_service import ConstraintContextService
@@ -27,6 +27,39 @@ def candidate(**changes):
         "section_strength": 20}
     value.update(changes)
     return value
+
+
+@pytest.mark.no_db
+def test_constraint_api_schema_does_not_promise_every_flag_has_solver_effect():
+    active_description = ConstraintResponse.model_fields["is_active"].description or ""
+    weight_description = ConstraintResponse.model_fields["weight"].description or ""
+    update_active_description = ConstraintUpdate.model_fields["is_active"].description or ""
+    update_weight_description = ConstraintUpdate.model_fields["weight"].description or ""
+
+    assert "runtime effect is rule-specific" in active_description.lower()
+    assert "non-relaxable hard invariants remain enforced" in active_description.lower()
+    assert "supported rule codes" in weight_description.lower()
+    assert update_active_description == active_description
+    assert update_weight_description == weight_description
+
+
+SUPPORTED_CUSTOM_RULE_CASES = [
+    ("HARD", {"kind": "ban_slot", "day": "MON", "period": 2}),
+    ("SOFT", {"kind": "prefer_slot", "day": "TUE", "period": 3}),
+    ("SOFT", {"kind": "avoid_slot", "day": "WED", "period": 4}),
+    ("HARD", {"kind": "pin_slot", "section": "II CSE-A", "day": "THU", "period": 5}),
+    ("HARD", {"kind": "ban_day", "section": "II CSE-A", "day": "FRI"}),
+    ("SOFT", {"kind": "prefer_day", "subject_code": "CS301", "allowed_days": ["MON", "WED"]}),
+    ("HARD", {"kind": "time_window", "section": "II CSE-A", "allowed_periods": [1, 12]}),
+    ("HARD", {"kind": "ban_faculty_slot", "faculty_name": "Dr. Rao", "day": "MON", "period": 6}),
+    ("HARD", {"kind": "faculty_allowed_sections", "faculty_name": "Dr. Rao", "allowed_sections": ["II CSE-A"]}),
+    ("HARD", {"kind": "require_room_type", "subject_code": "CS301", "room_type": "computer_lab"}),
+    ("HARD", {"kind": "require_room_code", "section": "II CSE-A", "allowed_rooms": ["NB-601"]}),
+    ("SOFT", {"kind": "prefer_room_code", "section": "II CSE-A", "allowed_rooms": ["NB-601"]}),
+    ("HARD", {"kind": "require_building", "section": "II CSE-A", "allowed_buildings": ["NB"]}),
+    ("HARD", {"kind": "minimum_room_capacity", "section": "II CSE-A", "minimum_capacity": 60}),
+    ("HARD", {"kind": "max_daily_periods", "faculty_name": "Dr. Rao", "max_periods": 4}),
+]
 
 
 @pytest.fixture
@@ -98,6 +131,27 @@ def test_inactive_legacy_record_is_not_executable_and_hash_is_deterministic(synt
 
 
 @pytest.mark.no_db
+@pytest.mark.parametrize(("rule_type", "parameters"), SUPPORTED_CUSTOM_RULE_CASES)
+def test_every_declared_custom_rule_kind_reaches_compiled_output(rule_type, parameters):
+    compiled = compile_active_custom_rules([
+        record(code=f"SYNTH-{parameters['kind'].upper()}", category=rule_type, parameters=parameters)
+    ])
+
+    assert len(compiled) == 1
+    assert compiled[0].rule.kind == parameters["kind"]
+    assert compiled[0].category == rule_type
+    assert len(compiled[0].configuration_hash) == 64
+
+
+@pytest.mark.no_db
+def test_declared_compiler_rule_kind_catalog_has_fifteen_unique_entries():
+    kinds = [parameters["kind"] for _, parameters in SUPPORTED_CUSTOM_RULE_CASES]
+
+    assert len(kinds) == 15
+    assert len(set(kinds)) == 15
+
+
+@pytest.mark.no_db
 def test_ban_checks_second_occupied_period_independently(synthetic_custom_state):
     synthetic_custom_state(record())
     good = ConflictChecker().detect([candidate()])
@@ -134,6 +188,24 @@ def test_invalid_coordinates_or_span_never_pass_custom_hard_rule(synthetic_custo
     synthetic_custom_state(record())
     evidence = evaluate_custom_rules([candidate(**changes)], ConstraintContextService.get_compiled_custom_rules())[0]
     assert evidence["status"] == "NOT_EVALUATED" and evidence["unevaluated_items_count"] == 1
+
+
+@pytest.mark.no_db
+def test_pin_slot_audit_requires_matching_activity_start_for_multiperiod_entry():
+    compiled = compile_active_custom_rules([
+        record(parameters={"kind": "pin_slot", "subject_code": "SYNTH101", "day": "MON", "period": 4})
+    ])
+
+    starts_before_pin = evaluate_custom_rules(
+        [candidate(period=3, span_periods=2)], compiled
+    )[0]
+    starts_on_pin = evaluate_custom_rules(
+        [candidate(period=4, span_periods=2)], compiled
+    )[0]
+
+    assert starts_before_pin["status"] == "FAIL"
+    assert starts_before_pin["details"][0]["reason"].startswith("Pinned slot MON P4")
+    assert starts_on_pin["status"] == "PASS"
 
 
 @pytest.mark.no_db

@@ -284,7 +284,7 @@ class CurriculumDemandLedger:
         Constructs the canonical demand ledger from input section metadata and course requirements.
         Applies legacy institutional normalization rules by default; enabling
         these transformations is not evidence that an academic owner approved them:
-        - HC-10: 4th year sections require 12 morning slots for SL_EL (P1-P2 MON-SAT).
+        - HC-10: 4th year sections require 12 individual SL_EL periods (P1 and P2 MON-SAT).
         - HC-14: 2nd year sections require 1 Library slot/wk placed mid-week.
         - HC-09: Minors/Honors locks 4h for eligible sections.
 
@@ -377,9 +377,9 @@ class CurriculumDemandLedger:
                 reason = "Inter-Departmental Project (2h block)"
             elif is_slel and y_lvl == 4 and apply_academic_normalizations:
                 sec_has_slel.add(clean_s)
-                norm_needed = 12  # HC-10: 12 morning slots MON-SAT P1-P2
-                span = 2
-                reason = "HC-10: 4th-Year Self-Learning / Experiential Learning (P1-P2 MON-SAT)"
+                norm_needed = 12  # HC-10: one SL period in P1 and P2, Monday-Saturday
+                span = 1
+                reason = "HC-10: 12 individual 4th-Year SL/EL periods (P1 and P2 MON-SAT)"
             elif is_slel:
                 # HC-10's 12-period invariant is specific to Year 4. Preserve
                 # source demand for SL/EL-labelled rows in other years; applying
@@ -388,7 +388,10 @@ class CurriculumDemandLedger:
                 reason = "Source SL/EL demand outside Year 4 (HC-10 not applicable)"
             elif is_lib and apply_academic_normalizations:
                 sec_has_lib.add(clean_s)
-                if y_lvl == 2:
+                if y_lvl == 1:
+                    norm_needed = 0
+                    reason = "Library is represented as empty timetable time; no scheduled Library activity"
+                elif y_lvl == 2:
                     norm_needed = 1
                     reason = "HC-14: 2nd-Year Mid-Week Library Hour"
                 elif y_lvl in (3, 4):
@@ -441,8 +444,8 @@ class CurriculumDemandLedger:
                             raw_required_periods=0,
                             new_override_slots=12,
                             normalized_solver_demand=12,
-                            normalization_reason="HC-10: Mandatory Senior SL/EL Invariant (12 slots, P1-P2 MON-SAT)",
-                            span_periods=2,
+                            normalization_reason="HC-10: Mandatory 12 individual SL/EL periods (P1 and P2 MON-SAT)",
+                            span_periods=1,
                             is_mandatory=True,
                         )
                     )
@@ -507,6 +510,45 @@ class CurriculumDemandLedger:
         seen_slots: Set[Tuple[Any, ...]] = set()
         unmapped_findings: List[Dict[str, Any]] = []
         alias_counts: Dict[Tuple[str, str, str], int] = {}
+
+        # Index canonical items by institution and section identity once.
+        # The former nested scan recomputed normalized section/subject aliases
+        # for every candidate × demand-item pair. Any valid match must contain
+        # every candidate section reference, so using the smallest matching
+        # section bucket preserves ambiguity detection while reducing work to
+        # the relevant section's demand items.
+        items_by_section_identity: Dict[
+            Tuple[str, str],
+            List[Tuple[DemandItem, Set[str], Set[str], str, str, str, bool]],
+        ] = {}
+        for item in self.items:
+            institution_key = self._clean(item.institution_id)
+            section_ids = {self._clean(item.section_name), self._clean(item.section_id)}
+            subject_ids = {
+                self._clean(item.subject_code),
+                self._clean(item.subject_id),
+                self._clean(item.subject_name),
+            }
+            activity_type = self._clean(item.activity_type)
+            subject_code = self._clean(item.subject_code)
+            subject_name = self._clean(item.subject_name)
+            is_idp_source = (
+                activity_type == "L"
+                and (
+                    subject_code in ("22AM302", "22AM306")
+                    or "IDP" in subject_code
+                    or "INTERDISCIPLINARY" in subject_name
+                )
+            )
+            indexed_item = (
+                item, section_ids, subject_ids, activity_type,
+                subject_code, subject_name, is_idp_source,
+            )
+            for section_identity in section_ids:
+                items_by_section_identity.setdefault(
+                    (institution_key, section_identity), []
+                ).append(indexed_item)
+
         for e in solution_entries:
             candidate_count += 1
             sec_raw = str(e.get("section") or e.get("section_id") or e.get("sectionName") or "")
@@ -519,6 +561,7 @@ class CurriculumDemandLedger:
             inst = e.get("institution_id", e.get("institutionId", self.institution_id))
             inst_key = self._clean(inst)
             section_refs = [e.get(k) for k in ("section_id", "sectionId", "section", "sectionName") if e.get(k) is not None]
+            section_ref_keys = [self._clean(ref) for ref in section_refs]
             subjects = {clean_sub} if clean_sub else set()
             for key in ("subject_id", "subjectId"):
                 if e.get(key) is not None:
@@ -526,9 +569,16 @@ class CurriculumDemandLedger:
             year = e.get("academic_year", e.get("academicYear"))
             session_id = e.get("session_id", e.get("sessionId"))
             matches: List[Tuple[DemandItem, Optional[str]]] = []
-            for item in self.items:
-                sec_ids = {self._clean(item.section_name), self._clean(item.section_id)}
-                subj_ids = {self._clean(item.subject_code), self._clean(item.subject_id), self._clean(item.subject_name)}
+            candidate_items: List[
+                Tuple[DemandItem, Set[str], Set[str], str, str, str, bool]
+            ] = []
+            if section_ref_keys:
+                buckets = [
+                    items_by_section_identity.get((inst_key, ref_key), [])
+                    for ref_key in section_ref_keys
+                ]
+                candidate_items = min(buckets, key=len)
+            for item, sec_ids, subj_ids, item_activity, item_subject_code, item_subject_name, is_idp_source in candidate_items:
                 activity_alias = None
                 # Historical source data stores the Inter-Disciplinary Project
                 # 22AM302 in its lecture component, while wizard/solver output
@@ -536,21 +586,15 @@ class CurriculumDemandLedger:
                 # section/course identity and allow only this explicit alias.
                 if (
                     clean_type == "IDP"
-                    and self._clean(item.activity_type) == "L"
-                    and (
-                        self._clean(item.subject_code) in ("22AM302", "22AM306")
-                        or "IDP" in self._clean(item.subject_code)
-                        or "INTERDISCIPLINARY" in self._clean(item.subject_name)
-                    )
+                    and is_idp_source
                 ):
-                    activity_alias = f"{self._clean(item.subject_code)}:IDP->L"
-                if (self._clean(item.institution_id) == inst_key
-                    and bool(section_refs) and all(self._clean(ref) in sec_ids for ref in section_refs)
+                    activity_alias = f"{item_subject_code}:IDP->L"
+                if (all(ref_key in sec_ids for ref_key in section_ref_keys)
                     and bool(subjects) and subjects.issubset(subj_ids)
-                    and (self._clean(item.activity_type) == clean_type or activity_alias is not None)
+                    and (item_activity == clean_type or activity_alias is not None)
                     and (not item.academic_year or str(year or "") == item.academic_year)
                     and (not item.session_id or str(session_id or "") == item.session_id)):
-                    matches.append((item, activity_alias if self._clean(item.activity_type) != clean_type else None))
+                    matches.append((item, activity_alias if item_activity != clean_type else None))
             matched_item, matched_alias = matches[0] if len(matches) == 1 else (None, None)
 
             candidate_id = e.get("id", e.get("assignment_id", e.get("assignmentId")))

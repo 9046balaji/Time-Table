@@ -319,6 +319,17 @@ def run_benchmark_tier(
     solve_wall_s = time.perf_counter() - t2
 
     entries = solve_res.get("entries", [])
+    slots_by_id = {str(slot.get("id")): slot for slot in wl.time_slots}
+    sections_by_id = {section.get("id"): section for section in wl.sections}
+    shift_domain_violations = 0
+    for entry in entries:
+        section = sections_by_id.get(entry.get("section_id"), {})
+        section_profile = wl.section_profiles.get(section.get("id"), {})
+        required_shift = str(section_profile.get("shift_code") or "REGULAR").strip().upper()
+        slot = slots_by_id.get(str(entry.get("time_slot_id")), {})
+        actual_shift = str(slot.get("shift_id") or "REGULAR").strip().upper()
+        if required_shift != actual_shift:
+            shift_domain_violations += 1
     checker = ConflictChecker(
         operating_days=wl.operating_days,
         max_period=wl.max_period,
@@ -357,4 +368,16 @@ def run_benchmark_tier(
         "demand_completion_pct": completion_pct,
         "checker_is_valid": bool(report.is_valid),
         "hard_violations": int(report.total_hard_violations),
+        "hard_violation_breakdown": {
+            name: int(getattr(report, name))
+            for name in (
+                "room_type_clashes", "lab_continuity_clashes", "special_slot_clashes",
+                "leadership_morning_clashes", "lab_start_period_clashes",
+                "faculty_consecutive_clashes", "hc10_protection_clashes",
+                "custom_rule_violations", "candidate_coordinate_unevaluated_items",
+            )
+        },
+        "candidate_coordinate_details": list(report.candidate_coordinate_details[:100]),
+        "shift_domain_violations": shift_domain_violations,
+        "shift_domains_valid": shift_domain_violations == 0,
     }

@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from app.schemas.calendar_exception import OccurrenceMutationDecision, OccurrenceMutationProposal
 from app.services.calendar_mutation_service import (
     CalendarMutationUnavailable,
+    _proposal_idempotency_lock_key,
     _validate_occurrence,
     proposal_digest,
     persisted_proposal_digest,
@@ -61,6 +62,13 @@ def test_proposal_digest_binds_all_fields_and_normalizes_equivalent_offsets():
     assert proposal_digest(17, original) == proposal_digest(17, equivalent)
     assert proposal_digest(17, original) != proposal_digest(17, proposal(reason="Different reason"))
     assert proposal_digest(17, original) != proposal_digest(18, original)
+
+
+def test_proposal_idempotency_lock_is_scoped_to_tenant_and_key_not_payload():
+    first_request = _proposal_idempotency_lock_key(7, "retry-key")
+    assert _proposal_idempotency_lock_key(7, "retry-key") == first_request
+    assert _proposal_idempotency_lock_key(7, "other-key") != first_request
+    assert _proposal_idempotency_lock_key(8, "retry-key") != first_request
 
 
 def test_occurrence_must_match_weekday_range_and_original_local_start():

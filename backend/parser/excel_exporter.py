@@ -205,6 +205,58 @@ class ExcelTimetableExporter:
             "is_custom": True,
         }
 
+    def _resolve_shift_grid_layouts(self, timetable_data: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+        """Resolve one independent display grid for every version-bound shift."""
+        raw_calendars = timetable_data.get("shift_calendars")
+        if not isinstance(raw_calendars, dict) or not raw_calendars:
+            return {}
+        layouts: Dict[str, Dict[str, Any]] = {}
+        for raw_shift, calendar in raw_calendars.items():
+            shift = str(raw_shift or "").strip().upper()
+            if not shift or len(shift) > 20 or shift in layouts:
+                raise ValueError(f"Invalid or duplicate export shift {raw_shift!r}")
+            if not isinstance(calendar, dict):
+                raise ValueError(f"Export calendar for shift {shift} must be a mapping")
+            time_slots = calendar.get("time_slots")
+            operating_days = calendar.get("operating_days")
+            if not isinstance(time_slots, list) or not time_slots:
+                raise ValueError(f"Export calendar for shift {shift} has no time slots")
+            if not isinstance(operating_days, list) or not operating_days:
+                raise ValueError(f"Export calendar for shift {shift} has no operating days")
+            layouts[shift] = self._resolve_grid_layout({
+                **timetable_data,
+                "operating_days": operating_days,
+                "time_slots": time_slots,
+            })
+        return layouts
+
+    @staticmethod
+    def _section_shift_code(section: Any, timetable_data: Dict[str, Any]) -> str:
+        name = str(section.get("name") or section.get("id") or "").strip()
+        direct = section.get("shift_code")
+        if direct:
+            return str(direct).strip().upper()
+        section_shifts = timetable_data.get("section_shifts")
+        if isinstance(section_shifts, dict):
+            return str(section_shifts.get(name) or "").strip().upper()
+        return ""
+
+    def _layout_for_section(
+        self,
+        section: Any,
+        timetable_data: Dict[str, Any],
+        fallback: Dict[str, Any],
+        shift_layouts: Dict[str, Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        if not shift_layouts:
+            return fallback
+        shift = self._section_shift_code(section, timetable_data)
+        if not shift and len(shift_layouts) == 1:
+            return next(iter(shift_layouts.values()))
+        if not shift or shift not in shift_layouts:
+            raise ValueError(f"Export section {section!r} has no matching shift calendar")
+        return shift_layouts[shift]
+
     def _write_section_block(
         self,
         ws: Any,
@@ -580,6 +632,7 @@ class ExcelTimetableExporter:
                 source.get("period"), span,
                 str(source.get("entry_type") or "").strip(),
                 str(source.get("teaching_session_id") or source.get("session_id") or "").strip(),
+                str(source.get("shift_code") or source.get("shift_id") or "").strip().upper(),
             )
             for col, value in enumerate(values, start=1):
                 ws.cell(row_idx, col, value)
@@ -596,16 +649,19 @@ class ExcelTimetableExporter:
         # If sections empty, default to section names from slots
         if not sections and slots:
             unique_sec_names = list(dict.fromkeys([s.get("section") for s in slots if s.get("section")]))
-            sections = [{"name": sname} for sname in unique_sec_names]
+            section_shifts = timetable_data.get("section_shifts") or {}
+            sections = [{"name": sname, "shift_code": section_shifts.get(sname)} for sname in unique_sec_names]
 
         lay = self._resolve_grid_layout(timetable_data)
+        shift_layouts = self._resolve_shift_grid_layouts(timetable_data)
 
         # 1. Master Department Sheet (All Sections Stacked Vertically with Spacers)
         ws_master = wb.create_sheet(title="Master Department View")
         curr_row = 2
         for sec in sections:
             sec_name = sec.get("name") or sec.get("id") or "Section"
-            curr_row = self._write_section_block(ws_master, curr_row, sec_name, slots, layout=lay)
+            sec_layout = self._layout_for_section(sec, timetable_data, lay, shift_layouts)
+            curr_row = self._write_section_block(ws_master, curr_row, sec_name, slots, layout=sec_layout)
 
         # 2. Year & Branch Cohort Master Sheets (VFSTR-specific cohorts only when matching)
         cohort_master_tabs = [
@@ -617,7 +673,10 @@ class ExcelTimetableExporter:
         ]
         sec_name_set = {str(sec.get("name") or sec.get("id") or "") for sec in sections}
         all_vfstr_cohort_secs = {n for _, lst in cohort_master_tabs for n in lst}
-        include_vfstr_cohorts = (not sec_name_set and not lay.get("is_custom")) or bool(sec_name_set & all_vfstr_cohort_secs)
+        include_vfstr_cohorts = (
+            not shift_layouts
+            and ((not sec_name_set and not lay.get("is_custom")) or bool(sec_name_set & all_vfstr_cohort_secs))
+        )
         if include_vfstr_cohorts:
             for tab_title, cohort_sec_list in cohort_master_tabs:
                 ws_c = wb.create_sheet(title=self._sanitize_sheet_title(tab_title, wb.sheetnames))
@@ -630,7 +689,8 @@ class ExcelTimetableExporter:
             sec_name = sec.get("name") or sec.get("id") or "Section"
             sheet_title = self._sanitize_sheet_title(sec_name, wb.sheetnames)
             ws = wb.create_sheet(title=sheet_title)
-            self._write_section_block(ws, 2, sec_name, slots, layout=lay)
+            sec_layout = self._layout_for_section(sec, timetable_data, lay, shift_layouts)
+            self._write_section_block(ws, 2, sec_name, slots, layout=sec_layout)
 
         self._write_roundtrip_metadata(wb, slots)
 

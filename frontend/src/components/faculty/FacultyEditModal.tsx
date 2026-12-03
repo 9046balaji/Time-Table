@@ -19,6 +19,9 @@ import {
 } from 'lucide-react';
 import { Faculty } from '@/lib/types';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
+import { FACULTY_AVAILABILITY_STATES, facultyAvailabilityState, setFacultyAvailabilityState, type FacultyAvailabilityState } from './facultyAvailabilityGrid';
+import { facultyAvailabilityPolicyForScope, GLOBAL_FACULTY_AVAILABILITY_SCOPE, setFacultyAvailabilityStateForScope, type FacultyAvailabilityValue } from './facultyAvailabilityScope';
+import { FacultyCompetencyEditor } from './FacultyCompetencyEditor';
 
 export interface FacultyFormData {
   name: string;
@@ -33,9 +36,14 @@ export interface FacultyFormData {
   max_daily_classes: number;
   is_external: boolean;
   subjects_taught_str: string;
-  availability: Record<string, number[]>;
+  subject_preferences_str: string;
+  availability: FacultyAvailabilityValue;
 }
 
+interface FacultyAvailabilityScopeOption {
+  id: string;
+  label: string;
+}
 
 interface FacultyEditModalProps {
   show: boolean;
@@ -48,10 +56,18 @@ interface FacultyEditModalProps {
   isSaving?: boolean;
   isDeleting?: boolean;
   mutationError?: string | null;
+  availabilityPeriodsByDay?: Record<string, number[]> | null;
+  availabilityScopeOptions?: FacultyAvailabilityScopeOption[];
+  availabilityScopeId?: string;
+  onAvailabilityScopeChange?: (scopeId: string) => void;
+  availabilityGridStatus?: 'loading' | 'ready' | 'unavailable';
+  availabilityGridError?: string | null;
+  onAvailabilityChange?: () => void;
+  onFacultyLimitsChange?: () => void;
 }
 
-const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
-const PERIODS = [1, 2, 3, 4, 5, 6, 7, 8];
+const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'];
+const PERIODS = Array.from({ length: 16 }, (_, index) => index + 1);
 const CADRE_OPTIONS = [
   ['CADRE_PROF_DIRECTOR', 'Professor / Director'],
   ['CADRE_PROF_DEAN', 'Professor / Dean'],
@@ -66,6 +82,12 @@ const CADRE_OPTIONS = [
   ['CADRE_EXTERNAL', 'External / Visiting Faculty'],
 ] as const;
 
+export function facultyCadreLabel(cadre?: string | null): string {
+  if (!cadre) return 'Not recorded';
+  const option = CADRE_OPTIONS.find(([value]) => value === cadre);
+  return option?.[1] ?? `Other cadre (${cadre})`;
+}
+
 export function FacultyEditModal({
   show,
   onClose,
@@ -77,6 +99,14 @@ export function FacultyEditModal({
   isSaving = false,
   isDeleting = false,
   mutationError = null,
+  availabilityPeriodsByDay,
+  availabilityScopeOptions = [],
+  availabilityScopeId = GLOBAL_FACULTY_AVAILABILITY_SCOPE,
+  onAvailabilityScopeChange,
+  availabilityGridStatus,
+  availabilityGridError = null,
+  onAvailabilityChange,
+  onFacultyLimitsChange,
 }: FacultyEditModalProps) {
   const [confirmingDelete, setConfirmingDelete] = React.useState(false);
   const closeWhenIdle = () => {
@@ -93,9 +123,20 @@ export function FacultyEditModal({
         .map((s) => s.trim().toUpperCase())
         .filter(Boolean)
     : [];
+  const gridForDisplay = availabilityPeriodsByDay ?? Object.fromEntries(DAYS.map((day) => [day, PERIODS]));
+  const activeAvailabilityPolicy = facultyAvailabilityPolicyForScope(formData.availability, availabilityScopeId);
+  const displayedPeriods = Array.from(new Set([
+    ...Object.values(gridForDisplay).flat(),
+    ...Object.entries(activeAvailabilityPolicy).flatMap(([day, rule]) =>
+      Array.isArray(rule) ? rule : Object.keys(rule).map(Number).filter((period) => gridForDisplay[day]?.includes(period)),
+    ),
+  ])).sort((left, right) => left - right);
+  const displayedDays = Object.entries(gridForDisplay)
+    .sort(([left], [right]) => DAYS.indexOf(left) - DAYS.indexOf(right));
 
   const handleSelectDesignation = (desig: 'Professor' | 'Associate Professor' | 'Assistant Professor') => {
     const capHours = desig === 'Professor' ? 12 : desig === 'Associate Professor' ? 14 : 16;
+    onFacultyLimitsChange?.();
     setFormData((prev) => ({
       ...prev,
       designation: desig,
@@ -106,7 +147,7 @@ export function FacultyEditModal({
   return (
     <div
       onClick={closeWhenIdle}
-      className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200 motion-reduce:animate-none"
     >
       <div
         ref={dialogRef}
@@ -115,7 +156,7 @@ export function FacultyEditModal({
         aria-labelledby="faculty-edit-title"
         onClick={(e) => e.stopPropagation()}
         tabIndex={-1}
-        className="relative w-full max-w-2xl bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-2xl shadow-2xl p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[92vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+        className="relative w-full max-w-2xl bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-2xl shadow-2xl p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 motion-reduce:animate-none my-auto max-h-[92vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
       >
         {/* Modal Header Bar with Live Avatar Preview */}
         <div className="flex justify-between items-start pb-5 border-b border-slate-200 dark:border-slate-800">
@@ -152,7 +193,7 @@ export function FacultyEditModal({
             onClick={closeWhenIdle}
             disabled={isSaving || isDeleting}
             aria-label="Close modal"
-            className="p-2 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 rounded-2xl hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+            className="p-2 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 rounded-2xl hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
             title="Close Modal"
           >
             <X className="w-5 h-5" />
@@ -170,7 +211,7 @@ export function FacultyEditModal({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div className="space-y-1.5">
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                  Full Name <span className="text-red-500">*</span>
+                  Full Name <span className="text-red-600">*</span>
                 </label>
                 <div className="relative">
                   <User className="w-4 h-4 absolute left-3.5 top-3 text-slate-500 dark:text-slate-400" />
@@ -193,6 +234,7 @@ export function FacultyEditModal({
                   <Hash className="w-4 h-4 absolute left-3.5 top-3 text-slate-500 dark:text-slate-400" />
                   <input
                     type="text"
+                    maxLength={30}
                     placeholder="e.g. VF-ACSE-105"
                     value={formData.employee_id}
                     onChange={(e) => setFormData({ ...formData, employee_id: e.target.value })}
@@ -213,6 +255,10 @@ export function FacultyEditModal({
                   onChange={(e) => setFormData({ ...formData, cadre: e.target.value })}
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-bold text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:border-slate-700 dark:bg-slate-800/90 dark:text-white"
                 >
+                  {!formData.cadre && <option value="">Not recorded (leave unchanged)</option>}
+                  {formData.cadre && !CADRE_OPTIONS.some(([value]) => value === formData.cadre) && (
+                    <option value={formData.cadre}>{facultyCadreLabel(formData.cadre)} (leave unchanged)</option>
+                  )}
                   {CADRE_OPTIONS.map(([value, label]) => (
                     <option key={value} value={value}>{label}</option>
                   ))}
@@ -229,7 +275,7 @@ export function FacultyEditModal({
                   min={0}
                   max={20}
                   value={formData.relief_hours}
-                  onChange={(e) => setFormData({ ...formData, relief_hours: Number(e.target.value) })}
+                  onChange={(e) => { onFacultyLimitsChange?.(); setFormData({ ...formData, relief_hours: Number(e.target.value) }); }}
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-bold text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:border-slate-700 dark:bg-slate-800/90 dark:text-white"
                 />
               </div>
@@ -242,6 +288,7 @@ export function FacultyEditModal({
               <input
                 id="faculty-admin-role"
                 type="text"
+                maxLength={60}
                 placeholder="e.g. Dean, HoD, Academic Lead, or leave blank"
                 value={formData.admin_role}
                 onChange={(e) => setFormData({ ...formData, admin_role: e.target.value })}
@@ -312,6 +359,7 @@ export function FacultyEditModal({
                   <Mail className="w-4 h-4 absolute left-3.5 top-3 text-slate-500 dark:text-slate-400" />
                   <input
                     type="email"
+                    maxLength={100}
                     placeholder="e.g. faculty@vignan.ac.in"
                     value={formData.email}
                     onChange={(e) => setFormData({ ...formData, email: e.target.value })}
@@ -328,6 +376,7 @@ export function FacultyEditModal({
                   <Phone className="w-4 h-4 absolute left-3.5 top-3 text-slate-500 dark:text-slate-400" />
                   <input
                     type="tel"
+                    maxLength={30}
                     placeholder="e.g. +91 98765 43210"
                     value={formData.phone}
                     onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
@@ -361,7 +410,7 @@ export function FacultyEditModal({
                   max={30}
                   step={1}
                   value={formData.max_hours_per_week}
-                  onChange={(e) => setFormData({ ...formData, max_hours_per_week: Number(e.target.value) })}
+                  onChange={(e) => { onFacultyLimitsChange?.(); setFormData({ ...formData, max_hours_per_week: Number(e.target.value) }); }}
                   className="w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-blue-600"
                 />
 
@@ -393,7 +442,7 @@ export function FacultyEditModal({
                     <button
                       key={num}
                       type="button"
-                      onClick={() => setFormData({ ...formData, max_daily_classes: num })}
+                      onClick={() => { onFacultyLimitsChange?.(); setFormData({ ...formData, max_daily_classes: num }); }}
                       className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-colors motion-reduce:transition-none cursor-pointer ${
                         formData.max_daily_classes === num
                           ? 'bg-purple-600 text-white shadow-sm'
@@ -416,53 +465,116 @@ export function FacultyEditModal({
               <span>Weekly Teaching Availability</span>
             </div>
 
-            <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800/50">
-              <div className="min-w-[540px] space-y-2">
-                <div className="grid grid-cols-[72px_repeat(8,minmax(42px,1fr))] gap-1 text-center text-xs font-bold text-slate-500 dark:text-slate-400">
+            <div role="group" aria-label="Weekly teaching availability" className="rounded-2xl border border-slate-200 bg-slate-50 p-2 dark:border-slate-700 dark:bg-slate-800/50 sm:p-3">
+              <label className="mb-3 flex flex-col gap-1 text-xs font-medium text-slate-700 dark:text-slate-300 sm:max-w-xl">
+                Availability applies to
+                <select
+                  aria-label="Availability calendar scope"
+                  value={availabilityScopeId}
+                  onChange={(event) => onAvailabilityScopeChange?.(event.target.value)}
+                  className="min-h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 dark:border-slate-600 dark:bg-slate-900 dark:text-white"
+                >
+                  <option value={GLOBAL_FACULTY_AVAILABILITY_SCOPE}>All calendars (global default)</option>
+                  {availabilityScopeOptions.map((scope) => <option key={scope.id} value={scope.id}>{scope.label}</option>)}
+                </select>
+              </label>
+              {availabilityGridStatus === 'loading' && <p role="status" className="mb-2 text-xs text-slate-600 dark:text-slate-300">Loading the configured weekday and period grid…</p>}
+              {availabilityGridError && <p role="alert" className="mb-2 text-xs text-rose-700 dark:text-rose-300">{availabilityGridError}</p>}
+              {availabilityPeriodsByDay === null ? <p className="text-xs text-slate-600 dark:text-slate-300">Availability controls are unavailable until the configured teaching calendar loads. Other faculty details can still be saved.</p> : (
+              <div className="space-y-2">
+                <div className="hidden grid-cols-[44px_repeat(16,minmax(0,1fr))] gap-1 text-center text-[10px] font-bold text-slate-500 dark:text-slate-400 sm:grid">
                   <span className="text-left">Day</span>
-                  {PERIODS.map((period) => <span key={period}>P{period}</span>)}
+                  {displayedPeriods.map((period) => <span key={period}>P{period}</span>)}
                 </div>
-                {DAYS.map((day) => (
-                  <div key={day} className="grid grid-cols-[72px_repeat(8,minmax(42px,1fr))] items-center gap-1">
-                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300">{day}</span>
-                    {PERIODS.map((period) => {
-                      const checked = (formData.availability[day] || []).includes(period);
+                {displayedDays.map(([day, configuredPeriods]) => (
+                  <div key={day} role="group" aria-label={`${day} availability`} className="grid grid-cols-4 items-center gap-1 sm:grid-cols-[44px_repeat(16,minmax(0,1fr))]">
+                    <span className="col-span-4 text-xs font-bold text-slate-700 dark:text-slate-300 sm:col-span-1">{day}</span>
+                    {displayedPeriods.map((period) => {
+                      const periodIsConfigured = configuredPeriods.includes(period);
+                      const state = facultyAvailabilityState(activeAvailabilityPolicy, day, period);
+                      const periodHasSavedRule = state !== 'AVAILABLE';
+                      if (!periodIsConfigured && !periodHasSavedRule) {
+                        return <span key={period} aria-hidden="true" className="hidden sm:block" />;
+                      }
+                      const stateIndex = FACULTY_AVAILABILITY_STATES.indexOf(state);
+                      const nextState = FACULTY_AVAILABILITY_STATES[(stateIndex + 1) % FACULTY_AVAILABILITY_STATES.length];
+                      const stateStyle: Record<FacultyAvailabilityState, string> = {
+                        AVAILABLE: 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900',
+                        PREFERRED: 'border-emerald-400 bg-emerald-50 text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-200',
+                        DISCOURAGED: 'border-amber-400 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200',
+                        UNAVAILABLE: 'border-rose-400 bg-rose-50 text-rose-800 dark:border-rose-700 dark:bg-rose-950/50 dark:text-rose-200',
+                      };
                       return (
-                        <label key={period} className="flex min-h-9 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white hover:border-blue-400 dark:border-slate-700 dark:bg-slate-900 dark:hover:border-blue-600">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            aria-label={`${day} period ${period} available`}
-                            onChange={() => {
-                              const current = formData.availability[day] || [];
-                              const next = checked
-                                ? current.filter((value) => value !== period)
-                                : [...current, period].sort((a, b) => a - b);
-                              setFormData({
-                                ...formData,
-                                availability: { ...formData.availability, [day]: next },
-                              });
-                            }}
-                            className="h-4 w-4 accent-blue-600"
-                          />
-                        </label>
+                        <button key={period} type="button"
+                          title={`${day} P${period}: ${state.toLowerCase()}. Activate to set ${nextState.toLowerCase()}.`}
+                          aria-label={`${day} period ${period}: ${state.toLowerCase()}`} aria-pressed={state !== 'AVAILABLE'}
+                          onClick={() => {
+                            onAvailabilityChange?.();
+                            setFormData((previous) => ({
+                              ...previous,
+                              availability: setFacultyAvailabilityStateForScope(
+                                previous.availability,
+                                availabilityScopeId,
+                                day,
+                                period,
+                                nextState,
+                                setFacultyAvailabilityState,
+                              ),
+                            }));
+                          }}
+                          className={`flex min-h-9 items-center justify-center rounded-lg border text-[9px] font-semibold hover:ring-2 hover:ring-blue-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 motion-reduce:transition-none sm:min-h-8 ${stateStyle[state]}`}>
+                          <span className="sm:hidden">P{period}</span>
+                          <span className="hidden sm:inline" aria-hidden="true">{state === 'AVAILABLE' ? 'A' : state === 'PREFERRED' ? '+' : state === 'DISCOURAGED' ? '−' : '×'}</span>
+                        </button>
                       );
                     })}
                   </div>
                 ))}
               </div>
+              )}
             </div>
 
             <div className="rounded-xl border border-blue-200 bg-blue-50 p-3 text-xs text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300">
-              <p className="font-bold">Course expertise is derived from curriculum assignments</p>
+              <p className="font-bold">Availability state legend</p>
+              <div className="mt-2 flex flex-wrap gap-2" aria-label="Availability state legend">
+                <span className="rounded-md border border-slate-300 bg-white px-2 py-1 text-slate-700 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200">A · Available</span>
+                <span className="rounded-md border border-emerald-400 bg-emerald-50 px-2 py-1 text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-200">+ · Preferred</span>
+                <span className="rounded-md border border-amber-400 bg-amber-50 px-2 py-1 text-amber-800 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200">− · Discouraged</span>
+                <span className="rounded-md border border-rose-400 bg-rose-50 px-2 py-1 text-rose-800 dark:border-rose-700 dark:bg-rose-950/50 dark:text-rose-200">× · Unavailable</span>
+              </div>
               <p className="mt-0.5 text-xs">
-                Assigned subjects are read-only here until ranked subject preferences and L/T/P competency mappings are backed by a dedicated data model.
+                Activate a period repeatedly to cycle through Available, Preferred, Discouraged, and Unavailable. Preferred and Discouraged are soft solver preferences; Unavailable is a hard restriction. Global entries are the fallback for each year/shift. A year/shift policy starts from the global entries and can then be changed independently. Periods up to 16 are supported. Assigned subjects below come from the selected timetable and stay read-only; the ranked subject preference list above is editable. L/T/P competency mappings are managed separately.
               </p>
               {activeSubjects.length > 0 && (
                 <p className="mt-2 font-semibold">Current version: {activeSubjects.join(', ')}</p>
               )}
+              <div className="mt-4 space-y-1.5">
+                <label htmlFor="faculty-subject-preferences" className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                  Ranked subject preferences
+                </label>
+                <input
+                  id="faculty-subject-preferences"
+                  type="text"
+                  value={formData.subject_preferences_str}
+                  onChange={(event) => setFormData({ ...formData, subject_preferences_str: event.target.value })}
+                  placeholder="e.g. CS301, CS204, MA201"
+                  aria-label="Ranked subject preferences"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-mono font-bold text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:border-slate-700 dark:bg-slate-800/90 dark:text-white"
+                />
+                <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                  Enter up to five subject codes from strongest to weakest, separated by commas. These preferences are saved for reference only and currently do not influence generated assignments or faculty eligibility.
+                </p>
+              </div>
             </div>
           </div>
+
+          {editingFaculty?.id ? (
+            <FacultyCompetencyEditor facultyId={editingFaculty.id} />
+          ) : (
+            <p className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-300">
+              Save this faculty profile first to configure subject component competency.
+            </p>
+          )}
 
           {mutationError && (
             <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
@@ -478,7 +590,7 @@ export function FacultyEditModal({
                 <div className="flex items-center gap-2" role="group" aria-label="Confirm instructor deletion">
                   <button type="button" disabled={isSaving || isDeleting} onClick={() => setConfirmingDelete(false)} className="inline-flex min-h-10 items-center rounded-lg border border-slate-200 px-3 text-sm font-semibold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200">Keep Instructor</button>
                   <button type="button" disabled={isSaving || isDeleting} onClick={() => void onDelete()} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-red-300 bg-red-50 px-3 text-sm font-semibold text-red-700 disabled:opacity-50 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
-                    {isDeleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                    {isDeleting ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : <Trash2 className="h-4 w-4" />}
                     {isDeleting ? 'Deleting…' : 'Confirm delete'}
                   </button>
                 </div>
@@ -504,7 +616,7 @@ export function FacultyEditModal({
                 disabled={isSaving || isDeleting}
                 className="it-button it-button-primary"
               >
-                {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                {isSaving ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : <Sparkles className="w-4 h-4" />}
                 <span>{isSaving ? 'Saving…' : editingFaculty ? 'Save Faculty Dossier' : 'Register Instructor'}</span>
               </button>
             </div>

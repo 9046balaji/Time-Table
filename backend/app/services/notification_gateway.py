@@ -269,8 +269,10 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
     - 100% free, unlimited, two-way messaging over WhatsApp Web protocol.
     - Indian phone number sanitization (+91 / 10-digit -> 91XXXXXXXXXX@c.us).
     - Built-in rate limiting (1.5s delay) to comply with WhatsApp safety heuristics.
-    - Automatic graceful fallback to simulation if WAHA container is starting/unreachable.
+    - Ambiguous provider outcomes remain explicit and are not silently simulated or retried.
     """
+
+    _last_logged_session_status: Dict[tuple[str, str], str] = {}
 
     def __init__(
         self,
@@ -282,7 +284,6 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
         self.session_name = os.getenv("WAHA_SESSION", session_name)
         self.rate_limit_seconds = rate_limit_seconds
         self._last_send_time: float = 0.0
-        self._fallback = ConsoleNotificationAdapter()
 
     @staticmethod
     def format_chat_id(phone: str) -> str:
@@ -330,15 +331,26 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
                         "chat_id": chat_id,
                         "raw": data
                     }
-                else:
-                    logger.error(f"[WAHA] HTTP {res.status_code} Error: {res.text}. Falling back to simulation.")
-                    return {"status": "DELIVERY_FAILED", "error": f"WAHA returned HTTP {res.status_code}"}
+                if 400 <= res.status_code < 500 and res.status_code != 408:
+                    logger.error("[WAHA] Provider rejected text request with HTTP %s", res.status_code)
+                    return {"status": "DELIVERY_FAILED", "error": f"WAHA rejected request with HTTP {res.status_code}"}
+                logger.error("[WAHA] Text request returned ambiguous HTTP %s", res.status_code)
+                return {
+                    "status": "OUTCOME_UNKNOWN",
+                    "error": f"WAHA returned HTTP {res.status_code}; provider acceptance is unknown",
+                }
         except httpx.TimeoutException:
-            logger.warning(f"[WAHA] Outbound message timed out (session may not be paired). Falling back to simulation.")
-            return {"status": "DELIVERY_FAILED", "error": "WAHA request timed out"}
+            logger.warning("[WAHA] Text request timed out; provider acceptance is unknown")
+            return {
+                "status": "OUTCOME_UNKNOWN",
+                "error": "WAHA text request timed out; reconcile before retrying",
+            }
         except Exception as ex:
-            logger.warning(f"[WAHA] Connection failed to {self.base_url}: {ex}. Falling back to simulation.")
-            return {"status": "DELIVERY_FAILED", "error": "WAHA is unreachable"}
+            logger.warning("[WAHA] Text request outcome is unknown (%s)", type(ex).__name__)
+            return {
+                "status": "OUTCOME_UNKNOWN",
+                "error": "WAHA text request outcome is unknown; reconcile before retrying",
+            }
 
     async def send_document(
         self,
@@ -395,11 +407,20 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
                         "raw": data
                     }
                 else:
-                    logger.error(f"[WAHA] HTTP {res.status_code} Error sending document: {res.text}. Falling back to simulation.")
-                    return {"status": "DELIVERY_FAILED", "error": f"WAHA returned HTTP {res.status_code}"}
+                    if 400 <= res.status_code < 500 and res.status_code != 408:
+                        logger.error("[WAHA] Provider rejected document request with HTTP %s", res.status_code)
+                        return {"status": "DELIVERY_FAILED", "error": f"WAHA rejected request with HTTP {res.status_code}"}
+                    logger.error("[WAHA] Document request returned ambiguous HTTP %s", res.status_code)
+                    return {
+                        "status": "OUTCOME_UNKNOWN",
+                        "error": f"WAHA returned HTTP {res.status_code}; provider acceptance is unknown",
+                    }
         except Exception as ex:
-            logger.warning("[WAHA] Document dispatch failed (%s). Falling back to simulation.", type(ex).__name__)
-            return {"status": "DELIVERY_FAILED", "error": "WAHA document delivery failed"}
+            logger.warning("[WAHA] Document dispatch outcome is unknown (%s)", type(ex).__name__)
+            return {
+                "status": "OUTCOME_UNKNOWN",
+                "error": "WAHA document request outcome is unknown; reconcile before retrying",
+            }
 
     async def send_poll(
         self,
@@ -435,12 +456,20 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
                         "chat_id": chat_id,
                         "raw": data
                     }
-                else:
-                    logger.warning(f"[WAHA] HTTP {res.status_code} on /api/sendPoll: {res.text}. Falling back to simulation.")
-                    return await self._fallback.send_poll(to_phone, question, options, multiple_answers)
+                if 400 <= res.status_code < 500 and res.status_code != 408:
+                    logger.warning("[WAHA] Provider rejected poll request with HTTP %s", res.status_code)
+                    return {"status": "DELIVERY_FAILED", "error": f"WAHA rejected poll request with HTTP {res.status_code}"}
+                logger.warning("[WAHA] Poll request returned ambiguous HTTP %s", res.status_code)
+                return {
+                    "status": "OUTCOME_UNKNOWN",
+                    "error": f"WAHA poll request outcome is unknown (HTTP {res.status_code}); reconcile before retrying",
+                }
         except Exception as ex:
-            logger.warning(f"[WAHA] Poll dispatch failed to {self.base_url}: {ex}. Falling back to simulation.")
-            return await self._fallback.send_poll(to_phone, question, options, multiple_answers)
+            logger.warning("[WAHA] Poll request outcome is unknown (%s)", type(ex).__name__)
+            return {
+                "status": "OUTCOME_UNKNOWN",
+                "error": "WAHA poll request outcome is unknown; reconcile before retrying",
+            }
 
     async def send_reaction(
         self,
@@ -508,6 +537,10 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
         poll_res = await self.send_poll(to_phone, poll_question, poll_options, multiple_answers=False)
         if poll_res.get("status") == "DISPATCHED_WAHA":
             return poll_res
+        if poll_res.get("status") == "OUTCOME_UNKNOWN":
+            # The provider may have accepted the poll even though its response was lost.
+            # Do not send a second message until the first outcome is reconciled.
+            return poll_res
 
         # 2. Fallback to standard text message if poll was not supported or delivered via text
         body = (
@@ -561,17 +594,30 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
         try:
             async with httpx.AsyncClient(timeout=4.0) as client:
                 res = await client.get(f"{self.base_url}/api/sessions/{self.session_name}", headers=waha_api_headers())
+                session_key = (self.base_url, self.session_name)
                 if res.status_code == 200:
                     data = res.json()
+                    raw_status = str(data.get("status") or "UNKNOWN").upper()
+                    status = raw_status if raw_status in {
+                        "WORKING", "SCAN_QR_CODE", "FAILED", "STARTING", "STOPPED", "UNKNOWN"
+                    } else "OTHER"
+                    previous_status = self._last_logged_session_status.get(session_key)
+                    if status != previous_status:
+                        log = logger.info if status in {"WORKING", "SCAN_QR_CODE"} else logger.warning
+                        log("waha_session_state_changed status=%s", status)
+                        self._last_logged_session_status[session_key] = status
                     me = data.get("me") or {}
                     return {
                         "configured": True,
-                        "status": data.get("status", "UNKNOWN"),
+                        "status": raw_status if status != "OTHER" else "UNKNOWN",
                         "phone": me.get("id", "").replace("@c.us", ""),
                         "push_name": me.get("pushName", ""),
                         "engine": data.get("config", {}).get("engine", "WEBJS")
                     }
                 elif res.status_code == 404:
+                    if self._last_logged_session_status.get(session_key) != "NOT_INITIALIZED":
+                        logger.warning("waha_session_state_changed status=NOT_INITIALIZED")
+                        self._last_logged_session_status[session_key] = "NOT_INITIALIZED"
                     return {"configured": True, "status": "NOT_INITIALIZED", "phone": None}
         except Exception as ex:
             logger.warning(f"[WAHA] Status check failed: {ex}")

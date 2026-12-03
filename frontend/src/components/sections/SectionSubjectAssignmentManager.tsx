@@ -4,7 +4,7 @@ import { useUnsavedMasterChanges } from "@/hooks/useDirtyForm";
 import { formatApiError } from "@/lib/api-errors";
 import { usePendingMasterMutation } from "@/hooks/useDirtyForm";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, CheckCircle2, ChevronDown, Filter, Plus, RefreshCw, Search, ShieldCheck, Users, X } from "lucide-react";
+import { BookOpen, CheckCircle2, ChevronDown, Filter, Plus, RefreshCw, Search, Users, X } from "lucide-react";
 import { AssignmentEditor, AssignmentEditorDraft } from "./AssignmentEditor";
 import { confirmDiscardMasterChanges } from "@/hooks/useDirtyForm";
 import { timetableApi } from "@/lib/api";
@@ -153,8 +153,6 @@ export function SectionSubjectAssignmentManager({
   }, [loadAssignments]);
 
   const section = sectionList.find((item) => item.id === selectedSectionId);
-  const sectionYear = Number(section?.year_level ?? section?.year);
-  const weeklyQuota = sectionYear === 2 ? 36 : sectionYear === 3 ? 45 : sectionYear === 4 ? 39 : 48;
   const assignedSubjectIds = useMemo(() => new Set(assignments.map((item) => item.subject_id)), [assignments]);
   const availableSubjects = useMemo(
     () => subjectList.filter((item) => typeof item.id === "number" && !assignedSubjectIds.has(item.id)),
@@ -169,7 +167,6 @@ export function SectionSubjectAssignmentManager({
     0,
   );
   const selectedNewSubject = subjectList.find((item) => item.id === selectedNewSubjectId);
-  const quotaExceeded = totalSlots > weeklyQuota;
   useUnsavedMasterChanges((editor === 'add' && (selectedNewSubjectId !== "" || newDraft.lecture_slots_needed > 0 || newDraft.tutorial_slots_needed > 0 || newDraft.lab_slots_needed > 0 || Boolean(newDraft.lecture_faculty_id || newDraft.tutorial_faculty_id || newDraft.lab_lead_faculty_id || newDraft.lab_co_faculty_ids?.length))) || assignments.some((assignment) => JSON.stringify(drafts[assignment.id]) !== JSON.stringify(assignmentRequest(assignment))));
   const templateSections = sectionList.filter((item) => item.id !== selectedSectionId && item.branch_id === section?.branch_id && item.year_level === section?.year_level);
   const projectedFacultyLoads = useMemo(() => {
@@ -194,8 +191,13 @@ export function SectionSubjectAssignmentManager({
     return facultyOptions.map((faculty) => ({
       faculty,
       slots: loads.get(faculty.id) || 0,
-      cap: faculty.max_hours_per_week ?? faculty.max_hours ?? 16,
-    })).filter((item) => item.slots > item.cap);
+      cap: faculty.max_hours_per_week ?? faculty.max_hours ?? null,
+    })).filter((item) => (
+      typeof item.cap === 'number'
+      && Number.isFinite(item.cap)
+      && item.cap > 0
+      && item.slots > item.cap
+    ));
   }, [allAssignments, assignments, drafts, facultyOptions, newDraft, selectedNewSubject, selectedSectionId]);
 
   const updateDraft = (id: number, changes: Partial<SectionSubjectMapRequest>) => {
@@ -309,7 +311,7 @@ export function SectionSubjectAssignmentManager({
     if (busy || !confirmDiscardMasterChanges()) return;
     requestGeneration.current += 1;
     setAssignments([]); setDrafts({}); resetNew(); setTemplateSectionId(''); setEditor(null);
-    setMutationError(null); setSavedMessage(null); setCourseSearch(''); setCourseFilter('all');
+    setMutationError(null); setSavedMessage(null); setCourseSearch(''); setCourseFilter('all'); setCourseFocusId(null);
     setSelectedSectionId(id);
   };
   const chooseCourse = (id: number | '') => {
@@ -329,7 +331,10 @@ export function SectionSubjectAssignmentManager({
     [row.lecture_slots_needed, row.lecture_faculty_id], [row.tutorial_slots_needed, row.tutorial_faculty_id], [row.lab_slots_needed, row.lab_lead_faculty_id],
   ].filter(([demand, id]) => Number(demand) > 0 && !facultyOptions.some((person) => person.id === id)).length;
   const incompleteCourses = assignments.filter((row) => gaps(row) > 0).length;
-  const linkedIds = new Set(assignments.flatMap((row) => [row.lecture_faculty_id, row.tutorial_faculty_id, row.lab_lead_faculty_id, ...(row.lab_co_faculty_ids || [])]).filter((id): id is number => id != null));
+  const linkedIds = new Set([
+    ...assignments.flatMap((row) => [row.lecture_faculty_id, row.tutorial_faculty_id, row.lab_lead_faculty_id, ...(row.lab_co_faculty_ids || [])]),
+    ...(selectedNewSubject ? [newDraft.lecture_faculty_id, newDraft.tutorial_faculty_id, newDraft.lab_lead_faculty_id, ...(newDraft.lab_co_faculty_ids || [])] : []),
+  ].filter((id): id is number => id != null));
   const sectionOverloads = projectedFacultyLoads.filter(({ faculty }) => linkedIds.has(faculty.id));
   const reviewedLoads = workloadScope === 'section' ? sectionOverloads : projectedFacultyLoads;
   const visibleAssignments = assignments.filter((row) => (courseFocusId === null || row.subject_id === courseFocusId) && `${row.subject_code} ${row.subject_name} ${personName(row.lecture_faculty_id)} ${personName(row.tutorial_faculty_id)} ${personName(row.lab_lead_faculty_id)}`.toLowerCase().includes(courseSearch.toLowerCase()) && (courseFilter !== 'missing' || gaps(row) > 0) && (courseFilter !== 'lab' || row.lab_slots_needed > 0));
@@ -346,13 +351,12 @@ export function SectionSubjectAssignmentManager({
       <label className="it-field">Student section<select aria-label="Student section" value={selectedSectionId ?? ''} disabled={busy} onChange={(event) => chooseSection(Number(event.target.value))}>{sectionChoices.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
       <div className="ca-summary">
         <div><span className="it-record-meta">Courses</span><strong className="tabular-nums">{isLoading ? '—' : assignments.length}</strong></div>
-        <div><span className="it-record-meta">Weekly demand</span><strong className="tabular-nums">{isLoading ? '—' : `${totalSlots} / ${weeklyQuota}`}<small>slots</small></strong></div>
-        <div><span className="it-record-meta">Need faculty links</span><strong className="tabular-nums">{isLoading ? '—' : incompleteCourses}</strong></div>
+        <div><span className="it-record-meta">Weekly demand</span><strong className="tabular-nums">{isLoading ? '—' : totalSlots}<small>periods</small></strong></div>
+        <div><span className="it-record-meta">Courses needing links</span><strong className="tabular-nums">{isLoading ? '—' : incompleteCourses}</strong></div>
       </div>
       <button type="button" onClick={() => void loadAssignments()} disabled={busy || isLoading} className="it-button justify-self-start lg:justify-self-end"><RefreshCw aria-hidden="true" />Refresh</button>
     </div>
     <details className="ca-section-filters"><summary><Filter size={15} aria-hidden="true" /><span>Find another section</span>{activeSectionFilterCount > 0 && <span className="it-badge" aria-label={`${activeSectionFilterCount} active section filters`}>{activeSectionFilterCount} active</span>}<ChevronDown size={15} aria-hidden="true" /></summary><div className="ca-filters"><label className="it-field">Section name<input type="search" value={filters.search} onChange={(event) => setFilters({ ...filters, search: event.target.value })} /></label><label className="it-field">Year level<select value={filters.year} onChange={(event) => setFilters({ ...filters, year: event.target.value })}><option value="">All years</option>{[1,2,3,4].map((year) => <option key={year} value={year}>Year {year}</option>)}</select></label><label className="it-field">Branch<select value={filters.branch} onChange={(event) => setFilters({ ...filters, branch: event.target.value })}><option value="">All branches</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.code} · {branch.name}</option>)}</select></label><label className="it-field">Academic period<select value={filters.period} onChange={(event) => setFilters({ ...filters, period: event.target.value })}><option value="">All periods</option>{periods.map((period) => <option key={period.id} value={period.id}>{period.label || `${period.year} · Semester ${period.semester}`}</option>)}</select></label><p className="it-note ca-form-wide">{sectionChoices.length} sections shown in the selector. Your current section stays selected.{filterError ? ' Branch and academic-period filters are unavailable; section-name search still works.' : ''}</p>{activeSectionFilterCount > 0 && <button type="button" onClick={resetSectionFilters} className="it-button it-button-quiet ca-form-wide">Reset section filters</button>}</div></details>
-    {quotaExceeded && !isLoading && <div role="alert" className="it-notice ca-quota-notice"><ShieldCheck aria-hidden="true" /><div><strong>{totalSlots - weeklyQuota} slots above this section’s weekly limit</strong><p>Existing assignments can be corrected or reduced. Added demand above {weeklyQuota} slots is blocked.</p></div></div>}
     {loadError && <div role="alert" className="it-notice it-notice-error"><span className="flex-1">{loadError}</span><button type="button" onClick={() => void loadAssignments()} className="it-button">Retry</button></div>}
     {mutationError && editor === null && <div role="alert" className="it-notice it-notice-error">{mutationError}</div>}
     {savedMessage && <div role="status" aria-live="polite" className="it-notice it-notice-success"><CheckCircle2 aria-hidden="true" /><span>{savedMessage}</span><button type="button" onClick={() => setSavedMessage(null)} aria-label="Dismiss confirmation" className="it-button it-button-quiet ml-auto"><X aria-hidden="true" /></button></div>}
@@ -362,6 +366,6 @@ export function SectionSubjectAssignmentManager({
     {!isLoading && !loadError && assignments.length === 0 && <details className="it-panel ca-template"><summary>Copy a curriculum template<ChevronDown size={16} aria-hidden="true" /></summary><div className="ca-template-body"><label className="it-field">Template section<select aria-label="Curriculum template section" value={templateSectionId} disabled={busy} onChange={(event) => setTemplateSectionId(event.target.value ? Number(event.target.value) : '')}><option value="">Choose a template section</option>{templateSections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><p className="it-note">{templateSections.length ? 'Templates come from another section in the same branch and year.' : 'No matching template is available. Add courses individually.'}</p><button type="button" onClick={() => void cloneTemplate()} disabled={templateSectionId === '' || busy} className="it-button">{isCloning ? 'Copying…' : 'Copy curriculum template'}</button></div></details>}
     {!isLoading && !loadError && <details className="it-panel ca-workload"><summary><Users size={17} aria-hidden="true" /><span>Faculty workload review</span><span className="it-badge">{workloadLoadError ? 'Unavailable' : `${sectionOverloads.length} linked instructors above cap`}</span><ChevronDown size={16} aria-hidden="true" /></summary><div className="ca-workload-body">{workloadLoadError ? <p className="it-description">Workload projection could not be loaded: {workloadLoadError}</p> : <><div className="it-header"><p className="it-description">Projected totals use course assignments across sections. Workload caps are review warnings.</p><label className="it-field">Review scope<select value={workloadScope} onChange={(event) => setWorkloadScope(event.target.value)}><option value="section">This section’s instructors</option><option value="all">All instructors</option></select></label></div>{reviewedLoads.length === 0 ? <p className="it-note">No instructors above their configured weekly cap in this scope.</p> : <ul className="ca-workload-list">{reviewedLoads.map(({ faculty, slots, cap }) => <li key={faculty.id}><span>{faculty.name}</span><strong>{slots} / {cap}<small> slots</small></strong></li>)}</ul>}</>}</div></details>}
     <p className="it-note">Course demand and faculty links are shared master data. Validate the generated timetable after making changes.</p>
-    {editor !== null && <AssignmentEditor assignment={selectedAssignment} selectedCourseId={selectedNewSubjectId} courses={availableSubjects} faculty={facultyOptions} draft={selectedAssignment ? drafts[selectedAssignment.id] || assignmentRequest(selectedAssignment) : newDraft} sectionName={section?.name || 'Selected section'} storedTotal={totalSlots} weeklyQuota={weeklyQuota} busy={busy} error={mutationError} onClose={closeEditor} onCourseChange={chooseCourse} onChange={(changes: Partial<AssignmentEditorDraft>) => { if (selectedAssignment) updateDraft(selectedAssignment.id, changes); else { setNewDraft((current) => ({ ...current, ...changes })); setMutationError(null); } }} onSubmit={() => { if (selectedAssignment) void saveAssignment(selectedAssignment.id); else void addAssignment(); }} onRemove={() => { if (selectedAssignment) void removeAssignment(selectedAssignment); }} />}
+    {editor !== null && <AssignmentEditor assignment={selectedAssignment} selectedCourseId={selectedNewSubjectId} courses={availableSubjects} faculty={facultyOptions} draft={selectedAssignment ? drafts[selectedAssignment.id] || assignmentRequest(selectedAssignment) : newDraft} sectionName={section?.name || 'Selected section'} storedTotal={totalSlots} busy={busy} error={mutationError} onClose={closeEditor} onCourseChange={chooseCourse} onChange={(changes: Partial<AssignmentEditorDraft>) => { if (selectedAssignment) updateDraft(selectedAssignment.id, changes); else { setNewDraft((current) => ({ ...current, ...changes })); setMutationError(null); } }} onSubmit={() => { if (selectedAssignment) void saveAssignment(selectedAssignment.id); else void addAssignment(); }} onRemove={() => { if (selectedAssignment) void removeAssignment(selectedAssignment); }} />}
   </section>;
 }

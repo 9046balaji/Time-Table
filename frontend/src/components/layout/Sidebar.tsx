@@ -1,10 +1,16 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { LayoutDashboard, Calendar, Upload, Settings, Download, Cpu, User, Sparkles, Bot, BarChart3, ShieldCheck, Building2 } from 'lucide-react';
+import { LayoutDashboard, Calendar, Upload, Settings, Download, User, Sparkles, Bot, BarChart3, ShieldCheck, Building2, ClipboardCheck } from 'lucide-react';
 import { VfstrLogo } from '@/components/ui/VfstrLogo';
+import {
+  getActiveInstitutionMeta,
+  INSTITUTION_CHANGE_EVENT,
+  InstitutionSummary,
+} from '@/lib/institutionsApi';
+import { AUTH_STATE_EVENT } from '@/lib/auth';
 
 const NAV_ITEMS = [
   { href: '/', label: 'Dashboard', icon: LayoutDashboard },
@@ -13,6 +19,7 @@ const NAV_ITEMS = [
   { href: '/ai-scheduler', label: 'AI Draft Generator', icon: Sparkles },
   { href: '/agent', label: '7-Agent Policy Studio', icon: Bot },
   { href: '/constraints', label: 'Rules & Constraints Engine', icon: ShieldCheck },
+  { href: '/academic-policies', label: 'Academic Policy Approvals', icon: ClipboardCheck },
   { href: '/configure', label: 'Data Management', icon: Settings },
   { href: '/import', label: 'Import Excel', icon: Upload },
   { href: '/export', label: 'Export Options', icon: Download },
@@ -27,6 +34,23 @@ interface SidebarProps {
 
 export function Sidebar({ isCollapsed = false }: SidebarProps) {
   const pathname = usePathname();
+  const [activeInst, setActiveInst] = useState<InstitutionSummary | null>(null);
+
+  useEffect(() => {
+    const sync = () => {
+      setActiveInst(getActiveInstitutionMeta());
+    };
+    sync();
+    window.addEventListener(INSTITUTION_CHANGE_EVENT, sync);
+    window.addEventListener(AUTH_STATE_EVENT, sync);
+    return () => {
+      window.removeEventListener(INSTITUTION_CHANGE_EVENT, sync);
+      window.removeEventListener(AUTH_STATE_EVENT, sync);
+    };
+  }, []);
+
+  const brandTitle = activeInst?.short_name ? `${activeInst.short_name} Scheduler` : 'Campus Scheduler';
+  const brandSub = activeInst?.name ? activeInst.name : 'Multi-Tenant Academic Grid';
 
   return (
     <aside className={`${isCollapsed ? 'w-20 p-2.5' : 'w-64 p-4'} bg-slate-950 text-white h-screen flex flex-col justify-between transition-all duration-300 shrink-0 border-r border-slate-800/80 overflow-y-auto z-30 shadow-xl`}>
@@ -35,17 +59,17 @@ export function Sidebar({ isCollapsed = false }: SidebarProps) {
         {/* Header / Brand */}
         <div className={`flex items-center ${isCollapsed ? 'justify-center py-3' : 'justify-between px-2.5 py-3.5'} border-b border-slate-800/80 mb-5`}>
           {!isCollapsed ? (
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-2xl p-1 bg-slate-900 border border-slate-700/80 flex items-center justify-center shadow-lg shadow-purple-500/10 shrink-0">
                 <VfstrLogo className="w-8 h-8 drop-shadow-sm" />
               </div>
-              <div>
-                <h1 className="font-extrabold text-sm tracking-tight text-white leading-tight">VFSTR Scheduler</h1>
-                <p className="text-[11px] text-blue-400 font-semibold tracking-wide">ACSE Dept • AY 2026-27</p>
+              <div className="min-w-0">
+                <h1 className="font-extrabold text-sm tracking-tight text-white leading-tight truncate">{brandTitle}</h1>
+                <p className="text-[11px] text-blue-400 font-semibold tracking-wide truncate" title={brandSub}>{brandSub}</p>
               </div>
             </div>
           ) : (
-            <div className="w-10 h-10 rounded-2xl p-1 bg-slate-900 border border-slate-700/80 flex items-center justify-center shadow-lg shadow-purple-500/10 shrink-0" title="VFSTR Scheduler • ACSE Dept">
+            <div className="w-10 h-10 rounded-2xl p-1 bg-slate-900 border border-slate-700/80 flex items-center justify-center shadow-lg shadow-purple-500/10 shrink-0" title={`${brandTitle} • ${brandSub}`}>
               <VfstrLogo className="w-8 h-8" />
             </div>
           )}
@@ -77,7 +101,7 @@ export function Sidebar({ isCollapsed = false }: SidebarProps) {
         </nav>
       </div>
 
-      {/* Baseline Status Card */}
+      {/* Engine Status Card */}
       {!isCollapsed ? (
         <div className="p-3.5 bg-gradient-to-br from-slate-900 to-slate-950 rounded-2xl border border-slate-800/80 shadow-inner">
           <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1.5 font-semibold">
@@ -88,8 +112,10 @@ export function Sidebar({ isCollapsed = false }: SidebarProps) {
             </span>
           </div>
           <div className="flex items-center justify-between text-xs font-bold text-slate-200 pt-1 border-t border-slate-800/60">
-            <span>Baseline Clashes</span>
-            <span className="px-2 py-0.5 bg-red-500/20 text-red-400 text-[10px] rounded-lg font-black border border-red-500/30">51 in V5</span>
+            <span>Tenant Scope</span>
+            <span className="px-2 py-0.5 bg-indigo-500/20 text-indigo-300 text-[10px] rounded-lg font-black border border-indigo-500/30 tabular-nums">
+              {activeInst?.short_name || 'ACTIVE'}
+            </span>
           </div>
         </div>
       ) : (

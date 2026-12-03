@@ -18,6 +18,7 @@ if BACKEND_DIR not in sys.path:
 
 from app.services.preflight_analyzer import PreflightAnalyzer
 from backend.solver.csat_solver import CPSATSolver, SolverConfig
+from backend.solver.conflict_checker import ConflictChecker
 from parser.excel_exporter import ExcelTimetableExporter
 
 from reportlab.lib.pagesizes import A4, landscape  # type: ignore
@@ -536,7 +537,30 @@ def run_e2e_test_suite():
 
     solver1 = CPSATSolver(SolverConfig(algorithm="CP-SAT", timeout_seconds=30))
     res1 = solver1.solve(t1_sections, t1_subjects, t1_rooms, t1_slots)
-    assert res1["status"] in ("OPTIMAL", "FEASIBLE") and res1["hard_violations"] == 0
+    checker = ConflictChecker(time_slots=t1_slots, allow_dynamic_calendar=False)
+    clash_report = checker.detect(
+        res1.get("entries", []),
+        context={
+            "verified_solver_combined_groups": [],
+            "time_slots": t1_slots,
+            "allow_dynamic_calendar": False,
+            "sections": t1_sections,
+            "section_profiles": None,
+            "subject_profiles": None,
+            "section_batches": None,
+        },
+    )
+    assert res1["status"] in ("OPTIMAL", "FEASIBLE") and res1["hard_violations"] == 0, (
+        "Test 1 solver acceptance failed: "
+        f"status={res1.get('status')!r}, hard_violations={res1.get('hard_violations')!r}, "
+        f"demand_complete={((res1.get('demand_report') or {}).get('is_complete'))!r}, "
+        f"unscheduled={res1.get('unscheduled_demand')!r}, "
+        f"inherited_hc10={res1.get('inherited_faculty_consecutive_conflicts')!r}, "
+        f"checker_counts={{'room': {clash_report.physical_room_clashes}, "
+        f"'faculty': {clash_report.faculty_clashes}, 'student': {clash_report.student_clashes}, "
+        f"'break': {clash_report.break_clashes}, 'capacity': {clash_report.capacity_clashes}}}, "
+        f"checker_examples={[detail.message for detail in clash_report.details[:8]]!r}"
+    )
 
     xls_bytes1 = exporter.export_timetable({"sections": [{"name": "II AIML-A"}], "slots": res1["entries"]})
     xls_path1 = safe_write_bytes(os.path.join(OUTPUT_DIR, "Test1_SingleSection_II_AIML_A.xlsx"), xls_bytes1)
@@ -560,8 +584,58 @@ def run_e2e_test_suite():
 
     solver2 = CPSATSolver(SolverConfig(algorithm="CP-SAT", timeout_seconds=30))
     res2 = solver2.solve(t2_sections, t2_subjects, t2_rooms, t1_slots)
-
-    assert res2["status"] in ("OPTIMAL", "FEASIBLE") and res2["hard_violations"] == 0
+    clash_report2 = ConflictChecker(time_slots=t1_slots, allow_dynamic_calendar=False).detect(
+        res2.get("entries", []),
+        context={
+            "verified_solver_combined_groups": [],
+            "time_slots": t1_slots,
+            "allow_dynamic_calendar": False,
+            "sections": t2_sections,
+            "section_profiles": None,
+            "subject_profiles": None,
+            "section_batches": None,
+        },
+    )
+    checker_conflict_coords = {
+        (detail.day, detail.period, detail.section_a)
+        for detail in clash_report2.details[:8]
+        if detail.clash_type == "STUDENT"
+    }
+    conflict_entries = [
+        {
+            "section": entry.get("section"),
+            "section_id": entry.get("section_id"),
+            "subject": entry.get("subject_code"),
+            "type": entry.get("subject_type"),
+            "day": entry.get("day"),
+            "period": entry.get("period"),
+            "time_slot_id": entry.get("time_slot_id"),
+            "span_periods": entry.get("span_periods"),
+            "occupied_periods": list(range(
+                int(entry.get("period") or 0),
+                int(entry.get("period") or 0) + max(1, int(entry.get("span_periods") or 1)),
+            )),
+        }
+        for entry in res2.get("entries", [])
+        if any(
+            str(entry.get("day")) == day
+            and str(entry.get("section") or entry.get("section_id")) == section
+            and int(entry.get("period") or 0) <= period
+            < int(entry.get("period") or 0) + max(1, int(entry.get("span_periods") or 1))
+            for day, period, section in checker_conflict_coords
+        )
+    ]
+    assert res2["status"] in ("OPTIMAL", "FEASIBLE") and res2["hard_violations"] == 0, (
+        f"Test 2 solver acceptance failed: status={res2.get('status')!r}, "
+        f"hard_violations={res2.get('hard_violations')!r}, "
+        f"demand_complete={((res2.get('demand_report') or {}).get('is_complete'))!r}, "
+        f"inherited_hc10={res2.get('inherited_faculty_consecutive_conflicts')!r}, "
+        f"checker_counts={{'room': {clash_report2.physical_room_clashes}, "
+        f"'faculty': {clash_report2.faculty_clashes}, 'student': {clash_report2.student_clashes}, "
+        f"'break': {clash_report2.break_clashes}, 'capacity': {clash_report2.capacity_clashes}}}, "
+        f"checker_examples={[detail.message for detail in clash_report2.details[:8]]!r}, "
+        f"conflicting_entries={conflict_entries!r}"
+    )
 
     xls_bytes2 = exporter.export_timetable({"sections": [{"name": s} for s in t2_sec_names], "slots": res2["entries"]})
     xls_path2 = safe_write_bytes(os.path.join(OUTPUT_DIR, "Test2_SmallCohort_II_AIML_A_D.xlsx"), xls_bytes2)
@@ -669,8 +743,11 @@ def run_e2e_test_suite():
 
 
 @pytest.mark.slow
-def test_e2e_timetable_suite():
+def test_e2e_timetable_suite(monkeypatch):
     """Execute full end-to-end multi-year timetabling solver, preflight, Excel and PDF generation pipeline."""
+    from app.services.laya_cpsat_integrator import LayaCPSATIntegrator
+
+    monkeypatch.setattr(LayaCPSATIntegrator, "generate_warm_start_hints", staticmethod(lambda **_kwargs: []))
     run_e2e_test_suite()
 
 

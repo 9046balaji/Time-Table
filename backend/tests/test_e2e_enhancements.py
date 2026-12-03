@@ -10,12 +10,14 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import MagicMock
+import pytest
 
 from app.models.timetable import TimetableEntry
 from app.models.timetable_entry_faculty import TimetableEntryFaculty
 from app.services.fast_bulk_ingester import FastBulkIngester
 from solver.automated_faculty_allocator import AutomatedFacultyAllocator
 from solver.csat_solver import CPSATSolver, SolverConfig
+from solver import neural_warm_start
 from solver.neural_warm_start import HeterogeneousGNNWarmStarter
 
 
@@ -46,6 +48,13 @@ def test_gnn_warm_start_compatibility_adjacency_and_checkpoint_gate():
         {"id": "RM_CLS", "code": "601", "capacity": 70, "room_type": "classroom"},
         {"id": "RM_LAB", "code": "604", "capacity": 70, "room_type": "lab"},
     ]
+
+    if not neural_warm_start.HAS_TORCH:
+        hints = gnn.generate_warm_start_hints(sections, section_subjects, rooms)
+        assert hints  # The documented deterministic fallback remains available.
+        with pytest.raises(RuntimeError, match="requires the optional PyTorch dependency"):
+            gnn._build_feature_tensors(sections, section_subjects, rooms)
+        return
 
     _x_s, _x_c, _x_r, _x_f, _adj_sc, adj_cr, _s_map, c_meta, r_meta = gnn._build_feature_tensors(
         sections, section_subjects, rooms
@@ -299,6 +308,11 @@ def test_mcts_resolves_multiple_independent_disruptions():
 def test_gnn_checkpoint_save_load_and_room_faculty_heads(tmp_path):
     ckpt = tmp_path / "gnn_test.pt"
     gnn_src = HeterogeneousGNNWarmStarter()
+    if not neural_warm_start.HAS_TORCH:
+        assert gnn_src.save_checkpoint(str(ckpt)) is False
+        assert gnn_src.load_checkpoint(str(ckpt)) is False
+        assert gnn_src._inference_enabled is False
+        return
     assert gnn_src.save_checkpoint(str(ckpt)) is True
 
     gnn_dst = HeterogeneousGNNWarmStarter()

@@ -45,6 +45,40 @@ const PERIOD_TIMES: Record<number, string> = {
 };
 const PERIODS = [1, 2, 3, 4, 5, 6, 7, 8];
 
+const roomSessionKey = (entry: RoomScheduleEntry) => [
+  entry.day.trim().toUpperCase(),
+  String(entry.section || "").trim().toUpperCase(),
+  String(entry.subjectCode || entry.subject_name || entry.subject || "").trim().toUpperCase(),
+  String(entry.entry_type || "").trim().toUpperCase(),
+].join("|");
+
+const projectedSpan = (entry: RoomScheduleEntry, entries: RoomScheduleEntry[]) => {
+  const span = Math.max(1, Number(entry.span_periods || entry.spanPeriods || 1));
+  if (span <= 1) return 1;
+  const sessionKey = roomSessionKey(entry);
+  const hasSiblingCoordinate = entries.some((sibling) => {
+    if (sibling === entry || roomSessionKey(sibling) !== sessionKey) return false;
+    const offset = Number(sibling.period) - Number(entry.period);
+    return offset !== 0 && Math.abs(offset) < span;
+  });
+  // Persisted period rows repeat span_periods as session metadata. When an
+  // adjacent coordinate for this same session exists, keep this row at its
+  // stored coordinate instead of expanding the repeated span again.
+  return hasSiblingCoordinate ? 1 : span;
+};
+
+const projectRoomPeriodCoordinates = (entries: RoomScheduleEntry[]) => {
+  const occupancy = new Map<string, number>();
+  entries.forEach((entry) => {
+    const span = projectedSpan(entry, entries);
+    for (let offset = 0; offset < span; offset += 1) {
+      const key = `${entry.day.trim().toUpperCase()}-${Number(entry.period) + offset}`;
+      occupancy.set(key, (occupancy.get(key) || 0) + 1);
+    }
+  });
+  return occupancy;
+};
+
 export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
   selectedRoom,
   roomSchedule,
@@ -64,6 +98,19 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
   const [copiedSchedule, setCopiedSchedule] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
   const dialogRef = useFocusTrap<HTMLDivElement>(Boolean(selectedRoom), onClose);
+  const detailTabs = ["schedule", "hardware", "compliance"] as const;
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, currentTab: typeof detailTabs[number]) => {
+    const currentIndex = detailTabs.indexOf(currentTab);
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight") nextIndex = (currentIndex + 1) % detailTabs.length;
+    if (event.key === "ArrowLeft") nextIndex = (currentIndex - 1 + detailTabs.length) % detailTabs.length;
+    if (event.key === "Home") nextIndex = 0;
+    if (event.key === "End") nextIndex = detailTabs.length - 1;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    setModalTab(detailTabs[nextIndex]);
+    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[nextIndex]?.focus();
+  };
 
   useEffect(() => {
     setModalTab("schedule");
@@ -71,21 +118,9 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
     setCopyError(null);
   }, [selectedRoom?.id]);
 
-  const occupiedPeriods = roomSchedule.reduce(
-    (total, entry) => total + Math.max(1, Number(entry.span_periods || entry.spanPeriods || 1)),
-    0,
-  );
-  const overlapCount = useMemo(() => {
-    const occupancy = new Map<string, number>();
-    roomSchedule.forEach((entry) => {
-      const span = Math.max(1, Number(entry.span_periods || entry.spanPeriods || 1));
-      for (let offset = 0; offset < span; offset += 1) {
-        const key = `${entry.day.toUpperCase()}-${Number(entry.period) + offset}`;
-        occupancy.set(key, (occupancy.get(key) || 0) + 1);
-      }
-    });
-    return Array.from(occupancy.values()).filter((count) => count > 1).length;
-  }, [roomSchedule]);
+  const roomOccupancy = useMemo(() => projectRoomPeriodCoordinates(roomSchedule), [roomSchedule]);
+  const occupiedPeriods = roomOccupancy.size;
+  const overlapCount = Array.from(roomOccupancy.values()).filter((count) => count > 1).length;
 
   if (!selectedRoom) return null;
 
@@ -108,7 +143,7 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
     return roomSchedule.find((entry) => {
       if (entry.day.toUpperCase() !== day) return false;
       const start = Number(entry.period);
-      const span = Math.max(1, Number(entry.span_periods || entry.spanPeriods || 1));
+      const span = projectedSpan(entry, roomSchedule);
       return period >= start && period < start + span;
     });
   };
@@ -116,7 +151,7 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
   return (
     <div 
       onClick={onClose}
-      className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200 motion-reduce:animate-none"
     >
       <div 
         ref={dialogRef}
@@ -125,7 +160,7 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
         aria-labelledby="venue-detail-title"
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-4xl bg-white dark:bg-[#0f1011] rounded-2xl shadow-2xl border border-[#e3e8ee] dark:border-[#23252a] p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[90vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+        className="relative w-full max-w-4xl bg-white dark:bg-[#0f1011] rounded-2xl shadow-2xl border border-[#e3e8ee] dark:border-[#23252a] p-4 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 motion-reduce:animate-none my-auto max-h-[90vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
       >
         {/* Modal Header Bar with Prev/Next Navigator & Prominent Edit Button */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-5 border-b border-[#e3e8ee] dark:border-[#23252a]">
@@ -224,13 +259,13 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
           <div className="p-3 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a]">
             <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase">Occupancy Load</span>
             <p className="text-lg font-bold tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">
-              {scheduleError ? "Not evaluated" : `${occupiedPeriods} / 48 periods`}
+              {scheduleError ? "Not evaluated" : loadingSchedule ? "Loading…" : `${occupiedPeriods} / 48 periods`}
             </p>
           </div>
           <div className="p-3 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a]">
             <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase">Solver HC-01 Status</span>
-            <p className={`text-lg font-bold flex items-center gap-1 ${overlapCount > 0 ? "text-red-600 dark:text-red-400" : scheduleError ? "text-[#64748d] dark:text-[#8a8f98]" : "text-emerald-600 dark:text-emerald-400"}`}>
-              <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" /> {scheduleError ? "Not evaluated" : overlapCount > 0 ? `${overlapCount} overlap(s)` : "No overlaps"}
+            <p className={`text-lg font-bold flex items-center gap-1 ${overlapCount > 0 ? "text-red-600 dark:text-red-400" : scheduleError || loadingSchedule ? "text-[#64748d] dark:text-[#8a8f98]" : "text-emerald-600 dark:text-emerald-400"}`}>
+              <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" /> {scheduleError ? "Not evaluated" : loadingSchedule ? "Loading…" : overlapCount > 0 ? `${overlapCount} overlap(s)` : "No overlaps"}
             </p>
           </div>
         </div>
@@ -238,37 +273,49 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
         {/* Internal Modal Navigation Tabs */}
         <div role="tablist" aria-label="Venue detail sections" className="flex overflow-x-auto border-b border-slate-200 dark:border-slate-800 gap-6 text-xs font-bold">
           <button
+            id="venue-tab-schedule"
             onClick={() => setModalTab("schedule")}
             role="tab"
             aria-selected={modalTab === "schedule"}
-            className={`pb-3 transition-colors cursor-pointer ${
+            aria-controls="venue-panel-schedule"
+            tabIndex={modalTab === "schedule" ? 0 : -1}
+            onKeyDown={(event) => handleTabKeyDown(event, "schedule")}
+            className={`pb-3 transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               modalTab === "schedule"
-                ? "border-b-2 border-emerald-600 text-emerald-600 dark:text-emerald-400"
-                : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                ? "border-b-2 border-emerald-700 text-emerald-700 dark:text-emerald-400"
+                : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
             }`}
           >
-            Weekly Occupancy Matrix ({occupiedPeriods} periods)
+            Weekly Occupancy Matrix ({scheduleError ? "Not evaluated" : loadingSchedule ? "Loading…" : `${occupiedPeriods} periods`})
           </button>
           <button
+            id="venue-tab-hardware"
             onClick={() => setModalTab("hardware")}
             role="tab"
             aria-selected={modalTab === "hardware"}
-            className={`pb-3 transition-colors cursor-pointer ${
+            aria-controls="venue-panel-hardware"
+            tabIndex={modalTab === "hardware" ? 0 : -1}
+            onKeyDown={(event) => handleTabKeyDown(event, "hardware")}
+            className={`pb-3 transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               modalTab === "hardware"
-                ? "border-b-2 border-emerald-600 text-emerald-600 dark:text-emerald-400"
-                : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                ? "border-b-2 border-emerald-700 text-emerald-700 dark:text-emerald-400"
+                : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
             }`}
           >
             Hardware & Rig Infrastructure
           </button>
           <button
+            id="venue-tab-compliance"
             onClick={() => setModalTab("compliance")}
             role="tab"
             aria-selected={modalTab === "compliance"}
-            className={`pb-3 transition-colors cursor-pointer ${
+            aria-controls="venue-panel-compliance"
+            tabIndex={modalTab === "compliance" ? 0 : -1}
+            onKeyDown={(event) => handleTabKeyDown(event, "compliance")}
+            className={`pb-3 transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               modalTab === "compliance"
-                ? "border-b-2 border-emerald-600 text-emerald-600 dark:text-emerald-400"
-                : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                ? "border-b-2 border-emerald-700 text-emerald-700 dark:text-emerald-400"
+                : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
             }`}
           >
             Solver Rules & Capacity Quotas
@@ -276,13 +323,12 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
         </div>
 
         {/* TAB CONTENT 1: WEEKLY OCCUPANCY SCHEDULE */}
-        {modalTab === "schedule" && (
-          <div className="space-y-4">
+        <div id="venue-panel-schedule" role="tabpanel" aria-labelledby="venue-tab-schedule" tabIndex={0} hidden={modalTab !== "schedule"} className="space-y-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]">
             <div className="flex items-center justify-between">
               <span className="text-xs text-slate-500 dark:text-slate-400">
                 Click on any occupied period slot to inspect cohort, course details, and instructor assignment.
               </span>
-              {loadingSchedule && <Loader2 className="w-4 h-4 text-emerald-600 animate-spin" />}
+              {loadingSchedule && <Loader2 className="w-4 h-4 text-emerald-600 animate-spin motion-reduce:animate-none" />}
             </div>
 
             {scheduleError && (
@@ -293,7 +339,9 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
             )}
             {copyError && <p role="alert" className="text-xs font-semibold text-red-600 dark:text-red-400">{copyError}</p>}
 
-            {!scheduleError && <div className="grid grid-cols-6 gap-2 bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800">
+            {loadingSchedule && !scheduleError && <p role="status" className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">Loading this venue’s schedule…</p>}
+            {!loadingSchedule && !scheduleError && <div role="region" tabIndex={0} className="overflow-x-auto rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]" aria-label="Weekly occupancy matrix; scroll horizontally to view all days">
+            <div className="grid min-w-[600px] grid-cols-6 gap-2 bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800">
               {DAYS.map((day) => (
                 <div key={day} className="text-center">
                   <span className="text-[11px] font-extrabold text-slate-700 dark:text-slate-300 block mb-2">{day}</span>
@@ -329,11 +377,12 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
                   </div>
                 </div>
               ))}
+            </div>
             </div>}
 
             {/* Interactive Slot Inspector Detail Card */}
             {!scheduleError && selectedSlotDetails && (
-              <div className="p-4 bg-emerald-50/70 dark:bg-emerald-950/40 rounded-2xl border border-emerald-200 dark:border-emerald-800/60 animate-in fade-in duration-150">
+              <div className="p-4 bg-emerald-50/70 dark:bg-emerald-950/40 rounded-2xl border border-emerald-200 dark:border-emerald-800/60 animate-in fade-in duration-150 motion-reduce:animate-none">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <span className="px-2 py-0.5 rounded-lg bg-emerald-600 text-white text-[10px] font-bold">
@@ -363,7 +412,7 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
                     </div>
                     <div className="p-2 bg-white dark:bg-slate-900 rounded-lg border border-emerald-100 dark:border-emerald-900">
                       <span className="text-[10px] text-slate-600 dark:text-slate-400 font-bold block">Venue Constraint</span>
-                      <span className={overlapCount > 0 ? "font-bold text-red-600" : "font-bold text-emerald-600"}>
+                      <span className={overlapCount > 0 ? "font-bold text-red-700" : "font-bold text-emerald-700"}>
                         {overlapCount > 0 ? "Overlap detected in loaded schedule" : "No overlap detected in loaded schedule"}
                       </span>
                     </div>
@@ -371,12 +420,10 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
                 )}
               </div>
             )}
-          </div>
-        )}
+        </div>
 
         {/* TAB CONTENT 2: HARDWARE & INFRASTRUCTURE */}
-        {modalTab === "hardware" && (
-          <div className="space-y-4">
+        <div id="venue-panel-hardware" role="tabpanel" aria-labelledby="venue-tab-hardware" tabIndex={0} hidden={modalTab !== "hardware"} className="space-y-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-2">
                 <span className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider block">Compute Rig Type</span>
@@ -402,18 +449,16 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
                 <span className="text-slate-500 dark:text-slate-400">No inspection or equipment certification record is currently stored.</span>
               </div>
             </div>
-          </div>
-        )}
+        </div>
 
         {/* TAB CONTENT 3: SOLVER COMPLIANCE & RULES */}
-        {modalTab === "compliance" && (
-          <div className="space-y-3.5">
+        <div id="venue-panel-compliance" role="tabpanel" aria-labelledby="venue-tab-compliance" tabIndex={0} hidden={modalTab !== "compliance"} className="space-y-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]">
             <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
               <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">Applied Mathematical Constraints (OR-Tools CP-SAT)</h4>
               
               <div className="flex items-center justify-between text-xs py-1 border-b border-slate-200/60 dark:border-slate-700/60">
                 <span className="text-slate-600 dark:text-slate-400 font-semibold">HC-01 Room Double-Booking:</span>
-                <span className="font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                <span className="font-bold text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
                   <Shield className="w-3.5 h-3.5" /> {scheduleError ? "Not evaluated" : overlapCount > 0 ? `${overlapCount} loaded overlap(s)` : "No loaded overlaps"}
                 </span>
               </div>
@@ -428,8 +473,7 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
                 <span className="font-bold text-slate-600 dark:text-slate-300">Rule enabled; per-session evaluation not returned by this endpoint</span>
               </div>
             </div>
-          </div>
-        )}
+        </div>
 
         {/* Modal Bottom Actions */}
         <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">

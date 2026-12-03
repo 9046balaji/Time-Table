@@ -163,13 +163,12 @@ def get_acse_13_policy_definitions(
                 "applicable": True,
                 "allowed_slots": [
                     {"day": d, "period": p}
-                    for d in ["MON", "TUE", "WED", "THU", "FRI"]
+                    for d in ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
                     for p in [1, 2]
-                ]
-                + [{"day": "SAT", "period": p} for p in [6, 7, 8]],
+                ],
             },
             "source_authority": "ACSE 4th Year Experiential Learning Directives; HC-10",
-            "reason": "Morning P1-P2 and Saturday P6-P8 protected experiential learning window for 4th Year",
+            "reason": "Twelve Year-4 SL/EL periods: P1-P2 on each of the six teaching days",
         },
         "GPU_ROOMS": {
             "parameters": {

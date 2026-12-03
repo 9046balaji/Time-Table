@@ -203,6 +203,7 @@ export default function ConstraintsManagementPage() {
 
   const [dynamicDays, setDynamicDays] = useState<string[]>(['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']);
   const [dynamicPeriods, setDynamicPeriods] = useState<number[]>([1, 2, 3, 4, 5, 6, 7, 8]);
+  const [facultyNames, setFacultyNames] = useState<string[]>([]);
 
   // Form State for Add New Custom Rule
   const [newRule, setNewRule] = useState({
@@ -247,10 +248,15 @@ export default function ConstraintsManagementPage() {
 
   useEffect(() => {
     fetchConstraintsData();
-    Promise.allSettled([timetableApi.getPeriodConfigs(), timetableApi.getConfiguredTimeSlots()])
-      .then(([pcRes, tsRes]) => {
+    Promise.allSettled([timetableApi.getPeriodConfigs(), timetableApi.getConfiguredTimeSlots(), timetableApi.getFaculty()])
+      .then(([pcRes, tsRes, facultyRes]) => {
         const pcRows = pcRes.status === 'fulfilled' && Array.isArray(pcRes.value.data) ? pcRes.value.data : [];
         const tsRows = tsRes.status === 'fulfilled' && Array.isArray(tsRes.value.data) ? tsRes.value.data : [];
+        const facultyRows = facultyRes.status === 'fulfilled' && Array.isArray(facultyRes.value.data) ? facultyRes.value.data : [];
+        setFacultyNames(Array.from(new Set(facultyRows
+          .map((faculty) => String(faculty.name || '').trim())
+          .filter(Boolean)))
+          .sort((a, b) => a.localeCompare(b)));
         const rows = pcRows.length > 0 ? pcRows : tsRows;
         if (rows.length === 0) return;
         const orderedWeekdays = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
@@ -1892,9 +1898,12 @@ export default function ConstraintsManagementPage() {
                       className="h-4 w-4 rounded border-border accent-emerald-600 disabled:opacity-50"
                     />
                     <span className="font-bold text-foreground">
-                      Active in Solver {isNonRelaxableHardInvariant(editingItem) ? '(Mandatory Hard Invariant)' : ''}
+                      Configured active {isNonRelaxableHardInvariant(editingItem) ? '(Mandatory Hard Invariant)' : ''}
                     </span>
                   </label>
+                  <p className="mt-1 pl-6 text-xs text-muted-foreground">
+                    Runtime effect depends on this rule&apos;s supported implementation. Mandatory hard invariants remain enforced.
+                  </p>
                 </div>
               </div>
 
@@ -1904,6 +1913,7 @@ export default function ConstraintsManagementPage() {
                   ruleType={editingItem.type}
                   days={dynamicDays}
                   periods={dynamicPeriods}
+                  facultyNames={facultyNames}
                   onChange={(nextJson, suggestedType) => {
                     setEditParamsText(nextJson);
                     if (suggestedType && suggestedType !== editingItem.type) {
@@ -2084,6 +2094,7 @@ export default function ConstraintsManagementPage() {
                 ruleType={newRule.type}
                 days={dynamicDays}
                 periods={dynamicPeriods}
+                facultyNames={facultyNames}
                 onChange={(nextJson, suggestedType) => {
                   const nextType = suggestedType || newRule.type;
                   const nextWeight = nextType === 'HARD' ? 10000 : (newRule.type === 'HARD' ? 50 : newRule.weight);

@@ -4,6 +4,7 @@ from datetime import time
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
+from ortools.sat.python import cp_model
 
 from app.core.tenant_context import reset_current_institution_id, set_current_institution_id
 from app.models.academic_year import AcademicYear
@@ -21,6 +22,9 @@ from backend.solver.constraints import ConstraintRules
 from backend.solver.csat_solver import CPSATSolver, SolverConfig
 from backend.solver.dynamic_constraint_compiler import (
     TimeGridTopology,
+    apply_cbcs_elective_basket_sync,
+    is_room_eligible_for_profile,
+    normalize_section_batches_for_solver_sections,
     preflight_pigeonhole_audit,
 )
 from backend.solver.graph_feasibility import TimetableConflictGraph
@@ -129,6 +133,178 @@ def test_timegrid_topology_derives_break_guards_and_lab_starts():
     assert ext_topo.is_valid_span("SUN", 11, span=2) is True
     assert ext_topo.is_valid_span("THU", 8, span=2) is False
     assert 11 in ConstraintRules.derive_valid_lab_start_periods(ext, span=2)
+
+
+@pytest.mark.no_db
+def test_timegrid_topology_preserves_unsplit_composite_two_coordinate_lab_window():
+    rows = [
+        {"id": "p1-p2", "day": "MON", "period": 1, "coordinate_span": 2,
+         "start_time": time(8, 30), "end_time": time(10, 30)},
+        {"id": "p3", "day": "MON", "period": 3,
+         "start_time": time(10, 50), "end_time": time(11, 40)},
+        {"id": "p4", "day": "MON", "period": 4,
+         "start_time": time(11, 40), "end_time": time(12, 30)},
+    ]
+
+    topology = TimeGridTopology.from_time_slots(rows, working_days=["MON"])
+
+    assert topology.max_period == 4
+    assert topology.valid_lab_starts_by_day(span=2)["MON"] == [1, 3]
+    assert topology.is_valid_span("MON", 1, span=2)
+    assert not topology.is_valid_span("MON", 1, span=1)
+    assert topology.time_slot_ids_for_span("MON", 1, span=2) == ["p1-p2"]
+    assert topology.time_slot_ids_for_span("MON", 3, span=2) == ["p3", "p4"]
+    assert (1, 2) in topology.consecutive_windows_by_day(span=2)["MON"]
+
+    with pytest.raises(ValueError, match="Overlapping logical teaching coordinates"):
+        TimeGridTopology.from_time_slots(rows + [{
+            "id": "p2", "day": "MON", "period": 2,
+            "start_time": time(9, 30), "end_time": time(10, 20),
+        }], working_days=["MON"])
+
+
+@pytest.mark.no_db
+def test_dynamic_solver_emits_one_entry_for_unsplit_two_coordinate_lab_block():
+    solver = CPSATSolver(SolverConfig(timeout_seconds=5, use_hierarchical=False, allow_dynamic_calendar=True))
+    result = solver.solve(
+        sections=[{"id": 1, "name": "II-CSE-A", "year_level": 2, "student_count": 30, "shift_code": "REGULAR"}],
+        section_subjects=[{
+            "section_id": 1,
+            "subject_id": 11,
+            "subject_code": "CSE-LAB-1",
+            "name": "Source Lab",
+            "subject_type": "P",
+            "total_slots_needed": 2,
+            "continuous_slots": 2,
+            "faculty_name": "",
+        }],
+        rooms=[{"id": 21, "code": "LAB-21", "capacity": 40, "room_type": "computer_lab"}],
+        time_slots=[{
+            "id": "MON-P1-P2",
+            "day": "MON",
+            "period": 1,
+            "coordinate_span": 2,
+            "slot_name": "P1-P2",
+            "start_time": "08:30",
+            "end_time": "10:30",
+            "shift_id": "REGULAR",
+            "is_blocked": False,
+        }],
+        allow_dynamic_calendar=True,
+    )
+
+    assert result["status"] not in {"INFEASIBLE", "MODEL_INVALID"}
+    assert len(result["entries"]) == 1
+    assert result["entries"][0]["period"] == 1
+    assert result["entries"][0]["time_slot_id"] == "MON-P1-P2"
+    assert result["entries"][0]["span_periods"] == 2
+
+
+@pytest.mark.no_db
+def test_shift_scoped_topologies_keep_same_period_coordinates_and_breaks_independent():
+    # These calendars intentionally reuse the same day/period coordinates.
+    # A flat (day, period) topology would overwrite one shift's clock and break
+    # data, which can create or remove a legal practical span for the other.
+    morning = [
+        {"id": "m1", "day": "MON", "period": 1, "shift_id": "MORNING", "start_time": time(8, 0), "end_time": time(9, 0)},
+        {"id": "m-break", "day": "MON", "period": 0, "shift_id": "MORNING", "slot_name": "BREAK", "start_time": time(9, 0), "end_time": time(9, 20), "is_blocked": True},
+        {"id": "m2", "day": "MON", "period": 2, "shift_id": "MORNING", "start_time": time(9, 20), "end_time": time(10, 20)},
+    ]
+    evening = [
+        {"id": "e1", "day": "MON", "period": 1, "shift_id": "EVENING", "start_time": time(15, 0), "end_time": time(16, 0)},
+        {"id": "e2", "day": "MON", "period": 2, "shift_id": "EVENING", "start_time": time(16, 0), "end_time": time(17, 0)},
+    ]
+    morning_topology = TimeGridTopology.from_time_slots(morning)
+    evening_topology = TimeGridTopology.from_time_slots(evening)
+
+    assert morning_topology.valid_lab_starts_by_day(span=2)["MON"] == []
+    assert evening_topology.valid_lab_starts_by_day(span=2)["MON"] == [1]
+
+
+@pytest.mark.no_db
+def test_solver_blocked_calendar_interval_prevents_lab_span_when_clock_gap_is_short():
+    slots = [
+        {"id": "slot-1", "day": "MON", "period": 1, "shift_id": "REGULAR", "start_time": "08:00", "end_time": "09:00"},
+        {"id": "slot-2", "day": "MON", "period": 2, "shift_id": "REGULAR", "start_time": "09:05", "end_time": "10:05"},
+    ]
+    # The five-minute clock gap is below TimeGridTopology's default threshold.
+    # An explicit two-minute break is nevertheless a hard lab-span boundary.
+    blocked = [{
+        "id": "break-1", "day": "MON", "period": None, "shift_id": "REGULAR",
+        "slot_name": "SHORT_BREAK", "start_time": "09:01", "end_time": "09:03",
+        "is_blocked": True,
+    }]
+    common = {
+        "sections": [{"id": 1, "name": "II-A", "student_count": 30}],
+        "section_subjects": [{
+            "section_id": 1, "subject_id": 10, "subject_code": "CS101L",
+            "name": "Programming Lab", "subject_type": "P", "total_slots_needed": 2,
+            "continuous_slots": 2, "faculty_name": "Faculty A",
+        }],
+        "rooms": [{"id": 20, "code": "LAB-1", "capacity": 40, "room_type": "computer_lab"}],
+        "time_slots": slots,
+        "allow_dynamic_calendar": True,
+    }
+    solver = CPSATSolver(SolverConfig(timeout_seconds=5, use_hierarchical=False, allow_dynamic_calendar=True))
+
+    uninterrupted = solver.solve(**common)
+    assert uninterrupted["status"] in {"OPTIMAL", "FEASIBLE"}
+    assert {entry["period"] for entry in uninterrupted["entries"]} == {1, 2}
+
+    interrupted = solver.solve(**common, blocked_calendar_intervals=blocked)
+    assert not (
+        {entry["period"] for entry in interrupted["entries"] if entry["subject_code"] == "CS101L"}
+        == {1, 2}
+    )
+
+
+@pytest.mark.no_db
+def test_solver_rejects_teaching_slot_id_reused_across_shifts():
+    solver = CPSATSolver(SolverConfig(allow_dynamic_calendar=True))
+    with pytest.raises(ValueError, match="reused across shifts"):
+        solver.solve(
+            sections=[], section_subjects=[], rooms=[],
+            time_slots=[
+                {"id": 7, "day": "MON", "period": 1, "shift_id": "MORNING", "start_time": "08:00", "end_time": "09:00"},
+                {"id": 7, "day": "MON", "period": 1, "shift_id": "EVENING", "start_time": "15:00", "end_time": "16:00"},
+            ],
+            allow_dynamic_calendar=True,
+        )
+
+
+@pytest.mark.no_db
+def test_hybrid_selection_falls_back_to_dynamic_cp_sat_for_sunday_p9():
+    solver = CPSATSolver(SolverConfig(
+        algorithm="HYBRID",
+        timeout_seconds=5,
+        use_hierarchical=False,
+        allow_dynamic_calendar=True,
+    ))
+    result = solver.solve(
+        sections=[{"id": 1, "name": "II-DYNAMIC-A", "student_count": 20}],
+        section_subjects=[{
+            "section_id": 1,
+            "subject_id": 11,
+            "subject_code": "DYNAMIC-101",
+            "subject_name": "Dynamic Calendar Theory",
+            "subject_type": "L",
+            "total_slots_needed": 1,
+            "faculty_name": "Faculty Dynamic",
+        }],
+        rooms=[{"id": 21, "code": "DYNAMIC-R1", "room_type": "classroom", "capacity": 30}],
+        time_slots=[{
+            "id": "sun-p9",
+            "day": "SUN",
+            "period": 9,
+            "shift_id": "EVENING",
+            "start_time": "18:00",
+            "end_time": "18:50",
+            "is_blocked": False,
+        }],
+        allow_dynamic_calendar=True,
+    )
+    assert result["status"] in {"OPTIMAL", "FEASIBLE"}
+    assert [(entry["day"], entry["period"]) for entry in result["entries"]] == [("SUN", 9)]
 
 
 @pytest.mark.no_db
@@ -287,6 +463,64 @@ def test_end_to_end_cpsat_extended_10_period_cbcs_baskets_equipment_and_sub_batc
 
 
 @pytest.mark.no_db
+def test_year_scoped_elective_basket_does_not_synchronize_other_academic_year():
+    model = cp_model.CpModel()
+    x = {
+        ("AY1-A", 11, "R", 1): model.new_bool_var("ay1_subject11_p1"),
+        ("AY1-B", 12, "R", 1): model.new_bool_var("ay1_subject12_p1"),
+        ("AY2-A", 11, "R", 1): model.new_bool_var("ay2_subject11_p1"),
+        ("AY2-A", 11, "R", 2): model.new_bool_var("ay2_subject11_p2"),
+        ("AY2-B", 12, "R", 1): model.new_bool_var("ay2_subject12_p1"),
+        ("AY2-B", 12, "R", 2): model.new_bool_var("ay2_subject12_p2"),
+    }
+    model.add(x[("AY1-A", 11, "R", 1)] == 1)
+    model.add(x[("AY1-B", 12, "R", 1)] == 1)
+    model.add(x[("AY2-A", 11, "R", 1)] == 1)
+    model.add(x[("AY2-B", 12, "R", 2)] == 1)
+
+    synced = apply_cbcs_elective_basket_sync(
+        model,
+        x,
+        [{"id": 7, "academic_year_id": 101, "subject_ids": [11, 12], "is_active": True}],
+        [{"id": 1}, {"id": 2}],
+        [
+            {"section_id": "AY1-A", "subject_id": 11, "academic_year_id": 101},
+            {"section_id": "AY1-B", "subject_id": 12, "academic_year_id": 101},
+            {"section_id": "AY2-A", "subject_id": 11, "academic_year_id": 202},
+            {"section_id": "AY2-B", "subject_id": 12, "academic_year_id": 202},
+        ],
+    )
+    solver = cp_model.CpSolver()
+    assert synced > 0
+    assert solver.solve(model) in (cp_model.OPTIMAL, cp_model.FEASIBLE)
+
+
+@pytest.mark.no_db
+def test_database_section_batches_are_resolved_for_display_name_solver_keys():
+    sections = [{"id": "III-CS-A", "section_record_id": 41, "student_count": 80}]
+    batches = {41: [{"id": 1, "student_count": 40}, {"id": 2, "student_count": 40}]}
+    normalized = normalize_section_batches_for_solver_sections(sections, batches)
+
+    assert normalized["III-CS-A"] == batches[41]
+    assert is_room_eligible_for_profile(
+        section_id="III-CS-A",
+        subject_id=303,
+        room={"id": 1, "capacity": 35},
+        section_strength=80,
+        subject_profiles={303: {"lab_batch_required": True}},
+        section_batches=normalized,
+    ) is False
+    assert is_room_eligible_for_profile(
+        section_id="III-CS-A",
+        subject_id=303,
+        room={"id": 2, "capacity": 40},
+        section_strength=80,
+        subject_profiles={303: {"lab_batch_required": True}},
+        section_batches=normalized,
+    ) is True
+
+
+@pytest.mark.no_db
 def test_graph_feasibility_and_reified_relaxation_parameterized():
     slots_35 = _make_gulf_sun_thu_slots(periods_per_day=7, prayer_after=4)
     graph = TimetableConflictGraph(
@@ -363,5 +597,6 @@ async def test_constraint_context_service_loads_institution_calendar_baskets_and
         assert ConstraintContextService.get_subject_profiles()[int(sub.id)]["lab_batch_required"] is True
         assert ConstraintContextService.get_section_batches()[int(sec.id)][0]["student_count"] == 30
         assert ConstraintContextService.get_elective_baskets()[0]["subject_ids"] == [sub.id]
+        assert ConstraintContextService.get_elective_baskets()[0]["academic_year_id"] == int(ay.id)
     finally:
         reset_current_institution_id(tok)

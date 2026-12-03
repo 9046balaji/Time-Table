@@ -331,12 +331,14 @@ class TestWorkbookGapsRemediationSuite:
         assert ConstraintRules.is_library_lab_slot_reserved("LIB-LAB-2", "WED", 5) is False
         assert ConstraintRules.is_library_lab_slot_reserved("LIB-LAB-2", "MON", 3) is False
 
-    def test_gap08_iv_aiml_e_sl_whitelist(self):
-        """Gap Row 8 / Action List 18: IV AIML-E has 7 confirmed empirical SL blocks."""
-        # Standard 4th-year section fails SL in P3
+    def test_year4_sl_window_is_p1_p2_for_every_section_on_all_six_days(self):
+        """Year-4 SL occupies exactly its two first periods on every teaching day."""
         assert ConstraintRules.check_4th_year_slel_slot_protection("MON", 3, "SL/EL", is_4th_year=True, section_name="IV AIML-A") is False
-        # Whitelisted IV AIML-E is allowed
-        assert ConstraintRules.check_4th_year_slel_slot_protection("MON", 3, "SL/EL", is_4th_year=True, section_name="IV AIML-E") is True
+        assert ConstraintRules.check_4th_year_slel_slot_protection("SAT", 1, "SL/EL", is_4th_year=True, section_name="IV AIML-A") is True
+        assert ConstraintRules.check_4th_year_slel_slot_protection("SAT", 2, "SL/EL", is_4th_year=True, section_name="IV AIML-E") is True
+        assert ConstraintRules.check_4th_year_slel_slot_protection("SAT", 6, "SL/EL", is_4th_year=True, section_name="IV AIML-E") is False
+        assert ConstraintRules.check_4th_year_slel_slot_protection("SAT", 1, "CS401", is_4th_year=True) is False
+        assert ConstraintRules.check_4th_year_slel_slot_protection("THU", 1, "TSAF", is_4th_year=True, section_name="IV DS") is False
 
     def test_gap10_lab_only_faculty_detection(self):
         """Rule F-15 / Action List 14: Confirmed L=0 faculty are detected as lab-only instructors."""

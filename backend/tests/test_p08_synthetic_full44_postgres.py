@@ -321,7 +321,8 @@ def _master_url() -> tuple[str, URL]:
         assert raw == target.admin_url, "P08 retained database URL must come from the explicit retained target"
         return raw, make_url(raw)
     parsed = make_url(raw)
-    assert (parsed.host in {"127.0.0.1", "localhost"} and parsed.port == 15433
+    assert (parsed.host in {"127.0.0.1", "localhost"}
+            and parsed.port == int(os.getenv("TIMETABLE_TEST_POSTGRES_PORT", "15433"))
             and parsed.database == "master_test" and parsed.username == "codex"), \
         "P08 test is permitted only on the labeled disposable master_test database"
     return raw, parsed
@@ -910,7 +911,7 @@ async def test_p08_synthetic_full44_authenticated_wizard_celery_uses_digest_boun
     assert policy_profile["CREDITS"]["coverage_scope"] == "all_selected_components"
     assert policy_profile["RELIEF"]["limits_by_cadre"]["ASSISTANT_PROFESSOR"]["weekly_limit"] == 16
     assert len(policy_profile["YEAR3_SL"]["allowed_slots"]) == 30
-    assert len(policy_profile["YEAR4_SL"]["allowed_slots"]) == 13
+    assert len(policy_profile["YEAR4_SL"]["allowed_slots"]) == 12
     assert set(policy_profile["YEAR3_SL"]) == {"applicable", "allowed_slots", "rationale"}
     assert set(policy_profile["YEAR4_SL"]) == {"applicable", "allowed_slots", "rationale"}
     assert all(item["day"] in scenario["working_days"] and 1 <= item["period"] <= 8
@@ -972,7 +973,8 @@ async def test_p08_synthetic_full44_authenticated_wizard_celery_uses_digest_boun
     else:
         redis_parts = urlsplit(redis_url)
         assert (redis_parts.hostname in {"127.0.0.1", "localhost"}
-                and redis_parts.port == 16379 and redis_parts.path == "/0"), \
+                and redis_parts.port == int(os.getenv("TIMETABLE_TEST_REDIS_PORT", "16379"))
+                and redis_parts.path == "/0"), \
             "P08 must use only the automatic router's disposable Redis"
     monkeypatch.setattr(settings, "DATABASE_URL", _sqlalchemy_async_url(raw_url))
     monkeypatch.setattr(settings, "REDIS_URL", redis_url)

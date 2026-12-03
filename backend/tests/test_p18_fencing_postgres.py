@@ -86,7 +86,8 @@ async def test_expired_worker_attempt_is_fenced_under_postgres_row_locks():
     raw_url = os.environ.get("MASTER_TEST_POSTGRES_URL")
     assert raw_url, "P18 requires the automatic router's disposable master PostgreSQL lane"
     parsed = make_url(raw_url)
-    assert (parsed.host in {"127.0.0.1", "localhost"} and parsed.port == 15433
+    assert (parsed.host in {"127.0.0.1", "localhost"}
+            and parsed.port == int(os.getenv("TIMETABLE_TEST_POSTGRES_PORT", "15433"))
             and parsed.database == "master_test" and parsed.username == "codex"), \
         "P18 may only use the labelled disposable master database"
 
@@ -180,10 +181,12 @@ async def test_archive_restore_recovers_version_entries_faculty_and_invalidates_
     assert raw_url and redis_url, "P18 recovery requires routed disposable PostgreSQL and Redis"
     parsed = make_url(raw_url)
     redis_parsed = make_url(redis_url)
-    assert (parsed.host in {"127.0.0.1", "localhost"} and parsed.port == 15433
+    assert (parsed.host in {"127.0.0.1", "localhost"}
+            and parsed.port == int(os.getenv("TIMETABLE_TEST_POSTGRES_PORT", "15433"))
             and parsed.database == "master_test" and parsed.username == "codex"), \
         "P18 recovery may only use the labelled disposable master database"
-    assert redis_parsed.host in {"127.0.0.1", "localhost"} and redis_parsed.port == 16379, \
+    assert (redis_parsed.host in {"127.0.0.1", "localhost"}
+            and redis_parsed.port == int(os.getenv("TIMETABLE_TEST_REDIS_PORT", "16379"))), \
         "P18 recovery may only use the labelled disposable Redis service"
 
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))

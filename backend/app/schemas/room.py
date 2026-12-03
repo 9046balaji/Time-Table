@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field, ConfigDict, model_validator, field_validator
 from typing import Optional, Union, Any, List
-from app.schemas.configure import ROOM_TYPES
+from app.schemas.configure import ROOM_RESPONSE_TYPES, ROOM_TYPES
 
 
 class RoomBase(BaseModel):
@@ -35,6 +35,15 @@ class RoomBase(BaseModel):
     @classmethod
     def normalize_code(cls, value: str) -> str:
         return value.strip().upper()
+
+    @field_validator("floor")
+    @classmethod
+    def validate_floor_storage_width(cls, value: Optional[Union[str, int]]) -> Optional[Union[str, int]]:
+        # Keep request validation aligned with rooms.floor VARCHAR(10); a
+        # longer location label must not reach the database write path.
+        if value is not None and len(str(value)) > 10:
+            raise ValueError("Floor must contain at most 10 characters")
+        return value
 
     @field_validator("room_type")
     @classmethod
@@ -75,6 +84,13 @@ class RoomUpdate(BaseModel):
     def normalize_code(cls, value: Optional[str]) -> Optional[str]:
         return value.strip().upper() if value is not None else value
 
+    @field_validator("floor")
+    @classmethod
+    def validate_floor_storage_width(cls, value: Optional[Union[str, int]]) -> Optional[Union[str, int]]:
+        if value is not None and len(str(value)) > 10:
+            raise ValueError("Floor must contain at most 10 characters")
+        return value
+
     @field_validator("room_type")
     @classmethod
     def validate_room_type(cls, value: Optional[str]) -> Optional[str]:
@@ -89,6 +105,14 @@ class RoomUpdate(BaseModel):
 class RoomResponse(RoomBase):
     id: int
     dept_id: Optional[int] = None
+
+    @field_validator("room_type")
+    @classmethod
+    def validate_room_type(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if normalized not in ROOM_RESPONSE_TYPES:
+            raise ValueError(f"Unsupported room type '{value}'")
+        return normalized
 
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 

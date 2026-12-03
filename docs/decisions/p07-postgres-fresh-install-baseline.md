@@ -1,7 +1,7 @@
 # P07 decision: PostgreSQL fresh-install baseline
 
-**Status:** Baseline captured; disposable fresh-install verification pending P06 source freeze  
-**Date:** 2026-11-16  
+**Status:** Frozen-baseline bootstrap implemented; disposable current-head replay still requires an isolated PostgreSQL lane
+**Reviewed:** 2026-12-01 (original decision: 2026-11-16)
 **Scope:** P07 disposable PostgreSQL acceptance and fresh-install migration path
 
 ## Decision
@@ -13,8 +13,16 @@ unexpected schemas/objects, a changed baseline checksum, and data/role/ACL
 statements in the artifact. It loads the schema, compares its PostgreSQL
 catalog object manifest, records only `20261111_tenant_fk_integrity`, then
 upgrades to Alembic head. It never creates or drops a database and never uses
-ORM `create_all()` or stamps head directly. End-to-end execution remains
-pending until P06 freezes the migration source.
+ORM `create_all()` or stamps head directly. The historical Alembic graph is
+not a blank-database initializer: its first revision assumes legacy
+`academic_years` and `branches` tables, and the following revisions assume
+additional legacy tables. A fresh install must load this verified frozen
+baseline and then upgrade from `20261111_tenant_fk_integrity`; running
+`alembic upgrade head` on a truly empty database is unsupported by this graph.
+The bootstrap implementation and focused test exist, but this review did not
+run the PostgreSQL rehearsal because the guarded disposable lane
+(`MASTER_TEST_POSTGRES_URL` on localhost port 15433) was not available. No
+existing project PostgreSQL service was used.
 
 ## Evidence
 
@@ -22,10 +30,11 @@ pending until P06 freezes the migration source.
   `vfstr_postgres/phase1_staging_clone` after verifying its sole Alembic
   revision is `20261111_tenant_fk_integrity`.
 - Artifact: `backend/alembic/bootstrap/phase1_clone_20261111_schema.sql`;
-  SHA-256: `32d0ee0fe7cc02c7dc8d855b9c39b86838443107a592c7458feae16fa1b8c2a2`.
+  SHA-256: `6ce703b80db12770f8ffc4cd677db6e688e54ed1f5c388918fecd5c98c8a4fd7`
+  (recomputed from the current file on 2026-12-01); size: 157,522 bytes.
 - Tool/source: PostgreSQL server 16.14 and `pg_dump` 16.14; options
   `--schema-only --no-owner --no-privileges --no-comments`. The artifact is
-  157,523 bytes. It contains no row data, roles, ownership, or ACL statements.
+  157,522 bytes. It contains no row data, roles, ownership, or ACL statements.
 - Object manifest: `backend/alembic/bootstrap/phase1_clone_20261111_manifest.json`,
   captured read-only from that same database/revision. The manifest records
   1 schema, 86 relations, 527 columns, 186 constraints, 227 indexes, 5
@@ -54,9 +63,10 @@ pending until P06 freezes the migration source.
 
 ## Remaining verification requirements
 
-1. Wait for P06 migration/model freeze, then run the fresh-install test only
-   against a new database in the test router's labeled disposable PostgreSQL
-   server. The test creates/drops only a random `p07_fresh_<12 hex>` database.
+1. Run the fresh-install test only against a new database in the test router's
+   labeled disposable PostgreSQL server. The test creates/drops only a random
+   `p07_fresh_<12 hex>` database. The current review environment did not supply
+   that lane, so current-head replay remains unverified.
 2. Verify Alembic reaches the current expected head and all ORM-declared tables
    and columns exist. Retain the exact command output and compare the baseline
    catalog manifest before later migrations.
@@ -70,8 +80,8 @@ pending until P06 freezes the migration source.
 
 On a newly created disposable PostgreSQL 16 database, run the guarded baseline
 load at R, verify its full catalog manifest, record R, then run
-`alembic upgrade head`. Assert the expected head, ensure ORM-declared tables
-and columns are present, compare the P06 tenant isolation rules, and confirm
+`alembic upgrade head`. Assert the expected current head, ensure ORM-declared
+tables and columns are present, compare the tenant isolation rules, and confirm
 restricted-role properties. Separately verify that the guard refuses a
 non-empty or unrecognized database without changing it. Never target the
 application or historical source database.

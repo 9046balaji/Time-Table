@@ -253,6 +253,7 @@ async def test_meta_whatsapp_quick_reply_button_webhook():
     }
 
     mock_db = AsyncMock()
+    mock_db.info = {"institution_id": 1}
     res = await SubstituteDispatcher.handle_whatsapp_webhook(mock_db, meta_payload)
     assert res["status"] in ("REJECTED", "CASCADED", "REJECTED_EXHAUSTED")
     assert res["action"] == "REJECT"

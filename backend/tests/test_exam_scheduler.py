@@ -295,3 +295,62 @@ async def test_get_faculty_schedule_summary(async_db_session):
     assert summary["total_slots"] == 0
     assert summary["slots"] == []
 
+
+@pytest.mark.asyncio
+async def test_exam_overview_does_not_replace_empty_tenant_data_with_seed_records(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from app.services.tool_registry import ToolRegistry
+
+    async def empty_rows(_db):
+        return []
+
+    monkeypatch.setattr(ToolRegistry, "get_rooms", empty_rows)
+    monkeypatch.setattr(ToolRegistry, "get_sections", empty_rows)
+    monkeypatch.setattr(ToolRegistry, "get_faculty", empty_rows)
+    empty_subjects = SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
+    db = SimpleNamespace(info={"institution_id": 918273}, execute=AsyncMock(return_value=empty_subjects))
+
+    overview = await ExamSchedulerAgent.get_exam_overview(db)
+
+    assert overview["sections"] == []
+    assert overview["subjects"] == []
+    assert overview["exam_halls"] == []
+    assert overview["invigilator_pool"] == []
+
+
+@pytest.mark.asyncio
+async def test_exam_overview_propagates_tenant_subject_query_failures(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from app.services.tool_registry import ToolRegistry
+
+    async def empty_rows(_db):
+        return []
+
+    monkeypatch.setattr(ToolRegistry, "get_rooms", empty_rows)
+    monkeypatch.setattr(ToolRegistry, "get_sections", empty_rows)
+    monkeypatch.setattr(ToolRegistry, "get_faculty", empty_rows)
+    db = SimpleNamespace(info={"institution_id": 918273}, execute=AsyncMock(side_effect=RuntimeError("database unavailable")))
+
+    with pytest.raises(RuntimeError, match="database unavailable"):
+        await ExamSchedulerAgent.get_exam_overview(db)
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_exam_session_update_requires_tenant_context_before_planning(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr("app.services.exam_scheduler_agent.current_institution_id", lambda: None)
+    prepare = AsyncMock()
+    monkeypatch.setattr(ExamSchedulerAgent, "prepare_papers", prepare)
+    db = SimpleNamespace(info={})
+
+    with pytest.raises(ValueError, match="Authenticated institution context"):
+        await ExamSchedulerAgent.generate_exam_schedule(
+            db=db, start_date="2026-12-03", num_days=4, session_id=123,
+        )
+    prepare.assert_not_awaited()
+

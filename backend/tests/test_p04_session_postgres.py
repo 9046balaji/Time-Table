@@ -6,6 +6,7 @@ acceptance or publication certification; the public endpoint is separately
 verified to retain the production fail-closed matrix.
 """
 import asyncio
+import json
 import os
 import uuid
 from datetime import date, datetime, time, timedelta
@@ -57,7 +58,8 @@ async def test_p04_canonical_snapshot_postgres_writer_reader_and_api_gates(monke
     url = os.environ.get("MASTER_TEST_POSTGRES_URL")
     assert url, "Use the automatic router to provision disposable master PostgreSQL"
     parsed = make_url(url)
-    assert (parsed.host in {"127.0.0.1", "localhost"} and parsed.port == 15433
+    assert (parsed.host in {"127.0.0.1", "localhost"}
+            and parsed.port == int(os.getenv("TIMETABLE_TEST_POSTGRES_PORT", "15433"))
             and parsed.database == "master_test" and parsed.username == "codex"), "Only disposable master PostgreSQL is permitted"
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     config.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
@@ -75,7 +77,7 @@ async def test_p04_canonical_snapshot_postgres_writer_reader_and_api_gates(monke
     fixture = {}
     try:
         async with admin.begin() as conn:
-            for table in ("institutions", "academic_years", "users", "departments", "branches", "sections",
+            for table in ("institutions", "academic_years", "calendar_shifts", "users", "departments", "branches", "sections",
                           "subjects", "faculty", "rooms", "section_subjects", "time_slots", "timetable_versions"):
                 await conn.execute(text(f"LOCK TABLE {table} IN SHARE ROW EXCLUSIVE MODE"))
                 await conn.execute(text(f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), GREATEST(COALESCE((SELECT max(id) FROM {table}),0),1),true)"))
@@ -86,6 +88,10 @@ async def test_p04_canonical_snapshot_postgres_writer_reader_and_api_gates(monke
             year = (await conn.execute(text("""INSERT INTO academic_years
                 (institution_id,year,semester,is_current,created_at,updated_at)
                 VALUES (:tenant,2099,1,false,now(),now()) RETURNING id"""), {"tenant": tenant})).scalar_one()
+            await conn.execute(text("""INSERT INTO calendar_shifts
+                (institution_id,academic_year_id,code,name,start_time,end_time,is_default,is_active,created_at,updated_at)
+                VALUES (:tenant,:year,'REGULAR','P04 Synthetic Regular','08:00','10:00',true,true,now(),now())"""),
+                {"tenant": tenant, "year": year})
             department = (await conn.execute(text("""INSERT INTO departments
                 (institution_id,code,name,created_at,updated_at) VALUES (:tenant,:code,'Synthetic P04',now(),now()) RETURNING id"""),
                 {"tenant": tenant, "code": prefix})).scalar_one()
@@ -116,14 +122,29 @@ async def test_p04_canonical_snapshot_postgres_writer_reader_and_api_gates(monke
             slot_ids = []
             for period, start, end in ((1, "08:00", "09:00"), (2, "09:00", "10:00")):
                 slot_ids.append((await conn.execute(text("""INSERT INTO time_slots
-                    (institution_id,day,period,slot_label,start_time,end_time,is_blocked,created_at,updated_at)
-                    VALUES (:tenant,'WED',:period,:label,:start,:end,false,now(),now()) RETURNING id"""),
-                    {"tenant": tenant, "period": period, "label": f"P{period}",
+                    (institution_id,academic_year_id,shift_code,day,period,slot_label,start_time,end_time,is_blocked,created_at,updated_at)
+                    VALUES (:tenant,:year,'REGULAR','WED',:period,:label,:start,:end,false,now(),now()) RETURNING id"""),
+                    {"tenant": tenant, "year": year, "period": period, "label": f"P{period}",
                      "start": time.fromisoformat(start), "end": time.fromisoformat(end)})).scalar_one())
+            from app.services.wizard_generation_provenance import build_period_config_snapshot
+            source_period_snapshot = build_period_config_snapshot(
+                institution_id=int(tenant),
+                academic_year_id=int(year),
+                shift_code="REGULAR",
+                calendar_status="CONFIGURED",
+                teaching_slots=[
+                    {"id": int(slot_ids[0]), "day": "WED", "period": 1, "slot_name": "P1",
+                     "shift_id": "REGULAR", "start_time": "08:00", "end_time": "09:00", "duration_minutes": 60},
+                    {"id": int(slot_ids[1]), "day": "WED", "period": 2, "slot_name": "P2",
+                     "shift_id": "REGULAR", "start_time": "09:00", "end_time": "10:00", "duration_minutes": 60},
+                ],
+                blocked_intervals=[],
+            )
             source_version = (await conn.execute(text("""INSERT INTO timetable_versions
-                (institution_id,academic_year_id,version_label,is_current,source,notes,created_at,updated_at)
-                VALUES (:tenant,:year,:label,false,'MANUAL','P04 test source',now(),now()) RETURNING id"""),
-                {"tenant": tenant, "year": year, "label": f"S-{prefix[-8:]}"})).scalar_one()
+                (institution_id,academic_year_id,version_label,is_current,source,notes,period_config_snapshot,created_at,updated_at)
+                VALUES (:tenant,:year,:label,false,'MANUAL','P04 test source',CAST(:period_snapshot AS jsonb),now(),now()) RETURNING id"""),
+                {"tenant": tenant, "year": year, "label": f"S-{prefix[-8:]}",
+                 "period_snapshot": json.dumps(source_period_snapshot)})).scalar_one()
             user = (await conn.execute(text("""INSERT INTO users
                 (institution_id,email,password_hash,role,is_active,created_at,updated_at)
                 VALUES (:tenant,:email,'synthetic-test-only','ADMIN',true,now(),now()) RETURNING id"""),
@@ -324,20 +345,10 @@ async def test_p04_canonical_snapshot_postgres_writer_reader_and_api_gates(monke
             assert (await conn.execute(text("SELECT count(*) FROM timetable_entries e JOIN timetable_versions v ON v.id=e.timetable_version_id WHERE v.institution_id=:tenant AND v.version_label=:label"),
                 {"tenant": fixture["tenant"], "label": f"B-{prefix[-8:]}"})).scalar_one() == 0
 
-        # Verify the additive migration can be rolled back and re-applied on the
-        # disposable master DB. All canonical fixtures here are synthetic.
-        await asyncio.to_thread(command.downgrade, config, "20261116_login_parent_grants")
-        async with admin.connect() as conn:
-            has_column = await conn.execute(text("""SELECT EXISTS (
-                SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema()
-                  AND table_name='timetable_versions' AND column_name='session_contract_snapshot')"""))
-            assert not has_column.scalar_one()
-        await asyncio.to_thread(command.upgrade, config, "head")
-        async with admin.connect() as conn:
-            has_column = await conn.execute(text("""SELECT EXISTS (
-                SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema()
-                  AND table_name='timetable_versions' AND column_name='session_contract_snapshot')"""))
-            assert has_column.scalar_one()
+        # Migration downgrade/upgrade acceptance lives in the dedicated
+        # migration tests. This P04 workflow shares the disposable master DB,
+        # which can contain preserved notification snapshots from other lanes;
+        # do not downgrade schema beneath those durable rows here.
     finally:
         await redis.aclose()
         await restricted.dispose()

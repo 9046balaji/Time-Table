@@ -36,7 +36,6 @@ import { VfstrLogo } from '@/components/ui/VfstrLogo';
 import { formatIndian12Hour } from '@/lib/dateUtils';
 import { TimetableToolbar } from './TimetableToolbar';
 import { TimetableRoster, SubjectEntry } from './TimetableRoster';
-import { PERIODS, DAYS } from '@/lib/constants/schedule';
 import { resolveSubjectTitle } from '@/lib/constants/curriculumCatalog';
 import { ConfiguredTimeSlot, PeriodConfigSlot, Subject } from '@/lib/types';
 export type { SubjectEntry };
@@ -256,21 +255,33 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
       );
     }
 
-    const entryDays = new Set<string>(entries.map((e) => e.day.toUpperCase()));
-    const maxEntryPeriod = entries.reduce((acc, e) => (e.period > acc ? e.period : acc), 0);
-
-    let activeDays: Array<{ code: string; name: string }> = [...DAYS];
-    if (sourceRows.length > 0) {
-      const present = new Set(sourceRows.map((r) => r.day));
+    const present = new Set([
+      ...sourceRows.map((row) => row.day),
+      ...entries.map((entry) => entry.day.toUpperCase()),
+    ]);
+    const periodsByDay: Record<string, number[]> = {};
+    for (const row of sourceRows) {
+      if (row.period === null || row.period <= 0 || row.is_blocked) continue;
+      periodsByDay[row.day] ||= [];
+      if (!periodsByDay[row.day].includes(row.period)) periodsByDay[row.day].push(row.period);
+    }
+    for (const entry of entries) {
+      const day = entry.day.toUpperCase();
+      periodsByDay[day] ||= [];
+      if (!periodsByDay[day].includes(entry.period)) periodsByDay[day].push(entry.period);
+    }
+    const orderedDayCodes = CANONICAL_ORDER.filter((day) => present.has(day));
+    for (const day of present) {
+      if (!orderedDayCodes.includes(day)) orderedDayCodes.push(day);
+    }
+    let activeDays: Array<{ code: string; name: string }> = [];
+    if (orderedDayCodes.length > 0) {
       const order = present.has('SUN') && !present.has('SAT') ? GULF_ORDER : CANONICAL_ORDER;
-      const ordered = order.filter((d) => present.has(d));
-      if (ordered.length > 0) {
-        activeDays = ordered.map((d) => ({ code: d, name: DAY_LABELS[d] || d }));
+      const ordered = order.filter((day) => present.has(day));
+      for (const day of orderedDayCodes) {
+        if (!ordered.includes(day)) ordered.push(day);
       }
-    } else if (entryDays.has('SUN') || maxEntryPeriod > 8) {
-      const present = new Set([...DAYS.map((d) => d.code), ...entryDays]);
-      const order = entryDays.has('SUN') && !entryDays.has('SAT') ? GULF_ORDER : CANONICAL_ORDER;
-      activeDays = order.filter((d) => present.has(d)).map((d) => ({ code: d, name: DAY_LABELS[d] || d }));
+      activeDays = ordered.map((day) => ({ code: day, name: DAY_LABELS[day] || day }));
     }
 
     type GridCol = { id: number | null; label: string; time: string; isBreak?: boolean };
@@ -286,9 +297,11 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
             periodMeta.set(r.period, { start: r.start_time, end: r.end_time });
           }
         });
-      const sortedPeriods = Array.from(periodMeta.keys()).sort((a, b) => a - b);
-      const maxP = Math.max(maxEntryPeriod, sortedPeriods[sortedPeriods.length - 1] || 8);
-      const allPeriods = Array.from({ length: maxP }, (_, i) => i + 1);
+      const configuredPeriods = Array.from(periodMeta.keys());
+      const allPeriods = Array.from(new Set([
+        ...configuredPeriods,
+        ...entries.map((entry) => entry.period).filter((period) => Number.isInteger(period) && period > 0),
+      ])).sort((a, b) => a - b);
 
       const breakAfter = new Map<number, { label: string; range: string }>();
       sourceRows
@@ -323,26 +336,21 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
         }
       }
       if (currentGroup.length > 0) periodGroups.push(currentGroup);
-    } else if (maxEntryPeriod > 8) {
-      gridColumns = Array.from({ length: maxEntryPeriod }, (_, idx) => ({
-        id: idx + 1,
-        label: String(idx + 1),
-        time: `Period ${idx + 1}`,
-      }));
-      periodGroups = [Array.from({ length: maxEntryPeriod }, (_, idx) => idx + 1)];
     } else {
-      gridColumns = [...PERIODS];
-      periodGroups = [[1, 2], [3, 4, 5], [6, 7, 8]];
+      const periods = Array.from(new Set(entries.map((entry) => entry.period)
+        .filter((period) => Number.isInteger(period) && period > 0))).sort((a, b) => a - b);
+      gridColumns = periods.map((period) => ({ id: period, label: String(period), time: `Period ${period}` }));
+      if (periods.length > 0) periodGroups = [periods];
     }
 
     const teachingPeriods = gridColumns.filter((c) => c.id !== null && !c.isBreak).map((c) => c.id as number);
-    return { activeDays, gridColumns, periodGroups, teachingPeriods };
+    return { activeDays, gridColumns, periodGroups, teachingPeriods, periodsByDay };
   }, [entries, periodConfigs, timeSlots, shiftId]);
 
-  const [activeMobileDay, setActiveMobileDay] = useState<string>(calendarMeta.activeDays[0]?.code || 'MON');
+  const [activeMobileDay, setActiveMobileDay] = useState<string>('');
   const effectiveMobileDay = calendarMeta.activeDays.some((d) => d.code === activeMobileDay)
     ? activeMobileDay
-    : (calendarMeta.activeDays[0]?.code || 'MON');
+    : (calendarMeta.activeDays[0]?.code || '');
 
   const currentVersion = useMemo(() => {
     if (!versions || !selectedVersionId) return null;
@@ -410,6 +418,11 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
         let i = 0;
         while (i < group.length) {
           const pStart = group[i];
+          if (!calendarMeta.periodsByDay[day]?.includes(pStart)) {
+            map.set(`${day}_${pStart}`, { span: 1, skip: false });
+            i++;
+            continue;
+          }
           const entry = slotMap.get(`${day}_${pStart}`);
 
           if (!entry) {
@@ -424,6 +437,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
             const maxAllowedSpan = cleanSubj === 'SL' ? 3 : 2;
             while (i + span < group.length && span < maxAllowedSpan) {
               const nextP = group[i + span];
+              if (nextP !== pStart + span || !calendarMeta.periodsByDay[day]?.includes(nextP)) break;
               const nextEntry = slotMap.get(`${day}_${nextP}`);
               if (
                 nextEntry &&
@@ -808,7 +822,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
         </div>
 
         <div className="space-y-2">
-          {calendarMeta.teachingPeriods.map((periodId) => {
+          {(calendarMeta.periodsByDay[effectiveMobileDay] || []).map((periodId) => {
             const rawEntry = slotMap.get(`${effectiveMobileDay}_${periodId}`);
             const entry = rawEntry && matchesCategoryFilter(rawEntry, activeFilter) ? rawEntry : undefined;
             const spanInfo = daySpans.get(`${effectiveMobileDay}_${periodId}`) || { span: 1, skip: false };
@@ -970,6 +984,15 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                     }
 
                     const periodId = p.id!;
+                    if (!calendarMeta.periodsByDay[day]?.includes(periodId)) {
+                      return (
+                        <td
+                          key={pIdx}
+                          aria-label={`${day} Period ${periodId} is outside this day’s configured calendar`}
+                          className="border-r border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/50"
+                        />
+                      );
+                    }
                     const spanInfo = daySpans.get(`${day}_${periodId}`) || { span: 1, skip: false };
                     if (spanInfo.skip) return null;
 

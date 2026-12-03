@@ -713,5 +713,7 @@ async def resume_checkpoint(
     if mutation_result is not None:
         from app.services.write_tools import _invalidate_version_cache_after_commit
 
-        result["warnings"] = await _invalidate_version_cache_after_commit(snapshot.base_timetable_version_id)
+        result["warnings"] = await _invalidate_version_cache_after_commit(
+            snapshot.base_timetable_version_id, institution_id=tenant_id
+        )
     return result

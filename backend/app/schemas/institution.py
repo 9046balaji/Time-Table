@@ -5,9 +5,15 @@ from __future__ import annotations
 from datetime import datetime, time
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
-from app.schemas.multi_campus import BreakWindowInput
+from app.schemas.multi_campus import (
+    ALL_WEEKDAYS,
+    BreakWindowInput,
+    TIMEGRID_PRESETS,
+    VALID_WEEKDAYS_SET,
+    normalize_per_day_period_caps,
+)
 
 
 class InstitutionCreateRequest(BaseModel):
@@ -18,18 +24,90 @@ class InstitutionCreateRequest(BaseModel):
     domain: Optional[str] = Field(default=None, max_length=100)
     country: str = Field(default="India", max_length=60)
     timezone: str = Field(default="UTC", max_length=50)
-    academic_year_start_month: int = Field(default=7, ge=1, le=12)
-    preset_key: str = Field(
+    academic_year_start_month: StrictInt = Field(default=7, ge=1, le=12)
+    preset_key: TIMEGRID_PRESETS = Field(
         default="CUSTOM",
-        description="CUSTOM | INDIAN_AICTE_6X8 | NEP_5X7 | GULF_SUN_THU_PRAYER | DUAL_SHIFT_MORNING_EVENING",
+        description="CUSTOM | INDIAN_AICTE_6X8 | INTERNATIONAL_5X7_MWF | MIDDLE_EAST_SUN_THU | DUAL_SHIFT_MORNING_EVENING",
     )
-    working_days: List[str] = Field(default_factory=lambda: ["MON", "TUE", "WED", "THU", "FRI"])
-    daily_periods: int = Field(default=7, ge=4, le=16)
-    period_duration_minutes: int = Field(default=50, ge=25, le=120)
-    morning_start: str = Field(default="09:00", pattern=r"^\d{2}:\d{2}(:\d{2})?$")
+    working_days: Optional[List[str]] = Field(default=None, min_length=1)
+    daily_periods: Optional[StrictInt] = Field(default=None, ge=4, le=16)
+    period_duration_minutes: Optional[StrictInt] = Field(default=None, ge=25, le=120)
+    morning_start: Optional[str] = Field(default=None, pattern=r"^\d{2}:\d{2}(:\d{2})?$")
     breaks: Optional[List[BreakWindowInput]] = None
-    per_day_period_caps: Optional[Dict[str, int]] = None
+    per_day_period_caps: Optional[Dict[str, StrictInt]] = None
+    defer_timegrid: bool = Field(
+        default=False,
+        description="Create tenant metadata and constraints without materializing a calendar; configure year/shift calendars after academic periods are bootstrapped.",
+    )
     seed_default_constraints: bool = True
+    admin_email: Optional[str] = Field(default=None, max_length=150)
+    admin_password: Optional[str] = Field(default=None, min_length=8, max_length=128)
+    admin_role: str = Field(
+        default="ADMIN",
+        pattern="^(ADMIN|INSTITUTION_ADMIN|DEPT_COORDINATOR)$",
+        max_length=30,
+    )
+
+    @field_validator("working_days")
+    @classmethod
+    def normalize_working_days(cls, value: Optional[List[str]]) -> Optional[List[str]]:
+        if value is None:
+            return None
+        full_day_names = {
+            "MONDAY": "MON",
+            "TUESDAY": "TUE",
+            "WEDNESDAY": "WED",
+            "THURSDAY": "THU",
+            "FRIDAY": "FRI",
+            "SATURDAY": "SAT",
+            "SUNDAY": "SUN",
+        }
+        normalized = []
+        for day in value:
+            token = str(day).strip().upper()
+            normalized.append(full_day_names.get(token, token))
+        if not normalized or any(not day for day in normalized):
+            raise ValueError("working_days must contain at least one weekday")
+        if len(set(normalized)) != len(normalized):
+            raise ValueError("working_days must not contain duplicate weekdays")
+        invalid = [day for day in normalized if day not in VALID_WEEKDAYS_SET]
+        if invalid:
+            raise ValueError(f"Unsupported weekday(s): {invalid}")
+        return [day for day in ALL_WEEKDAYS if day in normalized]
+
+    @field_validator("morning_start")
+    @classmethod
+    def validate_morning_start(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        try:
+            time.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError("morning_start must be a valid 24-hour time") from exc
+        return value
+
+    @field_validator("per_day_period_caps")
+    @classmethod
+    def normalize_period_caps(cls, value: Optional[Dict[str, StrictInt]]) -> Optional[Dict[str, StrictInt]]:
+        return normalize_per_day_period_caps(value)
+
+
+class InstitutionUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: Optional[str] = Field(default=None, min_length=2, max_length=200)
+    domain: Optional[str] = Field(default=None, max_length=100)
+    country: Optional[str] = Field(default=None, max_length=60)
+    timezone: Optional[str] = Field(default=None, max_length=50)
+    academic_year_start_month: Optional[StrictInt] = Field(default=None, ge=1, le=12)
+
+
+class InstitutionAdminUserCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(..., min_length=3, max_length=150)
+    password: str = Field(..., min_length=8, max_length=128)
+    role: str = Field(default="ADMIN", pattern="^(ADMIN|INSTITUTION_ADMIN|DEPT_COORDINATOR)$")
 
 
 class InstitutionSummary(BaseModel):
@@ -39,6 +117,7 @@ class InstitutionSummary(BaseModel):
     domain: Optional[str] = None
     country: Optional[str] = None
     timezone: Optional[str] = None
+    academic_year_start_month: Optional[int] = 7
     working_days: List[str]
     daily_periods: int
     period_duration_minutes: int
@@ -85,6 +164,8 @@ class BootstrapSubjectItem(BaseModel):
     delivery_modality: str = Field(default="THEORY", max_length=30)
     required_equipment_tags: List[str] = Field(default_factory=list)
     lab_batch_required: bool = False
+    requires_consecutive: Optional[int] = Field(default=None, ge=1, le=2)
+    credits: Optional[float] = Field(default=None, ge=0, le=20)
 
 
 class BootstrapBatchItem(BaseModel):
@@ -126,29 +207,63 @@ class BootstrapAssignmentItem(BaseModel):
     lecture_faculty_emp_id: Optional[str] = None
     tutorial_faculty_emp_id: Optional[str] = None
     lab_faculty_emp_id: Optional[str] = None
-    lab_consecutive_override: Optional[int] = Field(default=None, ge=1, le=4)
+    lab_consecutive_override: Optional[int] = Field(default=None, ge=1, le=2)
 
 
 class InstitutionBootstrapRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    department_code: str = Field(default="CSE", min_length=1, max_length=20)
-    department_name: str = Field(default="Computer Science & Engineering", min_length=2, max_length=150)
-    branch_code: str = Field(default="CSE", min_length=1, max_length=20)
-    branch_name: str = Field(default="B.Tech CSE", min_length=2, max_length=150)
-    academic_year: int = Field(default=2026, ge=2020, le=2100)
-    semester: int = Field(default=1, ge=1, le=4)
-    academic_label: str = Field(default="2026-27 Sem I", min_length=2, max_length=30)
-    campus_code: str = Field(default="MAIN", min_length=1, max_length=30)
-    campus_name: str = Field(default="Main Campus", min_length=2, max_length=150)
-    building_code: str = Field(default="MAIN-BLK", min_length=1, max_length=30)
-    building_name: str = Field(default="Academic Block A", min_length=2, max_length=150)
+    # These values identify real tenant configuration. Requiring them prevents
+    # omitted client fields from silently creating example CSE/2026 hierarchy.
+    department_code: str = Field(..., min_length=1, max_length=20)
+    department_name: str = Field(..., min_length=2, max_length=150)
+    branch_code: str = Field(..., min_length=1, max_length=20)
+    branch_name: str = Field(..., min_length=2, max_length=150)
+    academic_year: int = Field(..., ge=2020, le=2100)
+    semester: int = Field(..., ge=1, le=4)
+    academic_label: str = Field(..., min_length=2, max_length=30)
+    campus_code: str = Field(..., min_length=1, max_length=30)
+    campus_name: str = Field(..., min_length=2, max_length=150)
+    building_code: str = Field(..., min_length=1, max_length=30)
+    building_name: str = Field(..., min_length=2, max_length=150)
     rooms: List[BootstrapRoomItem] = Field(default_factory=list)
     faculty: List[BootstrapFacultyItem] = Field(default_factory=list)
     subjects: List[BootstrapSubjectItem] = Field(default_factory=list)
     sections: List[BootstrapSectionItem] = Field(default_factory=list)
     elective_baskets: List[BootstrapElectiveBasketItem] = Field(default_factory=list)
     assignments: List[BootstrapAssignmentItem] = Field(default_factory=list)
+
+
+class BootstrapConfirmationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    payload: InstitutionBootstrapRequest
+    preview_token: str = Field(..., min_length=16, max_length=4096)
+
+
+class BootstrapPlanOperation(BaseModel):
+    entity: str
+    action: str  # create | update | unchanged | retained | rejected
+    key: str
+    row_id: Optional[int] = None
+    fields: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+    persisted: Dict[str, Any] = Field(default_factory=dict)
+    code: Optional[str] = None
+    field: Optional[str] = None
+    message: Optional[str] = None
+
+
+class BootstrapPreviewResponse(BaseModel):
+    status: str
+    institution_id: int
+    academic_year: int
+    semester: int
+    source_revision: int
+    payload_digest: str
+    preview_token: str
+    expires_in_seconds: int
+    operations: List[BootstrapPlanOperation]
+    summary: Dict[str, int]
 
 
 class ReadinessDimension(BaseModel):
@@ -160,10 +275,24 @@ class ReadinessDimension(BaseModel):
     detail: str
 
 
+class ShiftReadinessSummary(BaseModel):
+    shift_code: str
+    gate_status: str
+    readiness_score: int
+    usable_weekly_slots: int
+    blockers: List[str] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
+
+
 class InstitutionReadinessReport(BaseModel):
     institution_id: int
     institution_name: str
     short_name: str
+    academic_year_id: Optional[int] = None
+    shift_code: Optional[str] = None
+    aggregate_active_shifts: bool = False
+    shift_codes: List[str] = Field(default_factory=list)
+    readiness_by_shift: List[ShiftReadinessSummary] = Field(default_factory=list)
     readiness_score: int
     max_score: int = 100
     gate_status: str  # READY | NEEDS_CONFIGURATION | BLOCKED_UNSAT
@@ -175,6 +304,9 @@ class InstitutionReadinessReport(BaseModel):
     preflight_diagnostics: Dict[str, Any]
     graph_audit: Dict[str, Any]
     blockers: List[str]
+    warnings: List[str] = Field(default_factory=list)
+    master_data_issues_count: int = 0
+    master_data_issues: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class ScheduleCertificateResponse(BaseModel):
@@ -182,6 +314,8 @@ class ScheduleCertificateResponse(BaseModel):
     institution_name: str
     short_name: str
     version_id: int
+    academic_year_id: Optional[int] = None
+    shift_codes: List[str] = Field(default_factory=list)
     version_label: str
     publication_status: str
     entries_count: int

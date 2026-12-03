@@ -144,7 +144,7 @@ class HeterogeneousGNNWarmStarter:
     }
     FOURTH_YEAR_SL_SLOTS: Set[int] = {
         d * 8 + p for d in range(6) for p in (0, 1)  # MON-SAT P1-P2
-    } | {5 * 8 + 5, 5 * 8 + 6, 5 * 8 + 7}  # SAT P6-P8
+    }
 
     def __init__(self, hidden_dim: int = 32):
         self.hidden_dim = hidden_dim
@@ -206,6 +206,8 @@ class HeterogeneousGNNWarmStarter:
         rooms: List[Dict[str, Any]],
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, Dict[str, int], Dict[str, int], Dict[str, int]]:
         """Constructs normalized node feature matrices and bipartite adjacency tensors."""
+        if not HAS_TORCH:
+            raise RuntimeError("Feature tensor construction requires the optional PyTorch dependency")
         sec_idx_map = {str(s.get("id") or s.get("name")): i for i, s in enumerate(sections)}
         
         # Unique courses
@@ -391,7 +393,7 @@ class HeterogeneousGNNWarmStarter:
                             mask[slot] = 0.0
                         raw_logits = raw_logits + mask
 
-                    # 2. HC-10: 4th year SL/EL strictly morning P1-P2 or SAT P6-P8
+                    # 2. HC-10: 4th year SL/EL strictly P1-P2 on MON-SAT
                     elif is_slel and ("IV" in set(re.split(r"[\s_\-./()]+", str(ss.get("section_name") or ss.get("section_id") or ""))) or (ss.get("year_level") or 0) == 4):
                         mask = torch.full((self.SLOT_COUNT,), -1e9, device=dev)
                         for slot in self.FOURTH_YEAR_SL_SLOTS:

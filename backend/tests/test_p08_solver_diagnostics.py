@@ -367,6 +367,39 @@ def test_synthetic_solver_result_carries_p08_diagnostics(monkeypatch):
     assert cp_sat["model_constraint_count"] >= 1
 
 
+def test_external_source_context_is_bound_into_solver_certificate(monkeypatch):
+    from app.services.constraint_context_service import ConstraintContextService
+
+    monkeypatch.setattr(ConstraintContextService, "get_active_custom_rules", staticmethod(lambda: []))
+    solver_inputs = {
+        "sections": [{
+            "id": 1, "institution_id": 1, "name": "I CS-A", "year_level": 1,
+            "student_count": 20,
+        }],
+        "section_subjects": [{
+            "id": 1, "institution_id": 1, "section_id": 1, "subject_id": 11,
+            "subject_code": "CS101", "subject_name": "Algorithms", "subject_type": "L",
+            "total_slots_needed": 1, "continuous_slots": 1, "faculty_name": "Faculty A",
+        }],
+        "rooms": [{"id": 101, "code": "R101", "room_type": "classroom", "capacity": 40}],
+        "time_slots": [{"id": 1, "day": "MON", "period": 3, "slot_name": "P3"}],
+    }
+    hashes = []
+    for baseline_digest in ("a" * 64, "b" * 64):
+        solver = CPSATSolver(SolverConfig(
+            timeout_seconds=2,
+            use_hierarchical=False,
+            algorithm="CP-SAT",
+            external_input_context_sha256=baseline_digest,
+        ))
+        result = solver.solve(**solver_inputs)
+        hashes.append(result["solver_diagnostics"]["reproducibility"]["input_snapshot_sha256"])
+
+    assert hashes[0]
+    assert hashes[1]
+    assert hashes[0] != hashes[1]
+
+
 def test_hierarchical_aggregation_preserves_attempts_and_selected_domain_without_global_claims():
     diag = {
         "schema_version": 1,

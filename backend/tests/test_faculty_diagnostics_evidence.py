@@ -92,7 +92,7 @@ def test_unknown_target_times_never_count_as_eligible():
     assert "target_placements_unverified" in result["not_evaluated"]
 
 
-@pytest.mark.parametrize("availability",[None,{}, {"TUE":[1,2]}, {"MON":None}, {"MON":[True]}])
+@pytest.mark.parametrize("availability",[None,{}, {"MON":None}, {"MON":[True]}])
 def test_unknown_or_invalid_availability_is_unverified(availability):
     p=profile(); p["availability"]=availability
     result=evaluate_candidate(p,2,placements(),set())
@@ -103,6 +103,51 @@ def test_unknown_or_invalid_availability_is_unverified(availability):
 def test_known_unavailable_target_is_rejected():
     result=evaluate_candidate(profile(availability={"MON":[3,4]}),2,placements(),set())
     assert "unavailable_time" in result["reasons"]
+
+
+def test_state_map_unavailability_rejects_only_explicitly_unavailable_coordinates():
+    result = evaluate_candidate(
+        profile(availability={"MON": {"1": "unavailable", "2": "PREFERRED"}}),
+        2,
+        placements(),
+        set(),
+    )
+
+    assert result["status"] == "REJECTED"
+    assert result["reasons"] == ["unavailable_time"]
+    assert result["not_evaluated"] == []
+
+
+def test_preferred_and_discouraged_state_maps_remain_feasible_for_fixed_placements():
+    result = evaluate_candidate(
+        profile(availability={"MON": {"1": "PREFERRED", "2": "DISCOURAGED"}}),
+        2,
+        placements(),
+        set(),
+    )
+
+    assert result["status"] == "FEASIBLE_FOR_FIXED_PLACEMENTS"
+    assert result["reasons"] == []
+    assert result["not_evaluated"] == []
+
+
+@pytest.mark.parametrize("availability", [
+    {"MON": {"1": "MAYBE"}},
+    {"MON": {"17": "UNAVAILABLE"}},
+])
+def test_invalid_state_map_is_unverified_in_candidate_diagnostics(availability):
+    result = evaluate_candidate(profile(availability=availability), 2, placements(), set())
+
+    assert result["status"] == "NOT_EVALUATED"
+    assert "availability_unverified" in result["not_evaluated"]
+
+
+def test_omitted_weekday_is_unrestricted_when_another_day_is_explicit():
+    ps=[{"day":"TUE","period":1},{"day":"TUE","period":2}]
+    result=evaluate_candidate(profile(availability={"MON":[3,4]}),2,ps,set())
+    assert result["status"]=="FEASIBLE_FOR_FIXED_PLACEMENTS"
+    assert result["reasons"]==[]
+    assert result["not_evaluated"]==[]
 
 
 def test_daily_limit_includes_existing_periods():

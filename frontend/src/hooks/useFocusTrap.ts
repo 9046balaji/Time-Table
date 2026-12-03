@@ -12,6 +12,21 @@ export interface FocusTrapOptions {
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+function getVisibleFocusableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((element) => {
+    let current: HTMLElement | null = element;
+    while (current && container.contains(current)) {
+      if (current.hidden || current.getAttribute('aria-hidden') === 'true') return false;
+      const style = window.getComputedStyle(current);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {
+        return false;
+      }
+      current = current.parentElement;
+    }
+    return true;
+  });
+}
+
 /**
  * Accessible Focus Trap Hook
  *
@@ -66,7 +81,7 @@ export function useFocusTrap<T extends HTMLElement = HTMLDivElement>(
       if (initialFocusRef?.current) {
         initialFocusRef.current.focus();
       } else if (containerRef.current) {
-        const focusableElements = containerRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
+        const focusableElements = getVisibleFocusableElements(containerRef.current);
         if (focusableElements.length > 0) {
           focusableElements[0].focus();
         } else {
@@ -89,15 +104,7 @@ export function useFocusTrap<T extends HTMLElement = HTMLDivElement>(
       }
 
       if (e.key === 'Tab') {
-        const focusableElements = Array.from(
-          containerRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-        ).filter(
-          (el) =>
-            !el.hasAttribute('disabled') &&
-            el.getAttribute('aria-hidden') !== 'true' &&
-            el.style.display !== 'none' &&
-            el.style.visibility !== 'hidden'
-        );
+        const focusableElements = getVisibleFocusableElements(containerRef.current);
 
         if (focusableElements.length === 0) {
           e.preventDefault();

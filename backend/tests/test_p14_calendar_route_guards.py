@@ -11,6 +11,7 @@ from app.services.calendar_sync_service import (
     CalendarExceptionContractUnavailable,
     CalendarSyncService,
 )
+from app.api.v1.export import resolve_export_version_id
 
 
 @pytest.fixture
@@ -21,13 +22,18 @@ def dependency_overrides():
     async def fake_tenant_context():
         yield
 
+    async def fake_export_version():
+        return 5
+
     app.dependency_overrides[get_db] = fake_db
     app.dependency_overrides[establish_tenant_context] = fake_tenant_context
+    app.dependency_overrides[resolve_export_version_id] = fake_export_version
     try:
         yield
     finally:
         app.dependency_overrides.pop(get_db, None)
         app.dependency_overrides.pop(establish_tenant_context, None)
+        app.dependency_overrides.pop(resolve_export_version_id, None)
 
 
 def test_legacy_calendar_urls_do_not_return_invented_dates_or_claim_publication(dependency_overrides):

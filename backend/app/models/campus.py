@@ -6,6 +6,7 @@ from sqlalchemy import (
     Column,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Integer,
     JSON,
     String,
@@ -14,6 +15,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from app.models.base import BaseModel
+from app.models.constraints import TenantSetNullForeignKeyConstraint
 
 
 class Campus(BaseModel):
@@ -59,7 +61,7 @@ class Program(BaseModel):
     __tablename__ = "programs"
 
     institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True)
-    dept_id = Column(Integer, ForeignKey("departments.id", ondelete="SET NULL"), nullable=True, index=True)
+    dept_id = Column(Integer, nullable=True, index=True)
     code = Column(String(30), nullable=False)
     name = Column(String(150), nullable=False)
     degree_level = Column(String(30), default="UG", nullable=False)  # UG, PG, INTEGRATED, DIPLOMA, DOCTORAL
@@ -69,6 +71,12 @@ class Program(BaseModel):
     __table_args__ = (
         UniqueConstraint("institution_id", "code", name="uq_programs_tenant_code"),
         UniqueConstraint("institution_id", "id", name="uq_programs_inst_id"),
+        TenantSetNullForeignKeyConstraint(
+            ["institution_id", "dept_id"],
+            ["departments.institution_id", "departments.id"],
+            name="fk_programs_department_tenant",
+            set_null_columns=("dept_id",),
+        ),
     )
 
 
@@ -87,11 +95,11 @@ class AcademicRegulation(BaseModel):
     __table_args__ = (
         UniqueConstraint("institution_id", "code", name="uq_academic_regulations_tenant_code"),
         UniqueConstraint("institution_id", "id", name="uq_academic_regulations_inst_id"),
-        ForeignKeyConstraint(
+        TenantSetNullForeignKeyConstraint(
             ["institution_id", "program_id"],
             ["programs.institution_id", "programs.id"],
             name="fk_regulations_program_composite",
-            ondelete="SET NULL",
+            set_null_columns=("program_id",),
         ),
     )
 
@@ -100,15 +108,25 @@ class CalendarShift(BaseModel):
     __tablename__ = "calendar_shifts"
 
     institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True)
+    academic_year_id = Column(Integer, nullable=True)
     code = Column(String(20), nullable=False)  # REGULAR, MORNING, EVENING, WEEKEND
     name = Column(String(100), nullable=False)
     start_time = Column(Time, default=time(8, 15), nullable=False)
     end_time = Column(Time, default=time(16, 0), nullable=False)
+    expected_working_days = Column(JSON().with_variant(JSONB, "postgresql"), nullable=True)
+    expected_periods_by_day = Column(JSON().with_variant(JSONB, "postgresql"), nullable=True)
     is_default = Column(Boolean, default=False, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
 
     __table_args__ = (
-        UniqueConstraint("institution_id", "code", name="uq_calendar_shifts_tenant_code"),
+        Index("uq_calendar_shifts_global_code", "institution_id", "code", unique=True, postgresql_where=academic_year_id.is_(None), sqlite_where=academic_year_id.is_(None)),
+        Index("uq_calendar_shifts_year_code", "institution_id", "academic_year_id", "code", unique=True, postgresql_where=academic_year_id.is_not(None), sqlite_where=academic_year_id.is_not(None)),
+        ForeignKeyConstraint(
+            ["institution_id", "academic_year_id"],
+            ["academic_years.institution_id", "academic_years.id"],
+            name="fk_calendar_shifts_year_tenant",
+            ondelete="RESTRICT",
+        ),
     )
 
 
@@ -133,17 +151,17 @@ class RoomProfile(BaseModel):
             name="fk_room_profiles_room_composite",
             ondelete="CASCADE",
         ),
-        ForeignKeyConstraint(
+        TenantSetNullForeignKeyConstraint(
             ["institution_id", "campus_id"],
             ["campuses.institution_id", "campuses.id"],
             name="fk_room_profiles_campus_composite",
-            ondelete="SET NULL",
+            set_null_columns=("campus_id",),
         ),
-        ForeignKeyConstraint(
+        TenantSetNullForeignKeyConstraint(
             ["institution_id", "building_id"],
             ["buildings.institution_id", "buildings.id"],
             name="fk_room_profiles_building_composite",
-            ondelete="SET NULL",
+            set_null_columns=("building_id",),
         ),
     )
 
@@ -168,23 +186,23 @@ class SectionProfile(BaseModel):
             name="fk_section_profiles_section_composite",
             ondelete="CASCADE",
         ),
-        ForeignKeyConstraint(
+        TenantSetNullForeignKeyConstraint(
             ["institution_id", "campus_id"],
             ["campuses.institution_id", "campuses.id"],
             name="fk_section_profiles_campus_composite",
-            ondelete="SET NULL",
+            set_null_columns=("campus_id",),
         ),
-        ForeignKeyConstraint(
+        TenantSetNullForeignKeyConstraint(
             ["institution_id", "program_id"],
             ["programs.institution_id", "programs.id"],
             name="fk_section_profiles_program_composite",
-            ondelete="SET NULL",
+            set_null_columns=("program_id",),
         ),
-        ForeignKeyConstraint(
+        TenantSetNullForeignKeyConstraint(
             ["institution_id", "regulation_id"],
             ["academic_regulations.institution_id", "academic_regulations.id"],
             name="fk_section_profiles_regulation_composite",
-            ondelete="SET NULL",
+            set_null_columns=("regulation_id",),
         ),
     )
 

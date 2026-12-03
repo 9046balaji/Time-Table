@@ -1,10 +1,14 @@
 import pytest
+from datetime import time
 from sqlalchemy import select, text
 from app.models.institution import Institution
 from app.models.academic_year import AcademicYear
 from app.models.department import Department
 from app.models.branch import Branch
 from app.models.section import Section
+from app.models.subject import Subject
+from app.models.section_subject import SectionSubject
+from app.models.time_slot import TimeSlot
 from app.models.timetable import TimetableVersion, TimetableEntry
 from app.models.user import User
 from app.services.version_lifecycle_service import VersionLifecycleService
@@ -48,6 +52,45 @@ async def test_multi_tenant_complete_isolation_and_publication_gate(async_db_ses
     session.add(sec1)
     await session.flush()
 
+    # Give the section one positive, exact curriculum demand component so the
+    # publication test reaches tenant isolation and promotion behavior.
+    subject1 = Subject(
+        institution_id=1,
+        dept_id=dept1.id,
+        code="VF-TUT-101",
+        full_name="VFSTR Tutorial",
+        lecture_hours=0,
+        tutorial_hours=1,
+        lab_hours=0,
+        slot_type="T",
+    )
+    session.add(subject1)
+    await session.flush()
+    session.add(SectionSubject(
+        institution_id=1,
+        section_id=sec1.id,
+        subject_id=subject1.id,
+        lecture_slots_needed=0,
+        tutorial_slots_needed=1,
+        lab_slots_needed=0,
+    ))
+    legacy_slot_1 = TimeSlot(
+        institution_id=1,
+        day="MON",
+        period=1,
+        start_time=time(8, 15),
+        end_time=time(9, 5),
+    )
+    legacy_slot_2 = TimeSlot(
+        institution_id=1,
+        day="MON",
+        period=2,
+        start_time=time(9, 5),
+        end_time=time(9, 55),
+    )
+    session.add_all([legacy_slot_1, legacy_slot_2])
+    await session.flush()
+
     # Create published version for Tenant 1
     v1 = TimetableVersion(
         institution_id=1,
@@ -65,7 +108,7 @@ async def test_multi_tenant_complete_isolation_and_publication_gate(async_db_ses
         institution_id=1,
         timetable_version_id=v1.id,
         section_id=sec1.id,
-        time_slot_id=1,
+        time_slot_id=legacy_slot_1.id,
         entry_type="L"
     )
     session.add(e1)
@@ -126,7 +169,8 @@ async def test_multi_tenant_complete_isolation_and_publication_gate(async_db_ses
         institution_id=1,
         timetable_version_id=v_draft.id,
         section_id=sec1.id,
-        time_slot_id=2,
+        subject_id=subject1.id,
+        time_slot_id=legacy_slot_2.id,
         entry_type="T"
     )
     session.add(e_draft)

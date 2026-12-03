@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -62,6 +62,19 @@ async def get_constraint(
     service: ConstraintService = Depends(get_constraint_service)
 ):
     return await service.get_constraint(code)
+
+
+@constraints_read_router.get(
+    "/{code}/impact",
+    response_model=Dict[str, Any],
+    summary="Get constraint enforcement mode and affected entity counts",
+    description="Returns honest enforcement classification and tenant-scoped section/faculty/room counts."
+)
+async def get_constraint_impact(
+    code: str,
+    service: ConstraintService = Depends(get_constraint_service)
+):
+    return await service.get_constraint_impact(code)
 
 
 @constraints_admin_router.put(

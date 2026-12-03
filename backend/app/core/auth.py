@@ -113,6 +113,7 @@ async def _ensure_active_membership(
     username: str,
     institution_id: int,
     token_role: str,
+    home_institution_id: Optional[int] = None,
 ) -> None:
     """Require the current active membership to match the signed identity and role."""
     if db is None or getattr(db, "bind", None) is None:
@@ -120,6 +121,12 @@ async def _ensure_active_membership(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Authentication membership store is unavailable",
         )
+
+    membership_institution_id = (
+        home_institution_id
+        if token_role == "SUPER_ADMIN" and type(home_institution_id) is int and home_institution_id >= 1
+        else institution_id
+    )
 
     try:
         if db.bind.dialect.name == "sqlite":
@@ -129,7 +136,7 @@ async def _ensure_active_membership(
             result = await db.execute(
                 select(User).where(
                     func.lower(User.email) == username.strip().lower(),
-                    User.institution_id == institution_id,
+                    User.institution_id == membership_institution_id,
                     User.is_active.is_(True),
                 )
             )
@@ -147,7 +154,7 @@ async def _ensure_active_membership(
             rows = result.mappings().all()
             memberships = [
                 row for row in rows
-                if int(row["institution_id"]) == institution_id and bool(row["is_active"])
+                if int(row["institution_id"]) == membership_institution_id and bool(row["is_active"])
             ]
     except HTTPException:
         raise
@@ -172,9 +179,9 @@ async def _ensure_active_membership(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    if db.bind.dialect.name == "sqlite":
-        # The SQLite test/development resolver is a direct User query and does
-        # not join the parent institution. Keep its explicit parent check.
+    if db.bind.dialect.name == "sqlite" or membership_institution_id != institution_id:
+        # SQLite has no resolve_login_user SECURITY DEFINER parent join, and
+        # SUPER_ADMIN assumed-tenant sessions must verify the target college is active.
         try:
             from sqlalchemy import select
             from app.models.institution import Institution
@@ -220,6 +227,7 @@ def _user_from_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     username: Optional[str] = payload.get("sub")
     role: Optional[str] = payload.get("role")
     institution_id = payload.get("institution_id")
+    home_institution_id = payload.get("home_institution_id")
     if (
         not username
         or role not in VALID_INSTITUTIONAL_ROLES
@@ -231,12 +239,15 @@ def _user_from_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
             detail="Security Error: Could not validate session credentials.",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    return {
+    user_ctx: Dict[str, Any] = {
         "sub": username,
         "role": role,
         "dept_id": payload.get("dept_id", 1),
         "institution_id": institution_id,
     }
+    if role == "SUPER_ADMIN" and type(home_institution_id) is int and home_institution_id >= 1:
+        user_ctx["home_institution_id"] = home_institution_id
+    return user_ctx
 
 
 async def validate_access_token(token: str, db) -> Dict[str, Any]:
@@ -249,6 +260,7 @@ async def validate_access_token(token: str, db) -> Dict[str, Any]:
         user["sub"],
         user["institution_id"],
         user["role"],
+        user.get("home_institution_id"),
     )
     return user
 

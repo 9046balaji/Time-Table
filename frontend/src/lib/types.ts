@@ -88,8 +88,14 @@ export interface Faculty extends MasterVersionedRecord {
   hours_this_week?: number;
   current_weekly_hours?: number;
   subjects_taught?: string[];
+  /** Ordered preference codes (best first), saved as advisory evidence; not applied by the solver. */
+  subject_preferences?: string[];
   assigned_sections?: string[];
-  availability?: Record<string, number[]>;
+  availability?: Record<string, number[] | Record<string, 'AVAILABLE' | 'PREFERRED' | 'DISCOURAGED' | 'UNAVAILABLE'>> | {
+    schema_version: 2;
+    global: Record<string, number[] | Record<string, 'AVAILABLE' | 'PREFERRED' | 'DISCOURAGED' | 'UNAVAILABLE'>>;
+    scoped: Record<string, Record<string, number[] | Record<string, 'AVAILABLE' | 'PREFERRED' | 'DISCOURAGED' | 'UNAVAILABLE'>>>;
+  };
   aliases?: string[];
 }
 
@@ -294,6 +300,7 @@ export interface CSVImportResult {
   total_rows: number;
   errors: string[];
   message: string;
+  warnings?: string[];
 }
 
 export interface DragDropSwapRequest {
@@ -375,8 +382,60 @@ export interface ImportConstraintMatrix {
   rules: Record<string, ImportConstraintRule>;
 }
 
+export interface ExcelImportCalendarConfiguration {
+  status: 'NOT_IMPORTED' | 'IMPORTED' | string;
+  warnings: string[];
+  preview_only?: boolean;
+  scope_status?: 'UNRESOLVED' | string;
+  source_format?: string | null;
+  academic_year_id?: number | null;
+  term?: string | null;
+  shift_code?: string | null;
+  profiles?: ExcelImportCalendarEvidenceProfile[];
+  diagnostics?: ExcelImportCalendarDiagnostic[];
+  source_data_status?: Record<string, unknown>;
+}
+
+export interface ExcelImportCalendarWindow {
+  coordinate: number;
+  label?: string;
+  start_time: string;
+  end_time: string;
+  duration_minutes: number;
+  days: string[];
+  clock_interpretation_provisional?: boolean;
+}
+
+export interface ExcelImportCalendarBreakWindow extends ExcelImportCalendarWindow {
+  label: string;
+}
+
+export interface ExcelImportCalendarOtherWindow extends ExcelImportCalendarWindow {
+  label: string;
+  interval_type: string;
+}
+
+export interface ExcelImportCalendarEvidenceProfile {
+  sections: string[];
+  working_days: string[];
+  period_windows: ExcelImportCalendarWindow[];
+  break_windows: ExcelImportCalendarBreakWindow[];
+  other_windows?: ExcelImportCalendarOtherWindow[];
+}
+
+export interface ExcelImportCalendarDiagnostic {
+  code: string;
+  severity: string;
+  message: string;
+  coordinates?: number[];
+  overlap_minutes?: number;
+  days?: string[];
+  sections?: string[];
+}
+
 export interface ExcelImportResult {
   filename: string;
+  source_fingerprint?: string;
   total_sections: number;
   total_slots: number;
   total_faculty: number;
@@ -384,6 +443,7 @@ export interface ExcelImportResult {
   total_subjects: number;
   faculty_mappings: number;
   import_fidelity: ExcelImportFidelity;
+  calendar_configuration?: ExcelImportCalendarConfiguration;
   hard_violations: number;
   room_clashes: number;
   physical_room_clashes: number;
@@ -396,6 +456,121 @@ export interface ExcelImportResult {
   faculty_report: Record<string, unknown>[];
   rooms_report: Record<string, unknown>[];
   subjects_report: Record<string, unknown>[];
+}
+
+export interface SourceImportDatasetReconciliation {
+  source: number;
+  parsed: number;
+  persisted: number;
+  readback: number;
+  missing: number;
+  extra: number;
+  field_diff_count: number;
+}
+
+export interface SourceImportBatchResult {
+  batch_id: number;
+  status: 'RECONCILED' | 'IMPORTED' | 'FAILED' | string;
+  institution_id: number;
+  academic_year_id: number;
+  source_fingerprint: string;
+  idempotent: boolean;
+  counts: Record<string, SourceImportDatasetReconciliation>;
+  draft: {
+    version_id: number;
+    entry_count: number;
+    is_current: false;
+    published: false;
+  };
+}
+
+export interface ApprovalMappingsPreviewResult {
+  filename: string;
+  source_fingerprint: string;
+  source_counts: Record<string, number>;
+  total_source_records: number;
+  write_performed: false;
+  proposal_summary: {
+    proposal_state: 'PENDING_APPROVAL' | string;
+    operational_configuration_applied: false;
+    room_proposals: number;
+    additional_room_proposals: number;
+    room_proposals_unresolved: number;
+    approved_room_values: number;
+    approved_room_type_values: number;
+    approved_floor_values: number;
+    approved_physical_room_ids: number;
+    approved_faculty_values: number;
+    approved_identity_values: number;
+    approved_joint_event_values: number;
+    pending_demand_and_joint_event_rows: number;
+    known_room_collision: {
+      occurrence: string;
+      proposed_room: string | null;
+      options_without_known_overlap: string | null;
+      overlap_evidence: string | null;
+    } | null;
+  };
+}
+
+export interface ApprovalMappingsCommitResult {
+  batch_id: number;
+  status: 'RECONCILED' | 'IMPORTED' | 'FAILED' | string;
+  institution_id: number;
+  academic_year_id: number;
+  source_fingerprint: string;
+  source_kind: 'CSE4_SOURCE_BASED_APPROVAL_MAPPINGS' | string;
+  proposal_state: 'PENDING_APPROVAL' | string;
+  operational_configuration_applied: false;
+  idempotent: boolean;
+  counts: Record<string, SourceImportDatasetReconciliation>;
+  draft: Record<string, unknown>;
+  proposal_summary?: ApprovalMappingsPreviewResult['proposal_summary'];
+}
+
+export interface ApprovalMappingsLatestBatchResult {
+  batch_id: number;
+  status: string;
+  institution_id: number;
+  academic_year_id: number;
+  source_fingerprint: string;
+  source_kind: 'CSE4_SOURCE_BASED_APPROVAL_MAPPINGS' | string;
+  proposal_state: string;
+  operational_configuration_applied: false;
+  proposal_summary?: ApprovalMappingsPreviewResult['proposal_summary'];
+}
+
+export type ApprovalMappingReviewDecision = 'APPROVED' | 'REJECTED' | 'NEEDS_INFO' | 'PENDING';
+
+export interface ApprovalMappingReviewRecord {
+  id: number;
+  batch_id: number;
+  worksheet: string;
+  source_row: number;
+  record_key?: string | null;
+  payload: Record<string, unknown>;
+  decision?: ApprovalMappingReviewDecision | null;
+  approved_values: Record<string, string | number | boolean | null>;
+  reason?: string | null;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
+  history?: Array<{
+    decision?: string;
+    approved_values?: Record<string, string | number | boolean | null>;
+    reason?: string;
+    reviewed_by?: string;
+    reviewed_at?: string;
+  }>;
+}
+
+export interface ApprovalMappingReviewPage {
+  batch_id: number;
+  total: number;
+  offset: number;
+  limit: number;
+  operational_configuration_applied: false;
+  decision_summary: { pending: number; approved: number; rejected: number; needs_info: number };
+  records: ApprovalMappingReviewRecord[];
 }
 
 export interface ValidationReport {
@@ -673,16 +848,20 @@ export interface AcademicRegulationMaster {
 
 export interface CalendarShiftMaster {
   id: number;
+  academic_year_id?: number | null;
   code: string;
   name: string;
   start_time: string;
   end_time: string;
+  expected_working_days?: string[] | null;
+  expected_periods_by_day?: Record<string, number[]> | null;
   is_default: boolean;
   is_active: boolean;
 }
 
 export interface PeriodConfigSlot {
   id: number;
+  academic_year_id?: number | null;
   shift_id: string;
   day: string;
   period: number;
@@ -690,6 +869,7 @@ export interface PeriodConfigSlot {
   start_time: string;
   end_time: string;
   duration_minutes: number;
+  coordinate_span?: number;
   is_blocked: boolean;
   block_reason?: string | null;
   interval_type: string;

@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from pytest_environment_router import canonical_nodeid, route_for
+from pytest_environment_router import canonical_nodeid, is_timetable_checkout, pytest_collection_modifyitems, route_for
 
 pytestmark = pytest.mark.no_db
 
@@ -439,7 +439,7 @@ def test_login_resolver_repair_migration_is_additive_and_contains_exact_ddl(monk
     config = Config(str(backend / "alembic.ini"))
     config.set_main_option("script_location", str(backend / "alembic"))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == ["20261129_settings_hist"]
+    assert script.get_heads() == ["20261203_tenant_idx_dedup"]
     assert script.get_revision(migration.revision).down_revision == "20261118_calendar_pk_indexes"
     assert script.get_revision("20261118_runtime_app_acl").down_revision == migration.revision
     statements = []
@@ -483,7 +483,7 @@ def test_runtime_app_acl_migration_restores_p10_baseline_and_protected_revokes(m
     backend = Path(__file__).resolve().parents[1]
     config = Config(str(backend / "alembic.ini"))
     config.set_main_option("script_location", str(backend / "alembic"))
-    assert ScriptDirectory.from_config(config).get_heads() == ["20261129_settings_hist"]
+    assert ScriptDirectory.from_config(config).get_heads() == ["20261203_tenant_idx_dedup"]
     assert migration.down_revision == "20261118_login_resolver_acl"
 
     statements = []
@@ -717,6 +717,31 @@ def test_routes_by_prerequisite_without_moving_plain_guard_tests(node, fixtures,
     assert route_for(node, fixtures) == lane
 
 
+def test_live_service_exclusion_records_only_service_lane_nodes(tmp_path, monkeypatch):
+    import types
+
+    from pytest_environment_router import pytest_collection_modifyitems
+
+    monkeypatch.setenv("TIMETABLE_EXCLUDE_LIVE_SERVICE_TESTS", "1")
+    manifest = tmp_path / "excluded_services.json"
+    monkeypatch.setenv("TIMETABLE_EXCLUDED_SERVICE_MANIFEST", str(manifest))
+    monkeypatch.delenv("TIMETABLE_SELECTED_NODEIDS", raising=False)
+    items = [
+        types.SimpleNamespace(nodeid="tests/test_laya_service_live.py::test_live", fixturenames=[]),
+        types.SimpleNamespace(nodeid="tests/test_gemini_agent_integration.py::test_gemini_system2_live_connection", fixturenames=[]),
+        types.SimpleNamespace(nodeid="tests/test_api_routes.py::test_offline", fixturenames=[]),
+    ]
+    config = types.SimpleNamespace(hook=types.SimpleNamespace(pytest_deselected=lambda **_kwargs: None))
+
+    pytest_collection_modifyitems(config, items)
+
+    assert [item.nodeid for item in items] == ["tests/test_api_routes.py::test_offline"]
+    assert json.loads(manifest.read_text(encoding="utf-8")) == [
+        "tests/test_laya_service_live.py::test_live",
+        "tests/test_gemini_agent_integration.py::test_gemini_system2_live_connection",
+    ]
+
+
 def test_p08_full44_retained_lane_is_explicitly_opt_in(monkeypatch):
     node = (
         "tests/test_p08_synthetic_full44_postgres.py::"
@@ -739,6 +764,18 @@ def test_non_backend_targets_are_rejected(tmp_path):
     root = tmp_path / "checkout"
     with pytest.raises(ValueError, match="backend/tests"):
         _runner().docker_targets(["../other_project/test_data.py"], root, root)
+
+
+def test_checkout_detection_uses_runner_files_not_root_agents_manifest(tmp_path):
+    root = tmp_path / "checkout"
+    (root / "backend").mkdir(parents=True)
+    (root / "scripts").mkdir()
+    (root / "backend" / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    (root / "scripts" / "timetable_pytest_runner.py").write_text("", encoding="utf-8")
+
+    assert is_timetable_checkout(root)
+    assert not (root / "AGENTS.md").exists()
+    assert not is_timetable_checkout(tmp_path / "unrelated")
 
 
 def _xml(path, nodes):
@@ -773,6 +810,20 @@ def test_preflight_failure_is_a_real_error_not_an_empty_green_run():
     result = _runner().summarize(_runner().preflight_error("Docker is unavailable"))
     assert result["errors"] == 1
     assert result["passed"] == 0
+
+
+def test_preserved_fixture_dump_directory_retains_generated_dump(tmp_path):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+    from timetable_test_environments import fixture_dump_directory
+
+    output = tmp_path / "logs"
+    with fixture_dump_directory(output, preserve_artifacts=True) as directory:
+        dump = directory / "fixture.dump"
+        dump.write_bytes(b"disposable-clone-fixture")
+
+    assert dump.is_file()
+    assert dump.read_bytes() == b"disposable-clone-fixture"
+    assert dump.parent.parent == output
 
 
 def test_source_provenance_hashes_host_and_container_pytest_configuration(tmp_path):

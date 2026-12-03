@@ -9,6 +9,7 @@ from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.services.configure_service import ConfigureService
 from app.schemas.configure import (
@@ -33,6 +34,7 @@ from app.schemas.institutional_configure import (
 )
 from app.services.institutional_configure_service import InstitutionalConfigureService
 from app.core.auth import get_current_user, require_roles
+from app.core.tenant_context import current_institution_id
 from app.services.master_data_audit import MASTER_TABLES
 from app.models.audit_log import AuditLog
 from app.services.master_data_revision import check_master_revision, guard_master_write
@@ -43,7 +45,42 @@ from app.services.master_data_readiness import (
 from app.services.master_data_impact import master_data_impact
 from app.services.master_data_bulk import bulk_master_state
 
-router = APIRouter()
+_MASTER_DATA_WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+_MASTER_DATA_READ_ONLY_POST_SUFFIXES = ("/import-csv/preview",)
+
+
+async def _authorize_master_data_mutation(
+    request: Request,
+    user: Dict[str, Any] = Depends(get_current_user),
+) -> None:
+    """Limit master-data mutations to institutional administrators.
+
+    Configure endpoints share service dependencies, so enforce the write role
+    once at the router boundary. CSV preview remains a read-only POST.
+    """
+    if request.method.upper() not in _MASTER_DATA_WRITE_METHODS:
+        return
+    path = request.url.path.rstrip("/")
+    if any(path.endswith(suffix) for suffix in _MASTER_DATA_READ_ONLY_POST_SUFFIXES):
+        return
+    require_roles(["ADMIN", "INSTITUTION_ADMIN"])(user)
+
+
+router = APIRouter(dependencies=[Depends(_authorize_master_data_mutation)])
+
+
+async def _read_limited_csv_upload(file: UploadFile) -> bytes:
+    """Read only enough to distinguish an accepted CSV from an oversized upload."""
+    limit = settings.MAX_UPLOAD_SIZE_BYTES
+    if type(limit) is not int or limit < 1:
+        raise HTTPException(status_code=500, detail="CSV upload size limit is invalid.")
+    content = await file.read(limit + 1)
+    if len(content) > limit:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"Uploaded CSV exceeds the maximum allowed size of {limit} bytes.",
+        )
+    return content
 
 
 @router.get("/readiness")
@@ -91,17 +128,20 @@ from app.schemas.multi_campus import (  # noqa: E402
     BuildingResponse,
     CalendarShiftCreate,
     CalendarShiftResponse,
+    CalendarShiftUpdate,
     CampusCreate,
     CampusResponse,
     ElectiveBasketCreate,
     ElectiveBasketResponse,
+    ElectiveBasketUpdate,
+    PeriodConfigCalendarReplace,
     PeriodConfigResponse,
-    PeriodConfigSlotInput,
     ProgramCreate,
     ProgramResponse,
     RoomProfileUpsert,
     SectionBatchCreate,
     SectionBatchResponse,
+    SectionBatchUpdate,
     SectionProfileUpsert,
     SubjectProfileUpsert,
     TimeGridPresetRequest,
@@ -124,13 +164,17 @@ async def get_multi_campus_service(
 async def master_record_history(entity_type: str, entity_id: int, db: AsyncSession = Depends(get_db)):
     if entity_type not in MASTER_TABLES:
         raise HTTPException(status_code=400, detail="Unknown master entity type.")
+    inst_id = db.info.get("institution_id")
+    if type(inst_id) is not int or inst_id < 1:
+        inst_id = current_institution_id()
+    if type(inst_id) is not int or inst_id < 1:
+        # Audit history is tenant data. Never fall back to a cross-tenant query
+        # if the request-scoped session/context invariant is missing.
+        raise HTTPException(status_code=403, detail="Institution context is required.")
     stmt = select(AuditLog).where(
         AuditLog.entity_type == entity_type, AuditLog.entity_id == str(entity_id),
         AuditLog.action.in_(["MASTER_CREATE", "MASTER_UPDATE", "MASTER_DELETE"]),
-    )
-    inst_id = db.info.get("institution_id")
-    if isinstance(inst_id, int) and not isinstance(inst_id, bool) and inst_id >= 1:
-        stmt = stmt.where(AuditLog.institution_id == inst_id)
+    ).where(AuditLog.institution_id == inst_id)
     rows = (await db.execute(stmt.order_by(AuditLog.id.desc()).limit(100))).scalars().all()
     return jsonable_encoder([{
         "id": row.id, "actor": row.user_id, "action": row.action, "timestamp": row.timestamp if row.timestamp.tzinfo else row.timestamp.replace(tzinfo=timezone.utc),
@@ -420,7 +464,7 @@ async def preview_csv_data(
     file: UploadFile = File(...),
     service: ConfigureService = Depends(get_configure_service),
 ):
-    content = await file.read()
+    content = await _read_limited_csv_upload(file)
     return await service.preview_csv_data(entity_type=entity_type, content=content)
 
 
@@ -435,7 +479,7 @@ async def import_csv_data(
     file: UploadFile = File(...),
     service: ConfigureService = Depends(get_configure_service)
 ):
-    content = await file.read()
+    content = await _read_limited_csv_upload(file)
     return await service.import_csv_data(entity_type=entity_type, content=content)
 
 
@@ -591,8 +635,12 @@ async def delete_slot_lock(lock_id: int, service: InstitutionalConfigureService 
 
 
 @router.get("/time-slots", response_model=List[TimeSlotResponse])
-async def list_time_slots(service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
-    return await service.list_time_slots()
+async def list_time_slots(
+    academic_year_id: Optional[int] = Query(default=None, gt=0),
+    shift_code: Optional[str] = Query(default=None, min_length=1, max_length=20),
+    service: InstitutionalConfigureService = Depends(get_institutional_configure_service),
+):
+    return await service.list_time_slots(academic_year_id=academic_year_id, shift_code=shift_code)
 
 
 @router.get("/export-data")
@@ -829,8 +877,11 @@ async def delete_regulation(
 
 
 @router.get("/shifts", response_model=List[CalendarShiftResponse])
-async def list_shifts(service: MultiCampusTimeGridService = Depends(get_multi_campus_service)):
-    return await service.list_shifts()
+async def list_shifts(
+    academic_year_id: Optional[int] = Query(None, gt=0),
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.list_shifts(academic_year_id=academic_year_id)
 
 
 @router.post("/shifts", response_model=CalendarShiftResponse, status_code=status.HTTP_201_CREATED)
@@ -841,29 +892,52 @@ async def create_shift(
     return await service.create_shift(payload)
 
 
+@router.put("/shifts/{shift_id}", response_model=CalendarShiftResponse)
+async def update_shift(
+    shift_id: int,
+    payload: CalendarShiftUpdate,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.update_shift(shift_id, payload)
+
+
 @router.delete("/shifts/{shift_code}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_shift(
     shift_code: str,
+    academic_year_id: Optional[int] = Query(None, gt=0),
     service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
 ):
-    await service.delete_shift(shift_code)
+    await service.delete_shift(shift_code, academic_year_id=academic_year_id)
     return None
 
 
 @router.get("/period-configs", response_model=List[PeriodConfigResponse])
 async def list_period_configs(
     shift_id: Optional[str] = Query(None, max_length=20),
+    academic_year_id: Optional[int] = Query(None, gt=0),
     service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
 ):
-    return await service.list_period_configs(shift_id=shift_id)
+    return await service.list_period_configs(shift_id=shift_id, academic_year_id=academic_year_id)
 
 
-@router.post("/period-configs/slot", response_model=PeriodConfigResponse)
-async def upsert_period_config_slot(
-    payload: PeriodConfigSlotInput,
+@router.put("/period-configs/calendar", response_model=List[PeriodConfigResponse])
+async def replace_period_config_calendar(
+    payload: PeriodConfigCalendarReplace,
     service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
 ):
-    return await service.upsert_period_slot(payload)
+    return await service.replace_period_calendar(payload)
+
+
+@router.post("/period-configs/slot")
+async def upsert_period_config_slot():
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=(
+            "Single-slot calendar writes are no longer accepted because readers may treat a partial "
+            "calendar as complete. Submit the complete year/shift calendar with "
+            "PUT /api/v1/configure/period-configs/calendar."
+        ),
+    )
 
 
 @router.post("/time-grids/generate-from-preset")
@@ -885,6 +959,15 @@ async def create_elective_basket(
     service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
 ):
     return await service.create_elective_basket(payload)
+
+
+@router.put("/elective-baskets/{basket_id}", response_model=ElectiveBasketResponse)
+async def update_elective_basket(
+    basket_id: int,
+    payload: ElectiveBasketUpdate,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.update_elective_basket(basket_id, payload)
 
 
 @router.delete("/elective-baskets/{basket_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -910,6 +993,15 @@ async def create_section_batch(
     service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
 ):
     return await service.create_section_batch(payload)
+
+
+@router.put("/section-batches/{batch_id}", response_model=SectionBatchResponse)
+async def update_section_batch(
+    batch_id: int,
+    payload: SectionBatchUpdate,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.update_section_batch(batch_id, payload)
 
 
 @router.delete("/section-batches/{batch_id}", status_code=status.HTTP_204_NO_CONTENT)

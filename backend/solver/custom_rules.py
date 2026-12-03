@@ -233,7 +233,10 @@ class _RoomSelectionRule(BaseModel):
     @field_validator("allowed_rooms")
     @classmethod
     def _validate_rooms(cls, value: list[str]) -> list[str]:
-        return _normalize_str_list(value, "allowed_rooms")
+        cleaned = _normalize_str_list(value, "allowed_rooms")
+        if any(not normalize_room_token(room) for room in cleaned):
+            raise ValueError("allowed_rooms must contain valid room codes")
+        return cleaned
 
     @model_validator(mode="after")
     def _require_target(self) -> "_RoomSelectionRule":

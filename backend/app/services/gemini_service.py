@@ -52,9 +52,6 @@ class GeminiSystem2Service:
         Sends an asynchronous generation request to Google Gemini API with automatic model cascade.
         Guarded by TokenSpendGovernor cost circuit breaker.
         """
-        if not self.is_available:
-            return {"error": "Gemini API key is not configured"}
-
         # --- Token Spend Governor Pre-Flight Check ---
         try:
             from app.services.token_governor import token_governor
@@ -71,6 +68,12 @@ class GeminiSystem2Service:
                 }
         except Exception:
             pass
+
+        # Apply the spend limit before availability handling: an unavailable
+        # provider must not bypass the circuit breaker contract or hide that
+        # the request was rejected for exceeding its budget.
+        if not self.is_available:
+            return {"error": "Gemini API key is not configured"}
 
         models = [self.primary_model] + [m for m in MODEL_CASCADE if m != self.primary_model]
         

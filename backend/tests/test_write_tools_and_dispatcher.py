@@ -117,6 +117,48 @@ async def test_publish_schedule_and_delete_entry(async_db_session, monkeypatch):
     async_db_session.add(sess)
     from wizard_persistence_support import ensure_synthetic_calendar
     await ensure_synthetic_calendar(async_db_session, institution_id=1, academic_year_id=1)
+    calendar_rows = (await async_db_session.execute(select(TimeSlot).where(
+        TimeSlot.institution_id == 1, TimeSlot.academic_year_id.is_(None),
+        TimeSlot.shift_code == "REGULAR", TimeSlot.period.is_not(None),
+    ))).scalars().all()
+    from app.services.version_calendar_slots import ensure_version_calendar_time_slots
+    await ensure_version_calendar_time_slots(
+        async_db_session, institution_id=1, academic_year_id=1, shift_code="REGULAR",
+        teaching_slots=[{
+            "day": row.day, "period": int(row.period), "slot_name": row.slot_label,
+            "start_time": row.start_time.isoformat(), "end_time": row.end_time.isoformat(),
+            "shift_id": "REGULAR", "is_blocked": bool(row.is_blocked),
+        } for row in calendar_rows],
+    )
+    calendar_rows = (await async_db_session.execute(select(TimeSlot).where(
+        TimeSlot.institution_id == 1, TimeSlot.academic_year_id == 1,
+        TimeSlot.shift_code == "REGULAR", TimeSlot.period.is_not(None),
+    ))).scalars().all()
+    from app.services.wizard_generation_provenance import build_period_config_snapshot
+    src_ver.period_config_snapshot = build_period_config_snapshot(
+        institution_id=1,
+        academic_year_id=1,
+        shift_code="REGULAR",
+        calendar_status="CONFIGURED",
+        teaching_slots=[{
+            "id": int(row.id), "day": row.day, "period": int(row.period),
+            "slot_name": row.slot_label, "start_time": row.start_time.isoformat(),
+            "end_time": row.end_time.isoformat(), "is_blocked": bool(row.is_blocked),
+            "shift_id": "REGULAR",
+        } for row in calendar_rows],
+        blocked_intervals=[],
+    )
+    # This coordinate belongs to another year/shift and must not make policy
+    # windows appear executable for the legacy REGULAR source version.
+    async_db_session.add(TimeSlot(
+        institution_id=1,
+        academic_year_id=1,
+        shift_code="NIGHT",
+        day="SUN",
+        period=16,
+        start_time=datetime.time(17, 0),
+        end_time=datetime.time(17, 50),
+    ))
     await async_db_session.commit()
 
     candidate = [{
@@ -175,6 +217,19 @@ async def test_publish_schedule_and_delete_entry(async_db_session, monkeypatch):
         "generate_constraint_satisfaction_matrix",
         lambda *args, **kwargs: {"is_valid": True, "rules": {}},
     )
+    from app.services import academic_policy_solver_bridge
+    real_topic_coverage = academic_policy_solver_bridge.policy_topic_execution_coverage
+    observed_calendar_coordinates = []
+
+    def record_calendar_coordinates(*args, **kwargs):
+        observed_calendar_coordinates.append(kwargs["calendar_coordinates"])
+        return real_topic_coverage(*args, **kwargs)
+
+    monkeypatch.setattr(
+        academic_policy_solver_bridge,
+        "policy_topic_execution_coverage",
+        record_calendar_coordinates,
+    )
 
     published = await ToolRegistry.publish_schedule(
         async_db_session,
@@ -187,6 +242,9 @@ async def test_publish_schedule_and_delete_entry(async_db_session, monkeypatch):
     assert published["persistence_status"] == "COMMITTED"
     assert published["publication_status"] == "DRAFT"
     assert published["entries_written"] == 2
+    assert observed_calendar_coordinates
+    assert ("SUN", 16) not in observed_calendar_coordinates[0]
+    assert ("TUE", 2) in observed_calendar_coordinates[0]
     new_version_id = published["version_id"]
 
     new_entries = (await async_db_session.execute(
@@ -356,6 +414,24 @@ async def test_publish_refuses_unmapped_entries_before_creating_a_version(async_
     ))
     from wizard_persistence_support import ensure_synthetic_calendar
     await ensure_synthetic_calendar(async_db_session, institution_id=1, academic_year_id=1)
+    calendar_rows = (await async_db_session.execute(select(TimeSlot).where(
+        TimeSlot.institution_id == 1, TimeSlot.academic_year_id.is_(None),
+        TimeSlot.shift_code == "REGULAR", TimeSlot.period.is_not(None),
+    ))).scalars().all()
+    from app.services.wizard_generation_provenance import build_period_config_snapshot
+    calendar_snapshot = build_period_config_snapshot(
+        institution_id=1,
+        academic_year_id=1,
+        shift_code="REGULAR",
+        calendar_status="CONFIGURED",
+        teaching_slots=[{
+            "id": int(row.id), "day": row.day, "period": int(row.period),
+            "slot_name": row.slot_label, "start_time": row.start_time.isoformat(),
+            "end_time": row.end_time.isoformat(), "is_blocked": bool(row.is_blocked),
+            "shift_id": "REGULAR",
+        } for row in calendar_rows],
+        blocked_intervals=[],
+    )
     await async_db_session.commit()
 
     monkeypatch.setattr(
@@ -363,23 +439,40 @@ async def test_publish_refuses_unmapped_entries_before_creating_a_version(async_
         lambda *args, **kwargs: type("Report", (), {"is_complete": True})(),
     )
     async def _mock_compile(*_args, **_kwargs):
-        return type("Snapshot", (), {"get": lambda self, _k: {}})()
+        return type("Snapshot", (), {
+            "get": lambda self, _k: {},
+            "policy_sha256": "synthetic-policy-snapshot",
+        })()
 
     monkeypatch.setattr(
         "app.services.academic_policy_compiler.compile_approved_policy_snapshot",
         _mock_compile,
     )
+    credits_manifest = [{
+        "section_id": int(sec.id), "subject_code": "AI", "component_type": "L", "weekly_periods": 1,
+    }]
+    relief_manifest = [{"faculty_id": 1, "cadre": "SYNTHETIC", "relief_periods": 0}]
     monkeypatch.setattr(
         "app.services.academic_policy_solver_bridge.policy_topic_execution_coverage",
-        lambda *args, **kwargs: {"blockers": []},
+        lambda *args, **kwargs: {
+            "blockers": [],
+            "credits_source_manifest": credits_manifest,
+            "relief_source_manifest": relief_manifest,
+        },
     )
+
+    def _assert_policy_manifests_forwarded(*_args, **kwargs):
+        assert kwargs["context"]["credits_source_manifest"] == credits_manifest
+        assert kwargs["context"]["relief_source_manifest"] == relief_manifest
+        return {"is_valid": True, "rules": {}}
+
     monkeypatch.setattr(
         write_tools.ConflictChecker,
         "generate_constraint_satisfaction_matrix",
-        lambda *args, **kwargs: {"is_valid": True, "rules": {}},
+        _assert_policy_manifests_forwarded,
     )
     async def no_mappings(_db, **_kwargs):
-        return {"sections": {}, "slots": {}, "rooms": {}, "subjects": {}, "faculty_by_name": {}, "faculty_by_key": {}}
+        return {"sections": {}, "slots": {}, "slot_by_id": {}, "rooms": {}, "subjects": {}, "faculty_by_name": {}, "faculty_by_key": {}}
 
     monkeypatch.setattr(write_tools, "resolve_lookup_maps", no_mappings)
     with pytest.raises(ValueError, match="Refusing to publish a partial timetable"):
@@ -389,5 +482,6 @@ async def test_publish_refuses_unmapped_entries_before_creating_a_version(async_
             entries=[{"section": "UNKNOWN", "day": "MON", "period": 3, "room": "601", "subject": "AI"}],
             version_label="UNMAPPED-TEST",
             source_version_id=None,
+            period_config_snapshot=calendar_snapshot,
         )
 

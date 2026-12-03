@@ -142,6 +142,30 @@ class ConfigureService:
     # ---------------------------------------------------------
     # FACULTY SERVICES
     # ---------------------------------------------------------
+    async def _normalize_faculty_subject_preferences(
+        self, values: Optional[List[str]],
+    ) -> Optional[List[str]]:
+        if values is None:
+            return None
+        ordered_codes = [str(code).strip().upper() for code in values]
+        if not ordered_codes:
+            return []
+        tenant_id = self._tenant_id()
+        result = await self.db.execute(
+            select(Subject.code).where(
+                Subject.institution_id == tenant_id,
+                func.upper(Subject.code).in_(ordered_codes),
+            )
+        )
+        canonical_by_upper = {str(code).strip().upper(): str(code).strip() for code in result.scalars()}
+        missing = [code for code in ordered_codes if code not in canonical_by_upper]
+        if missing:
+            raise ConflictException(
+                "Faculty subject preferences must reference subjects in the current institution: "
+                + ", ".join(missing)
+            )
+        return [canonical_by_upper[code] for code in ordered_codes]
+
     async def list_faculty(
         self,
         dept_id: Optional[int] = None,
@@ -254,7 +278,11 @@ class ConfigureService:
             if existing:
                 raise ConflictException(f"Faculty with Employee ID '{payload.employee_id}' already exists.")
 
-        created = await self.faculty_repo.create(payload.model_dump())
+        values = payload.model_dump()
+        values["subject_preferences"] = await self._normalize_faculty_subject_preferences(
+            values.get("subject_preferences")
+        )
+        created = await self.faculty_repo.create(values)
         await self._invalidate_entity_caches("faculty", institution_id=self._tenant_id())
         return FacultyResponse.model_validate(created)
 
@@ -263,7 +291,12 @@ class ConfigureService:
             existing = await self.faculty_repo.get_by_employee_id(payload.employee_id)
             if existing and existing.id != faculty_id:
                 raise ConflictException(f"Faculty with Employee ID '{payload.employee_id}' already exists.")
-        updated = await self.faculty_repo.update(faculty_id, payload.model_dump(exclude_unset=True))
+        values = payload.model_dump(exclude_unset=True)
+        if "subject_preferences" in values:
+            values["subject_preferences"] = await self._normalize_faculty_subject_preferences(
+                values["subject_preferences"]
+            )
+        updated = await self.faculty_repo.update(faculty_id, values)
         if not updated:
             raise ResourceNotFoundException("Faculty member", faculty_id)
         await self._invalidate_entity_caches("faculty", institution_id=self._tenant_id())
@@ -402,7 +435,7 @@ class ConfigureService:
                     stmt = text("""
                         SELECT room_id,
                                COUNT(id) AS session_count,
-                               SUM(COALESCE(span_periods, 1)) AS occupied_periods
+                               COUNT(DISTINCT time_slot_id) AS occupied_periods
                         FROM timetable_entries
                         WHERE timetable_version_id = :vid AND room_id IS NOT NULL
                         GROUP BY room_id
@@ -947,20 +980,6 @@ class ConfigureService:
                 missing_text = ", ".join(str(faculty_id) for faculty_id in missing_faculty_ids)
                 raise ConflictException(f"Assignment references unknown faculty ID(s): {missing_text}.")
 
-        year_caps = {2: 36, 3: 45, 4: 39}
-        weekly_cap = year_caps.get(section.year_level, 48)
-        stmt = self._scope_inst(
-            select(SectionSubject).where(
-                SectionSubject.section_id == payload.section_id,
-                SectionSubject.subject_id != payload.subject_id
-            ),
-            SectionSubject,
-        )
-        res = await self.db.execute(stmt)
-        existing_maps = res.scalars().all()
-        existing_slots = sum(m.lecture_slots_needed + m.tutorial_slots_needed + m.lab_slots_needed for m in existing_maps)
-        new_slots = payload.lecture_slots_needed + payload.tutorial_slots_needed + payload.lab_slots_needed
-
         sec_sub = (await self.db.execute(
             self._scope_inst(
                 select(SectionSubject).where(
@@ -981,18 +1000,6 @@ class ConfigureService:
                 )
         else:
             self._validate_lab_consecutive_override(requested_override)
-        previous_slots = 0 if sec_sub is None else (
-            sec_sub.lecture_slots_needed + sec_sub.tutorial_slots_needed + sec_sub.lab_slots_needed
-        )
-        # Imported legacy curricula may already exceed policy. Permit repairs,
-        # but never allow a new mapping or increased demand to worsen that state.
-        if (existing_slots + new_slots) > weekly_cap and (sec_sub is None or new_slots > previous_slots):
-            raise CapacityExceededException(
-                f"Total weekly curriculum demand ({existing_slots + new_slots}) exceeds the "
-                f"{section.year_level}{'st' if section.year_level == 1 else 'nd' if section.year_level == 2 else 'rd' if section.year_level == 3 else 'th'}-year "
-                f"section limit of {weekly_cap} slots/week."
-            )
-
         if sec_sub:
             sec_sub.lecture_faculty_id = payload.lecture_faculty_id
             sec_sub.tutorial_faculty_id = payload.tutorial_faculty_id
@@ -1040,6 +1047,18 @@ class ConfigureService:
         target_section = await self.section_repo.get_by_id(payload.target_section_id, lock_for_update=True)
         if not target_section:
             raise ResourceNotFoundException("Target section", payload.target_section_id)
+
+        # Keep the API contract aligned with the template picker: curriculum
+        # templates are only offered within the same branch and year level.
+        # Enforce that rule here too so direct API callers cannot copy a
+        # different program's curriculum into a target section.
+        if (
+            source_section.branch_id != target_section.branch_id
+            or source_section.year_level != target_section.year_level
+        ):
+            raise ConflictException(
+                "Curriculum templates can only be copied between sections in the same branch and year level."
+            )
 
         source_result = await self.db.execute(
             self._scope_inst(select(SectionSubject).where(SectionSubject.section_id == payload.source_section_id), SectionSubject)
@@ -1201,8 +1220,12 @@ class ConfigureService:
         except UnicodeDecodeError as error:
             return [], [], 0, [f"CSV must use UTF-8 encoding: {error}"]
 
-        reader = csv.DictReader(io.StringIO(decoded))
-        fieldnames = {name.strip().lower() for name in (reader.fieldnames or []) if name}
+        try:
+            reader = csv.DictReader(io.StringIO(decoded), strict=True)
+            fieldnames = {name.strip().lower() for name in (reader.fieldnames or []) if name}
+            raw_rows = list(reader)
+        except csv.Error as error:
+            return [], [], 0, [f"Malformed CSV: {error}."]
         required_headers = {
             "faculty": {"name"},
             "rooms": {"code"},
@@ -1213,7 +1236,6 @@ class ConfigureService:
         if missing_headers:
             return [], [], 0, [f"Missing required CSV column(s): {', '.join(missing_headers)}."]
 
-        raw_rows = list(reader)
         if not raw_rows:
             return [], [], 0, ["CSV contains a header but no data rows."]
 
@@ -1250,8 +1272,10 @@ class ConfigureService:
         seen_section_names: set[str] = set()
 
         for row_index, raw_row in enumerate(raw_rows, start=2):
-            row = {str(key).strip().lower(): (value or "").strip() for key, value in raw_row.items() if key}
             try:
+                if None in raw_row:
+                    raise ValueError("Row contains more values than the CSV header.")
+                row = {str(key).strip().lower(): (value or "").strip() for key, value in raw_row.items() if key}
                 missing_values = sorted(name for name in required_headers if not row.get(name))
                 if missing_values:
                     raise ValueError(f"Required value(s) missing: {', '.join(missing_values)}.")
@@ -1369,15 +1393,18 @@ class ConfigureService:
             decoded = content.decode("utf-8-sig")
         except UnicodeDecodeError as error:
             return [], [], 0, [f"CSV must use UTF-8 encoding: {error}"]
-        reader = csv.DictReader(io.StringIO(decoded))
+        try:
+            reader = csv.DictReader(io.StringIO(decoded), strict=True)
+            fieldnames = {name.strip().lower() for name in (reader.fieldnames or []) if name}
+            raw_rows = list(reader)
+        except csv.Error as error:
+            return [], [], 0, [f"Malformed CSV: {error}."]
         required_headers = {
             "section_id", "subject_id", "lecture_slots_needed", "tutorial_slots_needed", "lab_slots_needed"
         }
-        fieldnames = {name.strip().lower() for name in (reader.fieldnames or []) if name}
         missing_headers = sorted(required_headers - fieldnames)
         if missing_headers:
             return [], [], 0, [f"Missing required CSV column(s): {', '.join(missing_headers)}."]
-        raw_rows = list(reader)
         if not raw_rows:
             return [], [], 0, ["CSV contains a header but no data rows."]
 
@@ -1407,8 +1434,10 @@ class ConfigureService:
         seen_pairs = set(existing_pairs)
         caps = {2: 36, 3: 45, 4: 39}
         for row_index, raw_row in enumerate(raw_rows, start=2):
-            row = {str(key).strip().lower(): (value or "").strip() for key, value in raw_row.items() if key}
             try:
+                if None in raw_row:
+                    raise ValueError("Row contains more values than the CSV header.")
+                row = {str(key).strip().lower(): (value or "").strip() for key, value in raw_row.items() if key}
                 missing_values = sorted(name for name in required_headers if not row.get(name))
                 if missing_values:
                     raise ValueError(f"Required value(s) missing: {', '.join(missing_values)}.")
@@ -1500,11 +1529,22 @@ class ConfigureService:
                 message="Nothing was imported because the database transaction failed.",
             )
         inst_id = self._tenant_id()
-        if normalized_type == "assignments":
-            await self._invalidate_entity_caches("sections", institution_id=inst_id)
-            await self._invalidate_entity_caches("subjects", institution_id=inst_id)
-        else:
-            await self._invalidate_entity_caches(normalized_type, institution_id=inst_id)
+        cache_targets = ("sections", "subjects") if normalized_type == "assignments" else (normalized_type,)
+        warnings: List[str] = []
+        for entity_cache in cache_targets:
+            try:
+                await self._invalidate_entity_caches(entity_cache, institution_id=inst_id)
+            except Exception:
+                # The transaction has already committed. Do not turn a durable
+                # import into an apparent failure that callers may retry as if
+                # no records were written; report cache freshness separately.
+                logger.exception(
+                    "CSV import committed but cache invalidation failed for %s",
+                    entity_cache,
+                )
+                warnings.append(
+                    "Import committed, but one or more cached views may be stale. Refresh if the new data is not visible."
+                )
         return CSVImportResult(
             success=True,
             imported_count=len(objects),
@@ -1512,6 +1552,7 @@ class ConfigureService:
             total_rows=total_rows,
             errors=[],
             message=f"Successfully imported {len(objects)} {normalized_type} records from CSV.",
+            warnings=warnings,
         )
 
     # ---------------------------------------------------------

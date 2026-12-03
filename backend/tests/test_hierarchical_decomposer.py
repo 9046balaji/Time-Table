@@ -18,3 +18,29 @@ async def test_hierarchical_decomposition(async_db_session):
     assert result["is_feasible"] is None
     assert result["hard_violations"] is None
     assert result["entries"] == []
+
+
+@pytest.mark.asyncio
+async def test_hierarchical_solver_resolves_omitted_version_without_v5_fallback(monkeypatch):
+    async def get_timetable(_db, *, version_id, section_name):
+        assert version_id is None
+        assert section_name == "ALL"
+        return {"version_id": None, "entries": []}
+
+    monkeypatch.setattr(
+        "app.services.timetable_service.TimetableService.get_version_timetable",
+        staticmethod(get_timetable),
+    )
+
+    async def no_rooms(_db):
+        return []
+
+    monkeypatch.setattr(
+        "app.services.tool_registry.ToolRegistry.get_rooms",
+        staticmethod(no_rooms),
+    )
+
+    result = await HierarchicalDecomposer.solve_hierarchically(db=object())
+
+    assert result["status"] == "EMPTY"
+    assert result["total_slots"] == 0

@@ -10,24 +10,31 @@ pytestmark = pytest.mark.no_db
 def test_faculty_availability_is_sorted_and_validated():
     faculty = FacultyCreate(
         name="Dr. Test Faculty",
-        availability={"MON": [8, 1, 4], "SAT": []},
+        availability={"MON": [16, 1, 4], "SUN": [16, 1], "SAT": []},
     )
 
-    assert faculty.availability == {"MON": [1, 4, 8], "SAT": []}
+    assert faculty.availability == {"MON": [1, 4, 16], "SUN": [1, 16], "SAT": []}
 
 
 @pytest.mark.parametrize(
     "availability",
     [
-        {"SUN": [1]},
         {"MON": [0, 1]},
         {"MON": [1, 1]},
-        {"TUE": [9]},
+        {"TUE": [17]},
     ],
 )
 def test_faculty_availability_rejects_invalid_days_periods_and_duplicates(availability):
     with pytest.raises(ValidationError):
         FacultyCreate(name="Dr. Invalid Availability", availability=availability)
+
+
+@pytest.mark.parametrize("schema", [FacultyCreate, FacultyUpdate, ApiFacultyCreate, ApiFacultyUpdate])
+def test_all_faculty_write_schemas_round_trip_sunday_p9_to_p16_and_omitted_weekdays(schema):
+    availability = {"SUN": list(range(9, 17))}
+    result = schema(name="Faculty availability range", availability=availability)
+    assert result.availability == availability
+    assert "MON" not in result.availability
 
 
 @pytest.mark.parametrize(

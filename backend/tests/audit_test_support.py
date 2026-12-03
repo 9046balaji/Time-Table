@@ -10,8 +10,8 @@ def repository_root() -> Path:
     explicit = os.getenv("TIMETABLE_TEST_REPO_ROOT")
     if explicit:
         root = Path(explicit).resolve()
-        if not (root / "AGENTS.md").is_file():
-            pytest.fail("TIMETABLE_TEST_REPO_ROOT must contain AGENTS.md", pytrace=False)
+        if not ((root / "backend" / "pytest.ini").is_file() and (root / "scripts" / "timetable_pytest_runner.py").is_file()):
+            pytest.fail("TIMETABLE_TEST_REPO_ROOT must point to a Time_Table checkout", pytrace=False)
         return root
     return Path(__file__).resolve().parents[2]
 

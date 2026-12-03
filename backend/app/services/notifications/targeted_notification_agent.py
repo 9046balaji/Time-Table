@@ -134,21 +134,64 @@ class TargetedTimetableNotificationAgent:
 
         # Step 5: Dispatch via omnichannel
         delivery_results: List[Dict[str, Any]] = []
+        dispatch_error: Optional[str] = None
         try:
             delivery_results = await OmnichannelDispatcher.dispatch_all(targets)
         except Exception as exc:
-            logger.error("Omnichannel dispatch failed: %s", exc)
+            # A dispatcher-level exception can happen after only some channel
+            # calls have reached their providers. Keep one outcome per target
+            # and treat the missing proof as pending instead of success/failure.
+            logger.exception("Omnichannel dispatch failed")
+            dispatch_error = "Dispatcher failed before every recipient outcome was recorded"
+            delivery_results = [
+                {"status": "outcome_unknown", "error": dispatch_error}
+                for _ in targets
+            ]
 
-        delivered_count = sum(1 for r in delivery_results if r.get("status") in ("delivered", "simulated"))
-        failed_count = len(delivery_results) - delivered_count
+        # The dispatcher contract returns one result per target. Be defensive
+        # about custom adapters and partial results so zip() cannot silently
+        # drop recipient audit rows.
+        if len(delivery_results) < len(targets):
+            delivery_results.extend(
+                {
+                    "status": "outcome_unknown",
+                    "error": "Dispatcher omitted this recipient outcome",
+                }
+                for _ in range(len(targets) - len(delivery_results))
+            )
+        elif len(delivery_results) > len(targets):
+            logger.error(
+                "Omnichannel dispatcher returned %d results for %d targets; ignoring extras",
+                len(delivery_results), len(targets),
+            )
+            delivery_results = delivery_results[:len(targets)]
+
+        statuses = [str(r.get("status", "")).lower() for r in delivery_results]
+        delivered_count = sum(1 for status in statuses if status == "delivered")
+        simulated_count = sum(1 for status in statuses if status == "simulated")
+        unknown_statuses = {"outcome_unknown", "unknown", "exception"}
+        pending_count = sum(1 for status in statuses if status in unknown_statuses)
+        failed_count = len(targets) - delivered_count - simulated_count - pending_count
+        if not targets:
+            dispatch_status = "completed"
+        elif pending_count:
+            dispatch_status = "processing" if pending_count == len(targets) else "partial"
+        elif simulated_count == len(targets):
+            dispatch_status = "simulated"
+        elif delivered_count or simulated_count:
+            dispatch_status = "partial"
+        else:
+            dispatch_status = "failed"
 
         # Step 6: Persist audit record to notification_dispatches table
         dispatch_id = None
         if db is not None:
             try:
                 from app.models.notification import NotificationDispatch, NotificationRecipient
+                version_snapshot = await cls._build_version_snapshot(db, version_id)
                 dispatch = NotificationDispatch(
                     version_id=version_id,
+                    version_snapshot=version_snapshot,
                     trigger_source=trigger_source,
                     change_summary=f"{len(changes)} slot changes detected",
                     diff_json=[{"type": c.change_type, "section": c.section, "day": c.day, "period": c.period} for c in changes[:50]],
@@ -156,7 +199,15 @@ class TargetedTimetableNotificationAgent:
                     total_recipients=len(targets),
                     delivered_count=delivered_count,
                     failed_count=failed_count,
-                    dispatch_completed_at=datetime.now(timezone.utc),
+                    dispatch_completed_at=(
+                        None if pending_count else datetime.now(timezone.utc)
+                    ),
+                    metadata_json={
+                        "simulated_count": simulated_count,
+                        "pending_count": pending_count,
+                        "phase": "OUTCOME_UNKNOWN" if pending_count else "COMPLETED",
+                        **({"dispatcher_error": dispatch_error} if dispatch_error else {}),
+                    },
                 )
                 db.add(dispatch)
                 await db.flush()
@@ -164,17 +215,25 @@ class TargetedTimetableNotificationAgent:
 
                 # Persist per-recipient records
                 for t, r in zip(targets, delivery_results):
+                    result_status = str(r.get("status", "")).lower()
+                    is_unknown = result_status in unknown_statuses
                     recipient = NotificationRecipient(
                         dispatch_id=dispatch_id,
                         stakeholder_type=t.stakeholder_type,
                         stakeholder_id=t.stakeholder_id,
                         stakeholder_name=t.stakeholder_name,
                         channel=t.channel,
-                        status="DELIVERED" if r.get("status") in ("delivered", "simulated") else "FAILED",
+                        status=("DELIVERED" if result_status == "delivered"
+                                else "SIMULATED" if result_status == "simulated"
+                                else "PENDING" if is_unknown else "FAILED"),
                         message_body=t.message_body[:2000],
-                        delivery_proof=r,
-                        error_detail=r.get("error"),
-                        sent_at=datetime.now(timezone.utc),
+                        delivery_proof={
+                            **r,
+                            **({"outcome_unknown": True} if is_unknown else {}),
+                        },
+                        error_detail=(r.get("error") or "Console simulation; no message was sent."
+                                      if result_status == "simulated" else r.get("error")),
+                    sent_at=datetime.now(timezone.utc) if result_status == "delivered" else None,
                     )
                     db.add(recipient)
 
@@ -189,13 +248,16 @@ class TargetedTimetableNotificationAgent:
 
         elapsed_ms = round((time.time() - start_t) * 1000)
         summary = {
-            "status": "completed",
+            "status": dispatch_status,
             "version_id": version_id,
             "trigger_source": trigger_source,
             "changes_count": len(changes),
             "targets_count": len(targets),
             "delivered_count": delivered_count,
+            "simulated_count": simulated_count,
             "failed_count": failed_count,
+            "pending_count": pending_count,
+            "outcome_unknown": bool(pending_count),
             "dispatch_id": dispatch_id,
             "ics_generated": bool(ics_blob),
             "elapsed_ms": elapsed_ms,
@@ -262,7 +324,7 @@ class TargetedTimetableNotificationAgent:
         """
         from app.services.export_service import ExportService
         from app.services.timetable_service import TimetableService
-        from app.services.notification_gateway import get_notification_gateway
+        from app.services.whatsapp_gateway_settings import get_session_notification_gateway
         from app.models.faculty import Faculty
         from sqlalchemy import select
 
@@ -320,7 +382,7 @@ class TargetedTimetableNotificationAgent:
         if max_faculty and max_faculty > 0:
             targets = targets[:max_faculty]
 
-        gw = get_notification_gateway()
+        gw = await get_session_notification_gateway(db)
         results: List[Dict[str, Any]] = []
 
         fmt_lower = (export_format or "pdf").lower()
@@ -425,14 +487,52 @@ class TargetedTimetableNotificationAgent:
         }
 
     @classmethod
+    async def _build_version_snapshot(cls, db: Any, version_id: Optional[int]) -> Optional[Dict[str, Any]]:
+        if db is None or version_id is None:
+            return None
+        snapshot: Dict[str, Any] = {
+            "version_id": int(version_id),
+            "captured_at": datetime.now(timezone.utc).isoformat(),
+        }
+        try:
+            from sqlalchemy import select
+            from app.models.timetable import TimetableVersion
+
+            row = (
+                await db.execute(
+                    select(TimetableVersion).where(TimetableVersion.id == int(version_id))
+                )
+            ).scalar_one_or_none()
+            if row is not None:
+                snapshot.update({
+                    "version_label": getattr(row, "version_label", None),
+                    "source": getattr(row, "source", None),
+                    "is_current": bool(getattr(row, "is_current", False)),
+                    "academic_year_id": getattr(row, "academic_year_id", None),
+                })
+        except Exception:
+            logger.debug("Unable to enrich version_snapshot for version_id=%s", version_id, exc_info=True)
+        return snapshot
+
+    @classmethod
     async def dispatch_change_set(cls, db: Any, change_set: Any) -> Dict[str, Any]:
-        """Send only changed section and affected-faculty schedules for a saved edit."""
-        from sqlalchemy import select
+        """Send only changed section and affected-faculty schedules for a saved edit.
+
+        Persists NotificationDispatch and PENDING NotificationRecipient intent rows
+        before invoking the external gateway, then commits each recipient outcome
+        as it completes so crashes never leave an unrecorded provider call.
+        """
+        from sqlalchemy import select, text
         from app.models.faculty import Faculty
         from app.models.section import Section
-        from app.models.notification import NotificationDispatch, NotificationRecipient
+        from app.models.notification import (
+            NotificationChannel,
+            NotificationDispatch,
+            NotificationRecipient,
+            NotificationStatus,
+        )
         from app.services.export_service import ExportService
-        from app.services.notification_gateway import get_notification_gateway
+        from app.services.whatsapp_gateway_settings import get_session_notification_gateway
 
         changes = TimetableStateDiffEngine.compute_diff(
             change_set.before_entries or [], change_set.after_entries or []
@@ -452,8 +552,7 @@ class TargetedTimetableNotificationAgent:
         faculty_by_name = {faculty.name.strip().casefold(): faculty for faculty in faculty_result.scalars().all()}
         section_result = await db.execute(select(Section).where(Section.name.in_(section_names)))
         sections_by_name = {section.name.strip().upper(): section for section in section_result.scalars().all()}
-        gateway = get_notification_gateway()
-        dispatches: List[Dict[str, Any]] = []
+        gateway = await get_session_notification_gateway(db)
 
         def summaries_for(name: str, is_section: bool) -> List[str]:
             output = []
@@ -468,85 +567,290 @@ class TargetedTimetableNotificationAgent:
                     output.append(change.human_summary)
             return list(dict.fromkeys(output))
 
+        planned_targets: List[Dict[str, Any]] = []
         for section_name in section_names:
             section = sections_by_name.get(section_name.upper())
             phone = getattr(section, "whatsapp_chat_id", None) if section else None
+            section_id = next(
+                (
+                    row.get("section_id")
+                    for row in change_set.after_entries + change_set.before_entries
+                    if str(row.get("section", "")).upper() == section_name.upper()
+                ),
+                None,
+            )
+            body = "Timetable update for your section:\n" + "\n".join(summaries_for(section_name, True))
+            filename = f"Timetable_{section_name.replace(' ', '_')}_V{change_set.version_id}.pdf"
+            skip_status = None
             if not phone or not str(phone).strip().endswith("@g.us"):
-                dispatches.append({"recipient_type": "SECTION", "recipient": section_name, "status": "SKIPPED_NO_VALID_WHATSAPP_GROUP_ID"})
-                continue
-            section_id = next((row.get("section_id") for row in change_set.after_entries + change_set.before_entries if str(row.get("section", "")).upper() == section_name.upper()), None)
-            if not section_id:
-                dispatches.append({"recipient_type": "SECTION", "recipient": section_name, "status": "FAILED_NO_SECTION_ID"})
-                continue
-            try:
-                content = await ExportService.generate_single_section_pdf(
-                    db, section_id=int(section_id), version_id=change_set.version_id
-                )
-                body = "Timetable update for your section:\n" + "\n".join(summaries_for(section_name, True))
-                result = await gateway.send_document(
-                    to_phone=phone, file_bytes=content,
-                    filename=f"Timetable_{section_name.replace(' ', '_')}_V{change_set.version_id}.pdf",
-                    caption=body,
-                )
-                dispatches.append({"recipient_type": "SECTION", "recipient": section_name, "phone": phone, "status": result.get("status"), "message_id": result.get("message_id"), "filename": f"Timetable_{section_name.replace(' ', '_')}_V{change_set.version_id}.pdf", "message": body})
-            except Exception as exc:
-                logger.exception("Section timetable notification failed for %s", section_name)
-                dispatches.append({"recipient_type": "SECTION", "recipient": section_name, "status": "FAILED", "error": str(exc)})
+                skip_status = "SKIPPED_NO_VALID_WHATSAPP_GROUP_ID"
+            elif not section_id:
+                skip_status = "FAILED_NO_SECTION_ID"
+            planned_targets.append({
+                "recipient_type": "SECTION",
+                "recipient": section_name,
+                "section_id": int(section_id) if section_id else None,
+                "phone": phone,
+                "filename": filename,
+                "message": body,
+                "skip_status": skip_status,
+            })
 
         for faculty_name in faculty_names:
             faculty = faculty_by_name.get(faculty_name.casefold())
+            body = "Your teaching timetable has changed:\n" + "\n".join(summaries_for(faculty_name, False))
             if faculty is None:
-                dispatches.append({"recipient_type": "FACULTY", "recipient": faculty_name, "status": "SKIPPED_NO_FACULTY_RECORD"})
+                planned_targets.append({
+                    "recipient_type": "FACULTY",
+                    "recipient": faculty_name,
+                    "faculty_id": None,
+                    "phone": None,
+                    "filename": None,
+                    "message": body,
+                    "skip_status": "SKIPPED_NO_FACULTY_RECORD",
+                })
                 continue
             phone = getattr(faculty, "phone", None)
+            filename = f"Timetable_{faculty.name.replace(' ', '_')}_V{change_set.version_id}.pdf"
+            skip_status = None
             if not phone or str(phone).strip().upper() == "N/A":
-                dispatches.append({"recipient_type": "FACULTY", "recipient": faculty_name, "status": "SKIPPED_NO_WHATSAPP_CONTACT"})
-                continue
-            try:
-                content = await ExportService.generate_single_faculty_pdf(
-                    db, faculty_id=faculty.id, version_id=change_set.version_id
-                )
-                body = "Your teaching timetable has changed:\n" + "\n".join(summaries_for(faculty_name, False))
-                filename = f"Timetable_{faculty.name.replace(' ', '_')}_V{change_set.version_id}.pdf"
-                result = await gateway.send_document(to_phone=phone, file_bytes=content, filename=filename, caption=body)
-                dispatches.append({"recipient_type": "FACULTY", "recipient": faculty.name, "phone": phone, "status": result.get("status"), "message_id": result.get("message_id"), "filename": filename, "message": body})
-            except Exception as exc:
-                logger.exception("Faculty timetable notification failed for %s", faculty_name)
-                dispatches.append({"recipient_type": "FACULTY", "recipient": faculty_name, "status": "FAILED", "error": str(exc)})
+                skip_status = "SKIPPED_NO_WHATSAPP_CONTACT"
+            planned_targets.append({
+                "recipient_type": "FACULTY",
+                "recipient": faculty.name,
+                "faculty_id": faculty.id,
+                "phone": phone,
+                "filename": filename,
+                "message": body,
+                "skip_status": skip_status,
+            })
 
-        accepted = {"DISPATCHED_WAHA", "SIMULATED", "DELIVERED"}
-        delivered = sum(1 for item in dispatches if item.get("status") in accepted)
-        failed = len(dispatches) - delivered
+        version_snapshot = await cls._build_version_snapshot(db, change_set.version_id)
         audit = NotificationDispatch(
             version_id=change_set.version_id,
+            version_snapshot=version_snapshot,
             trigger_source=change_set.trigger_source,
             change_summary=f"{len(changes)} slot changes; sections: {', '.join(section_names)}; faculty: {', '.join(faculty_names)}",
-            diff_json=[{"type": change.change_type, "section": change.section, "day": change.day, "period": change.period, "summary": change.human_summary} for change in changes],
+            diff_json=[
+                {
+                    "type": change.change_type,
+                    "section": change.section,
+                    "day": change.day,
+                    "period": change.period,
+                    "summary": change.human_summary,
+                }
+                for change in changes
+            ],
             affected_sections_json=section_names,
-            total_recipients=len(dispatches),
-            delivered_count=delivered,
-            failed_count=failed,
-            dispatch_completed_at=datetime.now(timezone.utc),
-            metadata_json={"change_set_id": change_set.id, "dispatches": dispatches},
+            total_recipients=len(planned_targets),
+            delivered_count=0,
+            failed_count=0,
+            dispatch_completed_at=None,
+            metadata_json={"change_set_id": change_set.id, "phase": "INTENT_RECORDED"},
         )
         db.add(audit)
         await db.flush()
-        for item in dispatches:
-            result = NotificationRecipient(
+
+        recipient_rows: List[NotificationRecipient] = []
+        intent_ts = datetime.now(timezone.utc).isoformat()
+        for target in planned_targets:
+            recipient_row = NotificationRecipient(
                 dispatch_id=audit.id,
-                stakeholder_type=item.get("recipient_type", "UNKNOWN"),
-                stakeholder_id=str(item.get("recipient", "")),
-                stakeholder_name=str(item.get("recipient", "")),
-                channel="WHATSAPP",
-                status="DELIVERED" if item.get("status") in accepted else "FAILED",
-                message_body=str(item.get("message") or "")[:2000],
-                delivery_proof={key: item.get(key) for key in ("status", "message_id", "filename", "phone") if item.get(key)},
-                error_detail=item.get("error") or (item.get("status") if item.get("status", "").startswith("SKIPPED") else None),
-                sent_at=datetime.now(timezone.utc) if item.get("status") in accepted else None,
+                stakeholder_type=target["recipient_type"],
+                stakeholder_id=str(target["recipient"]),
+                stakeholder_name=str(target["recipient"]),
+                channel=NotificationChannel.WHATSAPP,
+                status=NotificationStatus.PENDING,
+                message_body=str(target["message"] or "")[:2000],
+                delivery_proof={
+                    k: v
+                    for k, v in (
+                        ("intent_recorded_at", intent_ts),
+                        ("phone", target.get("phone")),
+                        ("filename", target.get("filename")),
+                    )
+                    if v
+                },
             )
-            db.add(result)
+            db.add(recipient_row)
+            recipient_rows.append(recipient_row)
+        await db.flush()
+
         change_set.dispatch_id = audit.id
-        change_set.status = "SENT" if delivered and not failed else ("PARTIAL" if delivered else "FAILED")
+        if getattr(change_set, "_persist_dispatch_link", False) and change_set.id is not None:
+            await db.execute(
+                text("UPDATE timetable_change_sets SET dispatch_id = :dispatch_id, updated_at = CURRENT_TIMESTAMP WHERE id = :id"),
+                {"dispatch_id": audit.id, "id": change_set.id},
+            )
+        # Commit durable PENDING intent rows before any external gateway call.
+        await db.commit()
+
+        delivered_statuses = {"DELIVERED"}
+        accepted_statuses = {"DISPATCHED_WAHA"}
+        simulated_statuses = {"DISPATCHED_SIMULATED", "SIMULATED"}
+        definite_failure_statuses = {"DELIVERY_FAILED", "FAILED", "REJECTED"}
+        dispatches: List[Dict[str, Any]] = []
+
+        for target, recipient_row in zip(planned_targets, recipient_rows):
+            skip_status = target.get("skip_status")
+            if skip_status:
+                item = {
+                    "recipient_type": target["recipient_type"],
+                    "recipient": target["recipient"],
+                    "status": skip_status,
+                }
+                recipient_row.status = NotificationStatus.FAILED
+                recipient_row.delivery_proof = {"status": skip_status}
+                recipient_row.error_detail = skip_status
+                dispatches.append(item)
+                await db.commit()
+                continue
+
+            try:
+                if target["recipient_type"] == "SECTION":
+                    content = await ExportService.generate_single_section_pdf(
+                        db, section_id=int(target["section_id"]), version_id=change_set.version_id
+                    )
+                else:
+                    content = await ExportService.generate_single_faculty_pdf(
+                        db, faculty_id=int(target["faculty_id"]), version_id=change_set.version_id
+                    )
+            except Exception as exc:
+                # A local artifact-generation failure happens before the provider
+                # side effect, so it is safe to record as a definite failure.
+                logger.exception(
+                    "%s timetable notification artifact generation failed for %s",
+                    target["recipient_type"],
+                    target["recipient"],
+                )
+                item = {
+                    "recipient_type": target["recipient_type"],
+                    "recipient": target["recipient"],
+                    "status": "FAILED",
+                    "error": str(exc),
+                }
+                recipient_row.status = NotificationStatus.FAILED
+                recipient_row.error_detail = str(exc)[:500]
+                recipient_row.delivery_proof = {"status": "FAILED", "phase": "ARTIFACT_GENERATION"}
+                dispatches.append(item)
+                await db.commit()
+                continue
+
+            try:
+                result = await gateway.send_document(
+                    to_phone=target["phone"],
+                    file_bytes=content,
+                    filename=target["filename"],
+                    caption=target["message"],
+                )
+                item = {
+                    "recipient_type": target["recipient_type"],
+                    "recipient": target["recipient"],
+                    "phone": target["phone"],
+                    "status": result.get("status"),
+                    "message_id": result.get("message_id"),
+                    "filename": target["filename"],
+                    "message": target["message"],
+                }
+            except Exception as exc:
+                logger.exception(
+                    "%s timetable notification provider outcome is unknown for %s",
+                    target["recipient_type"],
+                    target["recipient"],
+                )
+                item = {
+                    "recipient_type": target["recipient_type"],
+                    "recipient": target["recipient"],
+                    "status": "OUTCOME_UNKNOWN",
+                    "error": str(exc),
+                }
+
+            result_status = str(item.get("status") or "")
+            is_delivered = result_status in delivered_statuses
+            is_accepted = result_status in accepted_statuses
+            is_simulated = result_status in simulated_statuses
+            is_unknown = result_status == "OUTCOME_UNKNOWN" or (
+                not is_delivered
+                and not is_accepted
+                and not is_simulated
+                and result_status not in definite_failure_statuses
+            )
+            if is_delivered:
+                recipient_row.status = NotificationStatus.DELIVERED
+            elif is_simulated:
+                recipient_row.status = NotificationStatus.SIMULATED
+            elif is_unknown or is_accepted:
+                # Keep the durable intent pending so the change set remains
+                # reconcilable and cannot be resent blindly. Provider acceptance
+                # is not proof that the recipient received the document.
+                recipient_row.status = NotificationStatus.PENDING
+            else:
+                recipient_row.status = NotificationStatus.FAILED
+            recipient_row.delivery_proof = {
+                key: item.get(key)
+                for key in ("status", "message_id", "filename", "phone")
+                if item.get(key)
+            }
+            if is_unknown:
+                recipient_row.delivery_proof = {
+                    **dict(recipient_row.delivery_proof or {}),
+                    "outcome_unknown": True,
+                }
+            elif is_accepted:
+                recipient_row.delivery_proof = {
+                    **dict(recipient_row.delivery_proof or {}),
+                    "provider_accepted": True,
+                    "delivery_confirmed": False,
+                }
+            recipient_row.error_detail = (
+                item.get("error") or "Console simulation; no message was sent."
+                if is_simulated
+                else item.get("error")
+                or (
+                    "Provider outcome unknown; reconcile before retry."
+                    if is_unknown
+                    else "Provider accepted the request; delivery is unconfirmed. Reconcile before retry."
+                    if is_accepted
+                    else None
+                )
+                or (item.get("status") if result_status.startswith("SKIPPED") else None)
+            )
+            recipient_row.sent_at = datetime.now(timezone.utc) if is_delivered else None
+            dispatches.append(item)
+            await db.commit()
+
+        delivered = sum(1 for item in dispatches if item.get("status") in delivered_statuses)
+        accepted = sum(1 for item in dispatches if item.get("status") in accepted_statuses)
+        simulated = sum(1 for item in dispatches if item.get("status") in simulated_statuses)
+        pending = sum(1 for row in recipient_rows if row.status == NotificationStatus.PENDING)
+        failed = sum(1 for row in recipient_rows if row.status == NotificationStatus.FAILED)
+        audit.delivered_count = delivered
+        audit.failed_count = failed
+        audit.dispatch_completed_at = None if pending else datetime.now(timezone.utc)
+        audit.metadata_json = {
+            "change_set_id": change_set.id,
+            "phase": (
+                "OUTCOME_UNKNOWN"
+                if any(item.get("status") == "OUTCOME_UNKNOWN" for item in dispatches)
+                else "DELIVERY_UNCONFIRMED"
+                if accepted
+                else "COMPLETED"
+            ),
+            "accepted_count": accepted,
+            "pending_count": pending,
+            "simulated_count": simulated,
+            "dispatches": dispatches,
+        }
+        if pending:
+            change_set.status = "PROCESSING"
+        elif delivered == len(dispatches) and dispatches:
+            change_set.status = "SENT"
+        elif simulated == len(dispatches) and dispatches:
+            change_set.status = "SIMULATED"
+        elif delivered or simulated:
+            change_set.status = "PARTIAL"
+        else:
+            change_set.status = "FAILED"
         await db.commit()
         return {
             "status": change_set.status,
@@ -557,6 +861,11 @@ class TargetedTimetableNotificationAgent:
             "sections": section_names,
             "faculty": faculty_names,
             "delivered_count": delivered,
+            "accepted_count": accepted,
+            "simulated_count": simulated,
             "failed_count": failed,
+            "pending_count": pending,
+            "outcome_unknown": any(item.get("status") == "OUTCOME_UNKNOWN" for item in dispatches),
+            "delivery_confirmation_pending": accepted > 0,
             "dispatches": dispatches,
         }

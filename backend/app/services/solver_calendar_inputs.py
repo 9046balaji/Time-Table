@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import time
 from types import SimpleNamespace
@@ -50,7 +50,7 @@ def validate_legacy_solver_time_slots(rows: Any) -> set[tuple[str, int]]:
             raise InvalidSolverCalendar(f"Solver time-slot row {index} has an invalid period")
         try:
             period = int(raw_period)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise InvalidSolverCalendar(f"Solver time-slot row {index} has an invalid period") from exc
         if str(raw_period).strip() not in {str(period), f"{period}.0"} or not 1 <= period <= 8:
             raise InvalidSolverCalendar(
@@ -101,7 +101,7 @@ def build_solver_calendar_inputs(institution: Any, rows: Sequence[Any]) -> Solve
         raise InvalidSolverCalendar("Institution daily_periods must be a positive integer")
     try:
         periods = int(periods_per_day)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise InvalidSolverCalendar("Institution daily_periods must be a positive integer") from exc
     if periods < 1 or periods > 8 or str(periods_per_day).strip() not in {str(periods), f"{periods}.0"}:
         raise InvalidSolverCalendar("The legacy CP-SAT slot model supports 1–8 periods per teaching day")
@@ -128,10 +128,14 @@ def build_solver_calendar_inputs(institution: Any, rows: Sequence[Any]) -> Solve
             continue
         try:
             period = int(raw_period)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             raise InvalidSolverCalendar("Time slot periods must be integers") from exc
         if str(raw_period).strip() not in {str(period), f"{period}.0"}:
             raise InvalidSolverCalendar("Time slot periods must be exact integers")
+        if int(getattr(row, "coordinate_span", 1) or 1) != 1:
+            raise InvalidSolverCalendar(
+                "Composite calendar coordinates require the dynamic solver calendar path"
+            )
         coordinate = (day, period)
         if coordinate not in expected:
             raise InvalidSolverCalendar(f"Time slot {coordinate!r} is outside the institution calendar")
@@ -170,9 +174,20 @@ def build_solver_calendar_inputs(institution: Any, rows: Sequence[Any]) -> Solve
     solver_rows = [
         {
             "id": by_coordinate[(day, period)].id,
+            "shift_id": str(getattr(by_coordinate[(day, period)], "shift_id", None) or "REGULAR").strip().upper(),
             "day": day,
             "period": period,
             "slot_name": getattr(by_coordinate[(day, period)], "slot_label", None) or f"P{period}",
+            "start_time": by_coordinate[(day, period)].start_time.strftime("%H:%M"),
+            "end_time": by_coordinate[(day, period)].end_time.strftime("%H:%M"),
+            "duration_minutes": int((
+                by_coordinate[(day, period)].end_time.hour * 60
+                + by_coordinate[(day, period)].end_time.minute
+            ) - (
+                by_coordinate[(day, period)].start_time.hour * 60
+                + by_coordinate[(day, period)].start_time.minute
+            )),
+            "coordinate_span": int(getattr(by_coordinate[(day, period)], "coordinate_span", 1) or 1),
             "is_blocked": bool(getattr(by_coordinate[(day, period)], "is_blocked", False)),
         }
         for day in days
@@ -181,9 +196,17 @@ def build_solver_calendar_inputs(institution: Any, rows: Sequence[Any]) -> Solve
     blocked_intervals = [
         {
             "id": row.id,
+            "shift_id": str(getattr(row, "shift_id", None) or "REGULAR").strip().upper(),
             "day": _DAY_ALIASES.get(str(row.day).strip().upper(), str(row.day).strip().upper()),
             "period": None,
             "slot_name": str(row.slot_label).strip(),
+            "start_time": row.start_time.strftime("%H:%M"),
+            "end_time": row.end_time.strftime("%H:%M"),
+            "duration_minutes": int(
+                row.end_time.hour * 60 + row.end_time.minute
+                - row.start_time.hour * 60 - row.start_time.minute
+            ),
+            "interval_type": _decode_interval_type(row),
             "is_blocked": True,
         }
         for row in break_rows
@@ -228,14 +251,15 @@ def build_synthetic_solver_time_slots(
     return build_solver_calendar_inputs(institution, rows).teaching_slots
 
 
-async def load_tenant_solver_calendar(
+async def load_tenant_solver_calendar_inputs(
     session: Any,
     institution_id: int,
     *,
     shift_id: str | None = None,
+    academic_year_id: int | None = None,
     allow_dynamic: bool = False,
-) -> list[dict[str, Any]]:
-    """Load and validate only the persisted calendar for an explicit tenant."""
+) -> SolverCalendarInputs:
+    """Load both teaching slots and breaks from one scoped tenant calendar."""
     from sqlalchemy import select
     from app.models.institution import Institution
     from app.models.institution_config import InstitutionPeriodConfig
@@ -252,32 +276,104 @@ async def load_tenant_solver_calendar(
 
     if allow_dynamic:
         pc_stmt = select(InstitutionPeriodConfig).where(InstitutionPeriodConfig.institution_id == institution_id)
+        if academic_year_id is not None:
+            pc_stmt = pc_stmt.where(
+                (InstitutionPeriodConfig.academic_year_id == academic_year_id)
+                | InstitutionPeriodConfig.academic_year_id.is_(None)
+            )
         if shift_id:
             pc_stmt = pc_stmt.where(InstitutionPeriodConfig.shift_id == shift_id.strip().upper())
         pc_rows = (
             await session.execute(pc_stmt.order_by(InstitutionPeriodConfig.day, InstitutionPeriodConfig.period, InstitutionPeriodConfig.start_time))
         ).scalars().all()
+        if academic_year_id is not None:
+            configured_year_shifts = {
+                row.shift_id for row in pc_rows if row.academic_year_id == academic_year_id
+            }
+            pc_rows = [
+                row for row in pc_rows
+                if row.academic_year_id == academic_year_id
+                or row.shift_id not in configured_year_shifts
+            ]
         if pc_rows:
-            return build_dynamic_timegrid_inputs(institution, pc_rows, shift_id=shift_id).teaching_slots
+            scoped_rows = [
+                row for row in pc_rows
+                if not shift_id or str(row.shift_id).strip().upper() == shift_id.strip().upper()
+            ]
+            day_rank = {day: idx for idx, day in enumerate(ALL_WEEKDAYS)}
+            calendar_days = sorted(
+                {str(row.day).strip().upper() for row in scoped_rows},
+                key=lambda day: day_rank.get(day, len(day_rank)),
+            )
+            return build_dynamic_timegrid_inputs(
+                institution,
+                pc_rows,
+                shift_id=shift_id,
+                working_days=calendar_days or None,
+            )
 
-    rows = (await session.execute(select(TimeSlot).where(
-        TimeSlot.institution_id == institution_id,
-    ).order_by(TimeSlot.day, TimeSlot.period, TimeSlot.start_time))).scalars().all()
+    slot_stmt = select(TimeSlot).where(TimeSlot.institution_id == institution_id)
+    if academic_year_id is not None:
+        normalized_shift = str(shift_id or "REGULAR").strip().upper()
+        slot_stmt = slot_stmt.where(
+            TimeSlot.academic_year_id == academic_year_id,
+            TimeSlot.shift_code == normalized_shift,
+        )
+        rows = (await session.execute(slot_stmt.order_by(TimeSlot.day, TimeSlot.period, TimeSlot.start_time))).scalars().all()
+        # Legacy global calendars are a safe compatibility fallback only for
+        # REGULAR and only when this year has no materialized calendar rows.
+        if not rows and normalized_shift == "REGULAR":
+            rows = (await session.execute(select(TimeSlot).where(
+                TimeSlot.institution_id == institution_id,
+                TimeSlot.academic_year_id.is_(None),
+                TimeSlot.shift_code == "REGULAR",
+            ).order_by(TimeSlot.day, TimeSlot.period, TimeSlot.start_time))).scalars().all()
+    else:
+        rows = (await session.execute(select(TimeSlot).where(
+            TimeSlot.institution_id == institution_id,
+            TimeSlot.academic_year_id.is_(None),
+            TimeSlot.shift_code == "REGULAR",
+        ).order_by(TimeSlot.day, TimeSlot.period, TimeSlot.start_time))).scalars().all()
+    for row in rows:
+        # The dynamic calendar adapter uses the config model's `shift_id` name.
+        row.shift_id = row.shift_code
     if not rows:
         raise InvalidSolverCalendar("The authenticated institution has no persisted teaching calendar")
     if allow_dynamic:
-        return build_dynamic_timegrid_inputs(institution, rows, shift_id=shift_id).teaching_slots
-    return build_solver_calendar_inputs(institution, rows).teaching_slots
+        return build_dynamic_timegrid_inputs(institution, rows, shift_id=shift_id)
+    return build_solver_calendar_inputs(institution, rows)
+
+
+async def load_tenant_solver_calendar(
+    session: Any,
+    institution_id: int,
+    *,
+    shift_id: str | None = None,
+    academic_year_id: int | None = None,
+    allow_dynamic: bool = False,
+) -> list[dict[str, Any]]:
+    """Compatibility helper returning the teaching slots for one calendar."""
+    return (await load_tenant_solver_calendar_inputs(
+        session,
+        institution_id,
+        shift_id=shift_id,
+        academic_year_id=academic_year_id,
+        allow_dynamic=allow_dynamic,
+    )).teaching_slots
 
 
 def _decode_interval_type(row: Any) -> str:
     raw_reason = str(getattr(row, "block_reason", "") or "").strip()
     if ":" in raw_reason:
         prefix = raw_reason.split(":", 1)[0].strip().upper()
-        if prefix in {"TEACHING_PERIOD", "INSTITUTIONAL_BREAK", "MEAL_INTERVAL", "PRAYER_INTERVAL", "ASSEMBLY_INTERVAL"}:
+        if prefix in {"TEACHING_PERIOD", "TRANSITION", "INSTITUTIONAL_BREAK", "MEAL_INTERVAL", "PRAYER_INTERVAL", "ASSEMBLY_INTERVAL"}:
             return prefix
+    if raw_reason.upper() == "TRANSITION":
+        return "TRANSITION"
     if getattr(row, "is_blocked", False):
         label_up = (str(getattr(row, "slot_label", "") or "") + " " + raw_reason).upper()
+        if "TRANSITION" in label_up:
+            return "TRANSITION"
         if any(k in label_up for k in ("LUNCH", "MEAL", "DINNER")):
             return "MEAL_INTERVAL"
         if any(k in label_up for k in ("PRAYER", "JUMMAH", "DHUHR")):
@@ -295,7 +391,7 @@ def build_dynamic_timegrid_inputs(
     shift_id: str | None = None,
     working_days: Sequence[str] | None = None,
 ) -> SolverCalendarInputs:
-    """Translate arbitrary multi-day (MON..SUN), variable-period (1..16), multi-shift calendars."""
+    """Translate one arbitrary multi-day (MON..SUN), variable-period (1..16) shift calendar."""
     raw_days = working_days if working_days is not None else getattr(institution, "working_days", None)
     if isinstance(raw_days, str):
         try:
@@ -310,9 +406,18 @@ def build_dynamic_timegrid_inputs(
         days = SOLVER_DAY_ORDER
 
     target_shift = shift_id.strip().upper() if shift_id else None
+    row_shifts = {
+        str(getattr(row, "shift_id", None) or "REGULAR").strip().upper()
+        for row in rows
+    }
+    if target_shift is None and len(row_shifts) > 1:
+        raise InvalidSolverCalendar(
+            "Calendar contains multiple shifts; select one shift before building a solver domain"
+        )
     teaching_slots: list[dict[str, Any]] = []
     blocked_intervals: list[dict[str, Any]] = []
     seen_coords: set[tuple[str, str, int]] = set()
+    logical_coords: set[tuple[str, str, int]] = set()
     by_day_shift: dict[tuple[str, str], list[tuple[int, int, str]]] = {}
 
     for row in rows:
@@ -346,9 +451,29 @@ def build_dynamic_timegrid_inputs(
         elif isinstance(raw_period, bool):
             raise InvalidSolverCalendar("Period must be an integer")
         else:
-            is_non_teaching_period = int(raw_period) <= 0
+            try:
+                parsed_period = int(raw_period)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise InvalidSolverCalendar("Period must be an integer") from exc
+            # int(1.5) silently truncates to 1. A malformed calendar must fail
+            # closed instead of aliasing a different teaching coordinate.
+            if isinstance(raw_period, str):
+                if raw_period.strip() not in {str(parsed_period), f"{parsed_period}.0"}:
+                    raise InvalidSolverCalendar("Period must be an integer")
+            elif raw_period != parsed_period:
+                raise InvalidSolverCalendar("Period must be an integer")
+            if parsed_period < 0 and not is_blocked:
+                raise InvalidSolverCalendar("Negative periods are reserved for explicitly blocked intervals")
+            # The calendar generator uses distinct negative period keys for
+            # multiple breaks on one day because the persisted coordinate is
+            # unique. They are storage identities only, never solver periods.
+            is_non_teaching_period = parsed_period <= 0
 
         if is_non_teaching_period:
+            if not is_blocked or not str(getattr(row, "slot_label", "") or "").strip():
+                raise InvalidSolverCalendar(
+                    "Non-teaching calendar intervals require a label and must be marked blocked"
+                )
             blocked_intervals.append({
                 "id": getattr(row, "id", None),
                 "shift_id": row_shift,
@@ -365,12 +490,31 @@ def build_dynamic_timegrid_inputs(
             })
             continue
 
-        period = int(raw_period)
+        period = parsed_period
         if not 1 <= period <= 16:
             raise InvalidSolverCalendar(f"Dynamic calendar supports periods 1-16; got {period} on {day}")
+        raw_coordinate_span = getattr(row, "coordinate_span", 1)
+        if isinstance(raw_coordinate_span, bool):
+            raise InvalidSolverCalendar("Coordinate span must be an integer from 1 to 16")
+        try:
+            coordinate_span = int(raw_coordinate_span or 1)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise InvalidSolverCalendar("Coordinate span must be an integer from 1 to 16") from exc
+        if str(raw_coordinate_span).strip() not in {str(coordinate_span), f"{coordinate_span}.0"} or not 1 <= coordinate_span <= 16:
+            raise InvalidSolverCalendar("Coordinate span must be an integer from 1 to 16")
+        if period + coordinate_span - 1 > 16:
+            raise InvalidSolverCalendar(f"Coordinate span at {day} P{period} exceeds P16")
         coord = (row_shift, day, period)
         if coord in seen_coords:
             raise InvalidSolverCalendar(f"Duplicate period coordinate {coord}")
+        span_coords = {
+            (row_shift, day, occupied_period)
+            for occupied_period in range(period, period + coordinate_span)
+        }
+        overlap = span_coords & logical_coords
+        if overlap:
+            raise InvalidSolverCalendar(f"Overlapping logical teaching coordinates: {sorted(overlap)}")
+        logical_coords.update(span_coords)
         seen_coords.add(coord)
 
         payload = {
@@ -385,6 +529,7 @@ def build_dynamic_timegrid_inputs(
             "start_minutes": start_min,
             "end_minutes": end_min,
             "duration_minutes": end_min - start_min,
+            "coordinate_span": coordinate_span,
             "is_blocked": is_blocked,
         }
         if is_blocked:
@@ -398,3 +543,69 @@ def build_dynamic_timegrid_inputs(
     teaching_slots.sort(key=lambda item: (item["shift_id"], day_rank.get(item["day"], 99), item["period"]))
     blocked_intervals.sort(key=lambda item: (item["shift_id"], day_rank.get(item["day"], 99), item["start_minutes"]))
     return SolverCalendarInputs(teaching_slots=teaching_slots, blocked_intervals=blocked_intervals)
+
+
+def build_dynamic_multi_shift_timegrid_inputs(
+    institution: Any,
+    rows: Sequence[Any],
+    *,
+    shift_codes: Sequence[str],
+    working_days_by_shift: Mapping[str, Sequence[str]] | None = None,
+) -> SolverCalendarInputs:
+    """Build independent dynamic topologies and combine them without aliasing coordinates.
+
+    The result retains ``shift_id`` on every teaching and blocked interval. A
+    caller must still use a solver that honors that dimension for section
+    domains, lab topology, persistence and export.
+    """
+    normalized_shifts = [str(code or "").strip().upper() for code in shift_codes]
+    if not normalized_shifts or any(not code or len(code) > 20 for code in normalized_shifts):
+        raise InvalidSolverCalendar("At least one valid shift code is required")
+    if len(set(normalized_shifts)) != len(normalized_shifts):
+        raise InvalidSolverCalendar("Shift codes must be unique after normalization")
+    if working_days_by_shift is not None:
+        normalized_days = {
+            str(code or "").strip().upper(): days
+            for code, days in working_days_by_shift.items()
+        }
+        if set(normalized_days) != set(normalized_shifts):
+            raise InvalidSolverCalendar("Working-day settings must be provided for exactly the selected shifts")
+    else:
+        normalized_days = {}
+
+    teaching: list[dict[str, Any]] = []
+    blocked: list[dict[str, Any]] = []
+    ids_by_shift: dict[Any, str] = {}
+    for shift in normalized_shifts:
+        scoped_rows = [
+            row for row in rows
+            if str(getattr(row, "shift_id", None) or "REGULAR").strip().upper() == shift
+        ]
+        if not scoped_rows:
+            raise InvalidSolverCalendar(f"Shift {shift} has no calendar rows")
+        calendar = build_dynamic_timegrid_inputs(
+            institution,
+            scoped_rows,
+            shift_id=shift,
+            working_days=normalized_days.get(shift),
+        )
+        for row in [*calendar.teaching_slots, *calendar.blocked_intervals]:
+            row_id = row.get("id")
+            if row_id is None:
+                raise InvalidSolverCalendar(f"Shift {shift} calendar row has no stable slot ID")
+            try:
+                previous_shift = ids_by_shift.get(row_id)
+            except TypeError as exc:
+                raise InvalidSolverCalendar(f"Shift {shift} calendar row has an invalid slot ID") from exc
+            if row_id in ids_by_shift:
+                raise InvalidSolverCalendar(
+                    f"Calendar row ID {row_id!r} is reused by shifts {previous_shift} and {shift}"
+                )
+            ids_by_shift[row_id] = shift
+        teaching.extend(calendar.teaching_slots)
+        blocked.extend(calendar.blocked_intervals)
+
+    day_order = {day: index for index, day in enumerate(ALL_WEEKDAYS)}
+    teaching.sort(key=lambda row: (row["shift_id"], day_order.get(row["day"], 99), row["period"]))
+    blocked.sort(key=lambda row: (row["shift_id"], day_order.get(row["day"], 99), row["start_minutes"]))
+    return SolverCalendarInputs(teaching_slots=teaching, blocked_intervals=blocked)

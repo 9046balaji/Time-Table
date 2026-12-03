@@ -5,10 +5,12 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { analyticsApi, timetableApi, getApiBaseUrl } from '@/lib/api';
+import { formatApiError, formatVersionCalendarError } from '@/lib/api-errors';
 import { AnalyticsHeader, AnalyticsTab } from '@/components/analytics/AnalyticsHeader';
 import { getSavedState, saveState, saveActiveVersion, getActiveVersion } from '@/lib/persistence';
 import { sortVersionsByOrder, pickDefaultVersion } from '@/lib/versionSort';
 import { MetricRibbon } from '@/components/analytics/MetricRibbon';
+import { AuditHistoryPanel, type AuditHistoryStatus } from '@/components/analytics/AuditHistoryPanel';
 import { isAnalyticsTab } from '@/lib/analyticsTypes';
 import type { AnalyticsDashboardPayload } from '@/lib/analyticsTypes';
 import type { AnalyticsAuditHistory, AnalyticsVersionComparison } from '@/lib/analyticsTypes';
@@ -172,6 +174,7 @@ export default function AnalyticsPage() {
   const [clashDetails, setClashDetails] = useState<ClashDetailEvidence[]>([]);
   const [validationStatus, setValidationStatus] = useState<'loading' | 'available' | 'unavailable' | 'empty'>('loading');
   const [auditHistory, setAuditHistory] = useState<AnalyticsAuditHistory | null>(null);
+  const [auditHistoryStatus, setAuditHistoryStatus] = useState<AuditHistoryStatus>('loading');
   const [auditBusy, setAuditBusy] = useState(false);
   const [auditMessage, setAuditMessage] = useState<string | null>(null);
   const [compareVersionId, setCompareVersionId] = useState<number | undefined>(undefined);
@@ -229,6 +232,7 @@ export default function AnalyticsPage() {
     setClashDistribution([]);
     setClashDetails([]);
     setAuditHistory(null);
+    setAuditHistoryStatus('loading');
     setAuditMessage(null);
     setComparison(null);
     setValidationStatus('loading');
@@ -253,9 +257,17 @@ export default function AnalyticsPage() {
     setClashDistribution([]);
     setClashDetails([]);
     setAuditHistory(null);
+    setAuditHistoryStatus('loading');
     setAuditMessage(null);
     setValidationStatus('loading');
     try {
+      // The validation report is independent of the aggregate response. Start
+      // both requests together so the main loading state is gated by the
+      // slower request rather than their combined latency.
+      const apiBase = getApiBaseUrl();
+      const validationReportPromise = authenticatedFetch(`${apiBase}/api/v1/validate/report/${requestedVersion}`)
+        .then(async (response) => response.ok ? await response.json() as unknown : null)
+        .catch(() => null);
       const res = await analyticsApi.getFull(requestedVersion, nocache);
       const data = res.data;
       if (requestId === requestSequence.current) {
@@ -276,10 +288,16 @@ export default function AnalyticsPage() {
 
       void analyticsApi.getAuditHistory(requestedVersion)
         .then((history) => {
-          if (requestId === requestSequence.current) setAuditHistory(history.data);
+          if (requestId === requestSequence.current) {
+            setAuditHistory(history.data);
+            setAuditHistoryStatus(history.data.latest || history.data.runs.length > 0 ? 'available' : 'empty');
+          }
         })
         .catch(() => {
-          if (requestId === requestSequence.current) setAuditHistory({ latest: null, runs: [] });
+          if (requestId === requestSequence.current) {
+            setAuditHistory(null);
+            setAuditHistoryStatus('unavailable');
+          }
         });
 
       void authenticatedFetch(`${getApiBaseUrl()}/api/v1/telemetry/metrics`)
@@ -297,32 +315,26 @@ export default function AnalyticsPage() {
           if (requestId === requestSequence.current) setFullRequestMetric(null);
         });
 
-      // Fetch clash distribution for solver tab
+      // Fetch clash distribution for solver tab; this has been running beside
+      // the aggregate request above.
+      const report: unknown = await validationReportPromise;
       if (requestId === requestSequence.current) {
-        const apiBase = getApiBaseUrl();
-        try {
-          const response = await authenticatedFetch(`${apiBase}/api/v1/validate/report/${requestedVersion}`);
-          if (response.ok) {
-            const report: unknown = await response.json();
-            if (requestId === requestSequence.current && report && typeof report === 'object' && 'clash_distribution' in report && Array.isArray(report.clash_distribution)) {
-              const isEmpty = 'status' in report && report.status === 'EMPTY';
-              setClashDistribution(isEmpty ? [] : report.clash_distribution.filter(isClashDistribution));
-              if ('details' in report && Array.isArray(report.details)) setClashDetails(report.details.filter(isClashDetail));
-              setValidationStatus(isEmpty ? 'empty' : 'available');
-            } else if (requestId === requestSequence.current) {
-              setValidationStatus('unavailable');
-            }
-          } else if (requestId === requestSequence.current) {
-            setValidationStatus('unavailable');
-          }
-        } catch {
-          if (requestId === requestSequence.current) setValidationStatus('unavailable');
+        if (report && typeof report === 'object' && 'clash_distribution' in report && Array.isArray(report.clash_distribution)) {
+          const isEmpty = 'status' in report && report.status === 'EMPTY';
+          setClashDistribution(isEmpty ? [] : report.clash_distribution.filter(isClashDistribution));
+          if ('details' in report && Array.isArray(report.details)) setClashDetails(report.details.filter(isClashDetail));
+          setValidationStatus(isEmpty ? 'empty' : 'available');
+        } else {
+          setValidationStatus('unavailable');
         }
       }
     } catch (err: unknown) {
       if (requestId !== requestSequence.current) return;
       console.error('Failed to load analytical observatory records:', err);
-      setError('Failed to aggregate real-time analytical records from database.');
+      setError(formatVersionCalendarError(
+        formatApiError(err, 'Failed to aggregate real-time analytical records from database.'),
+        'analytics',
+      ));
       setValidationStatus('unavailable');
     } finally {
       if (requestId === requestSequence.current) setLoading(false);
@@ -336,10 +348,19 @@ export default function AnalyticsPage() {
     setAuditMessage(null);
     try {
       await analyticsApi.createAuditRun(auditVersion);
-      const history = await analyticsApi.getAuditHistory(auditVersion);
-      if (selectedVersionId === auditVersion) {
-        setAuditHistory(history.data);
-        setAuditMessage('Audit evidence saved. Review rule coverage before interpreting its findings.');
+      try {
+        const history = await analyticsApi.getAuditHistory(auditVersion);
+        if (selectedVersionId === auditVersion) {
+          setAuditHistory(history.data);
+          setAuditHistoryStatus(history.data.latest || history.data.runs.length > 0 ? 'available' : 'empty');
+          setAuditMessage('Audit evidence saved. Review rule coverage before interpreting its findings.');
+        }
+      } catch {
+        if (selectedVersionId === auditVersion) {
+          setAuditHistory(null);
+          setAuditHistoryStatus('unavailable');
+          setAuditMessage('Audit evidence was saved, but its history could not be loaded.');
+        }
       }
     } catch (err: unknown) {
       console.error('Could not persist analytics audit evidence:', err);
@@ -569,7 +590,7 @@ export default function AnalyticsPage() {
                 <li className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><span className="block text-[#64748d] dark:text-[#8a8f98]">Faculty assignments without a resolved instructor</span><strong className="mt-1 block text-[#0d253d] dark:text-[#f7f8f8]">{facultyData?.faculty_assignment_coverage.unassigned_teaching_entries ?? 'Not measured'}</strong></li>
                 <li className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><span className="block text-[#64748d] dark:text-[#8a8f98]">Sections missing approved quota targets</span><strong className="mt-1 block text-[#0d253d] dark:text-[#f7f8f8]">{curriculumData ? curriculumData.section_quota_tracker.filter((item) => item.target_quota == null).length : 'Not measured'}</strong></li>
                 <li className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><span className="block text-[#64748d] dark:text-[#8a8f98]">Unavailable venues excluded from occupancy</span><strong className="mt-1 block text-[#0d253d] dark:text-[#f7f8f8]">{spaceData?.unavailable_venues ?? 'Not measured'}</strong></li>
-                <li className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><span className="block text-[#64748d] dark:text-[#8a8f98]">Latest saved audit coverage</span><strong className="mt-1 block text-[#0d253d] dark:text-[#f7f8f8]">{auditHistory?.latest ? `${auditHistory.latest.status}; ${auditHistory.latest.rule_coverage.evaluated.length}/${auditHistory.latest.rule_coverage.required.length} rules` : 'No saved audit'}</strong></li>
+                <li className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><span className="block text-[#64748d] dark:text-[#8a8f98]">Latest saved audit coverage</span><strong className="mt-1 block text-[#0d253d] dark:text-[#f7f8f8]">{auditHistory?.latest ? `${auditHistory.latest.status}; ${auditHistory.latest.rule_coverage.evaluated.length}/${auditHistory.latest.rule_coverage.required.length} rules` : auditHistoryStatus === 'empty' ? 'No saved audit' : auditHistoryStatus === 'unavailable' ? 'History unavailable' : 'Loading audit history…'}</strong></li>
                 <li className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><span className="block text-[#64748d] dark:text-[#8a8f98]">Analytics API /full ({fullRequestMetric?.scope === 'shared_redis_rolling_7d' ? 'shared 7-day' : fullRequestMetric ? 'process-local fallback' : 'telemetry'})</span><strong className="mt-1 block text-[#0d253d] dark:text-[#f7f8f8]">{fullRequestMetric ? `p50 ${fullRequestMetric.latency_ms_p50} ms · p95 ${fullRequestMetric.latency_ms_p95} ms` : 'No samples recorded'}</strong><span className="mt-1 block text-[#64748d] dark:text-[#8a8f98]">{fullRequestMetric ? `${fullRequestMetric.rolling_sample_count} samples · ${fullRequestMetric.percentile_method === 'fixed_histogram_bucket_upper_bound' ? 'histogram bucket estimates' : 'exact local sample percentiles'} · ${Math.round(fullRequestMetric.response_bytes_mean / 1024)} KB average response · ${fullRequestMetric.database_queries_mean ?? '—'} DB queries/request · ${fullRequestMetric.cache_hit_rate == null ? 'cache not sampled' : `${Math.round(fullRequestMetric.cache_hit_rate * 100)}% cache hits`}` : 'Telemetry is unavailable or no requests have been sampled yet'}</span></li>
               </ul>
               <p className="mt-3 border-t border-[#e3e8ee] dark:border-[#23252a] pt-3 text-xs text-[#64748d] dark:text-[#8a8f98]">
@@ -1031,17 +1052,7 @@ export default function AnalyticsPage() {
               </button>
             </div>
             {auditMessage && <p role="status" className="mt-3 text-xs text-[#64748d] dark:text-[#8a8f98]">{auditMessage}</p>}
-            {auditHistory?.latest ? (
-              <div className="mt-3 grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
-                <div className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><span className="block text-[#64748d] dark:text-[#8a8f98]">Latest status</span><strong className="mt-1 block text-[#0d253d] dark:text-[#f7f8f8]">{auditHistory.latest.status.toUpperCase()}</strong></div>
-                <div className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><span className="block text-[#64748d] dark:text-[#8a8f98]">Rule coverage</span><strong className="mt-1 block text-[#0d253d] dark:text-[#f7f8f8]">{auditHistory.latest.rule_coverage.evaluated.length}/{auditHistory.latest.rule_coverage.required.length} required rules</strong></div>
-                <div className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><span className="block text-[#64748d] dark:text-[#8a8f98]">Hard findings</span><strong className="mt-1 block text-[#0d253d] dark:text-[#f7f8f8]">{auditHistory.latest.summary.hard_violations ?? 'Not measured'}</strong></div>
-                <div className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><span className="block text-[#64748d] dark:text-[#8a8f98]">Evidence SHA-256</span><code className="mt-1 block truncate text-[#0d253d] dark:text-[#f7f8f8]" title={auditHistory.latest.evidence_sha256}>{auditHistory.latest.evidence_sha256.slice(0, 16)}…</code></div>
-              </div>
-            ) : (
-              <p className="mt-3 rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3 text-xs text-[#64748d] dark:text-[#8a8f98]">{auditHistory ? 'No persisted audit exists for this version yet.' : 'Loading audit history…'}</p>
-            )}
-            {auditHistory && auditHistory.runs.length > 1 && <p className="mt-2 text-xs text-[#64748d] dark:text-[#8a8f98]">{auditHistory.runs.length} recent audit runs are retained for this version.</p>}
+            <AuditHistoryPanel history={auditHistory} status={auditHistoryStatus} />
           </section>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

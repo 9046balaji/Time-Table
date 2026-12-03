@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date
+from datetime import date, time
 import io
 import json
 from types import SimpleNamespace
@@ -11,8 +11,9 @@ from typing import Any, Dict, List
 
 import openpyxl
 import pytest
+from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import get_current_user
@@ -21,6 +22,7 @@ from app.core.tenant_context import reset_current_institution_id, set_current_in
 from app.models.academic_year import AcademicYear
 from app.models.branch import Branch
 from app.models.department import Department
+from app.models.constraint_definition import ConstraintDefinition
 from app.models.faculty import Faculty
 from app.models.institution import Institution
 from app.models.institution_config import (
@@ -40,7 +42,12 @@ from app.services.export_service import ExportService
 from app.services.institution_service import InstitutionService
 from app.services.multi_campus_timegrid_service import MultiCampusTimeGridService
 from app.schemas.multi_campus import TimeGridPresetRequest
-from app.services.solver_calendar_inputs import build_dynamic_timegrid_inputs, load_tenant_solver_calendar
+from app.services.solver_calendar_inputs import (
+    build_dynamic_timegrid_inputs,
+    load_tenant_solver_calendar,
+    load_tenant_solver_calendar_inputs,
+)
+from app.services.wizard_generation_provenance import build_period_config_snapshot
 from backend.solver.conflict_checker import ConflictChecker
 from backend.solver.csat_solver import CPSATSolver, SolverConfig
 from backend.tasks.solver_tasks import _calendar_candidate_errors, _ga_available_coordinates
@@ -102,9 +109,7 @@ async def _provision_college_b_via_api(client: AsyncClient) -> Dict[str, Any]:
     created_data = create_resp.json()
     b_id = int(created_data["institution"]["id"])
 
-    bootstrap_resp = await client.post(
-        f"/api/v1/institutions/{b_id}/bootstrap",
-        json={
+    bootstrap_payload = {
             "department_code": "CSE",
             "department_name": "Computer Science",
             "branch_code": "CSE",
@@ -174,10 +179,24 @@ async def _provision_college_b_via_api(client: AsyncClient) -> Dict[str, Any]:
                 {"section_name": "B-CSE-B", "subject_code": "CS202", "lecture_slots": 3, "lecture_faculty_emp_id": "BF2"},
                 {"section_name": "B-CSE-B", "subject_code": "PE302", "lecture_slots": 2, "lecture_faculty_emp_id": "BF1"},
             ],
-        },
+        }
+    preview_resp = await client.post(
+        f"/api/v1/institutions/{b_id}/bootstrap/preview",
+        json=bootstrap_payload,
+    )
+    assert preview_resp.status_code == 200, preview_resp.text
+    preview_token = preview_resp.json()["preview_token"]
+    bootstrap_resp = await client.post(
+        f"/api/v1/institutions/{b_id}/bootstrap",
+        json={"payload": bootstrap_payload, "preview_token": preview_token},
     )
     assert bootstrap_resp.status_code == 200, bootstrap_resp.text
-    return {"b_id": b_id, "created": created_data, "bootstrap": bootstrap_resp.json()}
+    return {
+        "b_id": b_id,
+        "created": created_data,
+        "bootstrap": bootstrap_resp.json(),
+        "bootstrap_payload": bootstrap_payload,
+    }
 
 
 @pytest.mark.asyncio
@@ -239,7 +258,22 @@ async def test_super_admin_rbac_provisioning_and_cross_tenant_isolation(async_db
                 resp = await client.get(forbidden_path)
                 assert resp.status_code == 403, f"Expected 403 on {forbidden_path}, got {resp.status_code}"
 
-            cross_boot = await client.post("/api/v1/institutions/1/bootstrap", json={})
+            cross_boot = await client.post(
+                "/api/v1/institutions/1/bootstrap/preview",
+                json={
+                    "department_code": "ACSE",
+                    "department_name": "Advanced CSE",
+                    "branch_code": "AIML",
+                    "branch_name": "B.Tech AIML",
+                    "academic_year": 2026,
+                    "semester": 1,
+                    "academic_label": "2026-27",
+                    "campus_code": "MAIN",
+                    "campus_name": "Main Campus",
+                    "building_code": "NB",
+                    "building_name": "North Block",
+                },
+            )
             assert cross_boot.status_code == 403
     finally:
         app.dependency_overrides.clear()
@@ -289,25 +323,96 @@ async def test_readiness_score_progression_and_preflight_unsat_blocker(async_db_
             assert ready_json["graph_audit"]["is_feasible"] is True
             assert ready_json["blockers"] == []
 
+            # Readiness validates the solver's tenant-scoped constraint rows
+            # without consulting a process-wide worker cache.
+            await async_db_session.execute(insert(ConstraintDefinition).values(
+                institution_id=1,
+                code="SYNTH-FOREIGN-BAD",
+                name="Foreign unsupported constraint",
+                type="HARD",
+                category="CUSTOM",
+                weight=100,
+                default_weight=100,
+                is_active=True,
+                is_locked=False,
+                is_custom=True,
+                parameters=json.dumps({"kind": "not_implemented"}),
+            ))
+            await async_db_session.commit()
+            foreign_invalid_r = await client.get(f"/api/v1/institutions/{prov['b_id']}/readiness")
+            assert foreign_invalid_r.status_code == 200
+            assert foreign_invalid_r.json()["gate_status"] == "READY"
+
+            await async_db_session.execute(insert(ConstraintDefinition).values(
+                institution_id=prov["b_id"],
+                code="SYNTH-OWN-BAD",
+                name="Unsupported active constraint",
+                type="HARD",
+                category="CUSTOM",
+                weight=100,
+                default_weight=100,
+                is_active=True,
+                is_locked=False,
+                is_custom=True,
+                parameters=json.dumps({"kind": "not_implemented"}),
+            ))
+            await async_db_session.commit()
+            invalid_constraint_r = await client.get(f"/api/v1/institutions/{prov['b_id']}/readiness")
+            assert invalid_constraint_r.status_code == 200
+            invalid_constraint_json = invalid_constraint_r.json()
+            assert invalid_constraint_json["gate_status"] != "READY"
+            assert any("SYNTH-OWN-BAD" in message for message in invalid_constraint_json["blockers"])
+            assert "CONSTRAINT_COMPILER_ERROR" in {
+                issue["code"] for issue in invalid_constraint_json["master_data_issues"]
+            }
+            selected_year = (await async_db_session.execute(select(AcademicYear).where(
+                AcademicYear.institution_id == prov["b_id"],
+            ))).scalar_one()
+            scoped_invalid_r = await client.get(
+                f"/api/v1/institutions/{prov['b_id']}/readiness",
+                params={"academic_year_id": int(selected_year.id), "shift_code": "REGULAR"},
+            )
+            assert scoped_invalid_r.status_code == 200
+            assert scoped_invalid_r.json()["gate_status"] != "READY"
+            assert any("SYNTH-OWN-BAD" in message for message in scoped_invalid_r.json()["blockers"])
+
+            await async_db_session.execute(update(ConstraintDefinition).where(
+                ConstraintDefinition.institution_id == prov["b_id"],
+                ConstraintDefinition.code == "SYNTH-OWN-BAD",
+            ).values(is_active=False))
+            await async_db_session.commit()
+
             # Add impossible hardware requirement ("QUANTUM_RIG") -> readiness must flip BLOCKED_UNSAT
+            impossible_payload = {
+                **prov["bootstrap_payload"],
+                "subjects": [
+                    *prov["bootstrap_payload"]["subjects"],
+                    {
+                        "code": "Q401",
+                        "full_name": "Quantum Fabrication Lab",
+                        "lecture_hours": 0,
+                        "lab_hours": 2,
+                        "is_lab": True,
+                        "slot_type": "P",
+                        "delivery_modality": "LABORATORY",
+                        "required_equipment_tags": ["QUANTUM_RIG"],
+                    },
+                ],
+                "assignments": [
+                    *prov["bootstrap_payload"]["assignments"],
+                    {"section_name": "B-CSE-A", "subject_code": "Q401", "lab_slots": 2, "lab_faculty_emp_id": "BF1"},
+                ],
+            }
+            impossible_preview = await client.post(
+                f"/api/v1/institutions/{prov['b_id']}/bootstrap/preview",
+                json=impossible_payload,
+            )
+            assert impossible_preview.status_code == 200, impossible_preview.text
             impossible_boot = await client.post(
                 f"/api/v1/institutions/{prov['b_id']}/bootstrap",
                 json={
-                    "subjects": [
-                        {
-                            "code": "Q401",
-                            "full_name": "Quantum Fabrication Lab",
-                            "lecture_hours": 0,
-                            "lab_hours": 2,
-                            "is_lab": True,
-                            "slot_type": "P",
-                            "delivery_modality": "LABORATORY",
-                            "required_equipment_tags": ["QUANTUM_RIG"],
-                        }
-                    ],
-                    "assignments": [
-                        {"section_name": "B-CSE-A", "subject_code": "Q401", "lab_slots": 2, "lab_faculty_emp_id": "BF1"}
-                    ],
+                    "payload": impossible_payload,
+                    "preview_token": impossible_preview.json()["preview_token"],
                 },
             )
             assert impossible_boot.status_code == 200
@@ -365,7 +470,17 @@ async def test_concurrent_multi_college_solves_certificate_and_zero_leak_dynamic
             assert len(a_slots) == 48
 
             async_db_session.info["institution_id"] = b_id
-            b_slots = await load_tenant_solver_calendar(async_db_session, b_id, allow_dynamic=True)
+            b_ay = (await async_db_session.execute(select(AcademicYear).where(
+                AcademicYear.institution_id == b_id,
+            ))).scalar_one()
+            b_calendar = await load_tenant_solver_calendar_inputs(
+                async_db_session,
+                b_id,
+                shift_id="REGULAR",
+                academic_year_id=int(b_ay.id),
+                allow_dynamic=True,
+            )
+            b_slots = b_calendar.teaching_slots
             assert len(b_slots) == 35
             assert all(s["day"] in {"MON", "TUE", "WED", "THU", "FRI"} and 1 <= int(s["period"]) <= 7 for s in b_slots)
             assert len(_ga_available_coordinates(b_slots)) == 35
@@ -389,8 +504,21 @@ async def test_concurrent_multi_college_solves_certificate_and_zero_leak_dynamic
             b_subs = {int(s.id): s for s in (await async_db_session.execute(select(Subject).where(Subject.institution_id == b_id))).scalars().all()}
             b_facs = {int(f.id): f for f in (await async_db_session.execute(select(Faculty).where(Faculty.institution_id == b_id))).scalars().all()}
             b_ss_rows = (await async_db_session.execute(select(SectionSubject).where(SectionSubject.institution_id == b_id))).scalars().all()
+            expected_basket_subject_ids = {
+                int(subject.id) for subject in b_subs.values()
+                if subject.code in {"PE301", "PE302"}
+            }
+            assert len(b_baskets) == 1
+            assert set(b_baskets[0]["subject_ids"]) == expected_basket_subject_ids
+            assert int(b_baskets[0]["academic_year_id"]) == int(b_secs[0].academic_year_id)
 
-            b_sec_inputs = [{"id": int(s.id), "name": str(s.name), "student_count": int(s.strength), "year_level": int(s.year_level)} for s in b_secs]
+            b_sec_inputs = [{
+                "id": int(s.id),
+                "name": str(s.name),
+                "student_count": int(s.strength),
+                "year_level": int(s.year_level),
+                "academic_year_id": int(s.academic_year_id) if s.academic_year_id is not None else None,
+            } for s in b_secs]
             b_room_inputs = [{"id": int(r.id), "code": str(r.code), "capacity": int(r.capacity), "room_type": str(r.room_type), "block": str(r.block)} for r in b_rms]
             b_ss_inputs: List[Dict[str, Any]] = []
             for ss in b_ss_rows:
@@ -492,20 +620,42 @@ async def test_concurrent_multi_college_solves_certificate_and_zero_leak_dynamic
 
             # Persist College B solved timetable to DB
             async_db_session.info["institution_id"] = b_id
-            b_ay = (await async_db_session.execute(select(AcademicYear).where(AcademicYear.institution_id == b_id))).scalar_one()
             b_ver = TimetableVersion(
                 institution_id=b_id,
                 academic_year_id=int(b_ay.id),
                 version_label="B-V1",
                 is_current=True,
                 source="SOLVER",
+                period_config_snapshot=build_period_config_snapshot(
+                    institution_id=b_id,
+                    academic_year_id=int(b_ay.id),
+                    shift_code="REGULAR",
+                    calendar_status="READY",
+                    teaching_slots=b_calendar.teaching_slots,
+                    blocked_intervals=b_calendar.blocked_intervals,
+                ),
             )
             async_db_session.add(b_ver)
             await async_db_session.flush()
             b_ver_id = int(b_ver.id)
 
-            b_ts_rows = (await async_db_session.execute(select(TimeSlot).where(TimeSlot.institution_id == b_id))).scalars().all()
-            ts_by_dp = {(str(t.day), int(t.period)): int(t.id) for t in b_ts_rows if t.period is not None}
+            b_year_time_slots = [
+                TimeSlot(
+                    institution_id=b_id,
+                    academic_year_id=int(b_ay.id),
+                    shift_code="REGULAR",
+                    day=str(slot["day"]),
+                    period=int(slot["period"]),
+                    slot_label=str(slot.get("slot_name") or slot.get("slot_label") or f"P{slot['period']}"),
+                    start_time=time.fromisoformat(str(slot["start_time"])),
+                    end_time=time.fromisoformat(str(slot["end_time"])),
+                    is_blocked=False,
+                )
+                for slot in b_calendar.teaching_slots
+            ]
+            async_db_session.add_all(b_year_time_slots)
+            await async_db_session.flush()
+            ts_by_dp = {(str(t.day), int(t.period)): int(t.id) for t in b_year_time_slots}
             sec_id_by_name = {str(s.name): int(s.id) for s in b_secs}
             sub_id_by_code = {str(s.code): int(s.id) for s in b_subs.values()}
             rm_id_by_code = {str(r.code): int(r.id) for r in b_rms}
@@ -551,6 +701,14 @@ async def test_concurrent_multi_college_solves_certificate_and_zero_leak_dynamic
             tok_b_exp = set_current_institution_id(b_id)
             async_db_session.info["institution_id"] = b_id
             try:
+                snapshot_periods = {
+                    int(slot["period"])
+                    for slot in b_ver.period_config_snapshot["teaching_slots"]
+                }
+                assert snapshot_periods == set(range(1, 8))
+                export_layout = await ExportService._load_tenant_calendar_layout(async_db_session, version_id=b_ver_id)
+                assert export_layout["time_slots"]
+                assert {int(slot["period"]) for slot in export_layout["time_slots"] if slot["period"] is not None and int(slot["period"]) > 0} == set(range(1, 8))
                 xlsx_bytes = await ExportService.generate_excel_export(async_db_session, version_id=b_ver_id)
                 wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes))
                 assert "Master Department View" in wb.sheetnames
@@ -559,23 +717,25 @@ async def test_concurrent_multi_college_solves_certificate_and_zero_leak_dynamic
 
                 ws_sec = wb["B-CSE-A"]
                 rendered_periods = [ws_sec.cell(row=5, column=c).value for c in range(1, ws_sec.max_column + 1)]
-                assert rendered_periods == ["Period", "1", "2", "3", "4", "LUNCH", "5", "6", "7"]
+                # Keep the configured teaching periods and lunch exact while allowing
+                # the exporter to label additional calendar-gap columns as BREAK.
+                allowed_period_headers = {"Period", "LUNCH", "BREAK", *(str(period) for period in range(1, 8))}
+                assert rendered_periods[0] == "Period"
+                assert all(rendered_periods.count(str(period)) == 1 for period in range(1, 8))
+                assert rendered_periods.count("LUNCH") == 1
+                assert set(rendered_periods) <= allowed_period_headers
                 rendered_days = [ws_sec.cell(row=r, column=1).value for r in range(7, 12)]
                 assert rendered_days == ["MON", "TUE", "WED", "THU", "FRI"]
                 assert ws_sec.cell(row=12, column=1).value != "SAT"
 
-                # Empty/missing version export for College B must NEVER leak VFSTR V7 fixture rows
-                empty_bytes = await ExportService.generate_single_section_excel(async_db_session, section_id="B-CSE-A", version_id=999999)
-                wb_empty = openpyxl.load_workbook(io.BytesIO(empty_bytes))
-                ws_empty = wb_empty.active
-                assert ws_empty is not None
-                all_text = " ".join(
-                    str(ws_empty.cell(row=r, column=c).value or "")
-                    for r in range(1, ws_empty.max_row + 1)
-                    for c in range(1, ws_empty.max_column + 1)
-                )
-                assert "AIML" not in all_text
-                assert "22CS" not in all_text
+                # Missing-version exports fail closed instead of returning data from another tenant.
+                with pytest.raises(HTTPException) as missing_export:
+                    await ExportService.generate_single_section_excel(
+                        async_db_session,
+                        section_id="B-CSE-A",
+                        version_id=999999,
+                    )
+                assert missing_export.value.status_code == 404
             finally:
                 reset_current_institution_id(tok_b_exp)
     finally:

@@ -14,6 +14,7 @@ import { confirmMasterDeletion } from "@/lib/master-delete-review";
 import { formatApiError } from "@/lib/api-errors";
 import { Section } from "@/lib/types";
 import { timetableApi } from "@/lib/api";
+import { PeriodCalendarSnapshot } from "@/lib/historicalCalendar";
 import { SectionDetailModal } from "./SectionDetailModal";
 import { SectionEditModal } from "./SectionEditModal";
 
@@ -64,6 +65,8 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
   const [loadingSchedule, setLoadingSchedule] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [scheduleRequestNonce, setScheduleRequestNonce] = useState(0);
+  const [calendarSnapshot, setCalendarSnapshot] = useState<PeriodCalendarSnapshot | null>(null);
+  const [calendarStatus, setCalendarStatus] = useState<'loading' | 'VERIFIED' | 'UNAVAILABLE_LEGACY' | 'UNVERIFIED' | 'ERROR'>('UNAVAILABLE_LEGACY');
   const [tableActionError, setTableActionError] = useState<string | null>(null);
 
   // Edit Modal State
@@ -74,9 +77,11 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
   useEffect(() => {
     let cancelled = false;
     if (selectedSection && (selectedSection.name || selectedSection.id)) {
+      // Resolve by stable section ID so duplicate names in different years cannot mix schedules.
+      setSectionSchedule([]);
       setLoadingSchedule(true);
       setScheduleError(null);
-      const secIdentifier = selectedSection.name || String(selectedSection.id);
+      const secIdentifier = String(selectedSection.id);
       timetableApi.getSectionTimetable(secIdentifier, activeVersionId)
         .then((res) => {
           if (cancelled) return;
@@ -100,6 +105,38 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
     return () => {
       cancelled = true;
     };
+  }, [selectedSection, activeVersionId, scheduleRequestNonce]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!selectedSection) {
+      setCalendarSnapshot(null);
+      setCalendarStatus('UNAVAILABLE_LEGACY');
+      return () => { cancelled = true; };
+    }
+    if (activeVersionId == null || String(activeVersionId).trim() === '') {
+      setCalendarSnapshot(null);
+      setCalendarStatus('UNAVAILABLE_LEGACY');
+      return () => { cancelled = true; };
+    }
+
+    setCalendarSnapshot(null);
+    setCalendarStatus('loading');
+    timetableApi.getVersionCalendar(activeVersionId)
+      .then((response) => {
+        if (cancelled) return;
+        const result = response.data;
+        const yearMatches = selectedSection.academic_year_id == null
+          || Number(selectedSection.academic_year_id) === Number(result.academic_year_id);
+        setCalendarStatus(result.status === 'VERIFIED' && !yearMatches ? 'UNVERIFIED' : result.status);
+        setCalendarSnapshot(result.status === 'VERIFIED' && yearMatches ? result.snapshot : null);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setCalendarSnapshot(null);
+        setCalendarStatus('ERROR');
+      });
+    return () => { cancelled = true; };
   }, [selectedSection, activeVersionId, scheduleRequestNonce]);
 
   // Filtered & Sorted Sections
@@ -199,6 +236,11 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
   }, [filteredSections, currentPage, itemsPerPage]);
 
   const totalPages = Math.ceil(filteredSections.length / itemsPerPage) || 1;
+
+  // Keep the visible page valid when deletions or incoming data reduce the result set.
+  useEffect(() => {
+    setCurrentPage((page) => Math.min(page, totalPages));
+  }, [totalPages]);
 
   // Navigation inside Modal (Prev / Next Section)
   const currentModalIndex = useMemo(() => {
@@ -427,15 +469,6 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
               return withoutYear.split(/[-\s]/)[0] || (sec.branch || 'ACSE');
             })();
 
-            // Year-specific weekly slot target (HC-12)
-            const weeklyTarget = yearInt === 2 ? 36 : yearInt === 3 ? 45 : yearInt === 4 ? 39 : null;
-
-            // Special constraints for this year
-            const specialRules: { label: string; color: string }[] = [];
-            if (yearInt === 4) specialRules.push({ label: 'P1-P2 SL/EL', color: 'bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300' });
-            if (yearInt === 2) specialRules.push({ label: 'Library Slot', color: 'bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300' });
-            if (yearInt === 3 || yearInt === 4) specialRules.push({ label: 'Wed/Thu Minors', color: 'bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300' });
-
             // Year color theme
             const yearColors: Record<number, string> = {
               1: 'bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
@@ -488,32 +521,20 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                 </span>
               </div>
 
-              {/* Weekly Slots Target + Capacity */}
+              {/* Persisted schedule load; academic targets are not inferred from year labels. */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs font-semibold">
-                  <span className="text-slate-500 dark:text-slate-400">Weekly Slots</span>
-                  <span className="text-slate-800 dark:text-slate-200 font-bold">{weeklyTarget === null ? 'Target not recorded' : `${weeklyTarget} periods / week`}</span>
+                  <span className="text-slate-500 dark:text-slate-400">Scheduled slots</span>
+                  <span className="text-slate-800 dark:text-slate-200 font-bold">{sec.scheduled_slots == null ? 'Not recorded' : `${sec.scheduled_slots} in selected version`}</span>
                 </div>
-                <p className="text-sm text-slate-600 dark:text-slate-300">{sec.scheduled_slots == null ? 'Scheduled periods not recorded for the selected version' : `${sec.scheduled_slots} scheduled periods in the selected version`}</p>
                 <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
                   <span>Enrolled Students</span>
                   <span className="font-bold text-slate-700 dark:text-slate-300">{sec.strength ?? 'Not recorded'}</span>
                 </div>
               </div>
 
-              {/* Special Constraint Chips */}
-              {specialRules.length > 0 && (
-                <div className="flex flex-wrap gap-1">
-                  {specialRules.map((rule) => (
-                    <span key={rule.label} className={`text-xs font-bold px-1.5 py-0.5 rounded ${rule.color}`}>
-                      {rule.label}
-                    </span>
-                  ))}
-                </div>
-              )}
-
               {/* Footer */}
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-amber-600 dark:text-amber-400 font-bold group-hover:translate-x-0.5 transition-transform">
+              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-amber-700 dark:text-amber-400 font-bold group-hover:translate-x-0.5 transition-transform">
                 <span>View Timetable</span>
                 <span>→</span>
               </div>
@@ -530,7 +551,6 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                   <th className="py-3.5 px-4">Section Name</th>
                   <th className="py-3.5 px-4">Year Level</th>
                   <th className="py-3.5 px-4">Cohort Strength</th>
-                  <th className="py-3.5 px-4">Special Rules</th>
                   <th className="py-3.5 px-4 text-right">Actions</th>
                 </tr>
               </thead>
@@ -564,9 +584,6 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                         <Users className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                         <span>{sec.strength ?? 'Not recorded'} Students</span>
                       </div>
-                    </td>
-                    <td className="py-3.5 px-4 text-slate-500">
-                      {yearInt === 4 ? "P1-P2 SL/EL Block" : yearInt === 2 ? "1 mid-week Library slot" : yearInt === 3 ? "45 teaching periods / week" : "No year-specific rule shown"}
                     </td>
                     <td className="py-3.5 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
@@ -660,6 +677,8 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
         selectedSection={selectedSection}
         activeVersionLabel={activeVersionLabel}
         sectionSchedule={sectionSchedule}
+        calendarSnapshot={calendarSnapshot}
+        calendarStatus={calendarStatus}
         loadingSchedule={loadingSchedule}
         scheduleError={scheduleError}
         onRetrySchedule={() => setScheduleRequestNonce((nonce) => nonce + 1)}

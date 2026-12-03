@@ -17,6 +17,60 @@ const room = {
 };
 
 describe('VenueEditModal', () => {
+  it('uses the API defaults when registering a new venue', () => {
+    render(
+      <VenueEditModal
+        isOpen
+        editingRoom={null}
+        onClose={vi.fn()}
+        onSave={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    expect(screen.getByRole('slider', { name: 'Venue seating capacity' })).toHaveValue('60');
+    expect(screen.getByLabelText('Venue floor')).toHaveValue('6');
+    expect(screen.getByLabelText('Block / Building Location')).toHaveValue('U-Block');
+  });
+
+  it('uses roving radio focus and arrow keys to change the venue category', () => {
+    render(
+      <VenueEditModal
+        isOpen
+        editingRoom={null}
+        onClose={vi.fn()}
+        onSave={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    const classroom = screen.getByRole('radio', { name: /Classroom \(Theory\)/i });
+    const computerLab = screen.getByRole('radio', { name: /Computer Lab \(General\)/i });
+    expect(classroom).toHaveAttribute('tabindex', '0');
+    expect(computerLab).toHaveAttribute('tabindex', '-1');
+
+    classroom.focus();
+    fireEvent.keyDown(classroom, { key: 'ArrowRight' });
+
+    expect(computerLab).toHaveAttribute('aria-checked', 'true');
+    expect(computerLab).toHaveAttribute('tabindex', '0');
+    expect(classroom).toHaveAttribute('tabindex', '-1');
+    expect(document.activeElement).toBe(computerLab);
+  });
+
+  it('uses compact narrow-screen padding and disables entrance motion for reduced-motion users', () => {
+    render(
+      <VenueEditModal
+        isOpen
+        editingRoom={room}
+        onClose={vi.fn()}
+        onSave={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    expect(screen.getByRole('dialog')).toHaveClass('p-4', 'motion-reduce:animate-none');
+    expect(screen.getByRole('dialog').parentElement).toHaveClass('p-3', 'motion-reduce:animate-none');
+    expect(screen.getByRole('button', { name: 'Close modal' })).toHaveClass('focus-visible:ring-2', 'motion-reduce:transition-none');
+  });
+
   it('persists aliases, special types, and operational availability', async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     render(
@@ -40,6 +94,55 @@ describe('VenueEditModal', () => {
     })));
   });
 
+  it('keeps capacities above 500 intact and exposes the supported range to keyboard users', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(
+      <VenueEditModal
+        isOpen
+        editingRoom={{ ...room, capacity: 999 }}
+        onClose={vi.fn()}
+        onSave={onSave}
+      />,
+    );
+
+    const capacity = screen.getByRole('slider', { name: 'Venue seating capacity' });
+    expect(capacity).toHaveAttribute('min', '1');
+    expect(capacity).toHaveAttribute('max', '5000');
+    expect(capacity).toHaveAttribute('step', '1');
+    expect(capacity).toHaveValue('999');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Increase venue seating capacity' }));
+    expect(capacity).toHaveValue('1000');
+
+    fireEvent.change(capacity, { target: { value: '2500' } });
+    expect(capacity).toHaveValue('2500');
+    fireEvent.click(screen.getByRole('button', { name: 'Update Venue Specifications' }));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ capacity: 2500 })));
+  });
+
+  it('disables the capacity controls at their supported minimum and maximum', () => {
+    const { rerender } = render(
+      <VenueEditModal
+        isOpen
+        editingRoom={{ ...room, capacity: 1 }}
+        onClose={vi.fn()}
+        onSave={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Decrease venue seating capacity' })).toBeDisabled();
+
+    rerender(
+      <VenueEditModal
+        isOpen
+        editingRoom={{ ...room, capacity: 5000 }}
+        onClose={vi.fn()}
+        onSave={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Increase venue seating capacity' })).toBeDisabled();
+  });
+
   it('requires one inline confirmation before deletion', () => {
     const onDelete = vi.fn().mockResolvedValue(undefined);
     render(
@@ -54,6 +157,7 @@ describe('VenueEditModal', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete Venue' }));
     expect(onDelete).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Keep Venue' }).className).toContain('focus-visible:ring-2');
     fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }));
     expect(onDelete).toHaveBeenCalledWith(7);
   });

@@ -29,7 +29,8 @@ function downloadBlob(blob: Blob, filename: string) {
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  window.URL.revokeObjectURL(url);
+  // Let the browser start consuming the blob before releasing its object URL.
+  window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
 }
 
 export function BulkMasterDataTools() {
@@ -40,6 +41,7 @@ export function BulkMasterDataTools() {
   const [preview, setPreview] = useState<CSVImportPreview | null>(null);
   const [result, setResult] = useState<CSVImportResult | null>(null);
   const [busy, setBusy] = useState<"preview" | "commit" | "template" | "export" | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   usePendingMasterMutation(busy === 'commit');
 
@@ -108,7 +110,7 @@ export function BulkMasterDataTools() {
   return (
     <section className="it-workspace" aria-labelledby="bulk-master-title">
       <h2 id="bulk-master-title" className="sr-only">Import &amp; export</h2>
-      <nav className="it-task-tabs" aria-label="Data tools">{([{ id: 'import', label: 'Import CSV', icon: Upload }, { id: 'export', label: 'Export snapshot', icon: Download }, { id: 'bulk', label: 'Bulk changes', icon: SlidersHorizontal }] as const).map((item) => <button key={item.id} type="button" disabled={busy !== null} aria-pressed={task === item.id} onClick={() => { if (!confirmDiscardMasterChanges()) return; setTask(item.id); setError(null); setDownloadNotice(null); }}><item.icon aria-hidden="true" />{item.label}</button>)}</nav>
+      <nav className="it-task-tabs" aria-label="Data tools">{([{ id: 'import', label: 'Import CSV', icon: Upload }, { id: 'export', label: 'Export snapshot', icon: Download }, { id: 'bulk', label: 'Bulk changes', icon: SlidersHorizontal }] as const).map((item) => <button key={item.id} type="button" disabled={busy !== null || bulkBusy} aria-pressed={task === item.id} onClick={() => { if (!confirmDiscardMasterChanges()) return; setTask(item.id); setError(null); setDownloadNotice(null); }}><item.icon aria-hidden="true" />{item.label}</button>)}</nav>
       {downloadNotice && <div role="status" className="it-notice it-notice-success"><CheckCircle2 aria-hidden="true" /><span>{downloadNotice}</span></div>}
       {error && <div role="alert" className="it-notice it-notice-error">{error}</div>}
       {task === 'import' && <div className="it-tools-layout"><article className="it-panel it-content">
@@ -158,16 +160,16 @@ export function BulkMasterDataTools() {
           </div>
         )}
         {result?.success ? (
-          <div role="status" aria-live="polite" className="it-notice it-notice-success mt-5"><CheckCircle2 aria-hidden="true" /><div><strong>Import complete</strong><p className="mt-0.5">{result.message}</p></div></div>
+          <div role="status" aria-live="polite" className="it-notice it-notice-success mt-5"><CheckCircle2 aria-hidden="true" /><div><strong>Import complete</strong><p className="mt-0.5">{result.message}</p>{(result.warnings || []).map((warning, index) => <p key={`${index}-${warning}`} className="mt-1 text-amber-700 dark:text-amber-300">{warning}</p>)}</div></div>
         ) : (
           <div className="it-actions mt-5 pt-4 border-t border-[var(--color-border-subtle)]">
-            <button type="button" onClick={() => void runPreview()} disabled={!file || busy !== null} className="it-button it-button-primary"><RefreshCw aria-hidden="true" className={busy === 'preview' ? 'animate-spin' : ''} />{busy === 'preview' ? 'Checking rows…' : 'Preview import'}</button>
+            <button type="button" onClick={() => void runPreview()} disabled={!file || busy !== null} className="it-button it-button-primary"><RefreshCw aria-hidden="true" className={busy === 'preview' ? 'animate-spin motion-reduce:animate-none' : ''} />{busy === 'preview' ? 'Checking rows…' : 'Preview import'}</button>
             {preview && <button type="button" onClick={() => void commitImport()} disabled={!preview.can_commit || busy !== null} className="it-button"><Upload aria-hidden="true" />{busy === 'commit' ? 'Importing…' : `Import ${preview.valid_count} ${preview.valid_count === 1 ? 'record' : 'records'}`}</button>}
           </div>
         )}
       </article><aside className="it-guidance" aria-label="Import guidance"><div><h3>Start with the right template</h3><p className="mt-2">Each record type has its own columns and reference fields.</p></div><div><h3>Before you import</h3><ul><li>Keep the column headings unchanged.</li><li>Use existing IDs for related records.</li><li>Resolve duplicate rows in the import file.</li><li>Correct every reported error.</li></ul><p className="mt-3">The complete file is saved together. A failed validation leaves records unchanged.</p></div></aside></div>}
       {task === 'export' && <article className="it-panel it-content"><span className="it-kicker">Archival only</span><h3 className="it-heading mt-1.5 !text-base">Export master-data snapshot</h3><p className="it-description">Download the current configuration as JSON for review and archival. Record IDs and relationships are included.</p><div className="it-export-grid">{exportGroups.map((group) => <div key={group} className="it-export-item"><Files aria-hidden="true" />{group}</div>)}</div><div className="it-notice it-notice-warning" role="note"><ShieldCheck aria-hidden="true" /><p><strong>Archival snapshot only.</strong> This includes master records, not timetable history. The file cannot restore configuration automatically.</p></div><button type="button" onClick={() => void exportSnapshot()} disabled={busy !== null} className="it-button it-button-primary"><Download aria-hidden="true" />{busy === 'export' ? 'Preparing snapshot…' : 'Download JSON snapshot'}</button></article>}
-      <div hidden={task !== 'bulk'}><BulkMasterStateEditor embedded active={task === 'bulk'} /></div>
+      <div hidden={task !== 'bulk'}><BulkMasterStateEditor embedded active={task === 'bulk'} onBusyChange={setBulkBusy} /></div>
     </section>
   );
 }

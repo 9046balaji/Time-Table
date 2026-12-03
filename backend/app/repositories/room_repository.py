@@ -19,7 +19,7 @@ class RoomRepository(BaseRepository[Room]):
         is_available: Optional[bool] = None,
         search: Optional[str] = None
     ) -> List[Room]:
-        query = select(Room)
+        query = self._scope_query(select(Room))
         if room_type:
             query = query.where(Room.room_type == room_type)
         if block:
@@ -37,6 +37,6 @@ class RoomRepository(BaseRepository[Room]):
         return list(result.scalars().all())
 
     async def get_by_code(self, code: str) -> Optional[Room]:
-        query = select(Room).where(func.upper(Room.code) == code.strip().upper())
+        query = self._scope_query(select(Room).where(func.upper(Room.code) == code.strip().upper()))
         result = await self.db.execute(query)
         return result.scalar_one_or_none()

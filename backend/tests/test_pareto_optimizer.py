@@ -17,6 +17,21 @@ async def test_pareto_evaluation(async_db_session):
         assert 0 <= p_data["composite_score"] <= 100
 
 
+@pytest.mark.asyncio
+async def test_pareto_evaluation_fails_when_no_tenant_version_resolves(monkeypatch):
+    async def no_version(_db, version_id):
+        assert version_id is None
+        return None
+
+    monkeypatch.setattr(
+        "app.services.timetable_service.TimetableService._resolve_version_id",
+        staticmethod(no_version),
+    )
+
+    with pytest.raises(ValueError, match="No timetable version is available"):
+        await ParetoOptimizer.evaluate_timetable(db=object())
+
+
 def test_evaluate_objectives_scoring():
     sample_entries = [
         {"section": "II AIML-A", "day": "MON", "period": 1, "faculty": "Dr. A", "room": "601"},

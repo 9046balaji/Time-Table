@@ -34,7 +34,24 @@ def test_hc10_twelve_period_override_applies_only_to_year_four():
 
     normalized_by_section = {item.section_id: item.normalized_solver_demand for item in ledger.items}
     assert normalized_by_section == {"Y2": 5, "Y3": 9, "Y4": 12}
-    assert ledger.items[0].normalization_reason == "Source SL/EL demand outside Year 4 (HC-10 not applicable)"
+    year4_sl = next(item for item in ledger.items if item.section_id == "Y4")
+    assert year4_sl.span_periods == 1
+    assert "individual" in year4_sl.normalization_reason
+    assert ledger.items[1].normalization_reason == "Source SL/EL demand outside Year 4 (HC-10 not applicable)"
+
+
+def test_year_one_library_assignment_is_preserved_but_normalized_to_empty_time():
+    ledger = CurriculumDemandLedger.build_from_section_subjects(
+        [{"id": "Y1", "name": "I C0-A", "year_level": 1}],
+        [{"section_id": "Y1", "subject_code": "22LB001", "subject_name": "Departmental Library Reading Slot",
+          "subject_type": "LIBRARY", "slots_needed": 2}],
+        inject_institutional_slots=False,
+    )
+    assert len(ledger.items) == 1
+    item = ledger.items[0]
+    assert item.raw_required_periods == 2
+    assert item.normalized_solver_demand == 0
+    assert "empty timetable time" in item.normalization_reason
 
 
 @pytest.mark.parametrize('code', ['MACHINE LEARNING', 'DEEP LEARNING', 'REINFORCEMENT LEARNING'])
@@ -251,6 +268,7 @@ async def test_ordinary_wizard_preserves_year_four_22am201_ltp_demand(async_test
         }
         assert sum(row['total_slots_needed'] for row in rows
                    if row.get('subject_type') == 'SL_EL') == 12
+        assert all(row.get('continuous_slots') == 1 for row in rows if row.get('subject_type') == 'SL_EL')
         raise CapturedSolverInput
 
     monkeypatch.setattr(wizard_solve.CPSATSolver, 'solve', capture)

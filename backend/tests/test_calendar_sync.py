@@ -1,4 +1,5 @@
 from datetime import date, datetime
+import inspect
 from zoneinfo import ZoneInfo
 import pytest
 
@@ -20,6 +21,15 @@ from app.services.session_compatibility_bridge import (
 )
 from app.services.timetable_service import TimetableService
 from app.services.calendar_sync_service import CalendarExceptionContractUnavailable, CalendarSyncService
+
+
+def test_canonical_calendar_exports_require_an_explicit_version():
+    for export in (
+        CalendarSyncService.generate_section_ical,
+        CalendarSyncService.generate_cohort_ical,
+        CalendarSyncService.generate_master_ical,
+    ):
+        assert inspect.signature(export).parameters["version_id"].default is inspect.Signature.empty
 
 
 def _verified_timetable_snapshot():

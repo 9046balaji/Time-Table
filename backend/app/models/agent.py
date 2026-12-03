@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Text, Integer, JSON, ForeignKey, Boolean, DateTime, Index, UniqueConstraint
+from sqlalchemy import Column, String, Text, Integer, JSON, ForeignKey, ForeignKeyConstraint, Boolean, DateTime, Index, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 from app.models.base import BaseModel
@@ -28,11 +28,11 @@ class AgentSession(BaseModel):
         UniqueConstraint("institution_id", "id", name="uq_agent_sessions_inst_id"),
     )
 
-    events = relationship("AgentEvent", back_populates="session", cascade="all, delete-orphan")
-    actions = relationship("AgentAction", back_populates="session", cascade="all, delete-orphan")
-    decisions = relationship("AgentDecision", back_populates="session", cascade="all, delete-orphan")
-    approval_requests = relationship("ApprovalRequest", back_populates="session", cascade="all, delete-orphan")
-    runs = relationship("AgentRun", back_populates="session", cascade="all, delete-orphan")
+    events = relationship("AgentEvent", back_populates="session", cascade="all, delete-orphan", foreign_keys="AgentEvent.session_id")
+    actions = relationship("AgentAction", back_populates="session", cascade="all, delete-orphan", foreign_keys="AgentAction.session_id")
+    decisions = relationship("AgentDecision", back_populates="session", cascade="all, delete-orphan", foreign_keys="AgentDecision.session_id")
+    approval_requests = relationship("ApprovalRequest", back_populates="session", cascade="all, delete-orphan", foreign_keys="ApprovalRequest.session_id")
+    runs = relationship("AgentRun", back_populates="session", cascade="all, delete-orphan", foreign_keys="AgentRun.session_id")
 
 
 class AgentEvent(BaseModel):
@@ -51,9 +51,15 @@ class AgentEvent(BaseModel):
 
     __table_args__ = (
         Index('idx_agent_events_affected_sections_gin', 'affected_sections', postgresql_using='gin', postgresql_ops={'affected_sections': 'jsonb_path_ops'}),
+        ForeignKeyConstraint(
+            ["institution_id", "session_id"],
+            ["agent_sessions.institution_id", "agent_sessions.id"],
+            name="fk_agent_events_session_composite",
+            ondelete="CASCADE",
+        ),
     )
 
-    session = relationship("AgentSession", back_populates="events")
+    session = relationship("AgentSession", back_populates="events", foreign_keys=[session_id])
 
 
 class AgentAction(BaseModel):
@@ -67,7 +73,16 @@ class AgentAction(BaseModel):
     status = Column(String(30), default="success", nullable=False)
     execution_time_ms = Column(Integer, default=0, nullable=False)
 
-    session = relationship("AgentSession", back_populates="actions")
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["institution_id", "session_id"],
+            ["agent_sessions.institution_id", "agent_sessions.id"],
+            name="fk_agent_actions_session_composite",
+            ondelete="CASCADE",
+        ),
+    )
+
+    session = relationship("AgentSession", back_populates="actions", foreign_keys=[session_id])
 
 
 class AgentDecision(BaseModel):
@@ -82,7 +97,16 @@ class AgentDecision(BaseModel):
     rationale = Column(Text, nullable=True)
     payload = Column(JSON, nullable=True)
 
-    session = relationship("AgentSession", back_populates="decisions")
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["institution_id", "session_id"],
+            ["agent_sessions.institution_id", "agent_sessions.id"],
+            name="fk_agent_decisions_session_composite",
+            ondelete="CASCADE",
+        ),
+    )
+
+    session = relationship("AgentSession", back_populates="decisions", foreign_keys=[session_id])
 
 
 class ApprovalRequest(BaseModel):
@@ -97,7 +121,16 @@ class ApprovalRequest(BaseModel):
     payload = Column(JSON, nullable=True)
     responded_at = Column(DateTime, nullable=True)
 
-    session = relationship("AgentSession", back_populates="approval_requests")
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["institution_id", "session_id"],
+            ["agent_sessions.institution_id", "agent_sessions.id"],
+            name="fk_approval_requests_session_composite",
+            ondelete="CASCADE",
+        ),
+    )
+
+    session = relationship("AgentSession", back_populates="approval_requests", foreign_keys=[session_id])
 
 
 class AgentRun(BaseModel):
@@ -111,4 +144,13 @@ class AgentRun(BaseModel):
     soft_penalty_total = Column(Integer, default=0, nullable=False)
     status = Column(String(30), default="completed", nullable=False)
 
-    session = relationship("AgentSession", back_populates="runs")
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["institution_id", "session_id"],
+            ["agent_sessions.institution_id", "agent_sessions.id"],
+            name="fk_agent_runs_session_composite",
+            ondelete="CASCADE",
+        ),
+    )
+
+    session = relationship("AgentSession", back_populates="runs", foreign_keys=[session_id])

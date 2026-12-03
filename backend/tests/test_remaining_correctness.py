@@ -1,7 +1,7 @@
 import pytest
 
 from backend.solver.conflict_checker import ConflictChecker
-from backend.solver.demand_ledger import CurriculumDemandLedger
+from backend.solver.demand_ledger import CurriculumDemandLedger, DemandItem
 
 
 def make_ledger(year=None):
@@ -70,6 +70,62 @@ def test_trusted_exemption_still_does_not_cover_required_demand():
     assert report.total_valid_covered_periods == 0
     assert report.total_unscheduled_periods == 1
     assert not report.is_complete
+
+
+def test_multi_reference_section_identity_matches_only_when_all_refs_agree():
+    ledger = make_ledger()
+
+    matched = ledger.reconcile_solution([{
+        'section_id': 1, 'section': 'II CSE A', 'subject_id': 10,
+        'subject_code': 'DS', 'type': 'L', 'day': 'MON', 'period': 1,
+    }])
+    conflicting = ledger.reconcile_solution([{
+        'section_id': 1, 'section': 'II CSE B', 'subject_id': 10,
+        'subject_code': 'DS', 'type': 'L', 'day': 'MON', 'period': 1,
+    }])
+
+    assert matched.total_assigned_periods == 1
+    assert matched.total_unmapped_periods == 0
+    assert conflicting.total_assigned_periods == 0
+    assert conflicting.total_unmapped_periods == 1
+
+
+def test_ambiguous_demand_remains_unmapped_until_year_and_session_disambiguate():
+    ledger = CurriculumDemandLedger(institution_id=1)
+    for year, session in (('2025-26', 'odd'), ('2026-27', 'even')):
+        ledger.add_demand_item(DemandItem(
+            institution_id=1, section_id=1, section_name='II CSE A', year_level=2,
+            subject_id=10, subject_code='DS', subject_name='Data Structures',
+            activity_type='L', raw_required_periods=1, normalized_solver_demand=1,
+            normalization_reason='test', academic_year=year, session_id=session,
+        ))
+
+    ambiguous = ledger.reconcile_solution([{
+        'section_id': 1, 'subject_id': 10, 'subject_code': 'DS', 'type': 'L',
+    }])
+    unique = ledger.reconcile_solution([{
+        'section_id': 1, 'subject_id': 10, 'subject_code': 'DS', 'type': 'L',
+        'academic_year': '2026-27', 'session_id': 'even',
+    }])
+
+    assert ambiguous.total_unmapped_periods == 1
+    assert ambiguous.total_assigned_periods == 0
+    assert unique.total_unmapped_periods == 0
+    assert unique.total_assigned_periods == 1
+
+
+def test_duplicate_candidate_identity_counts_as_duplicate_after_matching():
+    ledger = make_ledger()
+    row = {
+        'section_id': 1, 'subject_id': 10, 'subject_code': 'DS', 'type': 'L',
+        'day': 'MON', 'period': 1,
+    }
+
+    report = ledger.reconcile_solution([row, dict(row)])
+
+    assert report.total_assigned_periods == 1
+    assert report.total_duplicate_periods == 1
+    assert report.total_unmapped_periods == 0
 
 
 def slot(**metadata):

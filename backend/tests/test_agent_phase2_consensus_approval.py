@@ -1,4 +1,5 @@
 import pytest
+from datetime import time
 from httpx import AsyncClient, ASGITransport
 import os
 import sys
@@ -10,6 +11,14 @@ from main import app
 from app.core.database import async_session_factory
 from app.models.academic_year import AcademicYear
 from app.models.timetable import TimetableVersion
+from app.models.department import Department
+from app.models.branch import Branch
+from app.models.section import Section
+from app.models.subject import Subject
+from app.models.section_subject import SectionSubject
+from app.models.time_slot import TimeSlot
+from app.models.timetable import TimetableEntry
+from app.services.wizard_generation_provenance import build_period_config_snapshot
 
 
 async def _seed_source_timetable_version() -> int:
@@ -24,14 +33,78 @@ async def _seed_source_timetable_version() -> int:
         )
         db.add(year)
         await db.flush()
+        department = Department(institution_id=1, code="CONS-ACSE", name="Consensus Test Dept")
+        db.add(department)
+        await db.flush()
+        branch = Branch(institution_id=1, dept_id=department.id, code="CONS-CSE", name="Consensus Test Branch")
+        db.add(branch)
+        await db.flush()
+        section = Section(
+            institution_id=1,
+            name="II-CONS-A",
+            label="A",
+            year_level=2,
+            branch_id=branch.id,
+            academic_year_id=year.id,
+            is_active=True,
+        )
+        subject = Subject(
+            institution_id=1,
+            dept_id=department.id,
+            code="CONS-TUT-101",
+            full_name="Consensus Tutorial",
+            lecture_hours=0,
+            tutorial_hours=1,
+            lab_hours=0,
+            slot_type="T",
+        )
+        slot = TimeSlot(
+            institution_id=1,
+            day="MON",
+            period=1,
+            start_time=time(8, 0),
+            end_time=time(8, 50),
+        )
+        db.add_all([section, subject, slot])
+        await db.flush()
+        db.add(SectionSubject(
+            institution_id=1,
+            section_id=section.id,
+            subject_id=subject.id,
+            lecture_slots_needed=0,
+            tutorial_slots_needed=1,
+            lab_slots_needed=0,
+        ))
         version = TimetableVersion(
             institution_id=1,
             academic_year_id=year.id,
             version_label="TEST-SOURCE",
             is_current=True,
             source="MANUAL",
+            period_config_snapshot=build_period_config_snapshot(
+                institution_id=1,
+                academic_year_id=year.id,
+                shift_code="REGULAR",
+                calendar_status="TEST",
+                teaching_slots=[{
+                    "day": "MON", "period": 1, "shift_id": "REGULAR",
+                    "start_time": "08:00", "end_time": "08:50",
+                    "start_minutes": 480, "end_minutes": 530,
+                }],
+                blocked_intervals=[],
+            ),
+            constraint_config_snapshot={},
         )
         db.add(version)
+        await db.flush()
+        db.add(TimetableEntry(
+            institution_id=1,
+            timetable_version_id=version.id,
+            section_id=section.id,
+            subject_id=subject.id,
+            time_slot_id=slot.id,
+            entry_type="T",
+        ))
         await db.commit()
         return int(version.id)
 

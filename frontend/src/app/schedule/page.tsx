@@ -35,6 +35,8 @@ import {
 import { TimetableGrid, SlotEntry } from "@/components/timetable/TimetableGrid";
 import { SlotEditorModal } from "@/components/timetable/SlotEditorModal";
 import { timetableApi } from "@/lib/api";
+import { periodConfigsFromHistoricalSnapshot } from "@/lib/historicalCalendar";
+import { describeTimetableNotificationOutcome, resolveTimetableChangeSetState } from "@/lib/timetableNotificationOutcome";
 import { toast } from "@/hooks/useToast";
 
 
@@ -59,9 +61,6 @@ import {
 
 import { initializeSubjectCatalog } from "@/lib/constants/curriculumCatalog";
 import { getSavedState, saveState, saveActiveVersion, getActiveVersion } from "@/lib/persistence";
-
-const DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT"];
-const PERIODS_LIST = [1, 2, 3, 4, 5, 6, 7, 8];
 
 export default function SchedulePage() {
   const [selectedSection, setSelectedSectionState] = useState("");
@@ -136,19 +135,8 @@ export default function SchedulePage() {
   const [selectedFacultyId, setSelectedFacultyIdState] = useState<number | null>(null);
   const [configuredTimeSlots, setConfiguredTimeSlots] = useState<ConfiguredTimeSlot[]>([]);
   const [periodConfigs, setPeriodConfigs] = useState<PeriodConfigSlot[]>([]);
-
-  useEffect(() => {
-    if (typeof timetableApi.getConfiguredTimeSlots === "function") {
-      timetableApi.getConfiguredTimeSlots()
-        .then((res) => { if (Array.isArray(res.data)) setConfiguredTimeSlots(res.data); })
-        .catch(() => { });
-    }
-    if (typeof timetableApi.getPeriodConfigs === "function") {
-      timetableApi.getPeriodConfigs()
-        .then((res) => { if (Array.isArray(res.data)) setPeriodConfigs(res.data); })
-        .catch(() => { });
-    }
-  }, []);
+  const [historicalCalendarStatus, setHistoricalCalendarStatus] = useState<'LOADING' | 'VERIFIED' | 'UNAVAILABLE_LEGACY' | 'UNVERIFIED'>('LOADING');
+  const [historicalCalendarShift, setHistoricalCalendarShift] = useState<string | undefined>();
 
   const setSelectedFacultyId = (facId: number | null) => {
     setSelectedFacultyIdState(facId);
@@ -158,7 +146,14 @@ export default function SchedulePage() {
   const [facultyTimetableData, setFacultyTimetableData] = useState<any>(null);
   const [loadingFacultyTimetable, setLoadingFacultyTimetable] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
-  const [notificationChangeSet, setNotificationChangeSet] = useState<number | null>(null);
+  const [notificationChangeSet, setNotificationChangeSetState] = useState<number | null>(null);
+  const [notificationOutcomeUnknown, setNotificationOutcomeUnknown] = useState(false);
+  const [notificationStatusUnavailable, setNotificationStatusUnavailable] = useState(false);
+  const setNotificationChangeSet = (changeSetId: number | null) => {
+    setNotificationChangeSetState(changeSetId);
+    setNotificationOutcomeUnknown(false);
+    setNotificationStatusUnavailable(false);
+  };
   const [sendingTimetableNotice, setSendingTimetableNotice] = useState(false);
   const [cascadePrompt, setCascadePrompt] = useState<{
     reason: string;
@@ -174,8 +169,17 @@ export default function SchedulePage() {
   useEffect(() => {
     if (!selectedVersionId) return;
     timetableApi.getPendingTimetableChangeSet(selectedVersionId)
-      .then((response) => setNotificationChangeSet(response.data?.change_set_id ?? null))
-      .catch(() => setNotificationChangeSet(null));
+      .then((response) => {
+        const state = resolveTimetableChangeSetState(response.data ?? {});
+        setNotificationChangeSet(state.pendingId);
+        setNotificationOutcomeUnknown(state.outcomeUnknown);
+        setNotificationStatusUnavailable(false);
+      })
+      .catch(() => {
+        setNotificationChangeSet(null);
+        setNotificationOutcomeUnknown(false);
+        setNotificationStatusUnavailable(true);
+      });
   }, [selectedVersionId]);
 
   const sendChangedTimetables = async () => {
@@ -184,13 +188,34 @@ export default function SchedulePage() {
     try {
       const response = await timetableApi.dispatchTimetableChangeSet(notificationChangeSet);
       const result = response.data;
-      const sentCount = Number(result?.delivered_count || 0);
-      const failedCount = Number(result?.failed_count || 0);
-      toast.success("Timetable notification processed", `${sentCount} recipient(s) sent; ${failedCount} skipped or failed.`);
+      const outcome = describeTimetableNotificationOutcome(result);
+      toast[outcome.kind](outcome.title, outcome.message);
       const pending = await timetableApi.getPendingTimetableChangeSet(selectedVersionId);
-      setNotificationChangeSet(pending.data?.change_set_id ?? null);
+      const state = resolveTimetableChangeSetState(pending.data ?? {});
+      setNotificationChangeSet(state.pendingId);
+      setNotificationOutcomeUnknown(state.outcomeUnknown);
+      setNotificationStatusUnavailable(false);
     } catch {
-      toast.error("Notification failed", "Could not send the updated timetables. Check the WhatsApp gateway and try again.");
+      let outcomeUnknown = false;
+      let statusUnavailable = false;
+      try {
+        const pending = await timetableApi.getPendingTimetableChangeSet(selectedVersionId);
+        const state = resolveTimetableChangeSetState(pending.data ?? {});
+        setNotificationChangeSet(state.pendingId);
+        setNotificationOutcomeUnknown(state.outcomeUnknown);
+        setNotificationStatusUnavailable(false);
+        outcomeUnknown = state.outcomeUnknown;
+      } catch {
+        setNotificationStatusUnavailable(true);
+        statusUnavailable = true;
+      }
+      if (outcomeUnknown) {
+        toast.warning("Notification outcome unknown", "The provider may have received some messages. Do not resend until delivery is reconciled.");
+      } else if (statusUnavailable) {
+        toast.warning("Notification status unavailable", "The saved change status could not be checked. Do not dispatch until status is available.");
+      } else {
+        toast.error("Notification failed", "Could not send the updated timetables. Check the WhatsApp gateway before trying again.");
+      }
     } finally {
       setSendingTimetableNotice(false);
     }
@@ -232,13 +257,8 @@ export default function SchedulePage() {
     }
   }, [urlSection]);
 
-  // Auto-launch solver if action=solve is passed in URL query param
-  useEffect(() => {
-    if (urlAction === "solve" && !solverState.isRestoring && !solverState.runId
-      && !solverState.isSolving && !solverState.isSubmitting) {
-      startSolver("CP-SAT");
-    }
-  }, [urlAction, solverState.isRestoring, solverState.runId, solverState.isSolving, solverState.isSubmitting, startSolver]);
+  // A solve request must use the selected year and shift shown in the solve
+  // panel. `action=solve` opens that panel; it cannot submit an implicit scope.
 
   // Search & Sort states for Schedule Workbench
   const [gridSearchQuery, setGridSearchQuery] = useState("");
@@ -251,9 +271,64 @@ export default function SchedulePage() {
 
   // Dynamic Section Filtering & Sorting states
   const [dbSectionsList, setDbSectionsList] = useState<any[]>([]);
+  const [sectionProfiles, setSectionProfiles] = useState<Record<string, unknown>[]>([]);
   const [sectionYearFilter, setSectionYearFilter] = useState<string>("ALL");
   const [sectionBranchFilter, setSectionBranchFilter] = useState<string>("ALL");
   const [sectionSortBy, setSectionSortBy] = useState<string>("NAME_ASC");
+
+  const selectedSectionCalendarScope = useMemo(() => {
+    const section = dbSectionsList.find((item) => (item.name || item.section_name) === selectedSection);
+    const profile = sectionProfiles.find((item) => String(item.section_id) === String(section?.id));
+    return {
+      academicYearId: Number(section?.academic_year_id) || undefined,
+      shiftCode: String(profile?.shift_code || "").trim().toUpperCase() || undefined,
+    };
+  }, [dbSectionsList, sectionProfiles, selectedSection]);
+
+  useEffect(() => {
+    let cancelled = false;
+    timetableApi.getSectionProfiles()
+      .then((res) => { if (!cancelled) setSectionProfiles(Array.isArray(res.data) ? res.data : []); })
+      .catch(() => { if (!cancelled) setSectionProfiles([]); });
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setPeriodConfigs([]);
+    setConfiguredTimeSlots([]);
+    setHistoricalCalendarShift(undefined);
+    if (!selectedVersionId || selectedVersionId <= 0) {
+      setHistoricalCalendarStatus('UNAVAILABLE_LEGACY');
+      return () => { cancelled = true; };
+    }
+
+    const loadHistoricalCalendar = async () => {
+      try {
+        const response = await timetableApi.getVersionCalendar(selectedVersionId);
+        if (cancelled) return;
+        const calendar = response.data.status === 'VERIFIED' && response.data.snapshot
+          ? periodConfigsFromHistoricalSnapshot(
+              response.data.snapshot,
+              selectedSectionCalendarScope.shiftCode,
+              response.data.academic_year_id,
+            )
+          : null;
+        if (calendar) {
+          setPeriodConfigs(calendar.rows);
+          setHistoricalCalendarShift(calendar.shiftId);
+          setHistoricalCalendarStatus('VERIFIED');
+        } else {
+          setHistoricalCalendarStatus(response.data.status === 'VERIFIED' ? 'UNVERIFIED' : response.data.status);
+        }
+      } catch {
+        if (!cancelled) setHistoricalCalendarStatus('UNVERIFIED');
+      }
+    };
+    setHistoricalCalendarStatus('LOADING');
+    void loadHistoricalCalendar();
+    return () => { cancelled = true; };
+  }, [selectedVersionId, selectedSectionCalendarScope.shiftCode]);
 
   // Load versions, faculty list, and sections list
   useEffect(() => {
@@ -353,12 +428,15 @@ export default function SchedulePage() {
     }).catch(() => setSubjectList([]));
   }, [urlVersionId]);
 
-  // Fetch full timetable slots for selected version so ALL views (faculty, inspector, compare) have complete data
-  // This fires immediately when versionId resolves — not deferred behind mode changes
+  // The matrix view fetches only its selected section below. Fetch the full
+  // timetable only when a view that needs cross-section data is active.
   useEffect(() => {
-    if (!selectedVersionId || selectedVersionId <= 0) return;
+    if (!selectedVersionId || selectedVersionId <= 0
+      || !['stack', 'faculty', 'compare', 'inspector'].includes(mode)) return;
+    let cancelled = false;
     timetableApi.getTimetable(selectedVersionId, 'ALL')
       .then((res) => {
+        if (cancelled) return;
         const rawSlots = res.data.entries || res.data.slots || (Array.isArray(res.data) ? res.data : []);
         setAllVersionSlots(rawSlots);
         setCohortAllSlots((prev) => (prev.length === 0 ? rawSlots : prev));
@@ -373,8 +451,9 @@ export default function SchedulePage() {
           }
         }
       })
-      .catch(() => setAllVersionSlots([]));
-  }, [selectedVersionId, urlSection]);
+      .catch(() => { if (!cancelled) setAllVersionSlots([]); });
+    return () => { cancelled = true; };
+  }, [selectedVersionId, urlSection, mode]);
 
   // Roman numeral rank mapping for robust cohort sorting
   const ROMAN_YEAR_RANK: Record<string, number> = { I: 1, II: 2, III: 3, IV: 4 };
@@ -1129,10 +1208,42 @@ export default function SchedulePage() {
   }, [compareEntries, allVersionSlots, compareSection]);
 
   // Comparative Intelligence between selectedSection and compareSection
+  const comparisonCalendarDomain = useMemo(() => {
+    const calendarRows = periodConfigs.length > 0 ? periodConfigs : configuredTimeSlots;
+    const scopedRows = calendarRows.filter((row: any) => !row.shift_id || !selectedSectionCalendarScope.shiftCode
+      || String(row.shift_id || row.shift_code).toUpperCase() === selectedSectionCalendarScope.shiftCode);
+    const dayPeriods: Record<string, number[]> = {};
+    for (const row of scopedRows as any[]) {
+      const day = String(row.day || "").toUpperCase();
+      const period = Number(row.period);
+      if (!day || !Number.isInteger(period) || period <= 0 || row.is_blocked) continue;
+      dayPeriods[day] ||= [];
+      if (!dayPeriods[day].includes(period)) dayPeriods[day].push(period);
+    }
+    for (const entry of [...activeEntries, ...activeCompareEntries]) {
+      const day = entry.day.toUpperCase();
+      dayPeriods[day] ||= [];
+      if (!dayPeriods[day].includes(entry.period)) dayPeriods[day].push(entry.period);
+    }
+    return {
+      days: Array.from(new Set([
+        ...scopedRows.map((row: any) => String(row.day || "").toUpperCase()).filter(Boolean),
+        ...activeEntries.map((entry) => entry.day.toUpperCase()),
+        ...activeCompareEntries.map((entry) => entry.day.toUpperCase()),
+      ])),
+      periods: Array.from(new Set([
+        ...scopedRows.map((row: any) => Number(row.period)).filter((period: number) => Number.isInteger(period) && period > 0),
+        ...activeEntries.map((entry) => entry.period),
+        ...activeCompareEntries.map((entry) => entry.period),
+      ])),
+      dayPeriods,
+    };
+  }, [periodConfigs, configuredTimeSlots, selectedSectionCalendarScope.shiftCode, activeEntries, activeCompareEntries]);
+
   const comparisonInsights = useMemo(() => {
     if (mode !== 'compare') return null;
-    return computeComparisonInsights(activeEntries, activeCompareEntries);
-  }, [mode, activeEntries, activeCompareEntries]);
+    return computeComparisonInsights(activeEntries, activeCompareEntries, comparisonCalendarDomain);
+  }, [mode, activeEntries, activeCompareEntries, comparisonCalendarDomain]);
 
   // Interactive Cell Click & Slot Editor Handlers
   const handleCellClick = (slot: SlotEntry) => {
@@ -1316,18 +1427,34 @@ export default function SchedulePage() {
   return (
     <div className="space-y-2 w-full max-w-full pb-4">
 
-      {notificationChangeSet !== null && (
+      {(notificationChangeSet !== null || notificationOutcomeUnknown || notificationStatusUnavailable) && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 text-card-foreground shadow-sm" role="status">
           <div>
-            <p className="text-sm font-semibold">Timetable change saved</p>
-            <p className="text-xs text-muted-foreground">Send the updated section schedule and the revised personal schedules for affected faculty.</p>
+            {notificationStatusUnavailable ? (
+              <>
+                <p className="text-sm font-semibold">Notification status unavailable</p>
+                <p className="text-xs text-muted-foreground">The saved change status could not be verified. Do not dispatch until status can be checked.</p>
+              </>
+            ) : notificationOutcomeUnknown ? (
+              <>
+                <p className="text-sm font-semibold">Notification delivery outcome unknown</p>
+                <p className="text-xs text-muted-foreground">A dispatch is marked as processing, but delivery is not confirmed. Do not resend until the provider outcome is reconciled.</p>
+              </>
+            ) : (
+              <>
+                <p className="text-sm font-semibold">Timetable change saved</p>
+                <p className="text-xs text-muted-foreground">Send the updated section schedule and the revised personal schedules for affected faculty.</p>
+              </>
+            )}
           </div>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={sendChangedTimetables} disabled={sendingTimetableNotice} className="inline-flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-50">
-              {sendingTimetableNotice ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-              {sendingTimetableNotice ? "Sending…" : "Send notification"}
-            </button>
-          </div>
+          {resolveTimetableChangeSetState({ change_set_id: notificationChangeSet, outcome_unknown: notificationOutcomeUnknown, status_unavailable: notificationStatusUnavailable }).canDispatch && (
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={sendChangedTimetables} disabled={sendingTimetableNotice} className="inline-flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-50">
+                {sendingTimetableNotice ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                {sendingTimetableNotice ? "Sending…" : "Send notification"}
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -1444,6 +1571,11 @@ export default function SchedulePage() {
 
           {/* Full-Width Master Timetable Matrix */}
           <div className="w-full">
+            {historicalCalendarStatus !== 'LOADING' && historicalCalendarStatus !== 'VERIFIED' && (
+              <p role="status" className="mb-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-muted-foreground">
+                This version has no verifiable saved calendar for the selected shift. The grid shows this version’s entries without claiming current break or period times are historical.
+              </p>
+            )}
             {loading && activeEntries.length === 0 ? (
               <div className="w-full h-80 rounded-3xl border border-border bg-card flex flex-col items-center justify-center text-muted-foreground gap-2">
                 <Loader2 className="w-8 h-8 animate-spin text-primary" />
@@ -1478,6 +1610,7 @@ export default function SchedulePage() {
                 subjectList={subjectList}
                 timeSlots={configuredTimeSlots}
                 periodConfigs={periodConfigs}
+                shiftId={historicalCalendarShift}
               />
             )}
           </div>

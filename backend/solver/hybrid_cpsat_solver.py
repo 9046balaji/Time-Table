@@ -387,9 +387,9 @@ class HybridCPSATSolver:
                             if not is_minors and has_minors_scope and c_day in ("WED", "THU") and c_p in (7, 8):
                                 valid_coord = False; break
                             if is_4th_year:
-                                if is_slel and not (c_p in (1, 2) or (c_day == "SAT" and c_p in (6, 7, 8))):
+                                if is_slel and c_p not in (1, 2):
                                     valid_coord = False; break
-                                if not is_slel and c_p in (1, 2) and not ConstraintRules.is_named_blank_morning_exception(sec_name, c_day, c_p, sub_code):
+                                if not is_slel and c_p in (1, 2):
                                     valid_coord = False; break
                             elif is_slel and c_p in (1, 2, 3, 4):
                                 valid_coord = False; break

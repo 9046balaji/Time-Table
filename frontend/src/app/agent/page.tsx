@@ -107,6 +107,12 @@ export default function AgentConsolePage() {
 
   const createSession = useCallback(async () => {
     setLoading(true);
+    // The version list is independent of session creation. Start it alongside
+    // the session request so Agent Studio startup does not pay both latencies
+    // in sequence.
+    const versionsPromise = authenticatedFetch(`${apiBase}/api/v1/timetable/versions`)
+      .then(async (response) => response.ok ? await response.json() : null)
+      .catch(() => null);
     try {
       const res = await authenticatedFetch(`${apiBase}/api/v1/agent/sessions`, {
         method: 'POST',
@@ -126,17 +132,14 @@ export default function AgentConsolePage() {
 
       // Dynamically resolve active version from DB (prefer full institutional schedule with all sections)
       try {
-        const vRes = await authenticatedFetch(`${apiBase}/api/v1/timetable/versions`);
-        if (vRes.ok) {
-          const vList = await vRes.json();
-          if (Array.isArray(vList) && vList.length > 0) {
-            const sortedVList = sortVersionsByOrder(vList);
-            const savedVer = getActiveVersion();
-            const matched = savedVer ? sortedVList.find((v: any) => String(v.id) === String(savedVer)) : null;
-            const cur = matched || pickDefaultVersion(sortedVList) || sortedVList[0];
-            setActiveVersionId(cur.id);
-            saveActiveVersion(cur.id, 'version_id', cur.version_label || `V#${cur.id}`, cur.created_at_ist || undefined);
-          }
+        const vList = await versionsPromise;
+        if (Array.isArray(vList) && vList.length > 0) {
+          const sortedVList = sortVersionsByOrder(vList);
+          const savedVer = getActiveVersion();
+          const matched = savedVer ? sortedVList.find((v: any) => String(v.id) === String(savedVer)) : null;
+          const cur = matched || pickDefaultVersion(sortedVList) || sortedVList[0];
+          setActiveVersionId(cur.id);
+          saveActiveVersion(cur.id, 'version_id', cur.version_label || `V#${cur.id}`, cur.created_at_ist || undefined);
         }
       } catch { }
 

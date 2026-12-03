@@ -41,6 +41,13 @@ describe('CurriculumEditModal', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 
+  it('disables entrance animation for users who request reduced motion', () => {
+    render(<CurriculumEditModal isOpen editingSubject={subject} onClose={vi.fn()} onSave={vi.fn()} />);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveClass('motion-reduce:animate-none');
+    expect(dialog.parentElement).toHaveClass('motion-reduce:animate-none');
+  });
+
   it('keeps the form open and announces a failed save', async () => {
     const onClose = vi.fn();
     const onSave = vi.fn().mockRejectedValue(new Error('Course code already exists.'));
@@ -55,9 +62,84 @@ describe('CurriculumEditModal', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Update Course Specification' }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Course code already exists.');
+    const error = await screen.findByRole('alert');
+    expect(error).toHaveTextContent('Course code already exists.');
+    expect(error).toHaveFocus();
     expect(onSave).toHaveBeenCalledOnce();
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('surfaces inconsistent persisted slot and lab fields and requires an explicit category choice', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(
+      <CurriculumEditModal
+        isOpen
+        editingSubject={{ ...subject, is_lab: true, lab_hours: 2 }}
+        onClose={vi.fn()}
+        onSave={onSave}
+      />,
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('saved slot category, practical hours, and lab requirement disagree');
+    expect(screen.getByRole('button', { name: /Theory Lecture \(L\)/ })).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Update Course Specification' }));
+    expect(onSave).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: /Practical Lab \(P\)/ }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Update Course Specification' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+      slot_type: 'P',
+      is_lab: true,
+      lab_hours: 2,
+    })));
+  });
+
+  it('preserves supported special catalog categories and their lab fields when unchanged', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(
+      <CurriculumEditModal
+        isOpen
+        editingSubject={{ ...subject, slot_type: 'LIBRARY', is_lab: true, lab_hours: 4 }}
+        onClose={vi.fn()}
+        onSave={onSave}
+      />,
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent('Saved catalog category “LIBRARY” is preserved');
+    fireEvent.change(screen.getByPlaceholderText('e.g. Data Structures & Algorithms'), { target: { value: 'Library Research' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update Course Specification' }));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+      slot_type: 'LIBRARY',
+      is_lab: true,
+      lab_hours: 4,
+      full_name: 'Library Research',
+    })));
+  });
+
+  it('allows editing an unknown legacy category without converting it or dropping lab data', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(
+      <CurriculumEditModal
+        isOpen
+        editingSubject={{ ...subject, slot_type: 'LEGACY_CUSTOM', is_lab: true, lab_hours: 5 }}
+        onClose={vi.fn()}
+        onSave={onSave}
+      />,
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent('Unknown legacy category “LEGACY_CUSTOM” will be kept unchanged');
+    fireEvent.change(screen.getByPlaceholderText('e.g. Data Structures & Algorithms'), { target: { value: 'Updated title' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update Course Specification' }));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+      slot_type: 'LEGACY_CUSTOM',
+      is_lab: true,
+      lab_hours: 5,
+      full_name: 'Updated title',
+    })));
   });
 
   it('disables repeated submissions while the save is pending', async () => {

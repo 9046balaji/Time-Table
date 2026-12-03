@@ -66,6 +66,7 @@ data
 files/
 log.txt
 time_table
+research/unitime
 data/findings
 logs/
 logs_*/
@@ -101,6 +102,14 @@ postgres_data/
 *.bin
 *.onnx
 verification_artifacts
+# Keep Phase 7 benchmark tooling and its sanitized, reproducible result JSONs.
+!backend/scripts/
+!backend/scripts/run_phase7_benchmarks.py
+!verification_artifacts/
+verification_artifacts/*
+!verification_artifacts/phase7_benchmarks/
+verification_artifacts/phase7_benchmarks/*
+!verification_artifacts/phase7_benchmarks/**
 # Benchmarks output
 benchmarks/
 backup
@@ -111,3 +120,17 @@ waha_sessions/
 backend/models
 frontend/test-results/
 frontend/playwright-report/
+
+# Expose only the maintained Codex project memory and its two project skills.
+!.agents/
+.agents/*
+!.agents/memory/
+!.agents/memory/**
+!.agents/skills/
+.agents/skills/*
+!.agents/skills/project-memory/
+!.agents/skills/project-memory/**
+!.agents/skills/timetable-generation-audit/
+!.agents/skills/timetable-generation-audit/**
+.agents/memory/state/
+.agents/memory/scripts/__pycache__/

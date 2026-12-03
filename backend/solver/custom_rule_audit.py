@@ -215,11 +215,13 @@ def evaluate_custom_rules(slots, compiled_rules):
                     continue
                 pin_target_matches += 1
                 evaluated += 1
-                occupied_periods = range(period, period + span)
                 room_ok = (not getattr(rule, "room_code", None)) or (
                     normalize_room_token(room_val) == normalize_room_token(rule.room_code)
                 )
-                if day == rule.day and rule.period in occupied_periods and room_ok:
+                # PinSlot constrains an activity's start coordinate in the solver.
+                # A multi-period activity that merely occupies the pinned period
+                # must not be reported as satisfying the pin.
+                if day == rule.day and period == rule.period and room_ok:
                     pin_satisfied = True
             else:
                 day, period, span = _extract_day_period_span(row)

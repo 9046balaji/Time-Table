@@ -22,6 +22,12 @@ REQUIRED_POSTGRES_TABLES = (
     "academic_policy_versions",
     "system_setting_revisions",
 )
+REQUIRED_POSTGRES_COLUMNS = (
+    ("time_slots", "academic_year_id"),
+    ("time_slots", "shift_code"),
+    ("calendar_shifts", "academic_year_id"),
+    ("institution_period_config", "academic_year_id"),
+)
 
 
 def _required_schema_table_probe_sql() -> str:
@@ -38,6 +44,23 @@ def _missing_required_schema_tables(row) -> list[str]:
         return list(REQUIRED_POSTGRES_TABLES)
     values = dict(row)
     return [table_name for table_name in REQUIRED_POSTGRES_TABLES if not values.get(table_name)]
+
+
+def _required_schema_column_probe_sql() -> str:
+    """Build the schema readiness probe for columns required by calendar scoping."""
+    required = ", ".join(
+        f"('{table_name}', '{column_name}')"
+        for table_name, column_name in REQUIRED_POSTGRES_COLUMNS
+    )
+    return (
+        "SELECT required.table_name, required.column_name "
+        f"FROM (VALUES {required}) AS required(table_name, column_name) "
+        "WHERE NOT EXISTS ("
+        "SELECT 1 FROM information_schema.columns AS actual "
+        "WHERE actual.table_schema = 'public' "
+        "AND actual.table_name = required.table_name "
+        "AND actual.column_name = required.column_name)"
+    )
 
 # The isolated developer Conda environment can lag the pinned production
 # requirements. Keep the legacy API importable there, but never mount an
@@ -58,20 +81,39 @@ async def lifespan(app: FastAPI):
     await ensure_database()
 
     if engine.dialect.name == "postgresql":
-        try:
-            async with engine.connect() as conn:
+        async with engine.connect() as conn:
+            try:
                 res = await conn.execute(
                     text(_required_schema_table_probe_sql())
                 )
                 row = res.mappings().first()
                 missing = _missing_required_schema_tables(row)
-                if missing:
-                    logger.error(
-                        "[Startup Schema Parity] Missing required migrated tables %s; run `alembic -c /app/alembic.ini upgrade head`.",
-                        missing,
-                    )
-        except Exception as exc:
-            logger.warning("[Startup Schema Parity] Could not verify migrated tables (%s)", type(exc).__name__)
+                missing_columns = (
+                    await conn.execute(text(_required_schema_column_probe_sql()))
+                ).all()
+            except Exception as exc:
+                logger.exception("[Startup Schema Parity] Could not verify the required database schema.")
+                raise RuntimeError(
+                    "Could not verify database schema parity; refusing to start the API."
+                ) from exc
+
+            if missing:
+                logger.error(
+                    "[Startup Schema Parity] Missing required migrated tables %s; run `alembic -c /app/alembic.ini upgrade head`.",
+                    missing,
+                )
+                raise RuntimeError(
+                    "Database schema is behind the backend; apply Alembic migrations before starting the API."
+                )
+            if missing_columns:
+                missing = [f"{table}.{column}" for table, column in missing_columns]
+                logger.error(
+                    "[Startup Schema Parity] Missing required migrated columns %s; run `alembic -c /app/alembic.ini upgrade head`.",
+                    missing,
+                )
+                raise RuntimeError(
+                    "Database schema is behind the backend; apply Alembic migrations before starting the API."
+                )
 
     # PostgreSQL production data is populated through reviewed migrations and
     # explicit import/bootstrap workflows, never by a tenantless startup seed.

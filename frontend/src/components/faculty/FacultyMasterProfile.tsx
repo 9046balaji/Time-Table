@@ -3,7 +3,7 @@
 import { confirmMasterDeletion } from '@/lib/master-delete-review';
 import { useDirtyForm } from "@/hooks/useDirtyForm";
 import { formatApiError } from "@/lib/api-errors";
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   Users,
   Search,
@@ -41,10 +41,15 @@ import {
   AlertTriangle,
   GraduationCap
 } from "lucide-react";
-import { Faculty, FacultyScheduleEntry, Subject, Section } from "@/lib/types";
+import { AcademicYearMaster, CalendarShiftMaster, Faculty, FacultyScheduleEntry, Subject, Section } from "@/lib/types";
 import { timetableApi } from "@/lib/api";
+import { AUTH_STATE_EVENT } from '@/lib/auth';
+import { getActiveInstitutionMeta, institutionsApi } from '@/lib/institutionsApi';
+import { buildFacultyAvailabilityGrid, FacultyAvailabilityGrid } from './facultyAvailabilityGrid';
+import { facultyAvailabilityScopeKey, GLOBAL_FACULTY_AVAILABILITY_SCOPE } from './facultyAvailabilityScope';
 import { FacultyDetailModal } from "./FacultyDetailModal";
-import { FacultyEditModal } from "./FacultyEditModal";
+import { FacultyEditModal, facultyCadreLabel, type FacultyFormData } from "./FacultyEditModal";
+import type { FacultyAvailabilityValue } from './facultyAvailabilityScope';
 
 interface FacultyMasterProfileProps {
   facultyList: Faculty[];
@@ -62,11 +67,17 @@ interface FacultyMasterProfileProps {
   onDeleteFaculty?: (id: number) => Promise<void>;
 }
 
-const DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT"];
-const PERIODS = [1, 2, 3, 4, 5, 6, 7, 8];
+const DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
+const PERIODS = Array.from({ length: 16 }, (_, index) => index + 1);
 
-const createDefaultAvailability = (): Record<string, number[]> =>
-  Object.fromEntries(DAYS.map((day) => [day, [...PERIODS]]));
+const createDefaultAvailability = (): FacultyAvailabilityValue => ({});
+
+interface FacultyAvailabilityScopeOption {
+  id: string;
+  label: string;
+  academicYearId: number;
+  shiftCode: string;
+}
 
 const PERIOD_TIMINGS: Record<number, { label: string; time: string; type: string }> = {
   1: { label: "Period 1", time: "08:15 – 09:05", type: "Morning Core" },
@@ -93,6 +104,134 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   onDeleteFaculty
 }) => {
 
+  const [availabilityPeriodsByDay, setAvailabilityPeriodsByDay] = useState<FacultyAvailabilityGrid | null>(null);
+  const [availabilityGridStatus, setAvailabilityGridStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading');
+  const [availabilityGridError, setAvailabilityGridError] = useState<string | null>(null);
+  const [availabilityCatalogError, setAvailabilityCatalogError] = useState<string | null>(null);
+  const [availabilityScopeOptions, setAvailabilityScopeOptions] = useState<FacultyAvailabilityScopeOption[]>([]);
+  const [availabilityScopeId, setAvailabilityScopeId] = useState(GLOBAL_FACULTY_AVAILABILITY_SCOPE);
+  const [globalAvailabilityGrid, setGlobalAvailabilityGrid] = useState<FacultyAvailabilityGrid | null>(null);
+  const [availabilityReloadNonce, setAvailabilityReloadNonce] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    const loadAvailabilityConfiguration = async () => {
+      setAvailabilityGridStatus('loading');
+      setAvailabilityGridError(null);
+      setAvailabilityCatalogError(null);
+      const [periodConfigResult, legacySlotsResult, yearsResult] = await Promise.allSettled([
+        timetableApi.getPeriodConfigs(),
+        timetableApi.getConfiguredTimeSlots(),
+        timetableApi.getAcademicYears(),
+      ]);
+      const periodConfigs = periodConfigResult.status === 'fulfilled' && Array.isArray(periodConfigResult.value.data)
+        ? periodConfigResult.value.data
+        : [];
+      const legacySlots = legacySlotsResult.status === 'fulfilled' && Array.isArray(legacySlotsResult.value.data)
+        ? legacySlotsResult.value.data
+        : [];
+      let globalGrid = buildFacultyAvailabilityGrid(periodConfigs, legacySlots);
+      if (!globalGrid) {
+        const activeInstitution = getActiveInstitutionMeta();
+        if (activeInstitution?.id) {
+          try {
+            const institutionResponse = await institutionsApi.get(activeInstitution.id);
+            const institution = institutionResponse.data;
+            globalGrid = buildFacultyAvailabilityGrid([], [], {
+              working_days: institution.working_days,
+              daily_periods: institution.daily_periods,
+            });
+          } catch {
+            // Current server configuration must be fetched before a local
+            // institution summary is trusted as the editor's calendar.
+          }
+        }
+      }
+      const years: AcademicYearMaster[] = yearsResult.status === 'fulfilled' && Array.isArray(yearsResult.value.data)
+        ? yearsResult.value.data
+        : [];
+      const shiftResults = await Promise.allSettled(years.map((year) => timetableApi.getCalendarShifts(year.id)));
+      if (!active) return;
+      const options: FacultyAvailabilityScopeOption[] = [];
+      let shiftCatalogFailed = false;
+      shiftResults.forEach((result, index) => {
+        if (result.status === 'rejected') {
+          shiftCatalogFailed = true;
+          return;
+        }
+        const shifts: CalendarShiftMaster[] = Array.isArray(result.value.data) ? result.value.data : [];
+        for (const shift of shifts.filter((item) => item.is_active)) {
+          const year = years[index];
+          const yearLabel = year.label || `${year.year}-${String(year.year + 1).slice(-2)} · Semester ${year.semester}`;
+          options.push({
+            id: facultyAvailabilityScopeKey(year.id, shift.code),
+            label: `${yearLabel} · ${shift.name || shift.code}`,
+            academicYearId: year.id,
+            shiftCode: shift.code.trim().toUpperCase(),
+          });
+        }
+      });
+      setAvailabilityScopeOptions(options);
+      setGlobalAvailabilityGrid(globalGrid);
+      if (!globalGrid) {
+        const failure = periodConfigResult.status === 'rejected'
+          ? periodConfigResult.reason
+          : legacySlotsResult.status === 'rejected' ? legacySlotsResult.reason : null;
+        setAvailabilityCatalogError(failure
+          ? `Could not load the configured teaching calendar: ${formatApiError(failure)}`
+          : 'No persisted teaching calendar is available. Save faculty details without changing availability, then reload after configuring the timetable calendar.');
+      }
+      if (shiftCatalogFailed || yearsResult.status === 'rejected') {
+        setAvailabilityCatalogError((current) => current || 'Some academic-year shift calendars could not be loaded. Global availability remains available; year/shift scopes may be incomplete.');
+      }
+    };
+    const onAuthStateChange = () => { setAvailabilityReloadNonce((value) => value + 1); };
+
+    void loadAvailabilityConfiguration();
+    window.addEventListener(AUTH_STATE_EVENT, onAuthStateChange);
+    return () => {
+      active = false;
+      window.removeEventListener(AUTH_STATE_EVENT, onAuthStateChange);
+    };
+  }, [availabilityReloadNonce]);
+
+  useEffect(() => {
+    let active = true;
+    const selectedScope = availabilityScopeOptions.find((scope) => scope.id === availabilityScopeId);
+    const loadSelectedCalendar = async () => {
+      setAvailabilityGridStatus('loading');
+      setAvailabilityGridError(null);
+      setAvailabilityPeriodsByDay(null);
+      if (availabilityScopeId === GLOBAL_FACULTY_AVAILABILITY_SCOPE) {
+        setAvailabilityPeriodsByDay(globalAvailabilityGrid);
+        setAvailabilityGridStatus(globalAvailabilityGrid ? 'ready' : 'unavailable');
+        return;
+      }
+      if (!selectedScope) {
+        setAvailabilityPeriodsByDay(null);
+        setAvailabilityGridStatus('unavailable');
+        setAvailabilityGridError('The selected academic-year/shift calendar is no longer available. Reload the configuration list.');
+        return;
+      }
+      try {
+        const response = await timetableApi.getPeriodConfigs(selectedScope.shiftCode, selectedScope.academicYearId);
+        if (!active) return;
+        const rows = Array.isArray(response.data) ? response.data : [];
+        const grid = buildFacultyAvailabilityGrid(rows, []);
+        setAvailabilityPeriodsByDay(grid);
+        setAvailabilityGridStatus(grid ? 'ready' : 'unavailable');
+        if (!grid) setAvailabilityGridError(`No saved teaching periods are configured for ${selectedScope.label}. Configure that calendar before setting scoped availability.`);
+      } catch (error: unknown) {
+        if (!active) return;
+        setAvailabilityPeriodsByDay(null);
+        setAvailabilityGridStatus('unavailable');
+        setAvailabilityGridError(`Could not load ${selectedScope.label}: ${formatApiError(error)}`);
+      }
+    };
+    void loadSelectedCalendar();
+    return () => { active = false; };
+  }, [availabilityScopeId, availabilityScopeOptions, globalAvailabilityGrid, availabilityReloadNonce]);
+
   const countLabel = (count: number) => loading ? '…' : loadError ? '—' : String(count);
 
   const [searchQuery, setSearchQuery] = useState(initialSearch || "");
@@ -105,6 +244,19 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   const [scheduleFilter, setScheduleFilter] = useState<'ALL' | 'SCHEDULED' | 'ZERO' | 'UNKNOWN'>('ALL');
   const [sortBy, setSortBy] = useState<"NAME" | "NAME_DESC" | "LOAD_DESC" | "LOAD_ASC" | "CADRE">("NAME");
   const [viewMode, setViewMode] = useState<"GRID" | "TABLE">("TABLE");
+  const manuallySelectedView = useRef(false);
+
+  // Dense faculty tables are difficult to scan on narrow screens. Match the
+  // venue workspace behavior by opening cards on compact viewports, while
+  // respecting an explicit view choice made by the user.
+  useEffect(() => {
+    const applyResponsiveView = () => {
+      if (!manuallySelectedView.current) setViewMode(window.innerWidth <= 1023 ? "GRID" : "TABLE");
+    };
+    applyResponsiveView();
+    window.addEventListener("resize", applyResponsiveView);
+    return () => window.removeEventListener("resize", applyResponsiveView);
+  }, []);
 
   // Workload values must come from the selected timetable version. Never
   // estimate hours from the number of subjects because that can turn a true
@@ -164,8 +316,10 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
+  const [availabilityTouched, setAvailabilityTouched] = useState(false);
+  const [facultyLimitsTouched, setFacultyLimitsTouched] = useState(false);
 
-  const [formData, setFormData, resetForm] = useDirtyForm({
+  const [formData, setFormData, resetForm] = useDirtyForm<FacultyFormData>({
     name: "",
     employee_id: "",
     designation: "Assistant Professor",
@@ -178,6 +332,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
     max_daily_classes: 5,
     is_external: false,
     subjects_taught_str: "",
+    subject_preferences_str: "",
     availability: createDefaultAvailability()
   }, showEditModal);
 
@@ -261,6 +416,10 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   }, [filteredFaculty, currentPage, itemsPerPage]);
 
   const totalPages = Math.ceil(filteredFaculty.length / itemsPerPage) || 1;
+  useEffect(() => {
+    setCurrentPage((page) => Math.min(page, totalPages));
+  }, [totalPages]);
+
   const scheduleScopeCount = scheduleFilter === 'ALL'
     ? facultyList.length
     : facultyList.filter((faculty) => getScheduleState(faculty) === scheduleFilter).length;
@@ -323,6 +482,9 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   const handleOpenAddModal = () => {
     setEditingFaculty(null);
     setMutationError(null);
+    setAvailabilityScopeId(GLOBAL_FACULTY_AVAILABILITY_SCOPE);
+    setAvailabilityTouched(false);
+    setFacultyLimitsTouched(false);
     resetForm({
       name: "",
       employee_id: "",
@@ -336,6 +498,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
       max_daily_classes: 5,
       is_external: false,
       subjects_taught_str: "",
+      subject_preferences_str: "",
       availability: createDefaultAvailability()
     });
     setShowEditModal(true);
@@ -344,11 +507,15 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   const handleOpenEditModal = (fac: Faculty) => {
     setEditingFaculty(fac);
     setMutationError(null);
+    setAvailabilityScopeId(GLOBAL_FACULTY_AVAILABILITY_SCOPE);
+    setAvailabilityTouched(false);
+    setFacultyLimitsTouched(false);
     resetForm({
       name: fac.name || "",
-      employee_id: fac.employee_id || `VF-ACSE-${fac.id}`,
+      employee_id: fac.employee_id || "",
       designation: fac.designation || "Assistant Professor",
-      cadre: fac.cadre || "CADRE_REGULAR_ASST_PROF",
+      // An unrecorded legacy cadre stays unrecorded unless the user selects one.
+      cadre: fac.cadre ?? "",
       admin_role: fac.admin_role || "",
       relief_hours: fac.relief_hours || 0,
       phone: fac.phone || "",
@@ -359,6 +526,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
       subjects_taught_str: (fac.subjects_taught && fac.subjects_taught.length > 0)
         ? fac.subjects_taught.join(", ")
         : "",
+      subject_preferences_str: (fac.subject_preferences || []).join(", "),
       availability: fac.availability || createDefaultAvailability()
     });
     setShowEditModal(true);
@@ -368,18 +536,34 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
     e.preventDefault();
     const payload: Partial<Faculty> = {
       name: formData.name,
-      employee_id: formData.employee_id,
+      employee_id: formData.employee_id.trim() || (editingFaculty?.employee_id ? "" : undefined),
       designation: formData.designation,
-      cadre: formData.cadre,
+      cadre: formData.cadre || undefined,
       admin_role: formData.admin_role.trim(),
       relief_hours: Number(formData.relief_hours),
-      phone: formData.phone.trim() || "N/A",
+      phone: formData.phone.trim(),
       email: formData.email.trim(),
       max_hours_per_week: Number(formData.max_hours_per_week),
       max_daily_classes: Number(formData.max_daily_classes),
       is_external: formData.is_external,
-      availability: formData.availability
+      subject_preferences: formData.subject_preferences_str
+        .split(",")
+        .map((code) => code.trim().toUpperCase())
+        .filter(Boolean)
     };
+    // These legacy records can lack explicit workload policy values. The form
+    // shows defaults for usability, but an unrelated edit must not persist
+    // those display defaults as if they were approved policy.
+    if (editingFaculty && !facultyLimitsTouched) {
+      delete payload.relief_hours;
+      delete payload.max_hours_per_week;
+      delete payload.max_daily_classes;
+    }
+    // Omitted availability means unrestricted in the API. Keep that meaning
+    // when the grid is unavailable or the user did not edit availability.
+    if (availabilityGridStatus === 'ready' && (availabilityTouched || Boolean(editingFaculty?.availability))) {
+      payload.availability = formData.availability;
+    }
 
     setIsSaving(true);
     setMutationError(null);
@@ -503,7 +687,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
             <div className="flex h-9 items-center bg-[#f6f9fc] dark:bg-[#141516] p-0.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a]">
               <button
                 type="button"
-                onClick={() => setViewMode("GRID")}
+                onClick={() => { manuallySelectedView.current = true; setViewMode("GRID"); }}
                 title="Grid View"
                 aria-label="Show faculty as cards"
                 aria-pressed={viewMode === "GRID"}
@@ -517,7 +701,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setViewMode("TABLE")}
+                onClick={() => { manuallySelectedView.current = true; setViewMode("TABLE"); }}
                 title="Table View"
                 aria-label="Show faculty as a table"
                 aria-pressed={viewMode === "TABLE"}
@@ -645,7 +829,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
       {loading ? (
         <div aria-label="Loading faculty roster" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {Array.from({ length: 8 }, (_, index) => (
-            <div key={index} className="h-44 animate-pulse rounded-xl border border-slate-200 bg-slate-100 dark:border-slate-800 dark:bg-slate-800/70" />
+          <div key={index} className="h-44 animate-pulse motion-reduce:animate-none rounded-xl border border-slate-200 bg-slate-100 dark:border-slate-800 dark:bg-slate-800/70" />
           ))}
         </div>
       ) : !loadError && filteredFaculty.length === 0 ? (
@@ -684,7 +868,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                         {empId}
                       </span>
                       <span className="text-xs text-[#64748d] dark:text-[#8a8f98] font-medium">
-                        {fac.designation}
+                        Rank: {fac.designation || "Not recorded"} · Cadre: {facultyCadreLabel(fac.cadre)}
                       </span>
                     </div>
 
@@ -719,7 +903,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                   <div className="mt-2.5 space-y-1">
                     <div className="flex justify-between text-xs font-semibold">
                       <span className="text-[#64748d] dark:text-[#8a8f98]">Scheduled this week</span>
-                      <span className={`tabular-nums ${isOverloaded ? "text-red-600 dark:text-red-400 font-bold" : isNearCap ? "text-amber-600 dark:text-amber-400 font-bold" : "text-[#0d253d] dark:text-[#f7f8f8] font-medium"}`}>
+                      <span className={`tabular-nums ${isOverloaded ? "text-red-600 dark:text-red-400 font-bold" : isNearCap ? "text-amber-700 dark:text-amber-400 font-bold" : "text-[#0d253d] dark:text-[#f7f8f8] font-medium"}`}>
                         {curHours === null
                           ? 'Unknown · schedule metrics unavailable'
                           : `${curHours}h scheduled${maxHours === null ? ' · cap not recorded' : ` / ${maxHours}h configured cap${loadPercentage === null ? '' : ` (${loadPercentage}%)`}`}`}
@@ -779,7 +963,8 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                 <tr>
                   <th className="py-3.5 px-4">Instructor</th>
                   <th className="py-3.5 px-4">Employee ID</th>
-                  <th className="py-3.5 px-4">Designation</th>
+                  <th className="py-3.5 px-4">Academic rank</th>
+                  <th className="py-3.5 px-4">Institutional cadre</th>
                   <th className="py-3.5 px-4">Scheduled this week / configured cap</th>
                   <th className="py-3.5 px-4">Subjects in selected schedule</th>
                   <th className="py-3.5 px-4 text-right">Actions</th>
@@ -819,8 +1004,11 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                       </td>
                       <td className="py-3.5 px-4">
                         <span className="px-2 py-0.5 bg-[#f6f9fc] dark:bg-[#141516] text-[#0d253d] dark:text-[#f7f8f8] rounded-md font-semibold text-xs border border-[#e3e8ee] dark:border-[#23252a]">
-                          {fac.designation}
+                          {fac.designation || "Not recorded"}
                         </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-[#64748d] dark:text-[#8a8f98]">
+                        {facultyCadreLabel(fac.cadre)}
                       </td>
                       <td className="py-3.5 px-4 font-semibold tabular-nums">
                         {curHours === null
@@ -953,6 +1141,14 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
         isSaving={isSaving}
         isDeleting={isDeleting}
         mutationError={mutationError}
+        availabilityPeriodsByDay={availabilityPeriodsByDay}
+        availabilityScopeOptions={availabilityScopeOptions}
+        availabilityScopeId={availabilityScopeId}
+        onAvailabilityScopeChange={setAvailabilityScopeId}
+        availabilityGridStatus={availabilityGridStatus}
+        availabilityGridError={availabilityGridError || availabilityCatalogError}
+        onAvailabilityChange={() => setAvailabilityTouched(true)}
+        onFacultyLimitsChange={() => setFacultyLimitsTouched(true)}
       />
 
     </div>

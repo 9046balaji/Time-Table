@@ -45,21 +45,28 @@ from backend.solver.conflict_checker import ConflictChecker
 router = APIRouter()
 
 
-def _analytics_tenant_scope(db: AsyncSession) -> str:
+def _analytics_institution_id(db: AsyncSession) -> int:
+    """Resolve a verified tenant or reject before cache lookup and aggregation."""
     from app.core.tenant_context import current_institution_id
-    inst_id = db.info.get("institution_id") or current_institution_id()
-    return str(inst_id) if (type(inst_id) is int and inst_id >= 1) else "default"
+
+    info = getattr(db, "info", None)
+    inst_id = info.get("institution_id") if isinstance(info, dict) else None
+    if inst_id is None:
+        inst_id = current_institution_id()
+    if type(inst_id) is not int or inst_id < 1:
+        raise HTTPException(status_code=403, detail="Institution scope is required")
+    return inst_id
+
+
+def _analytics_tenant_scope(db: AsyncSession) -> str:
+    return str(_analytics_institution_id(db))
 
 
 async def _validate_version_scope(db: AsyncSession, version_id: int | None) -> None:
     """Reject unknown or foreign versions before cache lookup or aggregation."""
+    institution_id = _analytics_institution_id(db)
     if version_id is None:
         return
-    from app.core.tenant_context import current_institution_id
-
-    institution_id = db.info.get("institution_id") or current_institution_id()
-    if type(institution_id) is not int or institution_id < 1:
-        raise HTTPException(status_code=403, detail="Institution scope is required")
     visible_id = await db.scalar(
         select(TimetableVersion.id).where(
             TimetableVersion.id == version_id,
@@ -98,6 +105,53 @@ def _audit_hard_rule_coverage(matrix: dict[str, Any], *, calendar_supported: boo
         "rule_statuses": statuses,
         "calendar_supported": calendar_supported,
     }, gate
+
+
+def _audit_checker_for_version_calendar(
+    version: Optional[TimetableVersion],
+    candidate_slots: list[dict[str, Any]],
+) -> tuple[ConflictChecker, bool]:
+    """Build an audit checker from the immutable version grid when available."""
+    snapshot = getattr(version, "period_config_snapshot", None)
+    teaching_slots = snapshot.get("teaching_slots") if isinstance(snapshot, dict) else None
+    if isinstance(teaching_slots, list) and teaching_slots:
+        coordinates = {
+            (str(row.get("day") or "").strip().upper()[:3], row.get("period"))
+            for row in teaching_slots
+            if isinstance(row, dict)
+            and row.get("period") is not None
+            and not row.get("is_blocked", False)
+        }
+        operating_days = list(dict.fromkeys(
+            str(row.get("day") or "").strip().upper()[:3]
+            for row in teaching_slots
+            if isinstance(row, dict) and row.get("day")
+        ))
+        max_period = max(
+            (int(period) for _day, period in coordinates if isinstance(period, int) and not isinstance(period, bool)),
+            default=0,
+        )
+        candidate_coordinates_valid = all(
+            (str(slot.get("day") or "").strip().upper()[:3], slot.get("period")) in coordinates
+            for slot in candidate_slots
+        )
+        supported = bool(coordinates and operating_days and max_period > 0 and candidate_coordinates_valid)
+        return ConflictChecker(
+            operating_days=operating_days,
+            max_period=max_period or None,
+            time_slots=teaching_slots,
+            allow_dynamic_calendar=True,
+        ), supported
+
+    # Legacy audit snapshots do not carry a version grid. Preserve the old
+    # explicit 6x8 gate; never imply that a wider grid was evaluated.
+    legacy_days = {"MON", "TUE", "WED", "THU", "FRI", "SAT"}
+    supported = all(
+        str(slot.get("day", "")).strip().upper()[:3] in legacy_days
+        and type(slot.get("period")) is int and 1 <= slot["period"] <= 8
+        for slot in candidate_slots
+    )
+    return ConflictChecker(), supported
 
 
 @router.get("/overview", response_model=AnalyticsOverview)
@@ -401,16 +455,11 @@ async def create_analytics_audit_run(version_id: int, db: AsyncSession = Depends
             checker_context["rooms_deferred"] = bool(timetable["rooms_deferred"])
         if timetable.get("combined_groups"):
             checker_context["verified_solver_combined_groups"] = timetable["combined_groups"]
-        # The checker currently validates the VFSTR 6-day, 8-period grid. Mark
-        # any other calendar as incomplete rather than interpreting it with a
-        # potentially wrong calendar.
-        standard_days = {"MON", "TUE", "WED", "THU", "FRI", "SAT"}
-        calendar_supported = all(
-            str(slot.get("day", "")).strip().upper()[:3] in standard_days
-            and type(slot.get("period")) is int and 1 <= slot["period"] <= 8
-            for slot in candidate_slots
+        checker, calendar_supported = _audit_checker_for_version_calendar(
+            selected_version_row,
+            candidate_slots,
         )
-        matrix = ConflictChecker().generate_constraint_satisfaction_matrix(
+        matrix = checker.generate_constraint_satisfaction_matrix(
             [
                 {**slot, "subject_type": slot.get("subject_type") or slot.get("type") or slot.get("entry_type") or "L"}
                 for slot in candidate_slots

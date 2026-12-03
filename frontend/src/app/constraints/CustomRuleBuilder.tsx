@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { Code2, SlidersHorizontal } from 'lucide-react';
 
 export const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'] as const;
@@ -173,7 +173,7 @@ function cleanScopePayload(kind: RuleKind, draft: Record<string, any>): Record<s
   };
   const copyYear = () => {
     const y = draft.year_level;
-    if (typeof y === 'number' && y >= 1 && y <= 5) out.year_level = y;
+    if (typeof y === 'number' && y >= 1 && y <= 8) out.year_level = y;
   };
   const copyList = (key: string) => {
     const arr = Array.isArray(draft[key]) ? draft[key].map((x: any) => String(x).trim()).filter(Boolean) : [];
@@ -238,7 +238,7 @@ function cleanScopePayload(kind: RuleKind, draft: Record<string, any>): Record<s
       out.allowed_days = draft.allowed_days;
     }
     if (Array.isArray(draft.allowed_periods) && draft.allowed_periods.length > 0) {
-      out.allowed_periods = draft.allowed_periods.map((n: any) => Number(n)).filter((n: number) => n >= 1 && n <= 8);
+      out.allowed_periods = draft.allowed_periods.map((n: any) => Number(n)).filter((n: number) => n >= 1 && n <= 16);
     }
     copyNonEmpty('section');
     copyYear();
@@ -293,7 +293,7 @@ function cleanScopePayload(kind: RuleKind, draft: Record<string, any>): Record<s
   }
 
   if (kind === 'max_daily_periods') {
-    out.max_periods = Math.min(8, Math.max(0, Number(draft.max_periods ?? 3)));
+    out.max_periods = Math.min(16, Math.max(0, Number(draft.max_periods ?? 3)));
     copyNonEmpty('day');
     copyNonEmpty('section');
     copyYear();
@@ -313,6 +313,7 @@ interface CustomRuleBuilderProps {
   onChange: (nextJson: string, suggestedType?: 'HARD' | 'SOFT') => void;
   days?: readonly string[];
   periods?: readonly number[];
+  facultyNames?: readonly string[];
 }
 
 export function CustomRuleBuilder({
@@ -321,9 +322,11 @@ export function CustomRuleBuilder({
   onChange,
   days = DAYS,
   periods = PERIODS,
+  facultyNames = [],
 }: CustomRuleBuilderProps) {
   const parsed = useMemo(() => parseJsonSafe(parametersJson), [parametersJson]);
   const [editorMode, setEditorMode] = useState<'visual' | 'json'>(parsed?.kind ? 'visual' : 'visual');
+  const facultyListId = `custom-rule-faculty-${useId().replaceAll(':', '')}`;
 
   const currentKind = ((parsed?.kind as RuleKind) || 'ban_slot');
   const actionMeta = RULE_ACTION_CATALOG.find((a) => a.kind === currentKind) || RULE_ACTION_CATALOG[0];
@@ -620,17 +623,21 @@ export function CustomRuleBuilder({
               <label htmlFor="builder-room-type" className="block font-bold text-foreground mb-1">
                 Required Room Type
               </label>
-              <select
+              <input
                 id="builder-room-type"
+                type="text"
+                list="builder-room-type-options"
                 value={parsed?.room_type || 'computer_lab'}
                 onChange={(e) => updateField({ room_type: e.target.value })}
-                className="w-full px-3 py-1.5 rounded-xl border border-border bg-background font-bold text-foreground cursor-pointer"
-              >
-                <option value="classroom">Classroom (classroom)</option>
-                <option value="computer_lab">Computer Lab (computer_lab)</option>
-                <option value="gpu_lab">GPU Lab (gpu_lab)</option>
-                <option value="project_lab">Project Lab (project_lab)</option>
-              </select>
+                className="w-full px-3 py-1.5 rounded-xl border border-border bg-background font-bold text-foreground"
+              />
+              <datalist id="builder-room-type-options">
+                <option value="classroom">Classroom</option>
+                <option value="computer_lab">Computer Lab</option>
+                <option value="gpu_lab">GPU Lab</option>
+                <option value="project_lab">Project Lab</option>
+              </datalist>
+              <p className="mt-1 text-[10px] text-muted-foreground">Choose a common type or enter the institution’s room type.</p>
             </div>
           )}
 
@@ -677,16 +684,22 @@ export function CustomRuleBuilder({
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               <div>
                 <label htmlFor="builder-target-faculty" className="block text-[10px] font-bold text-foreground mb-0.5">
-                  Faculty Name
+                  Faculty Name {facultyNames.length > 0 ? '(choose or type)' : ''}
                 </label>
                 <input
                   id="builder-target-faculty"
                   type="text"
                   placeholder="Dr. Rao"
+                  list={facultyNames.length > 0 ? facultyListId : undefined}
                   value={parsed?.faculty_name || ''}
                   onChange={(e) => updateField({ faculty_name: e.target.value })}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-background text-foreground"
                 />
+                {facultyNames.length > 0 && (
+                  <datalist id={facultyListId}>
+                    {facultyNames.map((name) => <option key={name} value={name} />)}
+                  </datalist>
+                )}
               </div>
 
               {supportsSectionYearSubjFac && currentKind !== 'faculty_allowed_sections' && (
@@ -737,6 +750,10 @@ export function CustomRuleBuilder({
                     <option value="2">Year 2</option>
                     <option value="3">Year 3</option>
                     <option value="4">Year 4</option>
+                    <option value="5">Year 5</option>
+                    <option value="6">Year 6</option>
+                    <option value="7">Year 7</option>
+                    <option value="8">Year 8</option>
                   </select>
                 </div>
               )}

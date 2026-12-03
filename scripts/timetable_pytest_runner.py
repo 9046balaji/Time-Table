@@ -117,6 +117,8 @@ def run(config, root):
     outputs = []
     before = source_hashes(root)
     coverage_complete = False
+    excluded_services = []
+    exclude_live_services = config.getoption("exclude_live_service_tests")
     retained_p08_target = None
 
     def container_path(path):
@@ -221,6 +223,12 @@ def run(config, root):
             # never inherit an accidental retained-lane opt-in from the image.
             "TIMETABLE_P08_RETAINED_TARGET": retained_opt_in or "0",
         }
+        if exclude_live_services:
+            excluded_manifest = output / "excluded_services.json"
+            collect_environment.update(
+                TIMETABLE_EXCLUDE_LIVE_SERVICE_TESTS="1",
+                TIMETABLE_EXCLUDED_SERVICE_MANIFEST=container_path(excluded_manifest),
+            )
         if retained_opt_in == "1":
             # pytest imports test modules during collection. Disable model
             # selection before top-level imports, not only in the test worker.
@@ -244,6 +252,13 @@ def run(config, root):
         if collected.returncode not in (0, 5) or not manifest.exists():
             raise RuntimeError("Backend collection failed; check Docker/backend availability and collection.log")
         plan = json.loads(manifest.read_text(encoding="utf-8"))
+        if exclude_live_services:
+            excluded_manifest = output / "excluded_services.json"
+            if not excluded_manifest.is_file():
+                raise RuntimeError("Live service exclusion manifest is missing")
+            excluded_services = json.loads(excluded_manifest.read_text(encoding="utf-8"))
+            if any(row["lane"] == "services" for row in plan):
+                raise ValueError("Live-service lane remained in the selected plan despite exclusion")
         identities = [row["nodeid"] for row in plan]
         if len(set(identities)) != len(identities):
             raise ValueError("Collection returned duplicate test identities")
@@ -255,7 +270,15 @@ def run(config, root):
             execute("host", lane_nodes(plan, "host"))
             if lane_nodes(plan, "clone") or lane_nodes(plan, "master"):
                 from timetable_test_environments import disposable_databases
-                with disposable_databases(output) as (clone_environment, master_environment):
+                with disposable_databases(
+                    output,
+                    preserve_artifacts=config.getoption("preserve_temp_artifacts"),
+                ) as (clone_environment, master_environment):
+                    if config.getoption("preserve_temp_artifacts"):
+                        fixture_manifest = output / "fixture_dump_manifest.json"
+                        if fixture_manifest.is_file():
+                            fixture_metadata = json.loads(fixture_manifest.read_text(encoding="utf-8"))
+                            print(f"[environments] preserved fixture dump: {fixture_metadata['path']}", flush=True)
                     execute("clone", lane_nodes(plan, "clone"), clone_environment)
                     execute("master", lane_nodes(plan, "master"), master_environment)
             execute("retained_p08", lane_nodes(plan, "retained_p08"))
@@ -285,6 +308,13 @@ def run(config, root):
     summary = summarize(merged)
     summary.update(exit_code=exit_code, junit=str(report_target), lanes={lane: code for lane, _, code in outputs},
                    selected=len(plan), coverage_complete=coverage_complete, source_changed=drift)
+    summary["excluded_services"] = excluded_services
+    summary["full_suite_complete"] = bool(coverage_complete and not exclude_live_services)
+    summary["preserved_test_artifacts"] = config.getoption("preserve_temp_artifacts")
+    summary["keyword_filter"] = config.getoption("keyword") or None
+    fixture_manifest = output / "fixture_dump_manifest.json"
+    if fixture_manifest.is_file():
+        summary["fixture_dump_path"] = json.loads(fixture_manifest.read_text(encoding="utf-8"))["path"]
     (output / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(f"\n{summary['passed']} passed, {summary['failed']} failed, {summary['errors']} errors, {summary['skipped']} skipped ({summary['tests']} tests across environments)", flush=True)
     print(f"Combined JUnit: {report_target}", flush=True)

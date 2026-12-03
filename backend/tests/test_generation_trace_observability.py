@@ -24,7 +24,10 @@ from app.observability import (
     set_trace_session,
     start_trace_session,
 )
-from app.observability.wizard_trace_hooks import record_validation_agents_and_persistence
+from app.observability.wizard_trace_hooks import (
+    record_validation_agents_and_persistence,
+    verify_database_readback_parity,
+)
 from backend.solver.beam_search import HierarchicalBeamSearch
 from backend.solver.conflict_checker import ConflictChecker
 from backend.solver.csat_solver import CPSATSolver, SolverConfig
@@ -63,6 +66,49 @@ def test_trace_sanitization_and_distributed_context():
     assert "eyJhbGciOi" not in json.dumps(cleaned)
     assert cleaned["nested"]["password"] == "<redacted>"
     assert cleaned["nested"]["institution_id"] == 1
+
+
+@pytest.mark.asyncio
+async def test_database_readback_queries_are_explicitly_tenant_scoped(tmp_path):
+    class Result:
+        def __init__(self, statement):
+            self.statement = statement
+
+        def scalar_one_or_none(self):
+            return None
+
+        def scalars(self):
+            return self
+
+        def all(self):
+            return []
+
+    class FakeSession:
+        def __init__(self):
+            self.statements = []
+
+        async def execute(self, statement):
+            self.statements.append(statement)
+            return Result(statement)
+
+    session = FakeSession()
+    trace = start_trace_session(mode=TraceMode.STANDARD, institution_id=71, output_dir=tmp_path / "readback")
+    token = set_trace_session(trace)
+    try:
+        await verify_database_readback_parity(
+            db_session=session,
+            institution_id=71,
+            db_version_id=19,
+            all_candidate_slots=[],
+            locked_sections=[],
+            room_pending_mode=False,
+        )
+    finally:
+        reset_trace_session(token)
+
+    sql = [str(statement.compile(compile_kwargs={"literal_binds": True})) for statement in session.statements]
+    assert any("timetable_versions.institution_id = 71" in statement for statement in sql)
+    assert any("timetable_entries.institution_id = 71" in statement for statement in sql)
     assert canonical_digest({"a": 1, "b": 2}) == canonical_digest({"b": 2, "a": 1})
     assert resolve_requested_trace_mode("deep") == TraceMode.DEEP
     assert resolve_requested_trace_mode("standard") == TraceMode.STANDARD

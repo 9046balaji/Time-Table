@@ -42,6 +42,20 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
   const dialogRef = useFocusTrap<HTMLDivElement>(Boolean(selectedSubject), onClose);
   if (!selectedSubject) return null;
 
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    const tabs = ["credits", "solver", "venues"] as const;
+    const currentIndex = tabs.indexOf(modalTab);
+    const nextIndex = event.key === "ArrowRight" ? (currentIndex + 1) % tabs.length
+      : event.key === "ArrowLeft" ? (currentIndex - 1 + tabs.length) % tabs.length
+        : event.key === "Home" ? 0
+          : event.key === "End" ? tabs.length - 1 : -1;
+    if (nextIndex < 0) return;
+    event.preventDefault();
+    const nextTab = tabs[nextIndex];
+    setModalTab(nextTab);
+    document.getElementById(`curriculum-dossier-tab-${nextTab}`)?.focus();
+  };
+
   const handleCopySummary = async () => {
     const text = `VFSTR ACSE Course Curriculum Specs - ${selectedSubject.code}: ${selectedSubject.full_name || (selectedSubject as any).name}\n` +
       `Lecture: ${selectedSubject.lecture_hours || 0}h | Tutorial: ${selectedSubject.tutorial_hours || 0}h | Practical: ${selectedSubject.lab_hours || 0}h\n` +
@@ -59,7 +73,7 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
   return (
     <div 
       onClick={onClose}
-      className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200 motion-reduce:animate-none"
     >
       <div 
         ref={dialogRef}
@@ -68,7 +82,7 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
         aria-labelledby="curriculum-detail-title"
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-4xl bg-white dark:bg-[#0f1011] rounded-2xl shadow-2xl border border-[#e3e8ee] dark:border-[#23252a] p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 my-auto max-h-[90vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+        className="relative w-full max-w-4xl bg-white dark:bg-[#0f1011] rounded-2xl shadow-2xl border border-[#e3e8ee] dark:border-[#23252a] p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 motion-reduce:animate-none my-auto max-h-[90vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
       >
         {/* Modal Header Bar with Prev/Next Navigator & Prominent Edit Button */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-5 border-b border-[#e3e8ee] dark:border-[#23252a]">
@@ -95,7 +109,7 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
           </div>
 
           {/* Action Buttons in Modal Header */}
-          <div className="flex items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
             {/* Fast Course Switcher */}
             <div className="flex items-center bg-[#f6f9fc] dark:bg-[#141516] rounded-xl p-1 border border-[#e3e8ee] dark:border-[#23252a]">
               <button
@@ -183,7 +197,11 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
           <button
             type="button"
             role="tab"
+            id="curriculum-dossier-tab-credits"
+            aria-controls="curriculum-dossier-panel-credits"
+            tabIndex={modalTab === "credits" ? 0 : -1}
             aria-selected={modalTab === "credits"}
+            onKeyDown={handleTabKeyDown}
             onClick={() => setModalTab("credits")}
             className={`pb-3 transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               modalTab === "credits"
@@ -196,7 +214,11 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
           <button
             type="button"
             role="tab"
+            id="curriculum-dossier-tab-solver"
+            aria-controls="curriculum-dossier-panel-solver"
+            tabIndex={modalTab === "solver" ? 0 : -1}
             aria-selected={modalTab === "solver"}
+            onKeyDown={handleTabKeyDown}
             onClick={() => setModalTab("solver")}
             className={`pb-3 transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               modalTab === "solver"
@@ -209,7 +231,11 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
           <button
             type="button"
             role="tab"
+            id="curriculum-dossier-tab-venues"
+            aria-controls="curriculum-dossier-panel-venues"
+            tabIndex={modalTab === "venues" ? 0 : -1}
             aria-selected={modalTab === "venues"}
+            onKeyDown={handleTabKeyDown}
             onClick={() => setModalTab("venues")}
             className={`pb-3 transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               modalTab === "venues"
@@ -223,7 +249,7 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
 
         {/* TAB CONTENT 1: CREDITS & STRUCTURE */}
         {modalTab === "credits" && (
-          <div className="space-y-4">
+          <div id="curriculum-dossier-panel-credits" role="tabpanel" aria-labelledby="curriculum-dossier-tab-credits" tabIndex={0} className="space-y-4">
             <div className="p-4 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a] space-y-3">
               <h4 className="text-xs font-bold text-[#0d253d] dark:text-[#f7f8f8] uppercase tracking-wider">Total Weekly Contact Load</h4>
               <div className="flex items-center justify-between text-xs py-1 border-b border-[#e3e8ee] dark:border-[#23252a]">
@@ -248,13 +274,13 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
 
         {/* TAB CONTENT 2: SOLVER RULES */}
         {modalTab === "solver" && (
-          <div className="space-y-3.5">
+          <div id="curriculum-dossier-panel-solver" role="tabpanel" aria-labelledby="curriculum-dossier-tab-solver" tabIndex={0} className="space-y-3.5">
             <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
               <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider">CP-SAT Solver Scheduling Directives</h4>
               
               <div className="flex items-center justify-between text-xs py-1 border-b border-slate-200/60 dark:border-slate-700/60">
                 <span className="text-slate-600 dark:text-slate-400 font-semibold">HC-04 Subject Frequency:</span>
-                <span className="font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                <span className="font-bold text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
                   <CheckCircle2 className="w-3.5 h-3.5" /> Exact Weekly Hours Enforced
                 </span>
               </div>
@@ -276,7 +302,7 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
 
         {/* TAB CONTENT 3: VENUES */}
         {modalTab === "venues" && (
-          <div className="space-y-4">
+          <div id="curriculum-dossier-panel-venues" role="tabpanel" aria-labelledby="curriculum-dossier-tab-venues" tabIndex={0} className="space-y-4">
             <div className="p-4 bg-purple-50/60 dark:bg-purple-950/30 rounded-2xl border border-purple-100 dark:border-purple-900/50 flex items-center gap-3">
               <Cpu className="w-5 h-5 text-purple-600 shrink-0" />
               <div className="text-xs">
@@ -292,7 +318,7 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
         )}
 
         {/* Modal Bottom Actions */}
-        <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
           <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">
             Syllabus & credit allocations sync automatically with the scheduling engine.
           </span>

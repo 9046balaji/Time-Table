@@ -412,6 +412,13 @@ class RedisCacheManager:
                 cls._redis_available = False
                 cls._last_error_time = time.time()
         await cls.clear_pattern("cache:analytics:*", institution_id=inst_id)
+        # The active-version list includes per-version entry counts and
+        # publication/readiness fields. Any version-level write therefore
+        # invalidates this tenant-scoped list as well as the version payload.
+        await cls.delete_json(
+            f"cache:timetable:versions:list:{inst_id}",
+            institution_id=inst_id,
+        )
 
     @classmethod
     async def clear_pattern(

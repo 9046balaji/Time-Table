@@ -1,7 +1,7 @@
 """Negative coverage for the test harness, without database or model loading."""
 import pytest
 
-from audit_test_support import faculty_clone_url, require_asset
+from audit_test_support import faculty_clone_url, repository_root, require_asset
 
 pytestmark = pytest.mark.no_db
 
@@ -19,8 +19,20 @@ def test_faculty_audit_rejects_application_or_privileged_targets(raw):
 
 def test_asset_override_rejects_wrong_root(tmp_path, monkeypatch):
     monkeypatch.setenv("TIMETABLE_TEST_REPO_ROOT", str(tmp_path))
-    with pytest.raises(pytest.fail.Exception, match="must contain AGENTS.md"):
+    with pytest.raises(pytest.fail.Exception, match="must point to a Time_Table checkout"):
         require_asset("start.py")
+
+
+def test_asset_override_accepts_checkout_markers_without_agents_manifest(tmp_path, monkeypatch):
+    root = tmp_path / "checkout"
+    (root / "backend").mkdir(parents=True)
+    (root / "scripts").mkdir()
+    (root / "backend" / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    (root / "scripts" / "timetable_pytest_runner.py").write_text("", encoding="utf-8")
+    monkeypatch.setenv("TIMETABLE_TEST_REPO_ROOT", str(root))
+
+    assert repository_root() == root.resolve()
+    assert not (root / "AGENTS.md").exists()
 
 
 @pytest.mark.asyncio

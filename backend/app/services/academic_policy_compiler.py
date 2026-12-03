@@ -25,6 +25,23 @@ class IncompleteAcademicPolicy(ValueError):
     """No complete, verified, executable policy set exists for this scope."""
 
 
+POLICY_PARAMETER_REQUIRED_KEYS: dict[str, tuple[str, ...]] = {
+    "COUNSELLING": ("day", "period"),
+    "MINORS": ("applicable", "weekdays", "periods"),
+    "WEEKLY_QUOTAS": ("periods_by_section",),
+    "LIBRARY": ("required_periods_by_section", "allowed_days", "allowed_periods"),
+    "TAS": ("required_joint_sessions", "not_applicable_reason"),
+    "SAT_P8": ("blocked", "day", "period"),
+    "LAB_SPAN": ("max_continuous_periods",),
+    "CREDITS": ("unit", "coverage_scope", "component_count", "component_manifest_sha256", "source_ref"),
+    "YEAR3_SL": ("applicable", "allowed_slots"),
+    "YEAR4_SL": ("applicable", "allowed_slots"),
+    "GPU_ROOMS": ("applicable", "course_room_codes"),
+    "RELIEF": ("unit", "coverage_scope", "faculty_count", "faculty_manifest_sha256", "limits_by_cadre", "source_ref"),
+    "BELL_TIMES": ("working_days", "daily_periods", "periods"),
+}
+
+
 @dataclass(frozen=True)
 class ApprovedAcademicPolicySnapshot:
     institution_id: int
@@ -160,6 +177,56 @@ async def resolve_policy_scope_dimensions(db, section_rows, candidate_rows=None)
     return program_codes, components
 
 
+def _validate_bell_calendar(value: Any, *, label: str) -> dict[str, Any]:
+    """Validate one exact approved weekly bell grid without dropping coordinates."""
+    if not isinstance(value, dict) or set(value) != {"working_days", "daily_periods", "periods"}:
+        raise IncompleteAcademicPolicy(f"{label} must contain working_days, daily_periods, and periods")
+    days = value.get("working_days")
+    periods_per_day = value.get("daily_periods")
+    periods = value.get("periods")
+    supported_days = {"MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"}
+    if (not isinstance(days, list) or not days or any(not isinstance(day, str) for day in days)
+            or len({day.strip().upper()[:3] for day in days}) != len(days)
+            or any(day.strip().upper()[:3] not in supported_days for day in days)):
+        raise IncompleteAcademicPolicy(f"{label} working_days must be a unique supported weekday list")
+    if type(periods_per_day) is not int or not 1 <= periods_per_day <= 16:
+        raise IncompleteAcademicPolicy(f"{label} daily_periods must be an integer from 1 through 16")
+    if not isinstance(periods, list):
+        raise IncompleteAcademicPolicy(f"{label} periods must be an explicit day/period list")
+    normalized_days = [day.strip().upper()[:3] for day in days]
+    coordinates = set()
+    normalized_periods = []
+    for item in periods:
+        if (not isinstance(item, dict) or set(item) != {"day", "period"}
+                or not isinstance(item["day"], str) or type(item["period"]) is not int):
+            raise IncompleteAcademicPolicy(f"{label} entries need a weekday string and integer period")
+        day = item["day"].strip().upper()[:3]
+        period = item["period"]
+        if day not in normalized_days or not 1 <= period <= periods_per_day:
+            raise IncompleteAcademicPolicy(f"{label} periods contain an out-of-grid coordinate")
+        coordinates.add((day, period))
+        normalized_periods.append({"day": day, "period": period})
+    if len(coordinates) != len(periods):
+        raise IncompleteAcademicPolicy(f"{label} periods must not contain duplicate coordinates")
+    periods_by_day = {
+        day: sorted(period for coordinate_day, period in coordinates if coordinate_day == day)
+        for day in normalized_days
+    }
+    if any(not values or values != list(range(1, len(values) + 1)) for values in periods_by_day.values()):
+        raise IncompleteAcademicPolicy(
+            f"{label} periods must enumerate a contiguous P1-based grid for every working day"
+        )
+    if max((len(values) for values in periods_by_day.values()), default=0) != periods_per_day:
+        raise IncompleteAcademicPolicy(
+            f"{label} daily_periods must equal the largest configured weekday period count"
+        )
+    return {
+        "working_days": normalized_days,
+        "daily_periods": periods_per_day,
+        "periods": normalized_periods,
+    }
+
+
 def _validate_policy_parameters(topic: str, parameters: Any) -> dict[str, Any]:
     if not isinstance(parameters, dict):
         raise IncompleteAcademicPolicy(f"Approved policy {topic} parameters must be an object")
@@ -174,23 +241,11 @@ def _validate_policy_parameters(topic: str, parameters: Any) -> dict[str, Any]:
     if "applicable" in params and type(params["applicable"]) is not bool:
         raise IncompleteAcademicPolicy(f"{topic} applicable must be a boolean")
 
-    required: dict[str, set[str]] = {
-        "COUNSELLING": {"day", "period"},
-        "MINORS": {"applicable", "weekdays", "periods"},
-        "WEEKLY_QUOTAS": {"periods_by_section"},
-        "LIBRARY": {"required_periods_by_section", "allowed_days", "allowed_periods"},
-        "TAS": {"required_joint_sessions", "not_applicable_reason"},
-        "SAT_P8": {"blocked", "day", "period"},
-        "LAB_SPAN": {"max_continuous_periods"},
-        "CREDITS": {"unit", "coverage_scope", "component_count", "component_manifest_sha256", "source_ref"},
-        "YEAR3_SL": {"applicable", "allowed_slots"},
-        "YEAR4_SL": {"applicable", "allowed_slots"},
-        "GPU_ROOMS": {"applicable", "course_room_codes"},
-        "RELIEF": {"unit", "coverage_scope", "faculty_count", "faculty_manifest_sha256", "limits_by_cadre", "source_ref"},
-        "BELL_TIMES": {"working_days", "daily_periods", "periods"},
-    }
+    required = {topic: set(keys) for topic, keys in POLICY_PARAMETER_REQUIRED_KEYS.items()}
     expected = required.get(topic)
     accepted_schemas = [expected] if expected is not None else []
+    if topic == "BELL_TIMES":
+        accepted_schemas.append({"shift_calendars"})
     # Keep legacy Minors/Honors records global by default. The optional typed
     # scope selector is supported only when it is explicitly included in the
     # digest-bound policy parameters.
@@ -296,29 +351,23 @@ def _validate_policy_parameters(topic: str, parameters: Any) -> dict[str, Any]:
             normalized[course] = sorted(codes)
         params["course_room_codes"] = normalized
     elif topic == "BELL_TIMES":
-        days = params.get("working_days")
-        periods_per_day = params.get("daily_periods")
-        periods = params.get("periods")
-        supported_days = {"MON", "TUE", "WED", "THU", "FRI", "SAT"}
-        if (not isinstance(days, list) or not days or any(not isinstance(day, str) for day in days)
-                or len({day.strip().upper()[:3] for day in days}) != len(days)
-                or any(day.strip().upper()[:3] not in supported_days for day in days)):
-            raise IncompleteAcademicPolicy("BELL_TIMES working_days must be a unique supported weekday list")
-        if type(periods_per_day) is not int or not 1 <= periods_per_day <= 8:
-            raise IncompleteAcademicPolicy("BELL_TIMES daily_periods must be an integer from 1 through 8")
-        if not isinstance(periods, list):
-            raise IncompleteAcademicPolicy("BELL_TIMES periods must be an explicit day/period list")
-        normalized_days = [day.strip().upper()[:3] for day in days]
-        coordinates = set()
-        for item in periods:
-            if (not isinstance(item, dict) or set(item) != {"day", "period"}
-                    or not isinstance(item["day"], str) or type(item["period"]) is not int):
-                raise IncompleteAcademicPolicy("BELL_TIMES entries need a weekday string and integer period")
-            coordinates.add((item["day"].strip().upper()[:3], item["period"]))
-        expected = {(day, period) for day in normalized_days for period in range(1, periods_per_day + 1)}
-        if len(coordinates) != len(periods) or coordinates != expected:
-            raise IncompleteAcademicPolicy("BELL_TIMES periods must exactly enumerate the approved teaching grid")
-        params["working_days"] = normalized_days
+        if "shift_calendars" in params:
+            raw_calendars = params["shift_calendars"]
+            if not isinstance(raw_calendars, dict) or not raw_calendars:
+                raise IncompleteAcademicPolicy("BELL_TIMES shift_calendars must be a non-empty shift map")
+            normalized_calendars = {}
+            for raw_shift, calendar in raw_calendars.items():
+                if not isinstance(raw_shift, str) or not raw_shift.strip():
+                    raise IncompleteAcademicPolicy("BELL_TIMES shift calendar keys must be non-empty strings")
+                shift = raw_shift.strip().upper()
+                if len(shift) > 20 or shift in normalized_calendars:
+                    raise IncompleteAcademicPolicy("BELL_TIMES shift calendar keys must be unique and at most 20 characters")
+                normalized_calendars[shift] = _validate_bell_calendar(
+                    calendar, label=f"BELL_TIMES shift {shift}"
+                )
+            params["shift_calendars"] = normalized_calendars
+        else:
+            params.update(_validate_bell_calendar(params, label="BELL_TIMES"))
     elif topic in {"YEAR3_SL", "YEAR4_SL"}:
         if type(params.get("applicable")) is not bool:
             raise IncompleteAcademicPolicy(f"{topic} applicable must be a boolean")
@@ -339,10 +388,16 @@ def _validate_policy_parameters(topic: str, parameters: Any) -> dict[str, Any]:
         if len(coordinates) != len(slots):
             raise IncompleteAcademicPolicy(f"{topic} allowed_slots contains duplicate coordinates")
         if topic == "YEAR4_SL":
-            hard_window = {(day, period) for day in ("MON", "TUE", "WED", "THU", "FRI") for period in (1, 2)}
-            hard_window |= {("SAT", period) for period in (6, 7, 8)}
-            if not coordinates.issubset(hard_window):
-                raise IncompleteAcademicPolicy("YEAR4_SL allowed_slots must preserve weekday P1-P2 plus Saturday P6-P8")
+            hard_window = {(day, period) for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT") for period in (1, 2)}
+            if coordinates != hard_window:
+                raise IncompleteAcademicPolicy(
+                    "YEAR4_SL must allow exactly P1-P2 on each of the six teaching days (12 periods)"
+                )
+        elif any(period not in {5, 6, 7, 8} for _, period in coordinates):
+            # CP-SAT's immutable HC-10 rule reserves Year 3 SL/EL for P5-P8.
+            # Reject conflicting approvals during compilation instead of
+            # silently intersecting the approved window with the legacy rule.
+            raise IncompleteAcademicPolicy("YEAR3_SL allowed_slots must preserve the HC-10 Period 5-8 window")
         params["allowed_slots"] = [
             {"day": day, "period": period} for day, period in sorted(coordinates)
         ]

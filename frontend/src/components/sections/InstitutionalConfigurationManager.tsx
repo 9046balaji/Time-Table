@@ -5,13 +5,18 @@ import { MasterRecordHistory } from "@/components/ui/MasterRecordHistory";
 import { useDirtyForm, confirmDiscardMasterChanges } from "@/hooks/useDirtyForm";
 import { formatApiError } from "@/lib/api-errors";
 import { usePendingMasterMutation } from "@/hooks/useDirtyForm";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Building2, CalendarDays, Clock3, Layers3, Plus, RefreshCw, Save, Search, ShieldCheck, Trash2, X, CheckCircle2 } from "lucide-react";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
 import { InstitutionCalendarPreview } from "./InstitutionCalendarPreview";
 import { MultiCampusHierarchyDrawer } from "./MultiCampusHierarchyDrawer";
+import { YearShiftCalendarEditor } from "./YearShiftCalendarEditor";
+import { CalendarAuditPanel } from "./CalendarAuditPanel";
+import { ShiftProfileEditor } from "./ShiftProfileEditor";
+import { SectionHierarchyProfileEditor } from "./SectionHierarchyProfileEditor";
 import Link from "next/link";
 import { timetableApi } from "@/lib/api";
+import { AUTH_STATE_EVENT } from "@/lib/auth";
 import {
   AcademicYearMaster,
   BranchMaster,
@@ -36,6 +41,7 @@ interface InstitutionalConfigurationManagerProps {
   roomList: Room[];
   sectionList: Section[];
   subjectList?: Subject[];
+  initialCohortId?: number | null;
 }
 
 const resourceLabels: Record<ResourceKey, string> = {
@@ -69,10 +75,10 @@ const timeGridPresets = [
 const initialDrafts: Record<ResourceKey, Draft> = {
   departments: { code: "", name: "", head_faculty_id: "", program_type: "UG" },
   branches: { code: "", name: "", dept_id: "" },
-  academicYears: { year: new Date().getFullYear(), semester: 1, label: "", is_current: false, start_date: "", end_date: "" },
+  academicYears: { year: "", semester: "", label: "", is_current: false, start_date: "", end_date: "" },
   cohorts: { code: "", primary_section_id: "", secondary_section_names: "", subject_code: "", subject_name: "", designated_room_id: "", room_capacity_needed: 72, is_active: true },
-  locks: { lock_type: "MINORS_HONORS", day: "WED", period: 7, target_year_level: "", description: "", is_active: true },
-  timeSlots: { day: "MON", period: 1, slot_label: "P1", start_time: "08:15", end_time: "09:05", is_blocked: false },
+  locks: { lock_type: "", day: "", period: "", target_year_level: "", description: "", is_active: true },
+  timeSlots: { day: "", period: "", slot_label: "", start_time: "", end_time: "", is_blocked: false },
 };
 
 function messageFor(error: unknown): string {
@@ -97,13 +103,19 @@ function recordDescription(item: MasterRecord): string {
   return "Reference record";
 }
 
-export function InstitutionalConfigurationManager({ facultyList, roomList, sectionList, subjectList = [] }: InstitutionalConfigurationManagerProps) {
+export function InstitutionalConfigurationManager({ facultyList, roomList, sectionList, subjectList = [], initialCohortId = null }: InstitutionalConfigurationManagerProps) {
   const [resource, setResource] = useState<ResourceKey>("departments");
   const [data, setData] = useState<Record<ResourceKey, MasterRecord[]>>({ departments: [], branches: [], academicYears: [], cohorts: [], locks: [], timeSlots: [] });
+  const [unavailableResources, setUnavailableResources] = useState<ResourceKey[]>([]);
+  const dataLoadGeneration = useRef(0);
   const [periodConfigs, setPeriodConfigs] = useState<PeriodConfigSlot[]>([]);
+  const periodConfigLoadGeneration = useRef(0);
+  const [periodConfigsLoading, setPeriodConfigsLoading] = useState(false);
+  const [periodConfigsError, setPeriodConfigsError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
+  const mutationErrorRef = useRef<HTMLDivElement>(null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [draft, setDraft, resetDraft] = useDirtyForm<Draft>(initialDrafts.departments, editorOpen);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -111,6 +123,8 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
   const [isDeleting, setIsDeleting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [pendingPreset, setPendingPreset] = useState<(typeof timeGridPresets)[number] | null>(null);
+  const [calendarAcademicYearId, setCalendarAcademicYearId] = useState<number | null>(null);
+  const [sessionRevision, setSessionRevision] = useState(0);
   const [memberSearch, setMemberSearch] = useState('');
   const [referenceSearch, setReferenceSearch] = useState<Record<string, string>>({});
   const [dayFilter, setDayFilter] = useState('');
@@ -121,7 +135,12 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
   const dialogRef = useFocusTrap<HTMLDivElement>(editorOpen, closeEditor);
   usePendingMasterMutation(isSaving || isDeleting);
 
+  useEffect(() => {
+    if (editorOpen && mutationError) mutationErrorRef.current?.focus();
+  }, [editorOpen, mutationError]);
+
   const loadData = useCallback(async () => {
+    const requestGeneration = ++dataLoadGeneration.current;
     setIsLoading(true);
     setLoadError(null);
     try {
@@ -132,38 +151,80 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
       const resourceKeys: ResourceKey[] = ["departments", "branches", "academicYears", "cohorts", "locks", "timeSlots"];
       const next: Record<ResourceKey, MasterRecord[]> = { departments: [], branches: [], academicYears: [], cohorts: [], locks: [], timeSlots: [] };
       const errors: string[] = [];
+      const failedResources: ResourceKey[] = [];
       results.forEach((result, index) => {
         if (result.status === "fulfilled" && Array.isArray(result.value.data)) {
           next[resourceKeys[index]] = result.value.data as MasterRecord[];
         } else if (result.status === "rejected") {
+          failedResources.push(resourceKeys[index]);
           errors.push(`${resourceLabels[resourceKeys[index]]}: ${messageFor(result.reason)}`);
         } else {
+          failedResources.push(resourceKeys[index]);
           errors.push(`${resourceLabels[resourceKeys[index]]}: the server returned an invalid response.`);
         }
       });
+      if (requestGeneration !== dataLoadGeneration.current) return;
       setData(next);
+      setUnavailableResources(failedResources);
       if (errors.length) setLoadError(errors.join(" "));
-      if (typeof timetableApi.getPeriodConfigs === "function") {
-        try {
-          const pcRes = await timetableApi.getPeriodConfigs();
-          if (Array.isArray(pcRes?.data)) setPeriodConfigs(pcRes.data);
-        } catch {
-          // Optional enhancement endpoint; fallback to legacy timeSlots preview
-        }
-      }
     } catch (error: unknown) {
+      if (requestGeneration !== dataLoadGeneration.current) return;
+      setUnavailableResources(["departments", "branches", "academicYears", "cohorts", "locks", "timeSlots"]);
       setLoadError(messageFor(error));
     } finally {
-      setIsLoading(false);
+      if (requestGeneration === dataLoadGeneration.current) setIsLoading(false);
     }
   }, []);
 
   useEffect(() => { void loadData(); }, [loadData]);
+  const focusedCohortApplied = useRef(false);
+  useEffect(() => {
+    if (focusedCohortApplied.current || initialCohortId == null || isLoading || !data.cohorts.some((record) => record.id === initialCohortId)) return;
+    focusedCohortApplied.current = true;
+    setResource('cohorts');
+    setSearch(String(initialCohortId));
+    setCurrentPage(1);
+  }, [initialCohortId, isLoading, data.cohorts]);
+  useEffect(() => {
+    const years = data.academicYears as AcademicYearMaster[];
+    if (!years.length) return;
+    if (calendarAcademicYearId === null || !years.some((year) => year.id === calendarAcademicYearId)) {
+      setCalendarAcademicYearId(years.find((year) => year.is_current)?.id ?? years[0].id);
+    }
+  }, [data.academicYears, calendarAcademicYearId]);
+  const refreshPeriodConfigs = useCallback(async () => {
+    if (typeof timetableApi.getPeriodConfigs !== "function") {
+      setPeriodConfigsError("Period configuration is unavailable in this client.");
+      setPeriodConfigs([]);
+      return;
+    }
+    const requestGeneration = ++periodConfigLoadGeneration.current;
+    setPeriodConfigsLoading(true);
+    setPeriodConfigsError(null);
+    try {
+      const response = await timetableApi.getPeriodConfigs(undefined, calendarAcademicYearId ?? undefined);
+      if (requestGeneration !== periodConfigLoadGeneration.current) return;
+      if (!Array.isArray(response.data)) {
+        setPeriodConfigs([]);
+        setPeriodConfigsError("The server returned an invalid period configuration response.");
+        return;
+      }
+      setPeriodConfigs(response.data);
+    } catch (error: unknown) {
+      if (requestGeneration === periodConfigLoadGeneration.current) {
+        setPeriodConfigs([]);
+        setPeriodConfigsError(messageFor(error));
+      }
+    } finally {
+      if (requestGeneration === periodConfigLoadGeneration.current) setPeriodConfigsLoading(false);
+    }
+  }, [calendarAcademicYearId]);
+  useEffect(() => { void refreshPeriodConfigs(); }, [refreshPeriodConfigs]);
 
   const [search, setSearch] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const rows = data[resource];
-  const visibleRows = rows.filter((item) => `${recordTitle(item)} ${recordDescription(item)}`.toLowerCase().includes(search.toLowerCase()) && (!dayFilter || "day" in item && item.day === dayFilter));
+  const visibleRows = rows.filter((item) => `${item.id} ${recordTitle(item)} ${recordDescription(item)}`.toLowerCase().includes(search.toLowerCase()) && (!dayFilter || "day" in item && item.day === dayFilter));
   const pageCount = Math.max(1, Math.ceil(visibleRows.length / 10));
   const displayedPage = Math.min(currentPage, pageCount);
   const pageRows = visibleRows.slice((displayedPage - 1) * 10, displayedPage * 10);
@@ -183,6 +244,33 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
     setMemberSearch("");
     setReferenceSearch({});
   };
+
+  useEffect(() => {
+    const refreshForSessionChange = () => {
+      // Discard institution-scoped view/edit state immediately. The API cache
+      // is invalidated by the same auth event before this component reloads.
+      periodConfigLoadGeneration.current += 1;
+      setPeriodConfigsLoading(false);
+      setPeriodConfigsError(null);
+      setData({ departments: [], branches: [], academicYears: [], cohorts: [], locks: [], timeSlots: [] });
+      setPeriodConfigs([]);
+      setCalendarAcademicYearId(null);
+      setResource("departments");
+      setEditorOpen(false);
+      setPendingPreset(null);
+      setEditingId(null);
+      setDraft({ ...initialDrafts.departments });
+      setMutationError(null);
+      setNotice(null);
+      setSearch("");
+      setDayFilter("");
+      setCurrentPage(1);
+      setSessionRevision((current) => current + 1);
+      void loadData();
+    };
+    window.addEventListener(AUTH_STATE_EVENT, refreshForSessionChange);
+    return () => window.removeEventListener(AUTH_STATE_EVENT, refreshForSessionChange);
+  }, [loadData, setDraft]);
 
   const beginEdit = (item: MasterRecord) => {
     if (!confirmDiscardMasterChanges()) return;
@@ -305,7 +393,14 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
       case "branches": return <>{renderTextField("code", "Branch code", "text", true)}{renderTextField("name", "Branch name", "text", true)}{renderSelectField("dept_id", "Department", fieldOptions("dept_id"), true)}</>;
       case "academicYears": return <>{renderTextField("year", "Starting calendar year", "number", true)}{renderSelectField("semester", "Semester", [{ value: "1", label: "Semester I" }, { value: "2", label: "Semester II" }, { value: "3", label: "Summer / other" }], true)}{renderTextField("label", "Display label")}{renderTextField("start_date", "Start date", "date")}{renderTextField("end_date", "End date", "date")}{renderBooleanField("is_current", "Current academic period")}</>;
       case "cohorts": {
-        const unresolved = String(draft.secondary_section_names ?? "").split(",").map((name) => name.trim()).filter((name) => name && !sectionOptions.some((section) => section.name === name));
+        const selectedSecondaryNames = String(draft.secondary_section_names ?? "").split(",").map((name) => name.trim()).filter(Boolean);
+        const unresolved = selectedSecondaryNames.filter((name) => !sectionOptions.some((section) => section.name === name));
+        const cohortMembers = sectionOptions.filter((section) => section.id === Number(draft.primary_section_id) || selectedSecondaryNames.includes(section.name));
+        const enrollment = cohortMembers.reduce((total, section) => total + Number(section.strength || 0), 0);
+        const requiredCapacity = Number(draft.room_capacity_needed || 0);
+        const selectedRoom = roomList.find((room) => room.id === Number(draft.designated_room_id));
+        const enrollmentShortfall = requiredCapacity > 0 && requiredCapacity < enrollment;
+        const venueShortfall = selectedRoom && requiredCapacity > selectedRoom.capacity;
         return <>
         {renderTextField("code", "Cohort code", "text", true)}
         {renderSelectField("primary_section_id", "Primary section", fieldOptions("primary_section_id"), true)}
@@ -317,7 +412,10 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
         {renderSelectField("subject_code", "Shared course", subjectList.map((subject) => ({ value: subject.code, label: `${subject.code} · ${subject.full_name}` })), true)}
         {renderSelectField("designated_room_id", "Designated venue", fieldOptions("designated_room_id"), false, "No designated venue")}
         {renderTextField("room_capacity_needed", "Required cohort capacity", "number", true)}
-        <p className="it-note">Selected enrollment: {sectionOptions.filter((section) => section.id === Number(draft.primary_section_id) || String(draft.secondary_section_names ?? "").split(",").map((name) => name.trim()).includes(section.name)).reduce((total, section) => total + section.strength, 0)} students. Venue capacity must cover this total.</p>
+        <p className="it-note">Selected enrollment: {enrollment} students. Required cohort capacity must cover enrollment, and the selected venue must cover the required capacity.</p>
+        {enrollmentShortfall && <p role="alert" className="it-notice">Required capacity ({requiredCapacity}) is below selected enrollment ({enrollment}). Increase the required capacity or revise the selected sections.</p>}
+        {venueShortfall && <p role="alert" className="it-notice">Venue capacity ({selectedRoom.capacity}) is below the required cohort capacity ({requiredCapacity}). Choose a larger venue or lower the requirement after reviewing enrollment.</p>}
+        {selectedRoom && !venueShortfall && <p role="status" className="it-note">{selectedRoom.code} fits the required capacity ({selectedRoom.capacity} seats).</p>}
         {renderBooleanField("is_active", "Active cohort")}
       </>; }
       case "locks": {
@@ -345,27 +443,72 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
     if ("is_active" in item) return item.is_active ? 'Active' : 'Inactive';
     return 'Reference';
   };
+  const selectedCalendarYear = (data.academicYears as AcademicYearMaster[]).find((year) => year.id === calendarAcademicYearId);
+  const selectedCalendarYearLabel = selectedCalendarYear
+    ? selectedCalendarYear.label || `Year ${selectedCalendarYear.year} · Semester ${selectedCalendarYear.semester}`
+    : 'institution-wide default';
+  const calendarSourcesUnavailable = unavailableResources.includes('timeSlots') || unavailableResources.includes('academicYears') || periodConfigsLoading || Boolean(periodConfigsError);
+  const categoryCountLabel = (key: ResourceKey) => isLoading
+    ? '…'
+    : unavailableResources.includes(key)
+      ? '—'
+      : data[key].length;
   return (
     <section className="it-workspace" aria-labelledby="institutional-config-title">
       <header className="it-header"><div><h2 id="institutional-config-title" className="it-heading">Institution &amp; time configuration</h2><p className="it-description">Academic structure, shared classes and the teaching week.</p></div><nav aria-label="Related configuration pages" className="it-actions"><Link href="/settings" className="it-button">System settings</Link><Link href="/constraints" className="it-button">Constraint definitions</Link></nav></header>
       <div className="it-layout">
         <nav className="it-sidebar" aria-label="Institutional master categories">
-          {[{ title: 'Academic structure', keys: ['departments', 'branches', 'academicYears', 'cohorts'] as ResourceKey[] }, { title: 'Teaching calendar', keys: ['locks', 'timeSlots'] as ResourceKey[] }].map((group) => <div key={group.title} className="it-nav-group"><span className="it-kicker">{group.title}</span>{group.keys.map((key) => { const Icon = categoryIcons[key]; return <button key={key} type="button" aria-pressed={resource === key} disabled={isSaving || isDeleting} onClick={() => chooseResource(key)} className="it-nav-button"><Icon aria-hidden="true" /><span>{resourceLabels[key]}</span><span className="it-nav-count">{data[key].length}</span></button>; })}</div>)}
+          {[{ title: 'Academic structure', keys: ['departments', 'branches', 'academicYears', 'cohorts'] as ResourceKey[] }, { title: 'Teaching calendar', keys: ['locks', 'timeSlots'] as ResourceKey[] }].map((group) => <div key={group.title} className="it-nav-group"><span className="it-kicker">{group.title}</span>{group.keys.map((key) => { const Icon = categoryIcons[key]; return <button key={key} type="button" aria-pressed={resource === key} disabled={isSaving || isDeleting} onClick={() => chooseResource(key)} className="it-nav-button"><Icon aria-hidden="true" /><span>{resourceLabels[key]}</span><span className="it-nav-count">{categoryCountLabel(key)}</span></button>; })}</div>)}
         </nav>
         <div className="min-w-0">
-          <label className="it-field it-mobile-category">Configuration category<select value={resource} onChange={(event) => chooseResource(event.target.value as ResourceKey)} disabled={isSaving || isDeleting}>{(Object.keys(resourceLabels) as ResourceKey[]).map((key) => <option key={key} value={key}>{resourceLabels[key]} · {data[key].length}</option>)}</select></label>
+          <label className="it-field it-mobile-category">Configuration category<select value={resource} onChange={(event) => chooseResource(event.target.value as ResourceKey)} disabled={isSaving || isDeleting}>{(Object.keys(resourceLabels) as ResourceKey[]).map((key) => <option key={key} value={key}>{resourceLabels[key]} · {categoryCountLabel(key)}</option>)}</select></label>
           {loadError && <div role="alert" className="it-notice it-notice-error"><span className="flex-1">{loadError}</span><button type="button" onClick={() => void loadData()} className="it-button"><RefreshCw />Retry</button></div>}
           {notice && <div role="status" className="it-notice it-notice-success"><CheckCircle2 aria-hidden="true" /><span>{notice}</span><button type="button" aria-label="Dismiss confirmation" className="it-button it-button-quiet ml-auto" onClick={() => setNotice(null)}><X size={16} /></button></div>}
           {mutationError && !editorOpen && <div role="alert" className="it-notice it-notice-error">{mutationError}</div>}
+          {resource === 'timeSlots' && <label className="it-field mb-3 max-w-md">Academic period calendar<select value={calendarAcademicYearId ?? ''} onChange={(event) => setCalendarAcademicYearId(event.target.value ? Number(event.target.value) : null)}><option value="">Institution-wide default calendar</option>{(data.academicYears as AcademicYearMaster[]).map((year) => <option key={year.id} value={year.id}>{year.label || `Year ${year.year} · Semester ${year.semester}`}{year.is_current ? ' · Current' : ''}</option>)}</select><span className="it-note">Preset grids and shifts can be saved for this academic period. The record table below still edits legacy institution-wide time slots. Years without a scoped grid use the institution default.</span></label>}
+          {resource === 'timeSlots' && <YearShiftCalendarEditor
+            key={`calendar-${sessionRevision}`}
+            academicYearId={calendarAcademicYearId}
+            academicYearLabel={selectedCalendarYearLabel}
+            sourceUnavailable={calendarSourcesUnavailable}
+            onSaved={async () => { await refreshPeriodConfigs(); await loadData(); }}
+          />}
+          {resource === 'timeSlots' && <CalendarAuditPanel />}
+          {resource === 'timeSlots' && periodConfigsError && <div role="alert" className="it-notice it-notice-error">
+            <span className="flex-1">Period configurations could not be loaded: {periodConfigsError}</span>
+            <button type="button" className="it-button" disabled={periodConfigsLoading} onClick={() => void refreshPeriodConfigs()}>
+              {periodConfigsLoading ? 'Retrying…' : 'Retry period configuration'}
+            </button>
+          </div>}
+          {resource === 'timeSlots' && <ShiftProfileEditor
+            key={`profiles-${sessionRevision}`}
+            academicYearId={calendarAcademicYearId}
+            academicYearLabel={selectedCalendarYearLabel}
+            sectionList={sectionList}
+            roomList={roomList}
+          />}
+          {resource === 'timeSlots' && <SectionHierarchyProfileEditor
+            key={`hierarchy-profile-${sessionRevision}`}
+            academicYearId={calendarAcademicYearId}
+            sectionList={sectionList}
+          />}
           {(resource === 'locks' || resource === 'timeSlots') && <InstitutionCalendarPreview slots={data.timeSlots.filter((item): item is ConfiguredTimeSlot => 'start_time' in item)} locks={data.locks.filter((item): item is InstitutionalSlotLockMaster => 'lock_type' in item)} periodConfigs={periodConfigs} />}
+          {resource === 'timeSlots' && (
+            <div role="note" className="it-notice mb-3">
+              <span>
+                <strong>Legacy fallback table below:</strong> Year- and shift-specific teaching schedules and breaks are managed in the <strong>Year &amp; Shift Calendar Editor</strong> above. Rows in the table below only apply to legacy institution-wide defaults.
+              </span>
+            </div>
+          )}
           <div className="it-panel">
-            <div className="it-panel-top it-header mb-0"><div><div className="it-actions"><h3 className="it-heading">{resourceLabels[resource]}</h3><span className="it-badge">{rows.length} {rows.length === 1 ? 'record' : 'records'}</span></div><p className="it-description">{categoryInfo[resource].description}</p></div><button type="button" disabled={isSaving || isDeleting || isLoading} onClick={addRecord} className="it-button it-button-primary"><Plus aria-hidden="true" />Add {categoryInfo[resource].singular}</button></div>
+            <div className="it-panel-top it-header mb-0"><div><div className="it-actions"><h3 className="it-heading">{resource === 'timeSlots' ? 'Legacy institution-wide time slots' : resourceLabels[resource]}</h3><span className="it-badge">{unavailableResources.includes(resource) ? 'Count unavailable' : `${rows.length} ${rows.length === 1 ? 'record' : 'records'}`}</span></div><p className="it-description">{resource === 'timeSlots' ? 'These records are shared institution-wide. Use the year and shift calendar editor above for academic-period-specific grids and breaks.' : categoryInfo[resource].description}</p></div><button type="button" disabled={isSaving || isDeleting || isLoading || (resource === 'timeSlots' && unavailableResources.includes('timeSlots'))} onClick={addRecord} className="it-button it-button-primary"><Plus aria-hidden="true" />Add {resource === 'timeSlots' ? 'legacy slot' : categoryInfo[resource].singular}</button></div>
             <div className="it-toolbar"><label className="it-search"><Search aria-hidden="true" /><span className="sr-only">Search records</span><input value={search} onChange={(event) => { setSearch(event.target.value); setCurrentPage(1); }} type="search" placeholder={`Search ${resourceLabels[resource].toLowerCase()}…`} /></label>{(resource === 'locks' || resource === 'timeSlots') && <select aria-label="Filter records by day" className="it-filter" value={dayFilter} onChange={(event) => { setDayFilter(event.target.value); setCurrentPage(1); }}><option value="">All days</option>{['MON','TUE','WED','THU','FRI','SAT','SUN'].map((day) => <option key={day} value={day}>{day}</option>)}</select>}<span className="it-note m-0">{visibleRows.length} {search || dayFilter ? 'matching' : 'total'}</span></div>
-            {isLoading ? <p role="status" className="it-empty">Loading institutional records…</p> : visibleRows.length === 0 ? <div className="it-empty"><strong>{rows.length ? 'No matching records' : `No ${resourceLabels[resource].toLowerCase()} yet`}</strong><p>{rows.length ? 'Try a different search or day filter.' : `Add the first ${categoryInfo[resource].singular} to get started.`}</p></div> : <table className="it-table"><thead><tr><th scope="col">Record</th><th scope="col">Status</th><th scope="col" className="text-right">Actions</th></tr></thead><tbody>{pageRows.map((item) => { const protectedLock = resource === 'locks' && 'lock_type' in item && hardSlotLockTypes.has(item.lock_type.toUpperCase()); return <tr key={item.id}><td><p className="it-record-title">{recordTitle(item)}</p><p className="it-record-meta">{description(item)}</p></td><td><span className={`it-badge ${protectedLock ? 'it-badge-protected' : ''}`}>{protectedLock && <ShieldCheck aria-hidden="true" />}{status(item)}</span></td><td><div className="it-row-actions"><button type="button" disabled={isSaving || isDeleting} onClick={() => beginEdit(item)} className="it-button it-button-quiet">Edit</button><button type="button" aria-label={`Delete ${recordTitle(item)}`} title={protectedLock ? 'Protected institutional rule' : 'Review dependencies and delete'} disabled={protectedLock || isSaving || isDeleting} onClick={() => void remove(item)} className="it-button it-button-quiet it-button-danger"><Trash2 aria-hidden="true" /></button></div></td></tr>; })}</tbody></table>}
+            {isLoading ? <p role="status" className="it-empty">Loading institutional records…</p> : unavailableResources.includes(resource) ? <div className="it-empty"><strong>{resourceLabels[resource]} could not be loaded</strong><p>Retry the load above to confirm whether records exist.</p></div> : visibleRows.length === 0 ? <div className="it-empty"><strong>{rows.length ? 'No matching records' : `No ${resourceLabels[resource].toLowerCase()} yet`}</strong><p>{rows.length ? 'Try a different search or day filter.' : `Add the first ${categoryInfo[resource].singular} to get started.`}</p></div> : <table className="it-table"><thead><tr><th scope="col">Record</th><th scope="col">Status</th><th scope="col" className="text-right">Actions</th></tr></thead><tbody>{pageRows.map((item) => { const protectedLock = resource === 'locks' && 'lock_type' in item && hardSlotLockTypes.has(item.lock_type.toUpperCase()); return <tr key={item.id}><td><p className="it-record-title">{recordTitle(item)}</p><p className="it-record-meta">{description(item)}</p></td><td><span className={`it-badge ${protectedLock ? 'it-badge-protected' : ''}`}>{protectedLock && <ShieldCheck aria-hidden="true" />}{status(item)}</span></td><td><div className="it-row-actions"><button type="button" disabled={isSaving || isDeleting} onClick={() => beginEdit(item)} className="it-button it-button-quiet">Edit</button><button type="button" aria-label={`Delete ${recordTitle(item)}`} title={protectedLock ? 'Protected institutional rule' : 'Review dependencies and delete'} disabled={protectedLock || isSaving || isDeleting} onClick={() => void remove(item)} className="it-button it-button-quiet it-button-danger"><Trash2 aria-hidden="true" /></button></div></td></tr>; })}</tbody></table>}
             {visibleRows.length > 10 && <nav aria-label="Record pages" className="it-pagination"><span>{(displayedPage - 1) * 10 + 1}–{Math.min(displayedPage * 10, visibleRows.length)} of {visibleRows.length}</span><div className="it-actions"><button type="button" disabled={displayedPage === 1} onClick={() => setCurrentPage(displayedPage - 1)} className="it-button">Previous</button><span>{displayedPage} / {pageCount}</span><button type="button" disabled={displayedPage === pageCount} onClick={() => setCurrentPage(displayedPage + 1)} className="it-button">Next</button></div></nav>}
           </div>
           <p className="it-note">Changes apply to shared institutional records. Review affected schedules after updating them.</p>
           <MultiCampusHierarchyDrawer
+            key={`hierarchy-drawer-${sessionRevision}`}
             departments={data.departments as DepartmentMaster[]}
             academicYears={data.academicYears as AcademicYearMaster[]}
             sectionList={sectionList}
@@ -376,7 +519,7 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
       </div>
       {editorOpen && <div className="it-overlay" onClick={(event) => { if (event.target === event.currentTarget) closeEditor(); }}><div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="institution-editor-title" aria-describedby="institution-editor-description" tabIndex={-1} className="it-dialog">
         <header className="it-dialog-head"><div><span className="it-kicker">{resourceLabels[resource]}</span><h3 id="institution-editor-title" className="it-heading">{editingId ? 'Edit' : 'Add'} {categoryInfo[resource].singular}</h3><p id="institution-editor-description" className="it-description">{categoryInfo[resource].description}</p></div><button type="button" aria-label="Close editor" disabled={isSaving || isDeleting} onClick={closeEditor} className="it-button it-button-quiet"><X aria-hidden="true" /></button></header>
-        <form onSubmit={(event) => void submit(event)} className="contents"><div className="it-dialog-body">{mutationError && <div role="alert" className="it-notice it-notice-error">{mutationError}</div>}<fieldset disabled={isSaving || isDeleting} className="it-form-grid">{fields()}</fieldset>{resource === 'timeSlots' && (
+        <form onSubmit={(event) => void submit(event)} className="contents"><div className="it-dialog-body">{mutationError && <div ref={mutationErrorRef} role="alert" tabIndex={-1} className="it-notice it-notice-error focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2">{mutationError}</div>}<fieldset disabled={isSaving || isDeleting} className="it-form-grid">{fields()}</fieldset>{resource === 'timeSlots' && (
         <>
           <p className="it-note">Teaching periods support P1–P16 across MON–SUN. Period 0 is reserved for blocked intervals (breaks, meals, prayer, or assembly).</p>
           <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3" data-testid="timegrid-preset-bar">
@@ -386,17 +529,17 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
                 key={preset.key}
                 type="button"
                 className="it-button !min-h-8 !px-2.5 !py-1 text-xs"
-                disabled={isSaving || isDeleting}
+                disabled={isSaving || isDeleting || (resource === 'timeSlots' && (unavailableResources.includes('timeSlots') || unavailableResources.includes('academicYears')))}
                 onClick={() => { setMutationError(null); setPendingPreset(preset); }}
               >
                 {preset.label}
-              </button>
+            </button>
             ))}
           </div>
           {pendingPreset && <div className="it-preview mt-3" role="group" aria-labelledby="timegrid-replace-title">
             <div className="it-notice it-notice-warning" role="status" aria-live="polite">
               <ShieldCheck aria-hidden="true" />
-              <div><strong id="timegrid-replace-title">Review teaching-grid replacement</strong><p>Selected grid: {pendingPreset.days}, {pendingPreset.periods} teaching periods per day, {pendingPreset.shift} shift.</p><p>The request replaces period configuration for the {pendingPreset.shift} shift and updates its shift hours. It does not change timetable entries, course assignments, or protected-lock records, and the API does not check whether existing protected times fit the new grid. Verify protected-lock day and period definitions before confirming.</p><p>Legacy time slots are added only when none exist; existing legacy slots are left as-is. Loaded configuration: {periodConfigs.length} period records across shifts and {data.timeSlots.length} legacy time slots.</p></div>
+              <div><strong id="timegrid-replace-title">Review calendar preset</strong><p>Selected grid: {pendingPreset.days}, {pendingPreset.periods} teaching periods per day, {pendingPreset.shift} shift.</p><p>Existing period rows are updated in place and keep their IDs; new coordinates are added. If this grid omits a saved day or period, the API rejects the save and preserves the current rows. It does not change timetable entries, course assignments, or protected-lock records. Check protected-time locks against the selected grid before saving.</p><p>Legacy time slots are added only when none exist; existing legacy slots are left as-is. Loaded configuration: {periodConfigs.length} period records across shifts and {data.timeSlots.length} legacy time slots.</p></div>
             </div>
             <div className="it-actions"><button type="button" className="it-button" onClick={() => setPendingPreset(null)} disabled={isSaving}>Keep current grid</button><button type="button" className="it-button it-button-primary" disabled={isSaving || isDeleting || typeof timetableApi.generateTimeGridFromPreset !== 'function'} onClick={async () => {
               if (!pendingPreset || typeof timetableApi.generateTimeGridFromPreset !== 'function') return;
@@ -404,7 +547,7 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
               setIsSaving(true);
               setMutationError(null);
               try {
-                const res = await timetableApi.generateTimeGridFromPreset({ preset_key: preset.key, replace_existing_shift: true, sync_legacy_time_slots: true });
+                const res = await timetableApi.generateTimeGridFromPreset({ academic_year_id: calendarAcademicYearId, preset_key: preset.key, replace_existing_shift: true, sync_legacy_time_slots: calendarAcademicYearId === null });
                 setNotice(`Applied preset ${preset.label} (${res.data.created_period_configs} periods).`);
                 setPendingPreset(null);
                 await loadData();
@@ -413,7 +556,7 @@ export function InstitutionalConfigurationManager({ facultyList, roomList, secti
               } finally {
                 setIsSaving(false);
               }
-            }}>{isSaving ? 'Replacing grid…' : 'Replace existing grid'}</button></div>
+            }}>{isSaving ? 'Saving preset…' : 'Save preset'}</button></div>
           </div>}
         </>
       )}{editingId !== null && <MasterRecordHistory key={`${resource}-${editingId}`} entityType={historyTables[resource]} entityId={editingId} />}</div><footer className="it-dialog-foot"><button type="button" disabled={isSaving || isDeleting} onClick={closeEditor} className="it-button">Cancel</button><button type="submit" disabled={isSaving || isDeleting || isLoading} className="it-button it-button-primary"><Save aria-hidden="true" />{isSaving ? 'Saving…' : editingId ? 'Save changes' : 'Create record'}</button></footer></form>

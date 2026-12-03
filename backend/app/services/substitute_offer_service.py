@@ -394,7 +394,8 @@ async def deliver_outbox(db: AsyncSession, institution_id: int, outbox_id: int) 
         return {"status": row_status, "outbox_id": row.id, "retry_at": row.next_attempt_at.isoformat()}
     row.status = "CLAIMED"
     row.attempts = int(row.attempts or 0) + 1
-    row.lease_token = secrets.token_hex(32)
+    claim_token = secrets.token_hex(32)
+    row.lease_token = claim_token
     row.lease_expires_at = now + timedelta(seconds=90)
     await db.commit()
 
@@ -402,6 +403,7 @@ async def deliver_outbox(db: AsyncSession, institution_id: int, outbox_id: int) 
         SubstituteOfferOutbox.institution_id == institution_id,
         SubstituteOfferOutbox.id == outbox_id,
         SubstituteOfferOutbox.status == "CLAIMED",
+        SubstituteOfferOutbox.lease_token == claim_token,
     ).with_for_update())).scalar_one_or_none()
     if row is None:
         return {"status": "CLAIM_LOST", "outbox_id": outbox_id}
@@ -416,6 +418,7 @@ async def deliver_outbox(db: AsyncSession, institution_id: int, outbox_id: int) 
         offer.decided_at = offer.decided_at or datetime.now(timezone.utc)
         row.status = "DEAD"
         row.last_error = "Offer expired before provider delivery."
+        row.completed_at = datetime.now(timezone.utc)
         row.lease_token = None
         row.lease_expires_at = None
         await db.commit()
@@ -425,8 +428,8 @@ async def deliver_outbox(db: AsyncSession, institution_id: int, outbox_id: int) 
     await db.commit()
 
     try:
-        from app.services.notification_gateway import get_notification_gateway
-        gateway = get_notification_gateway()
+        from app.services.whatsapp_gateway_settings import get_tenant_notification_gateway
+        gateway = await get_tenant_notification_gateway(db, institution_id)
         if row.message_kind == "OFFER":
             token = issue_callback_token(offer)
             result = await gateway.send_substitute_request(
@@ -453,14 +456,25 @@ async def deliver_outbox(db: AsyncSession, institution_id: int, outbox_id: int) 
     row = (await db.execute(select(SubstituteOfferOutbox).where(
         SubstituteOfferOutbox.institution_id == institution_id,
         SubstituteOfferOutbox.id == outbox_id,
-        SubstituteOfferOutbox.lease_token == row.lease_token,
+        SubstituteOfferOutbox.lease_token == claim_token,
         SubstituteOfferOutbox.status == "SENDING",
     ).with_for_update())).scalar_one_or_none()
     if row is None:
         await db.rollback()
         return {"status": "LEASE_LOST_AFTER_SEND", "outbox_id": outbox_id}
-    success = result.get("status") in {"DISPATCHED_WAHA", "DISPATCHED_SIMULATED", "SIMULATED", "DELIVERED"}
-    if success:
+    delivery_status = str(result.get("status") or "")
+    simulated = delivery_status in {"DISPATCHED_SIMULATED", "SIMULATED"}
+    success = delivery_status in {"DISPATCHED_WAHA", "DELIVERED"}
+    if simulated:
+        # Console mode records a local preview only. There is no provider
+        # delivery and no recipient reply path, so close the outbox as dead
+        # and the offer as cancelled rather than exposing it as actionable.
+        row.status = "DEAD"
+        row.last_error = "Console gateway simulated this message; no WhatsApp delivery occurred."
+        row.completed_at = datetime.now(timezone.utc)
+        if row.message_kind == "OFFER" and str(offer.status) == "PENDING_SEND":
+            offer.status = "CANCELLED"
+    elif success:
         row.status = "COMPLETED"
         row.provider_message_id = str(result.get("message_id") or "")[:255] or None
         row.completed_at = datetime.now(timezone.utc)
@@ -483,7 +497,7 @@ async def deliver_outbox(db: AsyncSession, institution_id: int, outbox_id: int) 
         "message_id": row.provider_message_id,
         "attempts": row.attempts,
         "error": row.last_error,
-        "provider_status": result.get("status"),
+        "provider_status": delivery_status,
     }
 
 
@@ -506,6 +520,10 @@ async def authorize_retry(db: AsyncSession, institution_id: int, outbox_id: int,
     if _as_utc(offer.expires_at) <= datetime.now(timezone.utc):
         offer.status = "EXPIRED"
         row.status = "DEAD"
+        row.last_error = "Offer expired before operator-authorized retry."
+        row.completed_at = datetime.now(timezone.utc)
+        row.lease_token = None
+        row.lease_expires_at = None
         await db.commit()
         raise ValueError("Expired substitute offers cannot be retried.")
     row.status = "RETRY"

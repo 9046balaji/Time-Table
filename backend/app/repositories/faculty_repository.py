@@ -18,7 +18,7 @@ class FacultyRepository(BaseRepository[Faculty]):
         is_external: Optional[bool] = None,
         search: Optional[str] = None
     ) -> List[Faculty]:
-        query = select(Faculty)
+        query = self._scope_query(select(Faculty))
         if dept_id is not None:
             query = query.where(Faculty.dept_id == dept_id)
         if designation:
@@ -34,6 +34,6 @@ class FacultyRepository(BaseRepository[Faculty]):
         return list(result.scalars().all())
 
     async def get_by_employee_id(self, employee_id: str) -> Optional[Faculty]:
-        query = select(Faculty).where(Faculty.employee_id == employee_id)
+        query = self._scope_query(select(Faculty).where(Faculty.employee_id == employee_id))
         result = await self.db.execute(query)
         return result.scalar_one_or_none()

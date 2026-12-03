@@ -34,6 +34,7 @@ try:
     from app.models.branch import Branch
     from app.models.section import Section
     from app.models.faculty import Faculty
+    from app.models.faculty_subject_competency import FacultySubjectCompetency
     from app.models.subject import Subject
     from app.models.section_subject import SectionSubject
     from app.models.room import Room
@@ -60,13 +61,20 @@ try:
     from app.models.institutional_slot_lock import InstitutionalSlotLock
     from app.models.system_setting import SystemSetting
     from app.models.system_setting_revision import SystemSettingRevision
+    from app.models.institution_source_revision import InstitutionSourceRevision
+    from app.models.college_workbook_import import (
+        CollegeWorkbookImportBatch,
+        CollegeWorkbookImportRecord,
+        CollegeSourceObservedDemand,
+        CollegeSourceComponentDemand,
+    )
 except ImportError:
     Institution = User = None  # type: ignore[assignment,misc]
     Campus = Building = Program = AcademicRegulation = CalendarShift = None  # type: ignore[assignment,misc]
     RoomProfile = SectionProfile = SubjectProfile = None  # type: ignore[assignment,misc]
     InstitutionPeriodConfig = InstitutionConstraintConfig = InstitutionalMandatorySession = None  # type: ignore[assignment,misc]
     ElectiveBasket = ElectiveBasketSubject = SectionBatch = None  # type: ignore[assignment,misc]
-    Department = AcademicYear = Branch = Section = Faculty = None  # type: ignore[assignment,misc]
+    Department = AcademicYear = Branch = Section = Faculty = FacultySubjectCompetency = None  # type: ignore[assignment,misc]
     Subject = SectionSubject = Room = TimeSlot = None  # type: ignore[assignment,misc]
     TimetableVersion = TimetableEntry = TimetableEntryFaculty = MultiFacultyAssignment = None  # type: ignore[assignment,misc]
     TimetableVersionBackup = TimetableEntryBackup = None  # type: ignore[assignment,misc]
@@ -81,6 +89,9 @@ except ImportError:
     SubstituteOffer = SubstituteOfferOutbox = None  # type: ignore[assignment,misc]
     CombinedCohort = BlockTransitCost = InstitutionalSlotLock = SystemSetting = None  # type: ignore[assignment,misc]
     SystemSettingRevision = None  # type: ignore[assignment,misc]
+    InstitutionSourceRevision = None  # type: ignore[assignment,misc]
+    CollegeWorkbookImportBatch = CollegeWorkbookImportRecord = None  # type: ignore[assignment,misc]
+    CollegeSourceObservedDemand = CollegeSourceComponentDemand = None  # type: ignore[assignment,misc]
 
 __all__ = [
     "BaseModel",
@@ -99,6 +110,7 @@ __all__ = [
     "Branch",
     "Section",
     "Faculty",
+    "FacultySubjectCompetency",
     "Subject",
     "SectionSubject",
     "Room",
@@ -143,4 +155,9 @@ __all__ = [
     "InstitutionalSlotLock",
     "SystemSetting",
     "SystemSettingRevision",
+    "InstitutionSourceRevision",
+    "CollegeWorkbookImportBatch",
+    "CollegeWorkbookImportRecord",
+    "CollegeSourceObservedDemand",
+    "CollegeSourceComponentDemand",
 ]

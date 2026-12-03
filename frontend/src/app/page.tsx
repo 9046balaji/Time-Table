@@ -31,8 +31,10 @@ import {
   Users,
 } from 'lucide-react';
 import { getApiBaseUrl, timetableApi } from '@/lib/api';
+import { formatApiResponseError, formatVersionCalendarError } from '@/lib/api-errors';
 import { sortVersionsByOrder, pickDefaultVersion } from '@/lib/versionSort';
 import { VfstrLogo } from '@/components/ui/VfstrLogo';
+import { MasterReadinessCounts } from '@/components/dashboard/MasterReadinessCounts';
 import { getActiveVersion, saveActiveVersion } from '@/lib/persistence';
 import { motionTokens, springs, staggerContainer, staggerItem } from '@/lib/motion-tokens';
 import type { MasterReadiness, Room, Section } from '@/lib/types';
@@ -415,6 +417,7 @@ export default function DashboardPage() {
   const [readinessRetry, setReadinessRetry] = useState(0);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [summaryState, setSummaryState] = useState<LoadState>('loading');
+  const [summaryError, setSummaryError] = useState<string | null>(null);
   const [summaryRetry, setSummaryRetry] = useState(0);
   const [recentJobs, setRecentJobs] = useState<RecentJob[]>([]);
   const [jobsState, setJobsState] = useState<LoadState>('loading');
@@ -446,15 +449,20 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!selectedVersion) {
       setSummary(null);
+      setSummaryError(null);
       setSummaryState(versionsState === 'error' ? 'error' : 'ready');
       return;
     }
     let cancelled = false;
     setSummary(null);
+    setSummaryError(null);
     setSummaryState('loading');
     authenticatedFetch(`${getApiBaseUrl()}/api/v1/dashboard/summary?version_id=${selectedVersion}`)
       .then(async (response) => {
-        if (!response.ok) throw new Error('Dashboard summary unavailable');
+        if (!response.ok) {
+          const detail = await formatApiResponseError(response, 'Dashboard coverage could not be loaded.');
+          throw new Error(formatVersionCalendarError(detail, 'dashboard coverage'));
+        }
         return response.json() as Promise<unknown>;
       })
       .then((payload) => {
@@ -463,7 +471,11 @@ export default function DashboardPage() {
         setSummary(payload);
         setSummaryState('ready');
       })
-      .catch(() => { if (!cancelled) setSummaryState('error'); });
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setSummaryError(error instanceof Error ? error.message : 'Dashboard coverage could not be loaded.');
+        setSummaryState('error');
+      });
     return () => { cancelled = true; };
   }, [selectedVersion, versionsState, summaryRetry]);
 
@@ -897,7 +909,7 @@ export default function DashboardPage() {
               </div>
             ) : summaryState === 'error' ? (
               <div className="relative z-10 mt-4">
-                <p role="alert" className="text-xs font-medium text-rose-200">Coverage could not be loaded.</p>
+                <p role="alert" className="text-xs font-medium text-rose-200">{summaryError || 'Coverage could not be loaded.'}</p>
                 <button type="button" onClick={() => setSummaryRetry((value) => value + 1)} className="mt-2 rounded-md text-xs font-bold text-[#7efce8] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">Retry coverage</button>
               </div>
             ) : summary?.curriculum.status === 'MEASURED' ? (
@@ -1596,7 +1608,6 @@ const READINESS_FINDING_NAMES: Record<string, string> = {"CATALOG_ASSIGNMENT_DEM
 
 function MasterReadinessCard({ state, report, onRetry }: { state: LoadState; report: MasterReadiness | null; onRetry: () => void }) {
   const errors = report?.issues.filter((issue) => issue.severity === 'error') ?? [];
-  const approvals = report?.issues.filter((issue) => issue.decision_status === 'UNRESOLVED_SOURCE_APPROVAL_REQUIRED') ?? [];
   const issueGroups = Object.values((report?.issues ?? []).reduce<Record<string, { code: string; count: number; errorCount: number; example: string }>>((groups, issue) => {
     const group = groups[issue.code] ?? { code: issue.code, count: 0, errorCount: 0, example: issue.message };
     group.count += 1;
@@ -1634,11 +1645,7 @@ function MasterReadinessCard({ state, report, onRetry }: { state: LoadState; rep
         </p>
       ) : (
         <div className="pt-3">
-          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#273951] dark:text-slate-200">
-            <span><strong className="font-bold tabular-nums">{report.issues.length}</strong> findings across {issueGroups.length} types</span>
-            <span><strong className="font-bold tabular-nums text-[#ea2261] dark:text-rose-300">{errors.length}</strong> errors</span>
-            <span><strong className="font-bold tabular-nums text-amber-700 dark:text-amber-300">{approvals.length}</strong> awaiting approval</span>
-          </div>
+          <MasterReadinessCounts report={report} />
           <div className="mt-2.5 flex h-1.5 w-full overflow-hidden rounded-full bg-[#f6f9fc] dark:bg-slate-800" aria-hidden="true">
             <div
               className="h-full bg-[#ea2261]"

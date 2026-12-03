@@ -29,7 +29,8 @@ def _master_target():
     if not raw:
         pytest.skip("Run through automatic pytest routing to provision disposable master PostgreSQL")
     parsed = make_url(raw)
-    assert (parsed.host in {"127.0.0.1", "localhost"} and parsed.port == 15433
+    assert (parsed.host in {"127.0.0.1", "localhost"}
+            and parsed.port == int(os.getenv("TIMETABLE_TEST_POSTGRES_PORT", "15433"))
             and parsed.database == "master_test" and parsed.username == "codex"), \
         "Only the routed disposable master PostgreSQL database is permitted"
     return raw, parsed
@@ -42,10 +43,11 @@ async def isolated_auth_session_store(monkeypatch):
     from app.core.redis_cache import RedisCacheManager
 
     raw = os.environ.get("REDIS_URL")
-    if not raw or (make_url(raw).port != 16379):
+    expected_redis_port = int(os.getenv("TIMETABLE_TEST_REDIS_PORT", "16379"))
+    if not raw or (make_url(raw).port != expected_redis_port):
         pytest.skip("Run through automatic pytest routing to provision disposable Redis")
     redis_url = make_url(raw)
-    assert redis_url.host in {"127.0.0.1", "localhost"} and redis_url.port == 16379, \
+    assert redis_url.host in {"127.0.0.1", "localhost"} and redis_url.port == expected_redis_port, \
         "Only the routed disposable Redis service is permitted"
     client = Redis.from_url(raw, decode_responses=True)
     await client.ping()

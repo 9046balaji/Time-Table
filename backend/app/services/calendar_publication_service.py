@@ -86,14 +86,36 @@ async def approve_and_provision_calendar_series(
         db.add(approval)
         await db.flush()
 
-    provisioned = 0
-    for event in events:
-        session = next(item for item in snapshot.sessions if item.teaching_session_id == event["teaching_session_id"])
-        existing = (await db.execute(select(CalendarEventSeries).where(
+    sessions_by_id = {item.teaching_session_id: item for item in snapshot.sessions}
+    session_ids = list(dict.fromkeys(event["teaching_session_id"] for event in events))
+    existing_rows = (await db.execute(select(CalendarEventSeries).where(
             CalendarEventSeries.institution_id == institution_id,
             CalendarEventSeries.version_id == version_id,
-            CalendarEventSeries.teaching_session_id == session.teaching_session_id,
-        ).with_for_update())).scalar_one_or_none()
+            CalendarEventSeries.teaching_session_id.in_(session_ids),
+        ).order_by(CalendarEventSeries.teaching_session_id).with_for_update())).scalars().all()
+    existing_by_session = {row.teaching_session_id: row for row in existing_rows}
+
+    missing_uids = set()
+    for event in events:
+        session_id = event["teaching_session_id"]
+        if session_id not in sessions_by_id:
+            raise CalendarPublicationUnavailable("Canonical snapshot event has no matching teaching session.")
+        if session_id not in existing_by_session:
+            missing_uids.add(event["uid"])
+
+    # Acquire every shared UID lock in a stable order before allocating any
+    # sequence. Concurrent versions may enumerate sessions differently; a
+    # common lock order prevents cross-UID advisory-lock deadlocks.
+    from app.services.calendar_sequence_lock import lock_calendar_uid_sequence
+    for uid in sorted(missing_uids):
+        await lock_calendar_uid_sequence(db, institution_id, uid)
+
+    provisioned = 0
+    for event in events:
+        session = sessions_by_id.get(event["teaching_session_id"])
+        if session is None:
+            raise CalendarPublicationUnavailable("Canonical snapshot event has no matching teaching session.")
+        existing = existing_by_session.get(session.teaching_session_id)
         if existing is not None:
             if existing.publication_approval_id != approval.id or existing.uid != event["uid"]:
                 raise CalendarPublicationUnavailable("Existing calendar series does not match the approved snapshot.")

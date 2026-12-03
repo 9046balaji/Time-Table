@@ -85,7 +85,16 @@ def test_solver_calendar_retains_break_rows_outside_domain_and_solves_custom_cal
     assert len(actual) == 6
     assert all(slot["period"] is not None for slot in actual)
     assert calendar_inputs.blocked_intervals == [{
-        "id": 99, "day": "WED", "period": None, "slot_name": "LUNCH", "is_blocked": True,
+        "id": 99,
+        "shift_id": "REGULAR",
+        "day": "WED",
+        "period": None,
+        "slot_name": "LUNCH",
+        "interval_type": "MEAL_INTERVAL",
+        "start_time": "10:15",
+        "end_time": "10:45",
+        "duration_minutes": 30,
+        "is_blocked": True,
     }]
 
     # Exercise the actual CP-SAT implementation with the two-day/three-period

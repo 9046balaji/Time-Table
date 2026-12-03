@@ -290,6 +290,152 @@ async def test_substitute_whatsapp_request_and_accept_flow(async_db_session, set
 
 
 @pytest.mark.asyncio
+async def test_console_gateway_does_not_mark_substitute_offer_delivered(
+    async_db_session, sample_timetable_data, setup_notification_adapter,
+):
+    from app.models.substitute_offer import SubstituteOffer, SubstituteOfferOutbox
+
+    entry = sample_timetable_data["entry"]
+    faculty = sample_timetable_data["f1"]
+    substitute = sample_timetable_data["f2"]
+    session = sample_timetable_data["session"]
+    queued = await SubstituteDispatcher.request_substitute_via_whatsapp(
+        db=async_db_session,
+        session_id=session.id,
+        entry_id=entry.id,
+        substitute_faculty_id=substitute.id,
+        phone_number=substitute.phone,
+        original_faculty_name=faculty.name,
+        reason="Console simulation must not create a live offer",
+    )
+
+    result = await _deliver_offer(async_db_session, queued["offer_id"])
+    offer = (await async_db_session.execute(select(SubstituteOffer).where(
+        SubstituteOffer.id == queued["offer_id"],
+    ))).scalar_one()
+    outbox = (await async_db_session.execute(select(SubstituteOfferOutbox).where(
+        SubstituteOfferOutbox.offer_id == queued["offer_id"],
+    ))).scalar_one()
+
+    assert result["status"] == "DEAD"
+    assert result["provider_status"] == "DISPATCHED_SIMULATED"
+    assert outbox.status == "DEAD"
+    assert "no WhatsApp delivery" in outbox.last_error
+    assert offer.status == "CANCELLED"
+    assert setup_notification_adapter.dispatched_messages
+
+
+@pytest.mark.asyncio
+async def test_legacy_timetable_notifications_persist_simulation_without_delivery(
+    async_db_session, monkeypatch,
+):
+    from app.models.notification import NotificationDispatch, NotificationRecipient
+    from app.services.notifications.blast_radius_resolver import NotificationTarget
+    from app.services.notifications.targeted_notification_agent import TargetedTimetableNotificationAgent
+
+    target = NotificationTarget(
+        stakeholder_type="FACULTY",
+        stakeholder_id="faculty-1",
+        stakeholder_name="Dr. Synthetic",
+        channel="WHATSAPP",
+        contact="+919876543210",
+        message_body="Synthetic timetable test",
+    )
+    monkeypatch.setattr(
+        "app.services.notifications.targeted_notification_agent.BlastRadiusResolver.resolve_targets",
+        classmethod(lambda _cls, **_kwargs: [target]),
+    )
+
+    async def simulated_dispatch(_targets):
+        return [{"status": "simulated", "channel": "WHATSAPP"}]
+
+    monkeypatch.setattr(
+        "app.services.notifications.targeted_notification_agent.OmnichannelDispatcher.dispatch_all",
+        simulated_dispatch,
+    )
+    before = [{"section": "II AIML A", "day": "MON", "period": 3, "room": "601", "faculty": "Dr. Synthetic", "subject": "DS"}]
+    after = [{"section": "II AIML A", "day": "MON", "period": 3, "room": "602", "faculty": "Dr. Synthetic", "subject": "DS"}]
+
+    result = await TargetedTimetableNotificationAgent.process_timetable_change(
+        version_id=1,
+        before_entries=before,
+        after_entries=after,
+        trigger_source="focused_test",
+        faculty_registry=[],
+        db=async_db_session,
+    )
+    dispatch = (await async_db_session.execute(select(NotificationDispatch))).scalar_one()
+    recipient = (await async_db_session.execute(select(NotificationRecipient))).scalar_one()
+
+    assert result["status"] == "simulated"
+    assert result["delivered_count"] == 0
+    assert result["simulated_count"] == 1
+    assert dispatch.delivered_count == 0
+    assert dispatch.failed_count == 0
+    assert dispatch.metadata_json["simulated_count"] == 1
+    assert recipient.status == "SIMULATED"
+    assert recipient.sent_at is None
+
+
+@pytest.mark.asyncio
+async def test_change_set_console_notifications_persist_simulation_status(
+    async_db_session, sample_timetable_data, setup_notification_adapter, monkeypatch,
+):
+    from types import SimpleNamespace
+    from app.models.notification import NotificationDispatch, NotificationRecipient
+    from app.models.section import Section
+    from app.services.export_service import ExportService
+    from app.services.notifications.targeted_notification_agent import TargetedTimetableNotificationAgent
+
+    entry = sample_timetable_data["entry"]
+    faculty = sample_timetable_data["f1"]
+    substitute = sample_timetable_data["f2"]
+    faculty.phone = "+919876543211"
+    section = await async_db_session.get(Section, entry.section_id)
+    section.whatsapp_chat_id = "120363000000000000@g.us"
+    await async_db_session.commit()
+
+    async def synthetic_export(*_args, **_kwargs):
+        return b"synthetic pdf bytes"
+
+    monkeypatch.setattr(ExportService, "generate_single_section_pdf", synthetic_export)
+    monkeypatch.setattr(ExportService, "generate_single_faculty_pdf", synthetic_export)
+    before = [{
+        "section": section.name,
+        "section_id": section.id,
+        "day": "MON",
+        "period": 3,
+        "room": "601",
+        "subject": "DS",
+        "faculty": [faculty.name],
+    }]
+    after = [{**before[0], "faculty": [substitute.name]}]
+    change_set = SimpleNamespace(
+        id=909,
+        version_id=sample_timetable_data["version"].id,
+        trigger_source="focused_test",
+        before_entries=before,
+        after_entries=after,
+        status="PROCESSING",
+        dispatch_id=None,
+    )
+
+    result = await TargetedTimetableNotificationAgent.dispatch_change_set(async_db_session, change_set)
+    dispatch = (await async_db_session.execute(select(NotificationDispatch))).scalar_one()
+    recipients = list((await async_db_session.execute(select(NotificationRecipient))).scalars().all())
+
+    assert result["status"] == "SIMULATED"
+    assert result["delivered_count"] == 0
+    assert result["simulated_count"] == len(recipients) == 3
+    assert dispatch.delivered_count == 0
+    assert dispatch.failed_count == 0
+    assert dispatch.metadata_json["simulated_count"] == 3
+    assert change_set.status == "SIMULATED"
+    assert all(recipient.status == "SIMULATED" for recipient in recipients)
+    assert all(recipient.sent_at is None for recipient in recipients)
+
+
+@pytest.mark.asyncio
 async def test_provider_timeout_is_durable_ambiguous_and_requires_reconciliation(
     async_db_session, setup_notification_adapter, sample_timetable_data
 ):
@@ -535,7 +681,9 @@ async def test_whatsapp_substitute_rest_api(setup_notification_adapter, sample_t
 
     adapter.send_substitute_request = send_confirmed
     webhook_secret = "test-waha-webhook-secret"
-    monkeypatch.setenv("WHATSAPP_GATEWAY_MODE", "waha")
+    # Inbound callbacks are provider ingress authenticated by HMAC and the
+    # durable tenant token; the process-wide default must not disable them.
+    monkeypatch.setenv("WHATSAPP_GATEWAY_MODE", "console")
     monkeypatch.setenv("WAHA_WEBHOOK_HMAC_KEY", webhook_secret)
 
     # Configure provider settings before importing the app and its gateway
@@ -819,15 +967,124 @@ async def test_absence_endpoint_does_not_invent_candidates_without_matching_time
     with pytest.raises(HTTPException) as error:
         await log_faculty_absence_and_dispatch(
             AbsenceLogRequest(
-                faculty_id=sample_timetable_data["f1"].id,
-                absence_date="2026-10-05",  # Monday
-                impacted_periods=[1],  # Fixture only has Monday P3.
+                faculty_id=sample_timetable_data["f2"].id,
+                absence_date="2026-10-05",  # Monday P3 exists, but this faculty has no matching entry.
+                impacted_periods=[3],
             ),
             async_db_session,
             {"institution_id": int(async_db_session.info.get("institution_id") or 1)},
         )
     assert error.value.status_code == 409
     assert "no scheduled timetable entries" in error.value.detail
+
+
+@pytest.mark.asyncio
+async def test_absence_endpoint_accepts_dynamic_calendar_period_and_span_overlap(
+    async_db_session, sample_timetable_data, monkeypatch
+):
+    from app.api.v1.substitute import AbsenceLogRequest, log_faculty_absence_and_dispatch
+    from app.models.time_slot import TimeSlot
+    from app.services.substitute_dispatcher import SubstituteDispatcher
+
+    entry = sample_timetable_data["entry"]
+    version = sample_timetable_data["version"]
+    slot = await async_db_session.get(TimeSlot, entry.time_slot_id)
+    slot.period = 9
+    entry.span_periods = 2
+    version.period_config_snapshot = {
+        "schema_version": 1,
+        "teaching_slots": [
+            {"day": "MON", "period": 9, "is_blocked": False},
+            {"day": "MON", "period": 10, "is_blocked": False},
+        ],
+    }
+    await async_db_session.flush()
+
+    async def create_offer(**kwargs):
+        return {
+            "offer_id": 9001,
+            "substitute_faculty_id": sample_timetable_data["f2"].id,
+            "dispatch_record": {"status": "QUEUED"},
+        }
+
+    monkeypatch.setattr(SubstituteDispatcher, "request_substitute_via_whatsapp", create_offer)
+    response = await log_faculty_absence_and_dispatch(
+        AbsenceLogRequest(
+            faculty_id=sample_timetable_data["f1"].id,
+            absence_date="2026-10-05",  # Monday
+            impacted_periods=[10],  # Overlaps the second period of the P9-P10 class.
+        ),
+        async_db_session,
+        {"institution_id": int(async_db_session.info.get("institution_id") or 1)},
+    )
+
+    assert response.impacted_periods == [10]
+    assert response.candidates_notified[0].faculty_id == sample_timetable_data["f2"].id
+
+
+@pytest.mark.asyncio
+async def test_gateway_mode_is_persisted_for_independent_worker_sessions(async_db_session):
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from app.api.v1.agent import get_whatsapp_gateway_status, set_whatsapp_gateway_mode
+    from app.models.institution import Institution
+    from app.services.notification_gateway import WAHAWhatsAppAdapter
+    from app.services.whatsapp_gateway_settings import (
+        get_tenant_notification_gateway,
+        set_tenant_gateway_mode,
+    )
+
+    result = await set_whatsapp_gateway_mode(
+        {"mode": "console"},
+        async_db_session,
+        {"institution_id": 1},
+    )
+    assert result["mode"] == "console"
+    assert result["adapter"] == "ConsoleNotificationAdapter"
+    status = await get_whatsapp_gateway_status(
+        async_db_session,
+        {"institution_id": 1},
+    )
+    assert status["mode"] == "console"
+
+    # A fresh session models a Celery worker process with no shared Python globals.
+    worker_session_factory = async_sessionmaker(
+        async_db_session.bind,
+        expire_on_commit=False,
+    )
+    async_db_session.add(Institution(id=2, name="Other Test Institution", short_name="TEST2"))
+    await async_db_session.commit()
+    async with worker_session_factory() as worker_db:
+        worker_db.info["institution_id"] = 1
+        gateway = await get_tenant_notification_gateway(worker_db, 1)
+
+    assert isinstance(gateway, ConsoleNotificationAdapter)
+
+    async with worker_session_factory() as other_tenant_db:
+        other_tenant_db.info["institution_id"] = 2
+        other_tenant_gateway = await set_tenant_gateway_mode(other_tenant_db, 2, "waha")
+        assert isinstance(other_tenant_gateway, WAHAWhatsAppAdapter)
+
+    async with worker_session_factory() as other_worker_db:
+        other_worker_db.info["institution_id"] = 2
+        other_tenant_gateway = await get_tenant_notification_gateway(other_worker_db, 2)
+
+    assert isinstance(other_tenant_gateway, WAHAWhatsAppAdapter)
+
+
+@pytest.mark.asyncio
+async def test_invalid_persisted_gateway_mode_fails_closed(async_db_session):
+    from app.models.system_setting import SystemSetting
+    from app.services.whatsapp_gateway_settings import get_tenant_notification_gateway
+
+    async_db_session.add(SystemSetting(
+        institution_id=1,
+        key="whatsapp_gateway",
+        value={"mode": "unknown"},
+    ))
+    await async_db_session.commit()
+
+    with pytest.raises(ValueError, match="Persisted WhatsApp gateway mode is invalid"):
+        await get_tenant_notification_gateway(async_db_session, 1)
 
 
 @pytest.mark.asyncio
@@ -867,6 +1124,41 @@ async def test_substitute_management_routes_deny_student_role(monkeypatch):
         app.dependency_overrides.pop(get_current_user, None)
         app.dependency_overrides.pop(establish_tenant_context, None)
         app.dependency_overrides.pop(get_db, None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_global_waha_session_controls_deny_institution_admin(monkeypatch):
+    from httpx import ASGITransport, AsyncClient
+    from main import app
+    from app.core.auth import create_access_token, get_current_user
+    from app.core.database import establish_tenant_context
+    from app.core.redis_cache import RedisCacheManager
+
+    class SharedTestRedis:
+        async def get(self, _key):
+            return None
+
+    monkeypatch.setattr(RedisCacheManager, "get_client", staticmethod(lambda: SharedTestRedis()))
+
+    async def institution_admin():
+        return {"sub": "admin@example.test", "role": "INSTITUTION_ADMIN", "institution_id": 1}
+
+    async def trusted_test_tenant_context():
+        yield
+
+    app.dependency_overrides[get_current_user] = institution_admin
+    app.dependency_overrides[establish_tenant_context] = trusted_test_tenant_context
+    headers = {"Authorization": f"Bearer {create_access_token({'sub': 'admin@example.test', 'role': 'INSTITUTION_ADMIN', 'institution_id': 1})}"}
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            qr = await client.get("/api/v1/agent/whatsapp/qr", headers=headers)
+            restart = await client.post("/api/v1/agent/whatsapp/restart", headers=headers)
+        assert qr.status_code == 403
+        assert restart.status_code == 403
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(establish_tenant_context, None)
 
 
 @pytest.mark.asyncio
@@ -925,7 +1217,52 @@ async def test_expired_queued_offer_is_not_sent(async_db_session, setup_notifica
     assert result["status"] == "DEAD"
     assert offer.status == "EXPIRED"
     assert outbox.status == "DEAD"
+    assert outbox.completed_at is not None
     assert setup_notification_adapter.dispatched_messages == []
+
+
+@pytest.mark.asyncio
+async def test_expired_ambiguous_offer_retry_closes_outbox_with_terminal_timestamp(
+    async_db_session, sample_timetable_data,
+):
+    from sqlalchemy import select
+    from app.models.substitute_offer import SubstituteOffer, SubstituteOfferOutbox
+    from app.services.substitute_offer_service import authorize_retry
+
+    request = await SubstituteDispatcher.request_substitute_via_whatsapp(
+        async_db_session,
+        sample_timetable_data["session"].id,
+        sample_timetable_data["entry"].id,
+        sample_timetable_data["f2"].id,
+        original_faculty_name=sample_timetable_data["f1"].name,
+    )
+    offer = (await async_db_session.execute(select(SubstituteOffer).where(
+        SubstituteOffer.id == request["offer_id"]
+    ))).scalar_one()
+    outbox = (await async_db_session.execute(select(SubstituteOfferOutbox).where(
+        SubstituteOfferOutbox.offer_id == request["offer_id"],
+        SubstituteOfferOutbox.message_kind == "OFFER",
+    ))).scalar_one()
+    offer.expires_at = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=1)
+    outbox.status = "AMBIGUOUS"
+    outbox.last_error = "Provider outcome was unknown."
+    await async_db_session.commit()
+
+    with pytest.raises(ValueError, match="Expired substitute offers cannot be retried"):
+        await authorize_retry(
+            async_db_session,
+            int(offer.institution_id),
+            int(outbox.id),
+            confirmed_not_delivered=True,
+            reason="Provider confirmed no message was sent",
+        )
+
+    await async_db_session.refresh(offer)
+    await async_db_session.refresh(outbox)
+    assert offer.status == "EXPIRED"
+    assert outbox.status == "DEAD"
+    assert outbox.last_error == "Offer expired before operator-authorized retry."
+    assert outbox.completed_at is not None
 
 
 @pytest.mark.asyncio
@@ -936,6 +1273,17 @@ async def test_accept_deadlock_keeps_callback_queued_for_retry(
     from sqlalchemy import select
     from app.models.substitute_offer import SubstituteOffer
     from app.services.substitute_offer_service import RetryableSubstituteResponseError
+
+    # This workflow needs a real provider acknowledgement before a candidate
+    # can reply. The default console fixture is intentionally non-actionable.
+    original_send = setup_notification_adapter.send_substitute_request
+
+    async def send_confirmed(*args, **kwargs):
+        result = await original_send(*args, **kwargs)
+        result["status"] = "DISPATCHED_WAHA"
+        return result
+
+    setup_notification_adapter.send_substitute_request = send_confirmed
 
     request = await SubstituteDispatcher.request_substitute_via_whatsapp(
         async_db_session,
