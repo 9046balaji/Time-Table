@@ -522,6 +522,24 @@ npm run type-check
 * **Institutional acceptance**: A complete approved-input 44-section candidate, all applicable independent hard-rule checks and authorized database publication/readback are separate gates. A green unit suite does not establish those outcomes.
 * **Retired missing fixture**: The unavailable V5/fourth-year workbook test prerequisites were retired by the user's decision. Historical 51-room-clash/zero-faculty-clash descriptions remain historical context, not a newly executed baseline or a reason to recreate missing workbooks.
 
+### Continuous Code Quality
+
+The repository quality runner records each check and exits nonzero for failures or unavailable tools. It uses an offline SQLite test URL for pytest and never starts Docker or points tests at a live database.
+
+```powershell
+python scripts/quality.py backend
+python scripts/quality.py frontend
+python scripts/quality.py security
+python scripts/quality.py tests
+python scripts/quality.py build
+python scripts/quality.py all
+python scripts/quality.py fix --files backend/app/path/to_file.py
+python -m pip install -r requirements-quality.txt
+pre-commit install
+```
+
+PowerShell users can run `.\scripts\quality.ps1 all`. Results are written under `.quality/`. The detailed rollout, baseline limitations and current findings are in [the quality implementation plan](docs/CODE_QUALITY_IMPLEMENTATION_PLAN.md), [progress log](docs/CODE_QUALITY_PROGRESS.md) and [audit report](docs/CODE_QUALITY_AUDIT_REPORT.md). A green static check is not a production readiness approval.
+
 ---
 
 ## 👥 Institutional Leadership & Contributors
