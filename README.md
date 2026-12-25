@@ -399,6 +399,8 @@ Soft constraints represent institutional preferences and pedagogical quality met
 
 ## 🏗️ System Architecture
 
+> **Source-verified Architecture-as-Code (2026-12-26):** Interactive C4 models, Draw.io, D2, Mermaid, PlantUML, and Python deployment diagrams extracted directly from current source code live in [`docs/architecture/README.md`](docs/architecture/README.md).
+
 The application implements a strict zero-trust, decoupled layered architecture:
 
 ```
