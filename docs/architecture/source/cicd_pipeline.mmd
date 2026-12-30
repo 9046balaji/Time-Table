@@ -1,0 +1,44 @@
+flowchart TB
+    TRIG["Push / PR to main or master"] --> CI["ci.yml (CI)"]
+    TRIG --> SEC["security-scan.yml"]
+    TRIG --> SMART["smartclass-cicd.yml"]
+    CRON["Schedule / workflow_dispatch"] --> NIGHT["nightly-security.yml"]
+    CRON --> ADV["advanced-quality.yml"]
+    DISP["workflow_dispatch"] --> REL["release-verify.yml"]
+
+    subgraph CIJobs["ci.yml Gates"]
+        C1["Workflow & Dockerfile Lint<br/>actionlint · zizmor · hadolint"]
+        C2["Secret & Dependency Review<br/>gitleaks · osv-scanner (uv.lock)"]
+        C3["Backend Static & Security<br/>ruff · mypy · bandit"]
+        C4["Hardcoding & Portability<br/>scripts/quality.py hardcoding"]
+        C5["Frontend Check<br/>npm audit · tsc · eslint · oxlint · knip · vitest"]
+        C6["Offline Pytest Suite<br/>SQLite in-memory + coverage"]
+        C7["PG16 + Redis7 Integration<br/>alembic heads · recovery · isolation"]
+    end
+
+    subgraph RelJobs["release-verify.yml"]
+        R1["Strict Manifest Check<br/>check_saas_completion.py"]
+        R2["Build Images + CycloneDX SBOM<br/>Trivy CRITICAL / Fixable HIGH"]
+        R3["Cosign Signing & Attestation<br/>(Authorization-Gated)"]
+    end
+
+    subgraph NightJobs["nightly-security.yml & advanced-quality.yml"]
+        N1["SAST & Audits<br/>semgrep · pip-audit · trivy"]
+        N2["Sequential Solver & Hypothesis<br/>OpenAPI Compatibility"]
+        N3["Duplication, Complexity & Imports<br/>advanced-quality.yml"]
+    end
+
+    CI --> C1 & C2 & C3 & C4 & C5 & C6 & C7
+    REL --> R1 --> R2 --> R3
+    NIGHT --> N1 & N2
+    ADV --> N3
+
+    classDef trigger fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+    classDef gate fill:#ecfeff,stroke:#0891b2,color:#164e63
+    classDef sec fill:#fef3c7,stroke:#d97706,color:#78350f
+    classDef gated fill:#f3e8ff,stroke:#7c3aed,color:#4c1d95
+
+    class TRIG,CRON,DISP trigger
+    class C1,C3,C4,C5,C6,C7,N2,N3 gate
+    class C2,N1,R2 sec
+    class R1,R3 gated

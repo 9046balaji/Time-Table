@@ -1,0 +1,80 @@
+@startuml
+title <size:24>Component View: Smart Timetable Management Platform - FastAPI ASGI Backend</size>\n<size:24>C4 Level 3 — FastAPI Backend Component Architecture</size>
+
+set separator none
+top to bottom direction
+skinparam ranksep 20
+skinparam nodesep 5
+hide stereotype
+
+<style>
+  root {
+    BackgroundColor: #ffffff;
+    FontColor: #444444;
+  }
+  // Element,Component
+  .Element-RWxlbWVudCxDb21wb25lbnQ= {
+    BackgroundColor: #e0f2fe;
+    LineColor: #0284c7;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #0f172a;
+    FontSize: 22;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+    MaximumWidth: 450;
+  }
+  // Relationship
+  .Relationship-UmVsYXRpb25zaGlw {
+    LineThickness: 2;
+    LineStyle: 10-10;
+    LineColor: #444444;
+    FontColor: #444444;
+    FontSize: 24;
+    MaximumWidth: 200;
+  }
+  // FastAPI ASGI Backend
+  .Boundary-RmFzdEFQSSBBU0dJIEJhY2tlbmQ= {
+    BackgroundColor: #ffffff;
+    LineColor: #0a524d;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 22;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+  }
+  // Smart Timetable Management Platform
+  .Boundary-U21hcnQgVGltZXRhYmxlIE1hbmFnZW1lbnQgUGxhdGZvcm0= {
+    BackgroundColor: #ffffff;
+    LineColor: #0a524d;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 22;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+  }
+</style>
+
+rectangle "Smart Timetable Management Platform\n<size:15>[Software System]</size>" <<Boundary-U21hcnQgVGltZXRhYmxlIE1hbmFnZW1lbnQgUGxhdGZvcm0=>> {
+  rectangle "FastAPI ASGI Backend\n<size:15>[Container: Python 3.11, FastAPI 0.136.0, SQLAlchemy async]</size>" <<Boundary-RmFzdEFQSSBBU0dJIEJhY2tlbmQ=>> {
+    rectangle "==Auth & RBAC Middleware\n<size:15>[Component: backend/app/core/auth.py]</size>\n\nJWT verification, issued_at_ms <= revoked_at boundary check, role guards (ADMIN, INSTITUTION_ADMIN, DEPT_COORDINATOR, RESOURCE_MANAGER)." <<Element-RWxlbWVudCxDb21wb25lbnQ=>> as SmartTimetableManagementPlatform.FastAPIASGIBackend.AuthRBACMiddleware
+    rectangle "==Tenant Context & RLS\n<size:15>[Component: backend/app/core/database.py, tenant_context.py]</size>\n\nSets transaction-local app.current_institution_id via set_config(..., true); fails closed on missing tenant." <<Element-RWxlbWVudCxDb21wb25lbnQ=>> as SmartTimetableManagementPlatform.FastAPIASGIBackend.TenantContextRLS
+    rectangle "==API v1 Router Layer\n<size:15>[Component: backend/app/api/v1/router.py]</size>\n\n28 domain routers mounted under /api/v1 with explicit role & tenant dependencies." <<Element-RWxlbWVudCxDb21wb25lbnQ=>> as SmartTimetableManagementPlatform.FastAPIASGIBackend.APIv1RouterLayer
+    rectangle "==Domain Services Layer\n<size:15>[Component: backend/app/services/*]</size>\n\nAcademic policies, master data CRUD/bulk/preflight, self-service lock enforcement, durable solve jobs, exports, analytics, multi-agent consensus." <<Element-RWxlbWVudCxDb21wb25lbnQ=>> as SmartTimetableManagementPlatform.FastAPIASGIBackend.DomainServicesLayer
+    rectangle "==Solver & Validator Bridge\n<size:15>[Component: backend/solver/*]</size>\n\nCoordinates CP-SAT, LNS repair, GA, Benders, Hopcroft-Karp room allocation, O(N) ConflictChecker, and O(1) ScheduleIndexStore." <<Element-RWxlbWVudCxDb21wb25lbnQ=>> as SmartTimetableManagementPlatform.FastAPIASGIBackend.SolverValidatorBridge
+    rectangle "==Workbook Parser & Exporter\n<size:15>[Component: backend/parser/*]</size>\n\nOOXML magic/ZIP-bomb guarded .xlsx ingestion and institutional Excel/PDF/ZIP/iCal export." <<Element-RWxlbWVudCxDb21wb25lbnQ=>> as SmartTimetableManagementPlatform.FastAPIASGIBackend.WorkbookParserExporter
+    rectangle "==MCP v2 Server (Conditional)\n<size:15>[Component: backend/app/services/mcp_v2_server.py]</size>\n\nAuthenticated MCP SDK v2 server mounted under FastAPI lifespan when pinned mcp==2.3.0 is present." <<Element-RWxlbWVudCxDb21wb25lbnQ=>> as SmartTimetableManagementPlatform.FastAPIASGIBackend.MCPv2ServerConditional
+  }
+
+}
+
+SmartTimetableManagementPlatform.FastAPIASGIBackend.APIv1RouterLayer --> SmartTimetableManagementPlatform.FastAPIASGIBackend.AuthRBACMiddleware <<Relationship-UmVsYXRpb25zaGlw>> : "Authenticates & authorizes\n<size:16>[FastAPI Depends]</size>"
+SmartTimetableManagementPlatform.FastAPIASGIBackend.APIv1RouterLayer --> SmartTimetableManagementPlatform.FastAPIASGIBackend.TenantContextRLS <<Relationship-UmVsYXRpb25zaGlw>> : "Establishes RLS tenant scope\n<size:16>[FastAPI Depends / SQLAlchemy]</size>"
+SmartTimetableManagementPlatform.FastAPIASGIBackend.APIv1RouterLayer --> SmartTimetableManagementPlatform.FastAPIASGIBackend.DomainServicesLayer <<Relationship-UmVsYXRpb25zaGlw>> : "Delegates business logic\n<size:16>[Python Call]</size>"
+SmartTimetableManagementPlatform.FastAPIASGIBackend.DomainServicesLayer --> SmartTimetableManagementPlatform.FastAPIASGIBackend.SolverValidatorBridge <<Relationship-UmVsYXRpb25zaGlw>> : "Invokes CP-SAT / validation\n<size:16>[Python Call / OR-Tools]</size>"
+SmartTimetableManagementPlatform.FastAPIASGIBackend.DomainServicesLayer --> SmartTimetableManagementPlatform.FastAPIASGIBackend.WorkbookParserExporter <<Relationship-UmVsYXRpb25zaGlw>> : "Parses / exports .xlsx & PDF\n<size:16>[Python Call / OpenPyXL]</size>"
+SmartTimetableManagementPlatform.FastAPIASGIBackend.MCPv2ServerConditional --> SmartTimetableManagementPlatform.FastAPIASGIBackend.DomainServicesLayer <<Relationship-UmVsYXRpb25zaGlw>> : "Exposes safe timetable tools\n<size:16>[Python Call / MCP SDK v2]</size>"
+
+@enduml

@@ -514,7 +514,7 @@ export const timetableApi = {
   },
   deleteCalendarShift: (shiftCode: string, academicYearId?: number) => {
     invalidateApiCache('/api/v1/configure');
-    return api.delete(`/api/v1/configure/shifts/${encodeURIComponent(shiftCode)}`, { params: academicYearId ? { academic_year_id: academicYearId } : undefined });
+    return api.delete(`/api/v1/configure/shifts/code/${encodeURIComponent(shiftCode)}`, { params: academicYearId ? { academic_year_id: academicYearId } : undefined });
   },
   getPeriodConfigs: (shiftId?: string, academicYearId?: number) =>
     cachedGet<PeriodConfigSlot[]>('/api/v1/configure/period-configs', { ...(shiftId ? { shift_id: shiftId } : {}), ...(academicYearId ? { academic_year_id: academicYearId } : {}) }),

@@ -1,0 +1,12 @@
+{
+  "name": "timetable-doc-tools",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Isolated documentation, linting, API validation, and wiki tooling (dev-only)",
+  "dependencies": {
+    "@redocly/cli": "2.99.0",
+    "@stoplight/spectral-cli": "6.17.1",
+    "cspell": "10.7.0",
+    "markdownlint-cli2": "0.25.0"
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "files_analyzed": 29,
+  "internal_edges": 20,
+  "cycles": [],
+  "external_packages": [
+    "axios",
+    "zustand"
+  ],
+  "edges": {
+    "academicYearLevel.ts": [],
+    "analyticsTypes.ts": [
+      "types.ts"
+    ],
+    "api-errors.ts": [],
+    "api.ts": [
+      "analyticsTypes.ts",
+      "auth.ts",
+      "persistence.ts",
+      "types.ts"
+    ],
+    "auth.ts": [],
+    "calendarLimits.ts": [],
+    "constants/curriculumCatalog.ts": [
+      "api.ts",
+      "types.ts"
+    ],
+    "constants/schedule.ts": [],
+    "constants/venueFeatures.ts": [
+      "types.ts"
+    ],
+    "csv-export.ts": [],
+    "dateUtils.ts": [],
+    "facultyCompetencyApi.ts": [
+      "api.ts",
+      "auth.ts"
+    ],
+    "governanceUiStore.ts": [],
+    "historicalCalendar.ts": [
+      "types.ts"
+    ],
+    "institutionsApi.ts": [
+      "api.ts",
+      "auth.ts"
+    ],
+    "master-delete-review.ts": [
+      "api.ts"
+    ],
+    "motion-tokens.ts": [],
+    "notifications.ts": [],
+    "onboardingUiStore.ts": [],
+    "persistence.ts": [],
+    "scheduleSectionOptions.ts": [
+      "sectionIdentity.ts"
+    ],
+    "sectionIdentity.ts": [],
+    "store.ts": [],
+    "telemetryStore.ts": [
+      "api.ts",
+      "auth.ts",
+      "types.ts"
+    ],
+    "timetableNotificationOutcome.ts": [],
+    "types.ts": [],
+    "usersApi.ts": [
+      "api.ts",
+      "auth.ts"
+    ],
+    "versionSort.ts": [],
+    "whatsappTestOutcome.ts": []
+  }
+}

@@ -1,0 +1,158 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-12-30T11:32:11.296908+00:00",
+  "model_file": "docs/architecture/model/workspace.dsl",
+  "status_legend": {
+    "implemented": "Present in source tree and wired into runtime/router/compose.",
+    "profile-gated": "Defined in compose/code behind an explicit opt-in profile or flag.",
+    "optional": "External or conditional integration disabled by default.",
+    "unverified": "Present in repo but requires live runtime evidence to certify."
+  },
+  "components": [
+    {
+      "id": "timetable.nginx",
+      "status": "implemented",
+      "evidence": [
+        "nginx.conf",
+        "docker-compose.yml"
+      ]
+    },
+    {
+      "id": "timetable.frontend",
+      "status": "implemented",
+      "evidence": [
+        "frontend/package.json",
+        "frontend/src/app/layout.tsx"
+      ],
+      "metrics": {
+        "routes": 17
+      }
+    },
+    {
+      "id": "timetable.backend",
+      "status": "implemented",
+      "evidence": [
+        "backend/main.py",
+        "backend/app/api/v1/router.py"
+      ],
+      "metrics": {
+        "routers": 29,
+        "services": 124
+      }
+    },
+    {
+      "id": "timetable.backend.authModule",
+      "status": "implemented",
+      "evidence": [
+        "backend/app/core/auth.py",
+        "backend/app/core/security.py"
+      ]
+    },
+    {
+      "id": "timetable.backend.tenantModule",
+      "status": "implemented",
+      "evidence": [
+        "backend/app/core/database.py",
+        "backend/app/core/tenant_context.py"
+      ]
+    },
+    {
+      "id": "timetable.backend.solverBridge",
+      "status": "implemented",
+      "evidence": [
+        "backend/solver/csat_solver.py",
+        "backend/solver/hybrid_cpsat_solver.py",
+        "backend/solver/lns_repair_solver.py"
+      ],
+      "metrics": {
+        "solver_modules": 51
+      }
+    },
+    {
+      "id": "timetable.backend.mcpV2",
+      "status": "optional",
+      "evidence": [
+        "backend/app/services/mcp_v2_server.py",
+        "backend/main.py"
+      ],
+      "note": "Mounted only when pinned official MCP SDK v2 is installed."
+    },
+    {
+      "id": "timetable.celeryWorker",
+      "status": "implemented",
+      "evidence": [
+        "backend/tasks/celery_app.py",
+        "docker-compose.yml"
+      ]
+    },
+    {
+      "id": "timetable.celeryBeat",
+      "status": "implemented",
+      "evidence": [
+        "backend/tasks/celery_app.py",
+        "docker-compose.yml"
+      ]
+    },
+    {
+      "id": "timetable.dispatchReconciler",
+      "status": "profile-gated",
+      "evidence": [
+        "backend/tasks/dispatch_reconciler.py",
+        "docker-compose.yml"
+      ]
+    },
+    {
+      "id": "timetable.layaGpu",
+      "status": "implemented",
+      "evidence": [
+        "docker-compose.yml",
+        "models/laya-typed-decisions",
+        "backend/app/services/laya_service.py"
+      ],
+      "note": "Protected container vfstr_laya_gpu; local weights present on disk."
+    },
+    {
+      "id": "timetable.pgbouncer",
+      "status": "implemented",
+      "evidence": [
+        "docker-compose.yml"
+      ]
+    },
+    {
+      "id": "timetable.postgres",
+      "status": "implemented",
+      "evidence": [
+        "docker-compose.yml",
+        "backend/app/models",
+        "backend/alembic/versions"
+      ],
+      "metrics": {
+        "db_model_modules": 44,
+        "alembic_migrations": 66
+      }
+    },
+    {
+      "id": "timetable.redis",
+      "status": "implemented",
+      "evidence": [
+        "docker-compose.yml",
+        "config/redis.conf"
+      ]
+    },
+    {
+      "id": "waha",
+      "status": "implemented",
+      "evidence": [
+        "docker-compose.yml",
+        "backend/app/api/v1/substitute.py"
+      ]
+    },
+    {
+      "id": "gemini",
+      "status": "optional",
+      "evidence": [
+        "backend/app/services/gemini_service.py"
+      ]
+    }
+  ]
+}

@@ -149,10 +149,103 @@ from fastapi.responses import JSONResponse
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
+    description=(
+        "Configurable multi-institution SaaS timetable scheduling API "
+        "(FastAPI, PostgreSQL RLS, Redis session revocation, Celery workers, OR-Tools CP-SAT)."
+    ),
     openapi_url=f"{settings.API_V1_STR}/openapi.json",
+    servers=[{"url": "/", "description": "Current deployment origin"}],
     default_response_class=JSONResponse,
-    lifespan=lifespan
+    lifespan=lifespan,
 )
+
+
+def _custom_openapi():
+    """Enrich OpenAPI metadata and document router-level auth without changing runtime auth."""
+    if app.openapi_schema:
+        return app.openapi_schema
+    from fastapi.openapi.utils import get_openapi
+
+    schema = get_openapi(
+        title=app.title,
+        version=app.version,
+        description=app.description,
+        routes=app.routes,
+        servers=app.servers,
+    )
+    components = schema.setdefault("components", {})
+    security_schemes = components.setdefault("securitySchemes", {})
+    security_schemes.setdefault(
+        "OAuth2PasswordBearer",
+        {
+            "type": "oauth2",
+            "flows": {
+                "password": {
+                    "tokenUrl": f"{settings.API_V1_STR}/auth/token",
+                    "scopes": {},
+                }
+            },
+        },
+    )
+
+    public_exact_paths = {
+        "/health",
+        f"{settings.API_V1_STR}/health",
+        "/ready",
+        "/ready/jobs",
+        f"{settings.API_V1_STR}/auth/login",
+        f"{settings.API_V1_STR}/auth/token",
+        f"{settings.API_V1_STR}/substitute/webhook",
+        f"{settings.API_V1_STR}/substitute/confirm-whatsapp",
+        f"{settings.API_V1_STR}/agent/substitute/webhook",
+        f"{settings.API_V1_STR}/agent/substitute/confirm-whatsapp",
+    }
+    signed_prefixes = (f"{settings.API_V1_STR}/calendar/signed/",)
+    http_methods = {"get", "post", "put", "patch", "delete", "head", "options"}
+    discovered_tags: set[str] = set()
+
+    for path_key, path_item in schema.get("paths", {}).items():
+        if not isinstance(path_item, dict):
+            continue
+        is_public = path_key in public_exact_paths or path_key.startswith(signed_prefixes)
+        for method, operation in path_item.items():
+            if method.lower() not in http_methods or not isinstance(operation, dict):
+                continue
+            for tag in operation.get("tags") or ():
+                if isinstance(tag, str) and tag.strip():
+                    discovered_tags.add(tag)
+            if "security" not in operation:
+                operation["security"] = [] if is_public else [{"OAuth2PasswordBearer": []}]
+            if not str(operation.get("description") or "").strip():
+                op_summary = str(operation.get("summary") or "").strip()
+                tag_label = ", ".join(t for t in (operation.get("tags") or ()) if isinstance(t, str))
+                if op_summary:
+                    operation["description"] = f"{op_summary} ({tag_label})." if tag_label else f"{op_summary}."
+                else:
+                    operation["description"] = f"{method.upper()} {path_key}."
+            responses = operation.setdefault("responses", {})
+            has_4xx = any(str(code).startswith("4") for code in responses)
+            if not has_4xx:
+                if operation.get("security"):
+                    responses["401"] = {"description": "Authentication required."}
+                elif operation.get("parameters") or operation.get("requestBody"):
+                    responses["422"] = {"description": "Validation Error."}
+
+    if discovered_tags:
+        existing_tags = {
+            t.get("name") for t in schema.get("tags", []) if isinstance(t, dict)
+        }
+        tags_list = list(schema.get("tags", []))
+        for tag in sorted(discovered_tags):
+            if tag not in existing_tags:
+                tags_list.append({"name": tag, "description": f"{tag} API operations."})
+        schema["tags"] = tags_list
+
+    app.openapi_schema = schema
+    return app.openapi_schema
+
+
+app.openapi = _custom_openapi  # type: ignore[method-assign]
 
 app.add_exception_handler(DomainException, rfc7807_domain_exception_handler)
 

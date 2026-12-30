@@ -1,0 +1,44 @@
+@startuml api_request_lifecycle
+!theme plain
+skinparam shadowing false
+skinparam backgroundColor #ffffff
+
+title API Request & Durable Solve Job Lifecycle
+
+actor Client as "Next.js 16 Client\n(TanStack Query)"
+participant "Nginx\n(Port 80)" as Nginx
+participant "FastAPI\n(Port 8000)" as API
+participant "Middleware\nLogging + Redaction" as Log
+participant "Service Layer\n(self_service / locks)" as Svc
+database "PgBouncer\n(:6432 tx pool)" as Pool
+database "PostgreSQL 16\n(RLS enabled)" as PG
+queue "Redis 7\n(Broker DB 0)" as Redis
+participant "Celery Worker\n(queue: solver)" as Worker
+
+== Synchronous API Mutation ==
+Client -> Nginx : PUT /api/v1/rooms/{id} (JWT)
+Nginx -> API : Forward (limit_req zone=api_limit)
+API -> Log : Attach request ID & redact secrets
+API -> Svc : Check RBAC + require_explicit_assignment_for_rm=True
+Svc -> Pool : Open transaction + set_config tenant_id
+Pool -> PG : Lock row (FOR UPDATE) + verify SelfService lock
+PG --> Pool : Row updated + AuditLog inserted
+Pool --> API : Commit transaction
+API --> Client : 200 OK JSON
+
+== Asynchronous Durable Solve Job ==
+Client -> Nginx : POST /api/v1/solve/jobs
+Nginx -> API : Forward (limit_req zone=solver_limit, 900s timeout)
+API -> Pool : Insert SolveJob (status=PENDING)
+Pool -> PG : Persist durably
+API -> Redis : Enqueue execute_durable_solve_job
+API --> Client : 202 Accepted (job_id)
+
+Worker -> Redis : Consume task (acks_late=true)
+Worker -> Worker : Run CP-SAT / LNS + Independent Validation
+Worker -> Pool : Persist TimetableCandidate + SolverRun status
+Pool -> PG : Commit validated result
+Client -> Nginx : Poll /api/v1/solve/jobs/{job_id}
+Nginx -> API : Return job & validation status
+
+@enduml

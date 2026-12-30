@@ -1,6 +1,6 @@
 from datetime import datetime
 from pydantic import BaseModel, Field, ConfigDict, field_validator, model_validator
-from typing import List, Dict, Optional, Any
+from typing import List, Dict, Optional, Any, Union
 
 
 ROOM_TYPES = {
@@ -135,8 +135,8 @@ class FacultyUpdate(BaseModel):
 
 class FacultyResponse(FacultyCreate):
     id: int
-    created_at: Optional[Any] = None
-    updated_at: Optional[Any] = None
+    created_at: Optional[Union[datetime, str]] = None
+    updated_at: Optional[Union[datetime, str]] = None
 
     model_config = ConfigDict(from_attributes=True)
 

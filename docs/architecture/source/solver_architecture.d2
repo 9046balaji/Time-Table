@@ -1,0 +1,88 @@
+direction: down
+
+title: |md
+  # Smart Timetable Solver & Validation Architecture
+  Derived from `backend/solver/*` and `backend/app/services/*`
+|
+
+input: Inputs & Policy {
+  style.fill: "#e0f2fe"
+  style.stroke: "#0284c7"
+
+  preflight: Master Data Preflight\n(p03_master_data_preflight.py)
+  policy: Academic Policy Snapshot\n(academic_policy_compiler.py)
+  calendar: TimeGrid & Calendar Inputs\n(solver_calendar_inputs.py)
+  demand: Demand Ledger\n(demand_ledger.py)
+}
+
+prep: Strategy & Preprocessing {
+  style.fill: "#f0fdf4"
+  style.stroke: "#16a34a"
+
+  selector: Strategy Selector\n(strategy_selector.py)
+  cohorts: DSU Combined Cohorts\n(dsu_cohorts.py, combined_cohorts.py)
+  rooms: Hopcroft-Karp Room Matching\n(hopcroft_karp_rooms.py)
+  warm: Warm Start Hints\n(seed_loader.py, neural_warm_start.py)
+}
+
+engines: Optimization Engines {
+  style.fill: "#fef3c7"
+  style.stroke: "#d97706"
+
+  cpsat: Google OR-Tools CP-SAT\n(csat_solver.py, hybrid_cpsat_solver.py)
+  lns: LNS Repair Solver\n(lns_repair_solver.py, adaptive_lns_rl.py)
+  ga: Genetic Algorithm\n(genetic_algorithm.py, fitness.py)
+  benders: Benders & Beam Search\n(benders_decomposer.py, beam_search.py)
+}
+
+ai: Decision Support (Advisory Only) {
+  style.fill: "#fae8ff"
+  style.stroke: "#9333ea"
+
+  laya: Laya GPU System 1\n(laya_cpsat_integrator.py)
+  explain: QuickXplain / MUS\n(quickxplain.py, conflict_explainer.py)
+}
+
+validate: Authoritative Validation Gate {
+  style.fill: "#fee2e2"
+  style.stroke: "#dc2626"
+
+  conflict: O(N) ConflictChecker\n(conflict_checker.py)
+  inc: O(1) ScheduleIndexStore\n(incremental_validator.py)
+  canon: Canonical Session Validator\n(canonical_session_schedule_validator.py)
+  integrity: Output Integrity & Status Truthfulness\n(OPTIMAL vs FEASIBLE vs PARTIAL)
+}
+
+persist: Persistence & Consumers {
+  style.fill: "#e0e7ff"
+  style.stroke: "#4338ca"
+
+  pg: PostgreSQL 16 (RLS)\nTimetable & SolverRun
+  export: Excel / PDF / ZIP / iCal\n(backend/parser/excel_exporter.py)
+}
+
+input.preflight -> input.demand
+input.policy -> input.demand
+input.calendar -> prep.selector
+input.demand -> prep.selector
+
+prep.selector -> prep.cohorts
+prep.cohorts -> prep.rooms
+prep.warm -> engines.cpsat
+prep.rooms -> engines.cpsat
+
+engines.cpsat -> engines.lns: repair / improve
+engines.ga -> engines.cpsat: candidate seed
+engines.benders -> engines.cpsat: decomposition
+
+ai.laya -> engines.lns: triage & scoring (never bypasses HC)
+engines.cpsat -> ai.explain: infeasible core
+
+engines.cpsat -> validate.conflict
+engines.lns -> validate.conflict
+validate.conflict -> validate.inc
+validate.inc -> validate.canon
+validate.canon -> validate.integrity
+
+validate.integrity -> persist.pg: validated candidate
+persist.pg -> persist.export

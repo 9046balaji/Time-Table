@@ -21,4 +21,4 @@ Use this checklist before promoting any immutable release candidate. Detailed ru
 - [ ] Residual-risk decisions reviewed and explicitly signed (owner, expiry, reassessment trigger) for any unfixed advisories.
 - [ ] Existing-data clone migration suite authorized and passed against a restricted disposable clone (if schema changed).
 - [ ] Gate C live backup, restore verification, maintenance window, and rollback procedure approved before cutover.
-- [ ] Protected services (`vfstr_laya_gpu`) remain untouched unless explicitly authorized.
+- [ ] Protected services (`vfstr_laya_gpu` and current CPU default `vfstr_laya_cpu`) remain untouched unless explicitly authorized.

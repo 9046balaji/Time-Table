@@ -1,0 +1,2939 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-12-30T11:32:11.296908+00:00",
+  "repository": "Time_Table (Smart Timetable Management SaaS)",
+  "summary": {
+    "compose_services": 12,
+    "frontend_routes": 17,
+    "api_v1_routers": 29,
+    "core_modules": 24,
+    "db_model_modules": 44,
+    "alembic_migrations": 66,
+    "service_modules": 124,
+    "solver_modules": 51,
+    "task_modules": 8,
+    "parser_modules": 6,
+    "workflows": 8,
+    "local_ai_models": 1
+  },
+  "runtime": {
+    "compose_services": [
+      {
+        "name": "postgres",
+        "path": "docker-compose.yml",
+        "container_name": "vfstr_postgres",
+        "image": "postgres:16-alpine",
+        "profiles": [],
+        "status": "implemented"
+      },
+      {
+        "name": "redis",
+        "path": "docker-compose.yml",
+        "container_name": "vfstr_redis",
+        "image": "redis:7-alpine",
+        "profiles": [],
+        "status": "implemented"
+      },
+      {
+        "name": "pgbouncer",
+        "path": "docker-compose.yml",
+        "container_name": "vfstr_pgbouncer",
+        "image": "edoburu/pgbouncer:latest",
+        "profiles": [],
+        "status": "implemented"
+      },
+      {
+        "name": "laya_cpu",
+        "path": "docker-compose.yml",
+        "container_name": "vfstr_laya_cpu",
+        "image": "timetable-laya-cpu:latest",
+        "profiles": [
+          "laya"
+        ],
+        "status": "profile-gated"
+      },
+      {
+        "name": "backend",
+        "path": "docker-compose.yml",
+        "container_name": "vfstr_backend",
+        "image": null,
+        "profiles": [],
+        "status": "implemented"
+      },
+      {
+        "name": "migrator",
+        "path": "docker-compose.yml",
+        "container_name": null,
+        "image": null,
+        "profiles": [
+          "migration"
+        ],
+        "status": "profile-gated"
+      },
+      {
+        "name": "celery_worker",
+        "path": "docker-compose.yml",
+        "container_name": "vfstr_celery_worker",
+        "image": null,
+        "profiles": [],
+        "status": "implemented"
+      },
+      {
+        "name": "dispatch_reconciler",
+        "path": "docker-compose.yml",
+        "container_name": null,
+        "image": null,
+        "profiles": [
+          "dispatch-reconciler"
+        ],
+        "status": "profile-gated"
+      },
+      {
+        "name": "frontend",
+        "path": "docker-compose.yml",
+        "container_name": "vfstr_frontend",
+        "image": null,
+        "profiles": [],
+        "status": "implemented"
+      },
+      {
+        "name": "nginx",
+        "path": "docker-compose.yml",
+        "container_name": "vfstr_nginx",
+        "image": "nginx:alpine",
+        "profiles": [],
+        "status": "implemented"
+      },
+      {
+        "name": "whatsapp_gateway",
+        "path": "docker-compose.yml",
+        "container_name": "vfstr_whatsapp_gateway",
+        "image": "vfstr-waha:noweb-2026.10.1-redacted",
+        "profiles": [
+          "whatsapp"
+        ],
+        "status": "profile-gated"
+      },
+      {
+        "name": "celery_beat",
+        "path": "docker-compose.yml",
+        "container_name": "vfstr_celery_beat",
+        "image": null,
+        "profiles": [],
+        "status": "implemented"
+      }
+    ],
+    "protected_services": [
+      "laya_gpu (vfstr_laya_gpu)"
+    ]
+  },
+  "frontend": {
+    "dependencies": {
+      "axios": "^1.23.0",
+      "lucide-react": "^0.446.0",
+      "motion": "^14.14.0",
+      "next": "16.5.3",
+      "react": "19.3.1",
+      "react-dom": "19.3.1",
+      "recharts": "^2.12.7",
+      "zustand": "^4.5.5"
+    },
+    "routes": [
+      {
+        "route": "/academic-policies",
+        "path": "frontend/src/app/academic-policies/page.tsx"
+      },
+      {
+        "route": "/agent",
+        "path": "frontend/src/app/agent/page.tsx"
+      },
+      {
+        "route": "/ai-scheduler",
+        "path": "frontend/src/app/ai-scheduler/page.tsx"
+      },
+      {
+        "route": "/analytics",
+        "path": "frontend/src/app/analytics/page.tsx"
+      },
+      {
+        "route": "/analytics/reports",
+        "path": "frontend/src/app/analytics/reports/page.tsx"
+      },
+      {
+        "route": "/analytics/scenarios",
+        "path": "frontend/src/app/analytics/scenarios/page.tsx"
+      },
+      {
+        "route": "/configure",
+        "path": "frontend/src/app/configure/page.tsx"
+      },
+      {
+        "route": "/constraints",
+        "path": "frontend/src/app/constraints/page.tsx"
+      },
+      {
+        "route": "/export",
+        "path": "frontend/src/app/export/page.tsx"
+      },
+      {
+        "route": "/import",
+        "path": "frontend/src/app/import/page.tsx"
+      },
+      {
+        "route": "/onboarding",
+        "path": "frontend/src/app/onboarding/page.tsx"
+      },
+      {
+        "route": "/",
+        "path": "frontend/src/app/page.tsx"
+      },
+      {
+        "route": "/schedule",
+        "path": "frontend/src/app/schedule/page.tsx"
+      },
+      {
+        "route": "/self-service",
+        "path": "frontend/src/app/self-service/page.tsx"
+      },
+      {
+        "route": "/settings",
+        "path": "frontend/src/app/settings/page.tsx"
+      },
+      {
+        "route": "/substitute",
+        "path": "frontend/src/app/substitute/page.tsx"
+      },
+      {
+        "route": "/telemetry",
+        "path": "frontend/src/app/telemetry/page.tsx"
+      }
+    ]
+  },
+  "backend": {
+    "api_v1_routers": [
+      {
+        "name": "academic_policy",
+        "path": "backend/app/api/v1/academic_policy.py",
+        "symbols": [
+          "topics",
+          "list_policies",
+          "propose_policy",
+          "policy_readiness",
+          "get_policy",
+          "decide_policy"
+        ]
+      },
+      {
+        "name": "agent",
+        "path": "backend/app/api/v1/agent.py",
+        "symbols": [
+          "SubstituteDispatchRequest",
+          "AssignFacultyRequest",
+          "DurableWorkflowDecisionRequest",
+          "DurableWorkflowResumeRequest",
+          "SubstituteOutboxRetryRequest",
+          "create_agent_session",
+          "get_agent_session",
+          "create_durable_workflow_checkpoint",
+          "read_durable_workflow_checkpoint",
+          "decide_durable_workflow_checkpoint",
+          "resume_durable_workflow_checkpoint",
+          "get_data_integrity_health"
+        ]
+      },
+      {
+        "name": "analytics",
+        "path": "backend/app/api/v1/analytics.py",
+        "symbols": [
+          "get_analytics_overview",
+          "get_space_analytics",
+          "get_faculty_analytics",
+          "get_curriculum_analytics",
+          "get_welfare_analytics",
+          "get_solver_analytics",
+          "get_full_analytics",
+          "create_analytics_audit_run",
+          "get_analytics_audit_history",
+          "compare_analytics_versions"
+        ]
+      },
+      {
+        "name": "analytics_reports",
+        "path": "backend/app/api/v1/analytics_reports.py",
+        "symbols": [
+          "list_recipients",
+          "list_schedules",
+          "create_schedule",
+          "update_schedule"
+        ]
+      },
+      {
+        "name": "auth",
+        "path": "backend/app/api/v1/auth.py",
+        "symbols": [
+          "LoginRequest",
+          "ChangePasswordRequest",
+          "TokenResponse",
+          "login_for_access_token",
+          "login",
+          "RevokeUserRequest",
+          "read_current_user_profile",
+          "change_own_password",
+          "logout",
+          "create_websocket_ticket",
+          "revoke_user_sessions_endpoint"
+        ]
+      },
+      {
+        "name": "calendar",
+        "path": "backend/app/api/v1/calendar.py",
+        "symbols": [
+          "mint_calendar_feed_token",
+          "verify_calendar_feed_token",
+          "CalendarFeedTokenRequest",
+          "CalendarFeedRevokeRequest",
+          "CalendarFeedTokenResponse",
+          "create_signed_calendar_feed_token",
+          "revoke_signed_calendar_feed_token",
+          "get_signed_calendar_ical",
+          "get_faculty_ical_feed",
+          "get_section_ical_feed"
+        ]
+      },
+      {
+        "name": "configure",
+        "path": "backend/app/api/v1/configure.py",
+        "symbols": [
+          "get_master_data_readiness",
+          "get_master_data_reconciliation_preview",
+          "get_master_data_impact",
+          "update_bulk_master_state",
+          "get_configure_service",
+          "get_institutional_configure_service",
+          "get_multi_campus_service",
+          "master_record_history",
+          "list_faculty",
+          "create_faculty",
+          "update_faculty",
+          "delete_faculty"
+        ]
+      },
+      {
+        "name": "constraints",
+        "path": "backend/app/api/v1/constraints.py",
+        "symbols": [
+          "get_constraint_service",
+          "list_constraints",
+          "get_summary_stats",
+          "get_rule_catalog",
+          "get_constraint",
+          "get_constraint_impact",
+          "update_constraint",
+          "toggle_lock",
+          "create_custom_constraint",
+          "delete_custom_constraint",
+          "reset_to_baseline"
+        ]
+      },
+      {
+        "name": "dashboard",
+        "path": "backend/app/api/v1/dashboard.py",
+        "symbols": [
+          "get_dashboard_inventory",
+          "get_dashboard_summary"
+        ]
+      },
+      {
+        "name": "export",
+        "path": "backend/app/api/v1/export.py",
+        "symbols": [
+          "CalendarPublicationApprovalRequest",
+          "resolve_export_version_id",
+          "list_cohort_groups",
+          "export_cohort_excel_timetable",
+          "export_cohort_pdf_timetable",
+          "export_year_excel_timetable",
+          "export_year_pdf_timetable",
+          "export_single_section_excel",
+          "export_all_faculty_excel",
+          "export_single_faculty_excel",
+          "export_all_rooms_pdf",
+          "export_single_room_pdf"
+        ]
+      },
+      {
+        "name": "faculty",
+        "path": "backend/app/api/v1/faculty.py",
+        "symbols": [
+          "list_faculty",
+          "get_my_faculty_profile",
+          "get_my_faculty_timetable",
+          "update_my_faculty_availability"
+        ]
+      },
+      {
+        "name": "faculty_subject_competency",
+        "path": "backend/app/api/v1/faculty_subject_competency.py",
+        "symbols": [
+          "list_faculty_subject_competencies",
+          "upsert_faculty_subject_competencies",
+          "delete_faculty_subject_competency"
+        ]
+      },
+      {
+        "name": "import_excel",
+        "path": "backend/app/api/v1/import_excel.py",
+        "symbols": [
+          "CSE4ApprovalReviewDecisionRequest",
+          "sanitize_filename",
+          "import_excel_timetable",
+          "commit_generic_workbook_evidence",
+          "get_latest_generic_workbook_evidence",
+          "get_generic_workbook_evidence_batch",
+          "review_generic_workbook_mapping",
+          "apply_generic_workbook_evidence_batch",
+          "review_generic_workbook_multi_sheet_mapping",
+          "apply_generic_workbook_multi_sheet",
+          "preview_cse4_approval_mappings",
+          "commit_cse4_approval_mappings"
+        ]
+      },
+      {
+        "name": "institutions",
+        "path": "backend/app/api/v1/institutions.py",
+        "symbols": [
+          "list_institution_presets",
+          "list_institutions",
+          "create_institution",
+          "get_institution",
+          "update_institution",
+          "switch_institution_session",
+          "create_institution_admin_user",
+          "get_institution_timegrid",
+          "list_institution_academic_periods",
+          "preview_institution_bootstrap",
+          "bootstrap_institution",
+          "get_institution_readiness"
+        ]
+      },
+      {
+        "name": "master_data_preflight",
+        "path": "backend/app/api/v1/master_data_preflight.py",
+        "symbols": [
+          "preview_master_data_snapshot",
+          "get_cohort_parity_diagnostics",
+          "get_workload_equity_rebalance",
+          "get_faculty_shortage_diagnostics"
+        ]
+      },
+      {
+        "name": "notifications",
+        "path": "backend/app/api/v1/notifications.py",
+        "symbols": [
+          "get_role_scoped_notifications"
+        ]
+      },
+      {
+        "name": "rooms",
+        "path": "backend/app/api/v1/rooms.py",
+        "symbols": [
+          "list_rooms",
+          "create_managed_room",
+          "update_managed_room",
+          "delete_managed_room"
+        ]
+      },
+      {
+        "name": "scenario",
+        "path": "backend/app/api/v1/scenario.py",
+        "symbols": [
+          "RoomDisruption",
+          "ScenarioSimulateRequest",
+          "simulate_what_if_scenario",
+          "read_scenario_job"
+        ]
+      },
+      {
+        "name": "sections",
+        "path": "backend/app/api/v1/sections.py",
+        "symbols": [
+          "list_sections"
+        ]
+      },
+      {
+        "name": "self_service",
+        "path": "backend/app/api/v1/self_service.py",
+        "symbols": [
+          "FacultySubmitBody",
+          "UnlockRequestBody",
+          "RoomOwnerBody",
+          "AdminReviewBody",
+          "get_faculty_self_service",
+          "update_faculty_self_service",
+          "submit_faculty_self_service",
+          "confirm_faculty_self_service",
+          "request_faculty_unlock",
+          "list_my_managed_rooms",
+          "submit_room_self_service",
+          "confirm_room_self_service"
+        ]
+      },
+      {
+        "name": "solve",
+        "path": "backend/app/api/v1/solve.py",
+        "symbols": [
+          "SuggestCascadeRequest",
+          "trigger_solver",
+          "benchmark_solver",
+          "suggest_cascade_moves",
+          "get_solver_status",
+          "abort_solver_run",
+          "websocket_solver_stream"
+        ]
+      },
+      {
+        "name": "solve_jobs",
+        "path": "backend/app/api/v1/solve_jobs.py",
+        "symbols": [
+          "enqueue_wizard_job",
+          "enqueue_solve_config",
+          "enqueue_solve_config_with_readiness",
+          "enqueue_solve_job",
+          "list_recent_solve_jobs",
+          "read_solve_job",
+          "cancel_solve_job",
+          "retry_solve_job",
+          "stream_solve_job"
+        ]
+      },
+      {
+        "name": "substitute",
+        "path": "backend/app/api/v1/substitute.py",
+        "symbols": [
+          "AbsenceLogRequest",
+          "SubstituteMatch",
+          "AbsenceLogResponse",
+          "SubstituteOutboxRetryRequest",
+          "log_faculty_absence_and_dispatch",
+          "list_active_substitute_dispatches",
+          "retry_substitute_outbox_delivery"
+        ]
+      },
+      {
+        "name": "telemetry",
+        "path": "backend/app/api/v1/telemetry.py",
+        "symbols": [
+          "executions",
+          "execution",
+          "websocket_telemetry_stream",
+          "get_live_full_telemetry",
+          "get_system_events",
+          "get_telemetry_metrics",
+          "get_cutover_readiness",
+          "list_logs",
+          "get_latest_logs",
+          "view_specific_log"
+        ]
+      },
+      {
+        "name": "timetable",
+        "path": "backend/app/api/v1/timetable.py",
+        "symbols": [
+          "CanonicalDraftRequest",
+          "create_canonical_timetable_draft",
+          "get_timetable_root",
+          "list_timetable_versions",
+          "get_timetable_version_calendar",
+          "publish_timetable_version",
+          "list_archived_timetable_versions",
+          "batch_delete_timetable_versions",
+          "batch_restore_timetable_versions",
+          "create_dummy_timetable_versions",
+          "restore_timetable_version",
+          "batch_permanently_delete_archived_versions"
+        ]
+      },
+      {
+        "name": "users",
+        "path": "backend/app/api/v1/users.py",
+        "symbols": [
+          "get_assignable_roles",
+          "get_user_departments",
+          "get_recent_user_audit_logs",
+          "list_users",
+          "create_user",
+          "get_user",
+          "update_user",
+          "activate_user",
+          "deactivate_user",
+          "reset_user_password",
+          "get_user_audit_logs"
+        ]
+      },
+      {
+        "name": "validate",
+        "path": "backend/app/api/v1/validate.py",
+        "symbols": [
+          "validate_timetable_default",
+          "validate_timetable_by_id"
+        ]
+      },
+      {
+        "name": "wizard_defaults",
+        "path": "backend/app/api/v1/wizard_defaults.py",
+        "symbols": [
+          "get_wizard_defaults"
+        ]
+      },
+      {
+        "name": "wizard_solve",
+        "path": "backend/app/api/v1/wizard_solve.py",
+        "symbols": [
+          "resolve_wizard_institution_id",
+          "generate_from_wizard",
+          "get_working_version_summary",
+          "execute_wizard_generation"
+        ]
+      }
+    ],
+    "core_modules": [
+      {
+        "name": "alembic_filter",
+        "path": "backend/app/core/alembic_filter.py",
+        "symbols": [
+          "include_object"
+        ]
+      },
+      {
+        "name": "analytics_request_metrics",
+        "path": "backend/app/core/analytics_request_metrics.py",
+        "symbols": [
+          "record_analytics_cache_result",
+          "flush_shared_metric_writes",
+          "AnalyticsRequestMetricsMiddleware",
+          "get_analytics_request_metrics",
+          "get_analytics_request_metrics_shared"
+        ]
+      },
+      {
+        "name": "auth",
+        "path": "backend/app/core/auth.py",
+        "symbols": [
+          "assignable_roles_for",
+          "ensure_department_scope",
+          "validate_access_token",
+          "revoke_token",
+          "revoke_user_sessions",
+          "create_access_token",
+          "decode_access_token",
+          "get_current_user",
+          "issue_websocket_ticket",
+          "consume_websocket_ticket",
+          "revalidate_identity_membership",
+          "require_roles"
+        ]
+      },
+      {
+        "name": "auth_database",
+        "path": "backend/app/core/auth_database.py",
+        "symbols": [
+          "get_auth_db"
+        ]
+      },
+      {
+        "name": "calendar_limits",
+        "path": "backend/app/core/calendar_limits.py",
+        "symbols": []
+      },
+      {
+        "name": "celery_health",
+        "path": "backend/app/core/celery_health.py",
+        "symbols": [
+          "reset_celery_health_cache",
+          "get_celery_worker_status"
+        ]
+      },
+      {
+        "name": "config",
+        "path": "backend/app/core/config.py",
+        "symbols": [
+          "Settings"
+        ]
+      },
+      {
+        "name": "database",
+        "path": "backend/app/core/database.py",
+        "symbols": [
+          "metadata_writer_session",
+          "platform_admin_session",
+          "ensure_database",
+          "tenant_session",
+          "get_webhook_db",
+          "authenticated_connection_user",
+          "revalidate_websocket_auth",
+          "ensure_websocket_auth",
+          "establish_tenant_context",
+          "get_db"
+        ]
+      },
+      {
+        "name": "datetime_utils",
+        "path": "backend/app/core/datetime_utils.py",
+        "symbols": [
+          "now_ist",
+          "format_indian_12h",
+          "format_institution_12h",
+          "format_indian_date"
+        ]
+      },
+      {
+        "name": "exceptions",
+        "path": "backend/app/core/exceptions.py",
+        "symbols": [
+          "DomainException",
+          "ResourceNotFoundException",
+          "ConflictException",
+          "CapacityExceededException",
+          "rfc7807_domain_exception_handler"
+        ]
+      },
+      {
+        "name": "logging_config",
+        "path": "backend/app/core/logging_config.py",
+        "symbols": [
+          "find_app_root",
+          "get_log_dir",
+          "get_current_log_file",
+          "get_latest_log_file",
+          "cleanup_old_logs",
+          "TwelveHourFormatter",
+          "setup_backend_logging",
+          "RequestAndErrorLoggingMiddleware",
+          "read_recent_log_lines",
+          "list_available_log_files"
+        ]
+      },
+      {
+        "name": "migrations",
+        "path": "backend/app/core/migrations.py",
+        "symbols": [
+          "apply_database_engine_constraints"
+        ]
+      },
+      {
+        "name": "quotas",
+        "path": "backend/app/core/quotas.py",
+        "symbols": [
+          "enforce_institution_quota"
+        ]
+      },
+      {
+        "name": "rate_limit",
+        "path": "backend/app/core/rate_limit.py",
+        "symbols": [
+          "get_client_ip",
+          "SolverRateLimiterMiddleware",
+          "AuthRateLimiterMiddleware"
+        ]
+      },
+      {
+        "name": "redis_cache",
+        "path": "backend/app/core/redis_cache.py",
+        "symbols": [
+          "RedisCacheManager"
+        ]
+      },
+      {
+        "name": "security",
+        "path": "backend/app/core/security.py",
+        "symbols": [
+          "validate_password_strength",
+          "generate_temporary_password",
+          "hash_password",
+          "verify_password_needs_rehash",
+          "verify_password",
+          "verify_dummy_constant_time",
+          "BootstrapAccount",
+          "get_bootstrap_accounts",
+          "has_active_bootstrap_accounts",
+          "authenticate_user",
+          "authenticate_membership"
+        ]
+      },
+      {
+        "name": "security_headers",
+        "path": "backend/app/core/security_headers.py",
+        "symbols": [
+          "SecurityHeadersMiddleware"
+        ]
+      },
+      {
+        "name": "security_mitigations",
+        "path": "backend/app/core/security_mitigations.py",
+        "symbols": [
+          "apply_pillow_imagemath_mitigation",
+          "is_pillow_imagemath_disabled"
+        ]
+      },
+      {
+        "name": "seed_cache",
+        "path": "backend/app/core/seed_cache.py",
+        "symbols": [
+          "get_seed_data"
+        ]
+      },
+      {
+        "name": "seed_full_database",
+        "path": "backend/app/core/seed_full_database.py",
+        "symbols": [
+          "seed_database",
+          "build_parser"
+        ]
+      },
+      {
+        "name": "seed_loader",
+        "path": "backend/app/core/seed_loader.py",
+        "symbols": [
+          "resolve_seed_filepath",
+          "load_json_seed",
+          "load_physical_venues_seed",
+          "load_section_anchor_rooms_seed",
+          "load_combined_cohort_directives_seed",
+          "load_master_subject_catalog_seed",
+          "load_leadership_faculty_seed",
+          "load_lab_only_faculty_seed",
+          "load_curriculum_policies_seed",
+          "load_demo_timetable_seed"
+        ]
+      },
+      {
+        "name": "seed_safety",
+        "path": "backend/app/core/seed_safety.py",
+        "symbols": [
+          "database_target_identity",
+          "authorize_forced_seed"
+        ]
+      },
+      {
+        "name": "tenant_context",
+        "path": "backend/app/core/tenant_context.py",
+        "symbols": [
+          "current_institution_id",
+          "set_current_institution_id",
+          "reset_current_institution_id"
+        ]
+      },
+      {
+        "name": "workbook_security",
+        "path": "backend/app/core/workbook_security.py",
+        "symbols": [
+          "WorkbookSecurityError",
+          "validate_xlsx_bytes",
+          "validate_xlsx_file"
+        ]
+      }
+    ],
+    "db_model_modules": [
+      {
+        "name": "academic_policy",
+        "path": "backend/app/models/academic_policy.py",
+        "symbols": [
+          "AcademicPolicyVersion",
+          "AcademicPolicyEvent"
+        ]
+      },
+      {
+        "name": "academic_year",
+        "path": "backend/app/models/academic_year.py",
+        "symbols": [
+          "AcademicYear"
+        ]
+      },
+      {
+        "name": "agent",
+        "path": "backend/app/models/agent.py",
+        "symbols": [
+          "AgentSession",
+          "AgentEvent",
+          "AgentAction",
+          "AgentDecision",
+          "ApprovalRequest",
+          "AgentRun"
+        ]
+      },
+      {
+        "name": "agent_workflow",
+        "path": "backend/app/models/agent_workflow.py",
+        "symbols": [
+          "AgentWorkflowCandidateSnapshot",
+          "AgentWorkflowCheckpoint",
+          "AgentWorkflowEvent"
+        ]
+      },
+      {
+        "name": "analytics_audit_run",
+        "path": "backend/app/models/analytics_audit_run.py",
+        "symbols": [
+          "AnalyticsAuditRun"
+        ]
+      },
+      {
+        "name": "analytics_report_schedule",
+        "path": "backend/app/models/analytics_report_schedule.py",
+        "symbols": [
+          "AnalyticsReportSchedule",
+          "AnalyticsReportDelivery"
+        ]
+      },
+      {
+        "name": "audit_log",
+        "path": "backend/app/models/audit_log.py",
+        "symbols": [
+          "AuditLog"
+        ]
+      },
+      {
+        "name": "base",
+        "path": "backend/app/models/base.py",
+        "symbols": [
+          "BaseModel"
+        ]
+      },
+      {
+        "name": "block_transit_cost",
+        "path": "backend/app/models/block_transit_cost.py",
+        "symbols": [
+          "BlockTransitCost"
+        ]
+      },
+      {
+        "name": "branch",
+        "path": "backend/app/models/branch.py",
+        "symbols": [
+          "Branch"
+        ]
+      },
+      {
+        "name": "calendar_exception",
+        "path": "backend/app/models/calendar_exception.py",
+        "symbols": [
+          "CalendarEventSeries",
+          "CalendarPublicationApproval",
+          "CalendarOccurrenceMutation",
+          "CalendarExceptionOutbox"
+        ]
+      },
+      {
+        "name": "campus",
+        "path": "backend/app/models/campus.py",
+        "symbols": [
+          "Campus",
+          "Building",
+          "Program",
+          "AcademicRegulation",
+          "CalendarShift",
+          "RoomProfile",
+          "SectionProfile",
+          "SubjectProfile"
+        ]
+      },
+      {
+        "name": "clash_report",
+        "path": "backend/app/models/clash_report.py",
+        "symbols": [
+          "ClashReport"
+        ]
+      },
+      {
+        "name": "college_workbook_import",
+        "path": "backend/app/models/college_workbook_import.py",
+        "symbols": [
+          "CollegeWorkbookImportBatch",
+          "CollegeWorkbookImportRecord",
+          "CollegeSourceObservedDemand",
+          "CollegeSourceComponentDemand"
+        ]
+      },
+      {
+        "name": "combined_cohort",
+        "path": "backend/app/models/combined_cohort.py",
+        "symbols": [
+          "CombinedCohort"
+        ]
+      },
+      {
+        "name": "constraint_definition",
+        "path": "backend/app/models/constraint_definition.py",
+        "symbols": [
+          "ConstraintDefinition"
+        ]
+      },
+      {
+        "name": "constraints",
+        "path": "backend/app/models/constraints.py",
+        "symbols": [
+          "TenantSetNullForeignKeyConstraint"
+        ]
+      },
+      {
+        "name": "department",
+        "path": "backend/app/models/department.py",
+        "symbols": [
+          "Department"
+        ]
+      },
+      {
+        "name": "export_profile",
+        "path": "backend/app/models/export_profile.py",
+        "symbols": [
+          "ExportProfile",
+          "ExportProfileSection"
+        ]
+      },
+      {
+        "name": "faculty",
+        "path": "backend/app/models/faculty.py",
+        "symbols": [
+          "Faculty"
+        ]
+      },
+      {
+        "name": "faculty_subject_competency",
+        "path": "backend/app/models/faculty_subject_competency.py",
+        "symbols": [
+          "FacultySubjectCompetency"
+        ]
+      },
+      {
+        "name": "institution",
+        "path": "backend/app/models/institution.py",
+        "symbols": [
+          "Institution"
+        ]
+      },
+      {
+        "name": "institution_config",
+        "path": "backend/app/models/institution_config.py",
+        "symbols": [
+          "InstitutionPeriodConfig",
+          "InstitutionConstraintConfig",
+          "InstitutionalMandatorySession",
+          "ElectiveBasket",
+          "ElectiveBasketSubject",
+          "SectionBatch"
+        ]
+      },
+      {
+        "name": "institution_source_revision",
+        "path": "backend/app/models/institution_source_revision.py",
+        "symbols": [
+          "InstitutionSourceRevision"
+        ]
+      },
+      {
+        "name": "institutional_slot_lock",
+        "path": "backend/app/models/institutional_slot_lock.py",
+        "symbols": [
+          "InstitutionalSlotLock"
+        ]
+      },
+      {
+        "name": "multi_faculty_assignment",
+        "path": "backend/app/models/multi_faculty_assignment.py",
+        "symbols": [
+          "MultiFacultyAssignment"
+        ]
+      },
+      {
+        "name": "notification",
+        "path": "backend/app/models/notification.py",
+        "symbols": [
+          "NotificationChannel",
+          "NotificationStatus",
+          "NotificationDispatch",
+          "NotificationRecipient",
+          "VenueStaffAssignment",
+          "TimetableChangeSet"
+        ]
+      },
+      {
+        "name": "room",
+        "path": "backend/app/models/room.py",
+        "symbols": [
+          "Room"
+        ]
+      },
+      {
+        "name": "section",
+        "path": "backend/app/models/section.py",
+        "symbols": [
+          "Section"
+        ]
+      },
+      {
+        "name": "section_subject",
+        "path": "backend/app/models/section_subject.py",
+        "symbols": [
+          "SectionSubject"
+        ]
+      },
+      {
+        "name": "self_service",
+        "path": "backend/app/models/self_service.py",
+        "symbols": [
+          "SelfServiceSubmission",
+          "ResourceManagerAssignment"
+        ]
+      },
+      {
+        "name": "solve_job",
+        "path": "backend/app/models/solve_job.py",
+        "symbols": [
+          "SolveJob",
+          "SolveJobEvent"
+        ]
+      },
+      {
+        "name": "solver_execution",
+        "path": "backend/app/models/solver_execution.py",
+        "symbols": [
+          "SolverExecution"
+        ]
+      },
+      {
+        "name": "solver_run",
+        "path": "backend/app/models/solver_run.py",
+        "symbols": [
+          "SolverRun"
+        ]
+      },
+      {
+        "name": "subject",
+        "path": "backend/app/models/subject.py",
+        "symbols": [
+          "Subject"
+        ]
+      },
+      {
+        "name": "substitute_offer",
+        "path": "backend/app/models/substitute_offer.py",
+        "symbols": [
+          "SubstituteOffer",
+          "SubstituteOfferOutbox"
+        ]
+      },
+      {
+        "name": "system_setting",
+        "path": "backend/app/models/system_setting.py",
+        "symbols": [
+          "SystemSetting"
+        ]
+      },
+      {
+        "name": "system_setting_revision",
+        "path": "backend/app/models/system_setting_revision.py",
+        "symbols": [
+          "SystemSettingRevision"
+        ]
+      },
+      {
+        "name": "time_slot",
+        "path": "backend/app/models/time_slot.py",
+        "symbols": [
+          "TimeSlot"
+        ]
+      },
+      {
+        "name": "timetable",
+        "path": "backend/app/models/timetable.py",
+        "symbols": [
+          "TimetableVersion",
+          "TimetableEntry"
+        ]
+      },
+      {
+        "name": "timetable_backup",
+        "path": "backend/app/models/timetable_backup.py",
+        "symbols": [
+          "TimetableVersionBackup",
+          "TimetableEntryBackup"
+        ]
+      },
+      {
+        "name": "timetable_entry_faculty",
+        "path": "backend/app/models/timetable_entry_faculty.py",
+        "symbols": [
+          "TimetableEntryFaculty"
+        ]
+      },
+      {
+        "name": "user",
+        "path": "backend/app/models/user.py",
+        "symbols": [
+          "User"
+        ]
+      },
+      {
+        "name": "what_if_scenario",
+        "path": "backend/app/models/what_if_scenario.py",
+        "symbols": [
+          "WhatIfScenarioEvidence"
+        ]
+      }
+    ],
+    "service_modules": [
+      {
+        "name": "a2a_protocol_engine",
+        "path": "backend/app/services/a2a_protocol_engine.py",
+        "symbols": [
+          "A2AMessageEnvelope",
+          "DualPriceBid",
+          "A2AProtocolEngine"
+        ]
+      },
+      {
+        "name": "academic_policy_compiler",
+        "path": "backend/app/services/academic_policy_compiler.py",
+        "symbols": [
+          "IncompleteAcademicPolicy",
+          "ApprovedAcademicPolicySnapshot",
+          "resolve_policy_scope_dimensions",
+          "compile_approved_policy_snapshot"
+        ]
+      },
+      {
+        "name": "academic_policy_service",
+        "path": "backend/app/services/academic_policy_service.py",
+        "symbols": [
+          "content_digest",
+          "policy_approval_provenance_status",
+          "AcademicPolicyService"
+        ]
+      },
+      {
+        "name": "academic_policy_snapshot_service",
+        "path": "backend/app/services/academic_policy_snapshot_service.py",
+        "symbols": [
+          "CandidateAcademicPolicySnapshot",
+          "load_canonical_section_demand",
+          "get_acse_13_policy_definitions",
+          "build_acse_policy_proposals",
+          "create_in_memory_policy_snapshot",
+          "seed_authoritative_policies_to_db"
+        ]
+      },
+      {
+        "name": "academic_policy_solver_bridge",
+        "path": "backend/app/services/academic_policy_solver_bridge.py",
+        "symbols": [
+          "IncompletePolicyExecutionCoverage",
+          "build_credits_component_manifest",
+          "credits_manifest_sha256",
+          "build_relief_faculty_manifest",
+          "relief_manifest_sha256",
+          "build_policy_execution_inputs_snapshot",
+          "relief_faculty_map_from_policy_execution_snapshot",
+          "build_tas_solver_groups",
+          "policy_topic_execution_coverage",
+          "apply_sat_p8_policy_to_calendar",
+          "annotate_solver_subjects"
+        ]
+      },
+      {
+        "name": "adaptive_lns_engine",
+        "path": "backend/app/services/adaptive_lns_engine.py",
+        "symbols": [
+          "DestructionOperatorPlan",
+          "AdaptiveLNSEngine"
+        ]
+      },
+      {
+        "name": "advisory_lock_manager",
+        "path": "backend/app/services/advisory_lock_manager.py",
+        "symbols": [
+          "RetryableVersionLockTimeout",
+          "AdvisoryLockManager"
+        ]
+      },
+      {
+        "name": "agent_lns_negotiator",
+        "path": "backend/app/services/agent_lns_negotiator.py",
+        "symbols": [
+          "AgentNegotiatedLNS"
+        ]
+      },
+      {
+        "name": "agent_service",
+        "path": "backend/app/services/agent_service.py",
+        "symbols": [
+          "AgentService"
+        ]
+      },
+      {
+        "name": "agent_websocket_manager",
+        "path": "backend/app/services/agent_websocket_manager.py",
+        "symbols": [
+          "AgentWebSocketManager"
+        ]
+      },
+      {
+        "name": "agent_workflow_graph",
+        "path": "backend/app/services/agent_workflow_graph.py",
+        "symbols": [
+          "WorkflowPhase",
+          "WorkflowState",
+          "TimetableAgentWorkflowGraph"
+        ]
+      },
+      {
+        "name": "agent_workflow_store",
+        "path": "backend/app/services/agent_workflow_store.py",
+        "symbols": [
+          "create_checkpoint",
+          "get_checkpoint",
+          "decide_checkpoint",
+          "resume_checkpoint"
+        ]
+      },
+      {
+        "name": "analytics_report_schedule",
+        "path": "backend/app/services/analytics_report_schedule.py",
+        "symbols": [
+          "schedule_validation_error",
+          "delivery_skip_reason",
+          "recipient_ids_are_eligible",
+          "dispatch_report_targets",
+          "next_occurrence",
+          "period_key"
+        ]
+      },
+      {
+        "name": "analytics_service",
+        "path": "backend/app/services/analytics_service.py",
+        "symbols": [
+          "AnalyticsService"
+        ]
+      },
+      {
+        "name": "assignment_demand_validation",
+        "path": "backend/app/services/assignment_demand_validation.py",
+        "symbols": [
+          "invalid_assignment_demand_components",
+          "InvalidAssignmentDemand"
+        ]
+      },
+      {
+        "name": "calendar_completeness_service",
+        "path": "backend/app/services/calendar_completeness_service.py",
+        "symbols": [
+          "CalendarCompletenessService"
+        ]
+      },
+      {
+        "name": "calendar_exception_contract",
+        "path": "backend/app/services/calendar_exception_contract.py",
+        "symbols": [
+          "RecurringMaster",
+          "SingleOccurrenceChange",
+          "fold_content_line",
+          "build_single_occurrence_exception"
+        ]
+      },
+      {
+        "name": "calendar_mutation_service",
+        "path": "backend/app/services/calendar_mutation_service.py",
+        "symbols": [
+          "CalendarMutationUnavailable",
+          "proposal_digest",
+          "persisted_proposal_digest",
+          "persisted_decision_digest",
+          "resolve_calendar_actor",
+          "submit_occurrence_mutation",
+          "decide_occurrence_mutation"
+        ]
+      },
+      {
+        "name": "calendar_publication_service",
+        "path": "backend/app/services/calendar_publication_service.py",
+        "symbols": [
+          "CalendarPublicationUnavailable",
+          "approve_and_provision_calendar_series"
+        ]
+      },
+      {
+        "name": "calendar_sequence_lock",
+        "path": "backend/app/services/calendar_sequence_lock.py",
+        "symbols": [
+          "lock_calendar_uid_sequence"
+        ]
+      },
+      {
+        "name": "calendar_sync_service",
+        "path": "backend/app/services/calendar_sync_service.py",
+        "symbols": [
+          "CanonicalCalendarUnavailable",
+          "CalendarEntryUnavailable",
+          "CalendarExceptionContractUnavailable",
+          "CalendarSyncService"
+        ]
+      },
+      {
+        "name": "campus_digital_twin_service",
+        "path": "backend/app/services/campus_digital_twin_service.py",
+        "symbols": [
+          "CampusNode",
+          "PredictiveOccupancyForecast",
+          "CampusDigitalTwinService"
+        ]
+      },
+      {
+        "name": "canonical_session_schedule_validator",
+        "path": "backend/app/services/canonical_session_schedule_validator.py",
+        "symbols": [
+          "CanonicalScheduleViolation",
+          "CanonicalSessionScheduleReport",
+          "validate_canonical_session_schedule"
+        ]
+      },
+      {
+        "name": "class_coverage_draft",
+        "path": "backend/app/services/class_coverage_draft.py",
+        "symbols": [
+          "build_room_pending_solver_inputs",
+          "mark_room_rules_deferred",
+          "without_synthetic_rooms",
+          "is_room_pending_version",
+          "is_provisional_class_coverage_version"
+        ]
+      },
+      {
+        "name": "cohort_parity_reconciler",
+        "path": "backend/app/services/cohort_parity_reconciler.py",
+        "symbols": [
+          "CohortReconciliationFinding",
+          "CohortParityReconciler"
+        ]
+      },
+      {
+        "name": "college_workbook_import_service",
+        "path": "backend/app/services/college_workbook_import_service.py",
+        "symbols": [
+          "source_fingerprint",
+          "CollegeWorkbookImportService"
+        ]
+      },
+      {
+        "name": "colmad_debate_engine",
+        "path": "backend/app/services/colmad_debate_engine.py",
+        "symbols": [
+          "AgentUtilityReport",
+          "DebateVerdict",
+          "ColMADDebateEngine"
+        ]
+      },
+      {
+        "name": "concurrent_write_engine",
+        "path": "backend/app/services/concurrent_write_engine.py",
+        "symbols": [
+          "OptimisticLockError",
+          "ConcurrentWriteEngine"
+        ]
+      },
+      {
+        "name": "config_package_service",
+        "path": "backend/app/services/config_package_service.py",
+        "symbols": [
+          "load_faculty_exempt_activity_codes",
+          "validate_activity_definitions",
+          "build_effective_config_report",
+          "build_section_effective_config",
+          "export_config_package",
+          "validate_config_package",
+          "dry_run_config_package",
+          "import_config_package"
+        ]
+      },
+      {
+        "name": "configure_service",
+        "path": "backend/app/services/configure_service.py",
+        "symbols": [
+          "ConfigureService"
+        ]
+      },
+      {
+        "name": "conflict_priority_ranker",
+        "path": "backend/app/services/conflict_priority_ranker.py",
+        "symbols": [
+          "ConflictPriorityRanker"
+        ]
+      },
+      {
+        "name": "constraint_context_service",
+        "path": "backend/app/services/constraint_context_service.py",
+        "symbols": [
+          "ConstraintContextService"
+        ]
+      },
+      {
+        "name": "constraint_service",
+        "path": "backend/app/services/constraint_service.py",
+        "symbols": [
+          "ConstraintService"
+        ]
+      },
+      {
+        "name": "cutover_readiness_service",
+        "path": "backend/app/services/cutover_readiness_service.py",
+        "symbols": [
+          "CutoverReadinessService"
+        ]
+      },
+      {
+        "name": "dashboard_service",
+        "path": "backend/app/services/dashboard_service.py",
+        "symbols": [
+          "DashboardService"
+        ]
+      },
+      {
+        "name": "draft_academic_policy",
+        "path": "backend/app/services/draft_academic_policy.py",
+        "symbols": [
+          "DraftPolicyScenarioError",
+          "DraftAcademicPolicyScenario",
+          "build_draft_academic_policy_scenario",
+          "build_fresh_class_coverage_draft_scenario"
+        ]
+      },
+      {
+        "name": "durable_solve_jobs",
+        "path": "backend/app/services/durable_solve_jobs.py",
+        "symbols": [
+          "canonical_hash",
+          "assert_current_attempt",
+          "tenant_source_fingerprint",
+          "approved_policy_references",
+          "create_job",
+          "find_idempotent_job",
+          "dispatch_job",
+          "ensure_job_dispatched",
+          "get_job",
+          "append_job_event",
+          "cancellation_requested",
+          "events_after"
+        ]
+      },
+      {
+        "name": "enhanced_agent_blueprints",
+        "path": "backend/app/services/enhanced_agent_blueprints.py",
+        "symbols": [
+          "ElectiveBasket",
+          "ModularSectionSpec",
+          "EnhancedSectionCurriculumAgent",
+          "FacultyProfile",
+          "EnhancedFacultyWorkloadAgent",
+          "RoomSpec",
+          "EnhancedVenueBlockAgent",
+          "EnhancedTemporalFlowAgent",
+          "EnhancedStudentWelfareAgent",
+          "MaintenanceWindow",
+          "EnhancedLabTechInfraAgent",
+          "EnhancedValidatorAgent"
+        ]
+      },
+      {
+        "name": "enhanced_agent_service",
+        "path": "backend/app/services/enhanced_agent_service.py",
+        "symbols": [
+          "AgentWorkflowState",
+          "EnhancedAgentService"
+        ]
+      },
+      {
+        "name": "ephemeral_branch_engine",
+        "path": "backend/app/services/ephemeral_branch_engine.py",
+        "symbols": [
+          "EphemeralBranchEngine"
+        ]
+      },
+      {
+        "name": "episodic_memory",
+        "path": "backend/app/services/episodic_memory.py",
+        "symbols": [
+          "EpisodicMemoryRecord",
+          "EpisodicMemoryBuffer",
+          "get_episodic_memory_buffer"
+        ]
+      },
+      {
+        "name": "exam_inputs",
+        "path": "backend/app/services/exam_inputs.py",
+        "symbols": [
+          "attach_exam_inputs"
+        ]
+      },
+      {
+        "name": "exam_planner",
+        "path": "backend/app/services/exam_planner.py",
+        "symbols": [
+          "resolve_session_window",
+          "validate_options",
+          "exam_dates",
+          "session_window",
+          "seat_capacity",
+          "eligible_rooms",
+          "exam_preflight",
+          "audit_exams",
+          "plan_exams"
+        ]
+      },
+      {
+        "name": "exam_scheduler_agent",
+        "path": "backend/app/services/exam_scheduler_agent.py",
+        "symbols": [
+          "ExamSchedulerAgent"
+        ]
+      },
+      {
+        "name": "executive_synthesis_service",
+        "path": "backend/app/services/executive_synthesis_service.py",
+        "symbols": [
+          "ExecutiveTimetableSynthesizer"
+        ]
+      },
+      {
+        "name": "export_service",
+        "path": "backend/app/services/export_service.py",
+        "symbols": [
+          "ExportService"
+        ]
+      },
+      {
+        "name": "faculty_availability",
+        "path": "backend/app/services/faculty_availability.py",
+        "symbols": [
+          "faculty_slot_state",
+          "faculty_slots_available"
+        ]
+      },
+      {
+        "name": "faculty_service",
+        "path": "backend/app/services/faculty_service.py",
+        "symbols": [
+          "FacultyService"
+        ]
+      },
+      {
+        "name": "faculty_shortage_diagnostics",
+        "path": "backend/app/services/faculty_shortage_diagnostics.py",
+        "symbols": [
+          "require_institution",
+          "faculty_profile",
+          "apply_observed_version_load",
+          "evaluate_candidate",
+          "load_diagnostic_context",
+          "component_diagnostic",
+          "summarize_missing_mapping_diagnostics",
+          "FacultyShortageDiagnostics"
+        ]
+      },
+      {
+        "name": "faculty_subject_competency_service",
+        "path": "backend/app/services/faculty_subject_competency_service.py",
+        "symbols": [
+          "FacultySubjectCompetencyService"
+        ]
+      },
+      {
+        "name": "faculty_workload_rebalancer",
+        "path": "backend/app/services/faculty_workload_rebalancer.py",
+        "symbols": [
+          "propose_rebalances",
+          "FacultyWorkloadRebalancer"
+        ]
+      },
+      {
+        "name": "fast_bulk_ingester",
+        "path": "backend/app/services/fast_bulk_ingester.py",
+        "symbols": [
+          "FastBulkIngester"
+        ]
+      },
+      {
+        "name": "gemini_service",
+        "path": "backend/app/services/gemini_service.py",
+        "symbols": [
+          "GeminiSystem2Service"
+        ]
+      },
+      {
+        "name": "generic_workbook_evidence_service",
+        "path": "backend/app/services/generic_workbook_evidence_service.py",
+        "symbols": [
+          "GenericWorkbookEvidenceService"
+        ]
+      },
+      {
+        "name": "graph_of_thoughts_arbiter",
+        "path": "backend/app/services/graph_of_thoughts_arbiter.py",
+        "symbols": [
+          "ThoughtVertex",
+          "ThoughtEdge",
+          "GoTExecutionSummary",
+          "GraphOfThoughtsArbiter"
+        ]
+      },
+      {
+        "name": "handoff_guard",
+        "path": "backend/app/services/handoff_guard.py",
+        "symbols": [
+          "DeadLetterRecord",
+          "DeadLetterQueue",
+          "HandoffLoopBreaker"
+        ]
+      },
+      {
+        "name": "institution_service",
+        "path": "backend/app/services/institution_service.py",
+        "symbols": [
+          "ensure_institution_access",
+          "InstitutionService"
+        ]
+      },
+      {
+        "name": "institution_source_revision_service",
+        "path": "backend/app/services/institution_source_revision_service.py",
+        "symbols": [
+          "lock_institution_source_revision",
+          "get_institution_source_revision",
+          "get_bound_institution_source_revision"
+        ]
+      },
+      {
+        "name": "institutional_configure_service",
+        "path": "backend/app/services/institutional_configure_service.py",
+        "symbols": [
+          "InstitutionalConfigureService"
+        ]
+      },
+      {
+        "name": "laya_cpsat_integrator",
+        "path": "backend/app/services/laya_cpsat_integrator.py",
+        "symbols": [
+          "LayaCPSATIntegrator"
+        ]
+      },
+      {
+        "name": "laya_service",
+        "path": "backend/app/services/laya_service.py",
+        "symbols": [
+          "RemoteLayaRouter",
+          "LayaDecisionEngine"
+        ]
+      },
+      {
+        "name": "legacy_candidate_session_adapter",
+        "path": "backend/app/services/legacy_candidate_session_adapter.py",
+        "symbols": [
+          "canonical_component_id_from_section_subject",
+          "adapt_legacy_candidate_to_session_snapshot"
+        ]
+      },
+      {
+        "name": "master_data_audit",
+        "path": "backend/app/services/master_data_audit.py",
+        "symbols": [
+          "snapshot",
+          "record_master_changes",
+          "finalize_master_history",
+          "clear_pending_master_history"
+        ]
+      },
+      {
+        "name": "master_data_bulk",
+        "path": "backend/app/services/master_data_bulk.py",
+        "symbols": [
+          "bulk_master_state"
+        ]
+      },
+      {
+        "name": "master_data_impact",
+        "path": "backend/app/services/master_data_impact.py",
+        "symbols": [
+          "master_data_impact"
+        ]
+      },
+      {
+        "name": "master_data_readiness",
+        "path": "backend/app/services/master_data_readiness.py",
+        "symbols": [
+          "master_data_readiness",
+          "master_data_reconciliation_preview"
+        ]
+      },
+      {
+        "name": "master_data_reconciliation_service",
+        "path": "backend/app/services/master_data_reconciliation_service.py",
+        "symbols": [
+          "MasterDataReconciliationService"
+        ]
+      },
+      {
+        "name": "master_data_revision",
+        "path": "backend/app/services/master_data_revision.py",
+        "symbols": [
+          "guard_master_write",
+          "normalized",
+          "check_master_revision"
+        ]
+      },
+      {
+        "name": "mcp_timetable_server",
+        "path": "backend/app/services/mcp_timetable_server.py",
+        "symbols": [
+          "MCPRequest",
+          "MCPTimetableServer"
+        ]
+      },
+      {
+        "name": "mcp_v2_server",
+        "path": "backend/app/services/mcp_v2_server.py",
+        "symbols": [
+          "detect_room_clashes",
+          "validate_candidate_conflicts",
+          "AuthenticatedTenantMCP"
+        ]
+      },
+      {
+        "name": "mission_simulator",
+        "path": "backend/app/services/mission_simulator.py",
+        "symbols": [
+          "MissionSimulator"
+        ]
+      },
+      {
+        "name": "multi_agent_consensus",
+        "path": "backend/app/services/multi_agent_consensus.py",
+        "symbols": [
+          "MultiAgentConsensusEngine"
+        ]
+      },
+      {
+        "name": "multi_agent_scheduler",
+        "path": "backend/app/services/multi_agent_scheduler.py",
+        "symbols": [
+          "hash_schedule_state",
+          "AgentCritique",
+          "AgentVote",
+          "SectionCurriculumAgent",
+          "FacultyWorkloadAgent",
+          "VenueBlockAgent",
+          "TemporalFlowAgent",
+          "StudentWelfareAgent",
+          "LabTechInfraAgent",
+          "ValidatorAgent",
+          "MasterArbiterAgent"
+        ]
+      },
+      {
+        "name": "multi_campus_timegrid_service",
+        "path": "backend/app/services/multi_campus_timegrid_service.py",
+        "symbols": [
+          "resolve_preset_defaults",
+          "get_preset_catalog",
+          "MultiCampusTimeGridService"
+        ]
+      },
+      {
+        "name": "mus_synthesizer",
+        "path": "backend/app/services/mus_synthesizer.py",
+        "symbols": [
+          "ConflictExplanation",
+          "MUSSynthesizer"
+        ]
+      },
+      {
+        "name": "notification_gateway",
+        "path": "backend/app/services/notification_gateway.py",
+        "symbols": [
+          "waha_api_headers",
+          "NotificationGatewayPort",
+          "ConsoleNotificationAdapter",
+          "WAHAWhatsAppAdapter",
+          "get_notification_gateway",
+          "set_notification_gateway",
+          "set_gateway_mode"
+        ]
+      },
+      {
+        "name": "p03_master_data_preflight",
+        "path": "backend/app/services/p03_master_data_preflight.py",
+        "symbols": [
+          "read_csv",
+          "parse_csv_bytes",
+          "audit_master_data",
+          "build_owner_decision_queue",
+          "diagnose_missing_faculty_references",
+          "audit_files",
+          "compare_snapshot_with_database",
+          "write_report"
+        ]
+      },
+      {
+        "name": "pareto_optimizer",
+        "path": "backend/app/services/pareto_optimizer.py",
+        "symbols": [
+          "ParetoOptimizer"
+        ]
+      },
+      {
+        "name": "period_config_scope_lock",
+        "path": "backend/app/services/period_config_scope_lock.py",
+        "symbols": [
+          "lock_period_config_scope"
+        ]
+      },
+      {
+        "name": "persistence_parity",
+        "path": "backend/app/services/persistence_parity.py",
+        "symbols": [
+          "PersistenceParityError",
+          "verify_persistence_parity"
+        ]
+      },
+      {
+        "name": "physical_room_allocator",
+        "path": "backend/app/services/physical_room_allocator.py",
+        "symbols": [
+          "RoomAllocationResult",
+          "PhysicalRoomAllocator",
+          "preview_room_allocation"
+        ]
+      },
+      {
+        "name": "preflight_analyzer",
+        "path": "backend/app/services/preflight_analyzer.py",
+        "symbols": [
+          "PreflightAnalyzer"
+        ]
+      },
+      {
+        "name": "prompt_sanitizer",
+        "path": "backend/app/services/prompt_sanitizer.py",
+        "symbols": [
+          "ThreatLevel",
+          "SecurityException",
+          "SanitizationReport",
+          "PromptSecuritySanitizer"
+        ]
+      },
+      {
+        "name": "provisional_class_coverage_acceptance",
+        "path": "backend/app/services/provisional_class_coverage_acceptance.py",
+        "symbols": [
+          "ClassCoverageAcceptanceError",
+          "accept_provisional_class_coverage"
+        ]
+      },
+      {
+        "name": "provisioning_service",
+        "path": "backend/app/services/provisioning_service.py",
+        "symbols": [
+          "ProvisionSpec",
+          "ProvisionResult",
+          "provision_account",
+          "provision_super_admin",
+          "provision_bootstrap_accounts"
+        ]
+      },
+      {
+        "name": "react_solver_agent",
+        "path": "backend/app/services/react_solver_agent.py",
+        "symbols": [
+          "ReActActionType",
+          "ReActStep",
+          "ReActExecutionTrace",
+          "ReActTimetableAgent"
+        ]
+      },
+      {
+        "name": "repair_inputs",
+        "path": "backend/app/services/repair_inputs.py",
+        "symbols": [
+          "component_projection",
+          "load_repair_inputs"
+        ]
+      },
+      {
+        "name": "room_service",
+        "path": "backend/app/services/room_service.py",
+        "symbols": [
+          "RoomService"
+        ]
+      },
+      {
+        "name": "roomless_class_placement_contract",
+        "path": "backend/app/services/roomless_class_placement_contract.py",
+        "symbols": [
+          "RoomlessClassPlacement",
+          "RoomlessClassPlacementSnapshot",
+          "build_roomless_class_placement_snapshot",
+          "verify_roomless_class_placement_snapshot",
+          "slice_roomless_class_placement_snapshot"
+        ]
+      },
+      {
+        "name": "section_service",
+        "path": "backend/app/services/section_service.py",
+        "symbols": [
+          "SectionService"
+        ]
+      },
+      {
+        "name": "seed_service",
+        "path": "backend/app/services/seed_service.py",
+        "symbols": [
+          "SeedService"
+        ]
+      },
+      {
+        "name": "self_service_service",
+        "path": "backend/app/services/self_service_service.py",
+        "symbols": [
+          "normalize_availability",
+          "SelfServiceService"
+        ]
+      },
+      {
+        "name": "session_compatibility_bridge",
+        "path": "backend/app/services/session_compatibility_bridge.py",
+        "symbols": [
+          "BridgeModel",
+          "LegacyPeriodBinding",
+          "LegacySectionBinding",
+          "LegacySubjectBinding",
+          "LegacyVenueBinding",
+          "LegacyFacultyBinding",
+          "LegacyEntityBindings",
+          "LegacySessionRow",
+          "LegacyRowLink",
+          "SessionContractSnapshot",
+          "snapshot_digest",
+          "verify_snapshot_digest"
+        ]
+      },
+      {
+        "name": "solve_job_context",
+        "path": "backend/app/services/solve_job_context.py",
+        "symbols": [
+          "current_solve_job_id",
+          "current_solve_job_attempt",
+          "set_solve_job_id",
+          "reset_solve_job_id"
+        ]
+      },
+      {
+        "name": "solve_service",
+        "path": "backend/app/services/solve_service.py",
+        "symbols": [
+          "InvalidFacultyAvailability",
+          "AmbiguousFacultyAvailability",
+          "InvalidSectionShiftScope",
+          "SolveService"
+        ]
+      },
+      {
+        "name": "solver_calendar_inputs",
+        "path": "backend/app/services/solver_calendar_inputs.py",
+        "symbols": [
+          "InvalidSolverCalendar",
+          "validate_legacy_solver_time_slots",
+          "SolverCalendarInputs",
+          "normalize_working_days",
+          "build_solver_calendar_inputs",
+          "build_solver_time_slots",
+          "build_synthetic_solver_time_slots",
+          "load_tenant_solver_calendar_inputs",
+          "load_tenant_solver_calendar",
+          "build_dynamic_timegrid_inputs",
+          "build_dynamic_multi_shift_timegrid_inputs"
+        ]
+      },
+      {
+        "name": "solver_execution",
+        "path": "backend/app/services/solver_execution.py",
+        "symbols": [
+          "record_execution",
+          "list_executions"
+        ]
+      },
+      {
+        "name": "solver_scope",
+        "path": "backend/app/services/solver_scope.py",
+        "symbols": [
+          "select_sections_for_solver_scope",
+          "load_configured_shift_codes",
+          "resolve_section_shifts"
+        ]
+      },
+      {
+        "name": "studio_faculty_cover",
+        "path": "backend/app/services/studio_faculty_cover.py",
+        "symbols": [
+          "preview_faculty_cover"
+        ]
+      },
+      {
+        "name": "studio_operations",
+        "path": "backend/app/services/studio_operations.py",
+        "symbols": [
+          "operational_report"
+        ]
+      },
+      {
+        "name": "studio_qualifications",
+        "path": "backend/app/services/studio_qualifications.py",
+        "symbols": [
+          "read_qualifications",
+          "save_qualifications"
+        ]
+      },
+      {
+        "name": "studio_report",
+        "path": "backend/app/services/studio_report.py",
+        "symbols": [
+          "safe_cell",
+          "render_report"
+        ]
+      },
+      {
+        "name": "studio_room_relocation",
+        "path": "backend/app/services/studio_room_relocation.py",
+        "symbols": [
+          "relocate_rooms"
+        ]
+      },
+      {
+        "name": "subject_competency",
+        "path": "backend/app/services/subject_competency.py",
+        "symbols": [
+          "normalize_subject",
+          "match_subject"
+        ]
+      },
+      {
+        "name": "substitute_dispatcher",
+        "path": "backend/app/services/substitute_dispatcher.py",
+        "symbols": [
+          "SubstituteDispatcher"
+        ]
+      },
+      {
+        "name": "substitute_offer_service",
+        "path": "backend/app/services/substitute_offer_service.py",
+        "symbols": [
+          "RetryableSubstituteResponseError",
+          "is_retryable_transaction_error",
+          "issue_callback_token",
+          "verify_callback_token",
+          "parse_token_locator",
+          "token_storage_digest",
+          "create_offer",
+          "find_offer_for_callback",
+          "queue_callback_response",
+          "list_offers",
+          "create_send_outbox",
+          "deliver_outbox"
+        ]
+      },
+      {
+        "name": "telemetry_service",
+        "path": "backend/app/services/telemetry_service.py",
+        "symbols": [
+          "TelemetryWebSocketManager",
+          "TelemetryService"
+        ]
+      },
+      {
+        "name": "timetable_output_integrity",
+        "path": "backend/app/services/timetable_output_integrity.py",
+        "symbols": [
+          "lock_timetable_output_version",
+          "build_timetable_output_snapshot",
+          "verify_timetable_output_snapshot",
+          "assert_timetable_output_matches_snapshot"
+        ]
+      },
+      {
+        "name": "timetable_service",
+        "path": "backend/app/services/timetable_service.py",
+        "symbols": [
+          "TimetableService"
+        ]
+      },
+      {
+        "name": "token_governor",
+        "path": "backend/app/services/token_governor.py",
+        "symbols": [
+          "CircuitState",
+          "SessionSpendRecord",
+          "TokenSpendGovernor"
+        ]
+      },
+      {
+        "name": "tool_registry",
+        "path": "backend/app/services/tool_registry.py",
+        "symbols": [
+          "ToolRegistry"
+        ]
+      },
+      {
+        "name": "user_management_service",
+        "path": "backend/app/services/user_management_service.py",
+        "symbols": [
+          "UserManagementService"
+        ]
+      },
+      {
+        "name": "validate_service",
+        "path": "backend/app/services/validate_service.py",
+        "symbols": [
+          "ValidateService"
+        ]
+      },
+      {
+        "name": "version_calendar_scope",
+        "path": "backend/app/services/version_calendar_scope.py",
+        "symbols": [
+          "resolve_all_version_calendar_slots"
+        ]
+      },
+      {
+        "name": "version_calendar_slots",
+        "path": "backend/app/services/version_calendar_slots.py",
+        "symbols": [
+          "ensure_version_calendar_time_slots",
+          "resolve_version_calendar_time_slots"
+        ]
+      },
+      {
+        "name": "version_lifecycle_service",
+        "path": "backend/app/services/version_lifecycle_service.py",
+        "symbols": [
+          "VersionLifecycleService"
+        ]
+      },
+      {
+        "name": "what_if_scenario_service",
+        "path": "backend/app/services/what_if_scenario_service.py",
+        "symbols": [
+          "execute_room_unavailable"
+        ]
+      },
+      {
+        "name": "whatsapp_gateway_settings",
+        "path": "backend/app/services/whatsapp_gateway_settings.py",
+        "symbols": [
+          "normalize_gateway_mode",
+          "build_notification_gateway",
+          "get_tenant_gateway_mode",
+          "get_tenant_notification_gateway",
+          "get_session_notification_gateway",
+          "set_tenant_gateway_mode"
+        ]
+      },
+      {
+        "name": "wizard_defaults_service",
+        "path": "backend/app/services/wizard_defaults_service.py",
+        "symbols": [
+          "PracticalPolicies",
+          "WizardDefaultsService"
+        ]
+      },
+      {
+        "name": "wizard_diagnostic_payload",
+        "path": "backend/app/services/wizard_diagnostic_payload.py",
+        "symbols": [
+          "bounded_candidate_entries",
+          "bounded_stage_manifest",
+          "bounded_constraint_matrix",
+          "bounded_agent_findings",
+          "bounded_solver_diagnostic_fields"
+        ]
+      },
+      {
+        "name": "wizard_generation_provenance",
+        "path": "backend/app/services/wizard_generation_provenance.py",
+        "symbols": [
+          "build_wizard_generation_provenance",
+          "add_wizard_generation_provenance",
+          "build_master_data_snapshot",
+          "add_master_data_snapshot",
+          "add_incremental_policy_update",
+          "append_master_data_snapshot_history",
+          "verify_master_data_snapshot",
+          "build_period_config_snapshot",
+          "build_multi_shift_period_config_snapshot",
+          "verify_period_config_snapshot"
+        ]
+      },
+      {
+        "name": "wizard_session_contract_builder",
+        "path": "backend/app/services/wizard_session_contract_builder.py",
+        "symbols": [
+          "build_and_validate_version_session_contract"
+        ]
+      },
+      {
+        "name": "wizard_session_contract_diagnostic",
+        "path": "backend/app/services/wizard_session_contract_diagnostic.py",
+        "symbols": [
+          "wizard_session_contract_diagnostic"
+        ]
+      },
+      {
+        "name": "write_tools",
+        "path": "backend/app/services/write_tools.py",
+        "symbols": [
+          "normalize_code",
+          "resolve_lookup_maps",
+          "apply_timetable_change",
+          "publish_schedule",
+          "assign_faculty_to_entry",
+          "create_timetable_entry",
+          "delete_timetable_entry"
+        ]
+      }
+    ],
+    "solver_modules": [
+      {
+        "name": "acceptance_metrics",
+        "path": "backend/solver/acceptance_metrics.py",
+        "symbols": [
+          "apply_canonical_demand_metrics",
+          "apply_independent_hard_constraint_count"
+        ]
+      },
+      {
+        "name": "activity_classification",
+        "path": "backend/solver/activity_classification.py",
+        "symbols": [
+          "is_library_activity",
+          "is_self_learning_activity",
+          "is_self_directed_activity"
+        ]
+      },
+      {
+        "name": "adaptive_lns_rl",
+        "path": "backend/solver/adaptive_lns_rl.py",
+        "symbols": [
+          "DestroyOperatorType",
+          "RepairOperatorType",
+          "ALNSIterationRecord",
+          "RLAdaptiveLNS"
+        ]
+      },
+      {
+        "name": "automated_faculty_allocator",
+        "path": "backend/solver/automated_faculty_allocator.py",
+        "symbols": [
+          "AutomatedFacultyAllocator"
+        ]
+      },
+      {
+        "name": "beam_search",
+        "path": "backend/solver/beam_search.py",
+        "symbols": [
+          "BeamState",
+          "HierarchicalBeamSearch"
+        ]
+      },
+      {
+        "name": "benders_decomposer",
+        "path": "backend/solver/benders_decomposer.py",
+        "symbols": [
+          "LBBDTimetableSolver"
+        ]
+      },
+      {
+        "name": "bitset_engine",
+        "path": "backend/solver/bitset_engine.py",
+        "symbols": [
+          "BitsetTimetable",
+          "FastScheduleRegistry"
+        ]
+      },
+      {
+        "name": "campus_spatial_matrix",
+        "path": "backend/solver/campus_spatial_matrix.py",
+        "symbols": [
+          "NumPyCampusSpatialMatrix",
+          "CampusSpatialMatrix",
+          "get_campus_spatial_matrix"
+        ]
+      },
+      {
+        "name": "class_coverage_comparison",
+        "path": "backend/solver/class_coverage_comparison.py",
+        "symbols": [
+          "run_matched_class_coverage_comparison",
+          "main"
+        ]
+      },
+      {
+        "name": "combined_cohorts",
+        "path": "backend/solver/combined_cohorts.py",
+        "symbols": [
+          "get_official_combined_cohort_directives",
+          "get_official_combined_groups",
+          "is_authorized_combined_cohort",
+          "get_section_anchor_room"
+        ]
+      },
+      {
+        "name": "conflict_checker",
+        "path": "backend/solver/conflict_checker.py",
+        "symbols": [
+          "faculty_identity_key",
+          "ClashDetail",
+          "ClashReport",
+          "ConflictChecker",
+          "IncrementalValidator"
+        ]
+      },
+      {
+        "name": "conflict_explainer",
+        "path": "backend/solver/conflict_explainer.py",
+        "symbols": [
+          "SolverConflictExplainer"
+        ]
+      },
+      {
+        "name": "constraints",
+        "path": "backend/solver/constraints.py",
+        "symbols": [
+          "ConstraintRules",
+          "ExamRules"
+        ]
+      },
+      {
+        "name": "cooperative_stop",
+        "path": "backend/solver/cooperative_stop.py",
+        "symbols": [
+          "solve_interruptibly"
+        ]
+      },
+      {
+        "name": "course_typologies",
+        "path": "backend/solver/course_typologies.py",
+        "symbols": [
+          "CourseModality",
+          "CourseTypology",
+          "VenueType",
+          "VenueSpec",
+          "get_venue_spec",
+          "is_venue_compatible_with_modality",
+          "classify_course_typology",
+          "infer_typology_from_code"
+        ]
+      },
+      {
+        "name": "csat_solver",
+        "path": "backend/solver/csat_solver.py",
+        "symbols": [
+          "SolverConfig",
+          "LiveSolutionCallback",
+          "CPSATSolver"
+        ]
+      },
+      {
+        "name": "custom_rule_audit",
+        "path": "backend/solver/custom_rule_audit.py",
+        "symbols": [
+          "evaluate_custom_rules"
+        ]
+      },
+      {
+        "name": "custom_rules",
+        "path": "backend/solver/custom_rules.py",
+        "symbols": [
+          "normalize_section_token",
+          "normalize_room_token",
+          "normalize_subject_type",
+          "normalize_building_token",
+          "SlotRule",
+          "BanSlot",
+          "PreferSlot",
+          "AvoidSlot",
+          "PinSlot",
+          "BanDay",
+          "PreferDay",
+          "TimeWindow"
+        ]
+      },
+      {
+        "name": "demand_ledger",
+        "path": "backend/solver/demand_ledger.py",
+        "symbols": [
+          "canonical_component_identity",
+          "DemandItem",
+          "SectionDemandSummary",
+          "YearGroupDemandSummary",
+          "CurriculumDemandReport",
+          "CurriculumDemandLedger"
+        ]
+      },
+      {
+        "name": "demand_stage_trace",
+        "path": "backend/solver/demand_stage_trace.py",
+        "symbols": [
+          "build_demand_stage_trace"
+        ]
+      },
+      {
+        "name": "diagnostics",
+        "path": "backend/solver/diagnostics.py",
+        "symbols": [
+          "build_status_demotion_reasons",
+          "bounded_status_demotion_reasons",
+          "P08DomainDiagnostics",
+          "solver_status_diagnostics",
+          "demand_component_diagnostics",
+          "canonical_snapshot_sha256",
+          "aggregate_stage_solver_diagnostics",
+          "InfeasibilityDiagnosticAnalyzer"
+        ]
+      },
+      {
+        "name": "dispatch_outcome",
+        "path": "backend/solver/dispatch_outcome.py",
+        "symbols": [
+          "RepairOutcome",
+          "measured"
+        ]
+      },
+      {
+        "name": "dsu_cohorts",
+        "path": "backend/solver/dsu_cohorts.py",
+        "symbols": [
+          "cohort_root",
+          "link_to_primary",
+          "DSUCohorts"
+        ]
+      },
+      {
+        "name": "dynamic_constraint_compiler",
+        "path": "backend/solver/dynamic_constraint_compiler.py",
+        "symbols": [
+          "TimeGridTopology",
+          "is_room_eligible_for_profile",
+          "normalize_section_batches_for_solver_sections",
+          "preflight_pigeonhole_audit",
+          "apply_cbcs_elective_basket_sync"
+        ]
+      },
+      {
+        "name": "faculty_availability_and_holidays",
+        "path": "backend/solver/faculty_availability_and_holidays.py",
+        "symbols": [
+          "ParsedFacultyAvailability",
+          "parse_faculty_availability",
+          "score_faculty_competency",
+          "format_ics_exdates"
+        ]
+      },
+      {
+        "name": "fitness",
+        "path": "backend/solver/fitness.py",
+        "symbols": [
+          "FitnessEvaluator"
+        ]
+      },
+      {
+        "name": "genetic_algorithm",
+        "path": "backend/solver/genetic_algorithm.py",
+        "symbols": [
+          "GeneticAlgorithmOptimizer"
+        ]
+      },
+      {
+        "name": "graph_feasibility",
+        "path": "backend/solver/graph_feasibility.py",
+        "symbols": [
+          "TimetableConflictGraph"
+        ]
+      },
+      {
+        "name": "hopcroft_karp_rooms",
+        "path": "backend/solver/hopcroft_karp_rooms.py",
+        "symbols": [
+          "HopcroftKarpRoomAssigner"
+        ]
+      },
+      {
+        "name": "hybrid_cpsat_solver",
+        "path": "backend/solver/hybrid_cpsat_solver.py",
+        "symbols": [
+          "HybridCPSATSolver"
+        ]
+      },
+      {
+        "name": "incremental_validator",
+        "path": "backend/solver/incremental_validator.py",
+        "symbols": [
+          "DragDropSwapRequest",
+          "ValidationResult",
+          "ScheduleIndexStore",
+          "IncrementalValidator"
+        ]
+      },
+      {
+        "name": "independent_reference_validator",
+        "path": "backend/solver/independent_reference_validator.py",
+        "symbols": [
+          "ReferenceValidationReport",
+          "validate_schedule_independently"
+        ]
+      },
+      {
+        "name": "interval_tree",
+        "path": "backend/solver/interval_tree.py",
+        "symbols": [
+          "IntervalNode",
+          "IntervalTree",
+          "DailyIntervalSchedule"
+        ]
+      },
+      {
+        "name": "legacy_compat",
+        "path": "backend/solver/legacy_compat.py",
+        "symbols": [
+          "legacy_policy_scope",
+          "is_legacy_room_aliases_enabled",
+          "is_legacy_subject_aliases_enabled",
+          "is_legacy_cohort_presets_enabled"
+        ]
+      },
+      {
+        "name": "lns_repair_solver",
+        "path": "backend/solver/lns_repair_solver.py",
+        "symbols": [
+          "LearnedLNSRepairSolver"
+        ]
+      },
+      {
+        "name": "multi_scale_benchmark",
+        "path": "backend/solver/multi_scale_benchmark.py",
+        "symbols": [
+          "BenchmarkWorkload",
+          "generate_workload",
+          "run_benchmark_tier"
+        ]
+      },
+      {
+        "name": "neural_warm_start",
+        "path": "backend/solver/neural_warm_start.py",
+        "symbols": [
+          "HeterogeneousGNNWarmStarter"
+        ]
+      },
+      {
+        "name": "preference_learning",
+        "path": "backend/solver/preference_learning.py",
+        "symbols": [
+          "normalize_token",
+          "DynamicPreferenceEngine"
+        ]
+      },
+      {
+        "name": "priority_substitute",
+        "path": "backend/solver/priority_substitute.py",
+        "symbols": [
+          "SubstituteCandidate",
+          "PrioritySubstituteSelector"
+        ]
+      },
+      {
+        "name": "prm_mcts_scheduler",
+        "path": "backend/solver/prm_mcts_scheduler.py",
+        "symbols": [
+          "PRMEvaluationResult",
+          "ProcessRewardModel",
+          "MCTSNode",
+          "MCTSLookaheadScheduler"
+        ]
+      },
+      {
+        "name": "quickxplain",
+        "path": "backend/solver/quickxplain.py",
+        "symbols": [
+          "CoreNotVerified",
+          "QuickXplain"
+        ]
+      },
+      {
+        "name": "redis_beam_cache",
+        "path": "backend/solver/redis_beam_cache.py",
+        "symbols": [
+          "RedisBeamCache"
+        ]
+      },
+      {
+        "name": "reified_relaxation",
+        "path": "backend/solver/reified_relaxation.py",
+        "symbols": [
+          "ReifiedRelaxationManager"
+        ]
+      },
+      {
+        "name": "repair_pipeline",
+        "path": "backend/solver/repair_pipeline.py",
+        "symbols": [
+          "RepairAcceptanceResult",
+          "RepairAcceptanceGate",
+          "UnifiedRepairPipeline",
+          "RepairInputs",
+          "check_repair_scope",
+          "validate_repair"
+        ]
+      },
+      {
+        "name": "repair_resources",
+        "path": "backend/solver/repair_resources.py",
+        "symbols": [
+          "lab_block_deficit",
+          "matched_demand_ledger",
+          "accessibility_pair",
+          "physical_venue_allowed",
+          "room_neighbors",
+          "shift_key"
+        ]
+      },
+      {
+        "name": "seed_loader",
+        "path": "backend/solver/seed_loader.py",
+        "symbols": []
+      },
+      {
+        "name": "soft_objective_metrics",
+        "path": "backend/solver/soft_objective_metrics.py",
+        "symbols": [
+          "collect_soft_objective_metrics"
+        ]
+      },
+      {
+        "name": "solver_benchmark",
+        "path": "backend/solver/solver_benchmark.py",
+        "symbols": [
+          "run_formulation_benchmark",
+          "main"
+        ]
+      },
+      {
+        "name": "strategy_selector",
+        "path": "backend/solver/strategy_selector.py",
+        "symbols": [
+          "StrategyDecision",
+          "select_solver_strategy",
+          "dispatch_fields",
+          "wizard_solver_mode",
+          "resolve_dispatch"
+        ]
+      },
+      {
+        "name": "time_budget",
+        "path": "backend/solver/time_budget.py",
+        "symbols": [
+          "SolverDeadlineExceeded",
+          "MonotonicDeadline"
+        ]
+      },
+      {
+        "name": "two_stage_solver",
+        "path": "backend/solver/two_stage_solver.py",
+        "symbols": [
+          "TwoStageCPSATSolver"
+        ]
+      }
+    ],
+    "task_modules": [
+      {
+        "name": "analytics_report_tasks",
+        "path": "backend/tasks/analytics_report_tasks.py",
+        "symbols": [
+          "poll_due_scheduled_analytics_reports",
+          "dispatch_scheduled_analytics_report"
+        ]
+      },
+      {
+        "name": "celery_app",
+        "path": "backend/tasks/celery_app.py",
+        "symbols": []
+      },
+      {
+        "name": "dispatch_reconciler",
+        "path": "backend/tasks/dispatch_reconciler.py",
+        "symbols": [
+          "ReconcilerConfig",
+          "load_config",
+          "validate_dispatcher_login",
+          "claim_due",
+          "finish_dispatch",
+          "publish_dispatch",
+          "dispatch_batch",
+          "run_forever",
+          "main"
+        ]
+      },
+      {
+        "name": "exam_tasks",
+        "path": "backend/tasks/exam_tasks.py",
+        "symbols": [
+          "run_exam_task"
+        ]
+      },
+      {
+        "name": "solve_job_tasks",
+        "path": "backend/tasks/solve_job_tasks.py",
+        "symbols": [
+          "execute_durable_solve_job"
+        ]
+      },
+      {
+        "name": "solver_tasks",
+        "path": "backend/tasks/solver_tasks.py",
+        "symbols": [
+          "run_solver_task",
+          "run_async_local_repair",
+          "dispatch_substitute_whatsapp_task"
+        ]
+      },
+      {
+        "name": "substitute_offer_tasks",
+        "path": "backend/tasks/substitute_offer_tasks.py",
+        "symbols": [
+          "deliver_substitute_offer_outbox",
+          "process_substitute_offer_response"
+        ]
+      },
+      {
+        "name": "worker_runtime",
+        "path": "backend/tasks/worker_runtime.py",
+        "symbols": [
+          "run_worker_async"
+        ]
+      }
+    ],
+    "parser_modules": [
+      {
+        "name": "calendar_evidence",
+        "path": "backend/parser/calendar_evidence.py",
+        "symbols": [
+          "extract_section_sheet_calendar_evidence",
+          "extract_structured_workbook_calendar_evidence",
+          "extract_configuration_report_calendar_evidence"
+        ]
+      },
+      {
+        "name": "college_approval_mapping_report",
+        "path": "backend/parser/college_approval_mapping_report.py",
+        "symbols": [
+          "ApprovalMappingPackage",
+          "extract_approval_mapping_package"
+        ]
+      },
+      {
+        "name": "college_source_report",
+        "path": "backend/parser/college_source_report.py",
+        "symbols": [
+          "SourceReportPackage",
+          "extract_source_report_package"
+        ]
+      },
+      {
+        "name": "excel_exporter",
+        "path": "backend/parser/excel_exporter.py",
+        "symbols": [
+          "ExcelTimetableExporter"
+        ]
+      },
+      {
+        "name": "excel_parser",
+        "path": "backend/parser/excel_parser.py",
+        "symbols": [
+          "resolve_version_path",
+          "ParsedSlot",
+          "ParsedResult",
+          "ExcelTimetableParser"
+        ]
+      },
+      {
+        "name": "normalizer",
+        "path": "backend/parser/normalizer.py",
+        "symbols": [
+          "get_subject_full_name",
+          "tokenize_name",
+          "canonical_faculty_key",
+          "match_faculty_algorithmically",
+          "normalize_faculty_name",
+          "extract_lead_and_co_faculty",
+          "extract_individual_faculty_names",
+          "normalize_room_code",
+          "normalize_subject_code",
+          "normalize_section_name"
+        ]
+      }
+    ],
+    "alembic_migrations_count": 66
+  },
+  "ai_models": [
+    {
+      "name": "laya-typed-decisions",
+      "path": "models/laya-typed-decisions",
+      "has_weights": true,
+      "file_count": 4
+    }
+  ],
+  "ci_cd": [
+    {
+      "file": "advanced-quality.yml",
+      "name": "Timetable Advanced Code Quality Diagnostics",
+      "path": ".github/workflows/advanced-quality.yml"
+    },
+    {
+      "file": "architecture-docs.yml",
+      "name": "Timetable Architecture Documentation Check",
+      "path": ".github/workflows/architecture-docs.yml"
+    },
+    {
+      "file": "ci.yml",
+      "name": "Timetable CI",
+      "path": ".github/workflows/ci.yml"
+    },
+    {
+      "file": "docker-build-and-publish.yml",
+      "name": "Timetable Docker",
+      "path": ".github/workflows/docker-build-and-publish.yml"
+    },
+    {
+      "file": "ghcr-cleanup.yml",
+      "name": "Timetable GHCR Cleanup",
+      "path": ".github/workflows/ghcr-cleanup.yml"
+    },
+    {
+      "file": "nightly-security.yml",
+      "name": "Timetable Nightly Security, API Fuzzing & Benchmarks",
+      "path": ".github/workflows/nightly-security.yml"
+    },
+    {
+      "file": "release-verify.yml",
+      "name": "Timetable Release Verification, Software Bill of Materials & Signing",
+      "path": ".github/workflows/release-verify.yml"
+    },
+    {
+      "file": "security-scan.yml",
+      "name": "Timetable Security",
+      "path": ".github/workflows/security-scan.yml"
+    }
+  ]
+}

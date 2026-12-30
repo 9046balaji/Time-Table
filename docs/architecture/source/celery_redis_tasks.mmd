@@ -1,0 +1,52 @@
+flowchart LR
+    subgraph Producers["API & Schedulers"]
+        API["FastAPI Backend<br/>solve / wizard / export / substitute"]
+        BEAT["Celery Beat<br/>every 60s"]
+        RECON["Dispatch Reconciler<br/>(profile: dispatch-reconciler)"]
+    end
+
+    subgraph Broker["Redis 7 (Internal Only)"]
+        Q_DEF[("Queue: celery<br/>default queue")]
+        Q_SOLVE[("Queue: solver<br/>DB 0 broker")]
+        Q_NOTIF[("Queue: notifications<br/>DB 0 broker")]
+        RES[("Result Backend<br/>Redis DB 1")]
+    end
+
+    subgraph Workers["Celery Worker (concurrency=2, acks_late=true)"]
+        W_SOLVE["Solver Tasks<br/>• execute_durable_solve_job<br/>• run_solver_task<br/>• run_async_local_repair<br/>• run_exam_task"]
+        W_NOTIF["Notification & Report Tasks<br/>• analytics_reports.poll_due<br/>• analytics_reports.dispatch_delivery<br/>• dispatch_substitute_whatsapp_task<br/>• substitute_offer.deliver_outbox<br/>• substitute_offer.process_response"]
+    end
+
+    subgraph Downstream["Downstream Systems"]
+        PG[("PostgreSQL 16<br/>via PgBouncer :6432")]
+        LAYA["Laya GPU Engine<br/>http://laya_gpu:8001"]
+        WAHA["WAHA WhatsApp Gateway<br/>http://whatsapp_gateway:3000"]
+    end
+
+    API -->|"publish"| Q_SOLVE
+    API -->|"publish"| Q_NOTIF
+    API -->|"publish"| Q_DEF
+    BEAT -->|"analytics_reports.poll_due"| Q_NOTIF
+    RECON -.->|"re-enqueue stalled jobs"| Q_SOLVE
+
+    Q_SOLVE --> W_SOLVE
+    Q_NOTIF --> W_NOTIF
+    W_SOLVE -->|"store status"| RES
+    W_NOTIF -->|"store status"| RES
+
+    W_SOLVE --> PG
+    W_SOLVE --> LAYA
+    W_NOTIF --> PG
+    W_NOTIF --> WAHA
+
+    classDef broker fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+    classDef worker fill:#e0e7ff,stroke:#4338ca,color:#1e1b4b
+    classDef prod fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e
+    classDef down fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef opt fill:#f1f5f9,stroke:#64748b,stroke-dasharray: 5 5,color:#334155
+
+    class Q_DEF,Q_SOLVE,Q_NOTIF,RES broker
+    class W_SOLVE,W_NOTIF worker
+    class API,BEAT prod
+    class PG,LAYA,WAHA down
+    class RECON opt
