@@ -96,6 +96,15 @@ docs/site_build/
 !docs/testing_environments.md
 !docs/FINAL_DATABASE_MIGRATION_RUNBOOK.md
 !docs/PRODUCTION_CONFIGURATION_CONTRACT.md
+!docs/review1_evidence/
+docs/review1_evidence/*
+!docs/review1_evidence/screenshots/
+docs/review1_evidence/screenshots/*
+!docs/review1_evidence/screenshots/_capture_manifest.json
+!docs/review1_evidence/screenshots/01_dashboard_overview.png
+!docs/review1_evidence/screenshots/02_section_weekly_timetable.png
+!docs/review1_evidence/screenshots/06_constraints_validation.png
+!docs/review1_evidence/screenshots/08_analytics_observatory.png
 !scripts/
 scripts/*
 !scripts/verify_metadata_authority.py

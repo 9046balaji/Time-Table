@@ -339,8 +339,8 @@ Time_Table/
 | **Database Migration Runbook** | SRE / DBAs | [`docs/FINAL_DATABASE_MIGRATION_RUNBOOK.md`](docs/FINAL_DATABASE_MIGRATION_RUNBOOK.md) |
 | **Production Configuration Contract** | Operators & DevSecOps | [`docs/PRODUCTION_CONFIGURATION_CONTRACT.md`](docs/PRODUCTION_CONFIGURATION_CONTRACT.md) |
 | **Release Checklist** | Release managers | [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) |
-| **Product Scope & Principles** | Product & stakeholders | [`PRODUCT.md`](PRODUCT.md) |
-| **Code Quality Reports** | Maintainers | [`docs/CODE_QUALITY_IMPLEMENTATION_PLAN.md`](docs/CODE_QUALITY_IMPLEMENTATION_PLAN.md) · [`docs/CODE_QUALITY_PROGRESS.md`](docs/CODE_QUALITY_PROGRESS.md) · [`docs/CODE_QUALITY_AUDIT_REPORT.md`](docs/CODE_QUALITY_AUDIT_REPORT.md) |
+| **Product Scope & Principles** *(local/untracked)* | Product & stakeholders | `PRODUCT.md` |
+| **Code Quality Reports** *(local/untracked)* | Maintainers | `docs/CODE_QUALITY_IMPLEMENTATION_PLAN.md` · `docs/CODE_QUALITY_PROGRESS.md` · `docs/CODE_QUALITY_AUDIT_REPORT.md` |
 
 ---
 

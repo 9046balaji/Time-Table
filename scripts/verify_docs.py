@@ -138,13 +138,15 @@ def main() -> int:
     else:
         errors.append("Missing docs/architecture/README.md")
 
-    # 3. Relative links across authoritative docs
+    # 3. Relative links across authoritative docs (optional gitignored docs checked when present)
     md_files = [
         REPO_ROOT / "README.md",
-        REPO_ROOT / "PRODUCT.md",
         REPO_ROOT / "RELEASE_CHECKLIST.md",
         REPO_ROOT / "docs" / "architecture" / "README.md",
     ]
+    optional_product = REPO_ROOT / "PRODUCT.md"
+    if optional_product.exists():
+        md_files.insert(1, optional_product)
     site_docs_dir = REPO_ROOT / "docs" / "site" / "docs"
     if site_docs_dir.exists():
         md_files.extend(sorted(site_docs_dir.glob("*.md")))
@@ -155,16 +157,18 @@ def main() -> int:
         else:
             errors.append(f"Missing authoritative doc: {md.relative_to(REPO_ROOT).as_posix()}")
 
-    # 4. Manifest version parity in README.md and PRODUCT.md
+    # 4. Manifest version parity in README.md (and PRODUCT.md when present locally)
     req_path = REPO_ROOT / "backend" / "requirements.txt"
     pkg_path = REPO_ROOT / "frontend" / "package.json"
     fastapi_ver = _extract_req_version(req_path, "fastapi")
     celery_ver = _extract_req_version(req_path, "celery")
     next_ver = json.loads(_read_text(pkg_path)).get("dependencies", {}).get("next")
-    for doc_name, pairs in [
+    version_targets = [
         ("README.md", [("FastAPI", fastapi_ver), ("Celery", celery_ver), ("Next.js", next_ver)]),
-        ("PRODUCT.md", [("FastAPI", fastapi_ver), ("Next.js", next_ver)]),
-    ]:
+    ]
+    if optional_product.exists():
+        version_targets.append(("PRODUCT.md", [("FastAPI", fastapi_ver), ("Next.js", next_ver)]))
+    for doc_name, pairs in version_targets:
         dtext = _read_text(REPO_ROOT / doc_name)
         for label, ver in pairs:
             if ver and ver not in dtext:
@@ -209,7 +213,7 @@ def main() -> int:
     else:
         errors.append("Missing docs/architecture/evidence/frontend_lib_dependencies.json")
 
-    # 6. Protected service parity
+    # 6. Protected service parity (AGENTS.md is gitignored; verify when present)
     for rel in ["AGENTS.md", "RELEASE_CHECKLIST.md"]:
         p = REPO_ROOT / rel
         if p.exists():

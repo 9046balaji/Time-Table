@@ -48,9 +48,12 @@ jobs:
         with:
           node-version: "22"
 
-      # Run drift detection FIRST so committed architecture.json drift cannot be masked
+      # Stage Zensical diagram assets from canonical generated PNGs before drift check
+      # and run verify_docs.py FIRST so committed architecture.json drift cannot be masked.
       - name: Run documentation drift, validator & negative tests
         run: |
+          mkdir -p docs/site/docs/assets
+          cp docs/architecture/generated/png/{system_architecture,security_trust_boundaries,ai_ml_integration,solver_architecture,database_erd_core,deployment_architecture,auth_rbac_sequence}.png docs/site/docs/assets/
           python scripts/verify_docs.py
           python scripts/tests/test_verify_docs.py
           python scripts/validate_diagrams.py
@@ -58,8 +61,6 @@ jobs:
 
       - name: Build Zensical documentation site (pinned lockfile)
         run: |
-          mkdir -p docs/site/docs/assets
-          cp docs/architecture/generated/png/{system_architecture,security_trust_boundaries,ai_ml_integration,solver_architecture,database_erd_core,deployment_architecture,auth_rbac_sequence}.png docs/site/docs/assets/
           python -m pip install --disable-pip-version-check -r config/docs/requirements-docs.lock.txt
           zensical build --clean -f docs/zensical.toml
 
