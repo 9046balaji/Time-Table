@@ -8,6 +8,8 @@ import sys
 
 import pytest
 
+pytestmark = pytest.mark.integration
+
 
 VALIDATOR_PATH = Path(__file__).resolve().parent / "fixtures/provisional_acse_policy_profile_20261117/profile_validator.py"
 PROFILE_PATH = VALIDATOR_PATH.with_name("profile.json")

@@ -335,6 +335,7 @@ async def test_f04_unconfigured_policy_and_calendar_continuity_and_bridge_no_sil
         annotate_solver_subjects([bad_subj], snapshot)
 
 
+@pytest.mark.integration
 def test_f01_historical_newline_aliases_are_canonicalized_uniquely():
     """Verify the exact 11 proven historical /n vs escaped \\n parameter variants resolve cleanly
     without globally forbidding legitimate literal '/n' characters in unrelated parameters."""

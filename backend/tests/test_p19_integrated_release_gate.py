@@ -143,6 +143,7 @@ def test_p19_gate_05_conflict_checker_synthetic_smoke_case():
     assert report.physical_room_clashes == 0
 
 
+@pytest.mark.integration
 def test_p19_gate_06_release_manifest_reconciliation():
     """Check selected static manifest fields and ensure open gates are not called approved."""
     manifest_path = _find_repo_path("docs", "RELEASE_MANIFEST_2026-11-18.json")

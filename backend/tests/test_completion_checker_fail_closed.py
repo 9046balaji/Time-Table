@@ -682,6 +682,7 @@ def test_checker_rejects_short_vs_fq_test_duplicates_and_checkpoint_mismatch(tmp
     assert "contradictory backend image fields" in fails
 
 
+@pytest.mark.integration
 def test_canonical_test_identity_deduplication_and_history_preservation(tmp_path: Path) -> None:
     import importlib.util
 

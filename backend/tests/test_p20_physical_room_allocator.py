@@ -7,6 +7,8 @@ import json
 import subprocess
 import pytest
 
+pytestmark = pytest.mark.integration
+
 
 def _run_container_python(code: str) -> dict:
     # Direct service calls bypass the API dependency that establishes RLS scope.

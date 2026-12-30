@@ -17,9 +17,11 @@ async def record_execution(db, result, *, solver_status, validation_status, pers
         tenant = db.info.get("institution_id")
         if type(tenant) is not int or tenant <= 0:
             return None
-        fields = RepairOutcome.model_validate(result).model_dump()
-        if not fields["requested_solver"] or not fields["selection_reason"] or "elapsed_seconds" not in result:
+        raw_fields = RepairOutcome.model_validate(result).model_dump()
+        if not raw_fields["requested_solver"] or not raw_fields["selection_reason"] or "elapsed_seconds" not in result:
             return None
+        allowed_cols = set(Row.__table__.columns.keys())
+        fields = {k: v for k, v in raw_fields.items() if k in allowed_cols}
         key = dict(institution_id=tenant, execution_id=execution_id or uuid4(), attempt=attempt, path=path)
         values = dict(**key, **fields, solver_status=solver_status, validation_status=validation_status,
                       persistence_status=persistence_status)

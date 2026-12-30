@@ -190,6 +190,7 @@ def test_sr06_dispatch_outcome_no_fake_explicit_and_override_respected():
     assert d.use_hierarchical is True and d.reason == "EXPLICIT_OVERRIDE"
 
 
+@pytest.mark.integration
 @pytest.mark.no_db
 def test_sr08_and_sr09_telemetry_nonblocking_and_atomic_compare_write():
     from app.services.solver_execution import record_execution

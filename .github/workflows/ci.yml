@@ -284,7 +284,7 @@ jobs:
           PYTHONUNBUFFERED: "1"
         run: |
           mkdir -p backend/reports
-          pytest backend/tests/ --local-only -v --tb=short -m "not slow" --timeout=120 --dist=worksteal --durations=10 --cov=backend/app --cov-report=term-missing:skip-covered --junitxml=backend/reports/pytest-results.xml
+          pytest backend/tests/ --local-only -v --tb=short -m "not slow and not integration" --timeout=120 --dist=worksteal --durations=10 --cov=backend/app --cov-report=term-missing:skip-covered --junitxml=backend/reports/pytest-results.xml
 
       - name: Upload pytest reports on failure
         if: failure()

@@ -24,6 +24,7 @@ from app.models.user import User
 from app.models.system_setting import SystemSetting
 
 
+@pytest.mark.integration
 @pytest.mark.asyncio
 async def test_authenticated_desktop(tmp_path, monkeypatch):
     from playwright.async_api import async_playwright

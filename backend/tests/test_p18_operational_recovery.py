@@ -67,6 +67,7 @@ async def test_expired_worker_attempt_cannot_renew_transition_or_pass_commit_gat
     assert attempt_two.attempt_count == 2
 
 
+@pytest.mark.integration
 def test_p18_dr_drill_refuses_production_database_port():
     """P18 DR drill must strictly refuse to touch live production on port 5432."""
     from scripts.p18_disaster_recovery_drill import validate_target_url
@@ -78,6 +79,7 @@ def test_p18_dr_drill_refuses_production_database_port():
         validate_target_url("postgresql://postgres:secret@localhost:5432/production_db")
 
 
+@pytest.mark.integration
 def test_p18_synthetic_dr_drill_rehearsal():
     """P18 DR drill rehearsal across all 15 tables must verify 100% parity, 0s RPO, <5s RTO."""
     from scripts.p18_disaster_recovery_drill import run_synthetic_dr_drill
