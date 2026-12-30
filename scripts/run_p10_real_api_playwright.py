@@ -85,7 +85,7 @@ async def _seed_synthetic_tenant_and_approve(admin_url: str, env: dict[str, str]
     try:
         async with admin_engine.begin() as conn:
             for table in (
-                "institutions", "academic_years", "departments", "branches", "sections",
+                "institutions", "academic_years", "calendar_shifts", "departments", "branches", "sections",
                 "subjects", "faculty", "rooms", "section_subjects", "time_slots", "combined_cohorts",
                 "academic_policy_versions", "academic_policy_events", "timetable_versions",
                 "timetable_entries", "timetable_entry_faculty", "users"
@@ -98,6 +98,26 @@ async def _seed_synthetic_tenant_and_approve(admin_url: str, env: dict[str, str]
             fixture = await _seed_synthetic_44(
                 conn, scenario, source_fixture, password, raw_source_only=True,
             )
+            # The P10 acceptance path persists year-scoped TimeSlots. Seed the
+            # explicit calendar owner required by the production PostgreSQL
+            # guard; the legacy institution-wide test grid cannot own scoped rows.
+            await conn.execute(text("""
+                INSERT INTO calendar_shifts
+                    (institution_id, academic_year_id, code, name, start_time, end_time,
+                     expected_working_days, expected_periods_by_day, is_default, is_active,
+                     created_at, updated_at)
+                VALUES
+                    (:institution, :year, 'REGULAR', 'Synthetic Regular', TIME '08:15', TIME '16:05',
+                     CAST(:working_days AS jsonb), CAST(:periods_by_day AS jsonb), TRUE, TRUE, now(), now())
+            """), {
+                "institution": fixture["institution"],
+                "year": fixture["year"],
+                "working_days": json.dumps(scenario["working_days"]),
+                "periods_by_day": json.dumps({
+                    day: list(range(1, int(scenario["daily_periods"]) + 1))
+                    for day in scenario["working_days"]
+                }),
+            })
 
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://p10-isolated") as client:
             async def login(email: str, pwd: str, expected_role: str) -> dict[str, str]:
@@ -224,6 +244,7 @@ def main() -> int:
 
     run_id = uuid.uuid4().hex[:10]
     timestamp = time.strftime("%Y%m%dT%H%M%S")
+    redis_port = int(os.getenv("TIMETABLE_TEST_REDIS_PORT", "16379"))
     artifact_dir = ROOT / "verification_artifacts" / f"p10_real_api_{run_id}"
     log_dir = ROOT / "logs" / "p10-real-browser" / f"{timestamp}-{run_id}"
     artifact_dir.mkdir(parents=True, exist_ok=True)
@@ -238,8 +259,10 @@ def main() -> int:
     playwright_log = artifact_dir / "playwright.log"
     api_process: subprocess.Popen | None = None
     worker_process: subprocess.Popen | None = None
+    frontend_process: subprocess.Popen | None = None
     api_log_handle = None
     worker_log_handle = None
+    frontend_log_handle = None
 
     with disposable_databases(artifact_dir / "router_resources") as (_clone_env, master_env):
         admin_url = master_env["MASTER_TEST_POSTGRES_URL"]
@@ -253,13 +276,14 @@ def main() -> int:
             SYNC_DATABASE_URL=admin_url.replace("postgresql+asyncpg://", "postgresql://", 1),
             SECRET_KEY=secrets.token_urlsafe(48),
             ALLOWED_ORIGINS=json.dumps([f"http://127.0.0.1:{frontend_port}"]),
-            REDIS_URL="redis://127.0.0.1:16379/0",
-            CELERY_BROKER_URL="redis://127.0.0.1:16379/0",
-            CELERY_RESULT_BACKEND="redis://127.0.0.1:16379/0",
+            REDIS_URL=f"redis://127.0.0.1:{redis_port}/0",
+            CELERY_BROKER_URL=f"redis://127.0.0.1:{redis_port}/0",
+            CELERY_RESULT_BACKEND=f"redis://127.0.0.1:{redis_port}/0",
             DECISION_ENGINE_BACKEND="disabled",
             DECISION_MODEL_BACKEND="disabled",
             LAYA_BACKEND="disabled",
             LAYA_SERVICE_URL="http://127.0.0.1:9",
+            TIMETABLE_REJECTED_CANDIDATE_DIAGNOSTIC=str(artifact_dir / "rejected_candidate_diagnostic.json"),
             PYTHONPATH=os.pathsep.join((str(ROOT), str(BACKEND), str(BACKEND / "tests"), env.get("PYTHONPATH", ""))),
         )
         _run_checked([sys.executable, "-m", "alembic", "upgrade", "head"],
@@ -301,10 +325,31 @@ def main() -> int:
                 P10_EXPECTED_SOURCE_SHA256=synthetic["source_sha256"],
                 P10_EXPECTED_PERIODS_BY_COMPONENT_JSON=json.dumps(synthetic["expected_periods_by_component"]),
                 P10_TERMINAL_TIMEOUT_MS="900000",
+                P10_KEEP_RUNTIME=os.getenv("P10_KEEP_RUNTIME", "0"),
             )
             npm_cmd = shutil.which("npm.cmd")
             if not npm_cmd:
                 raise RuntimeError("npm.cmd is not available on PATH; install Node.js for the isolated browser run")
+            if frontend_env["P10_KEEP_RUNTIME"] == "1":
+                frontend_log_handle = (artifact_dir / "isolated_frontend.log").open("w", encoding="utf-8")
+                frontend_process = subprocess.Popen(
+                    [npm_cmd, "run", "dev", "--", "--hostname", "127.0.0.1", "--port", str(frontend_port)],
+                    cwd=FRONTEND, env=frontend_env, stdout=frontend_log_handle,
+                    stderr=subprocess.STDOUT,
+                )
+                frontend_url = f"http://127.0.0.1:{frontend_port}"
+                frontend_ready_by = time.monotonic() + 120
+                while time.monotonic() < frontend_ready_by:
+                    if frontend_process.poll() is not None:
+                        raise RuntimeError(f"isolated frontend exited early; inspect {artifact_dir / 'isolated_frontend.log'}")
+                    try:
+                        with urllib.request.urlopen(frontend_url, timeout=2) as response:
+                            if response.status == 200:
+                                break
+                    except (OSError, urllib.error.URLError):
+                        time.sleep(0.5)
+                else:
+                    raise RuntimeError(f"isolated frontend did not become ready; inspect {artifact_dir / 'isolated_frontend.log'}")
             _run_checked(
                 [npm_cmd, "run", "test:e2e", "--", "--config=playwright.real-api.config.ts"],
                 cwd=FRONTEND, env=frontend_env, log_path=playwright_log,
@@ -339,6 +384,22 @@ def main() -> int:
                 shutil.copy2(artifact_dir / "browser_job.json", log_dir / "browser_job.json")
             if playwright_log.exists():
                 shutil.copy2(playwright_log, log_dir / "playwright.log")
+            if frontend_log_handle is not None:
+                runtime_manifest = artifact_dir / "runtime.private.json"
+                runtime_manifest.write_text(json.dumps({
+                    "api_url": api_url,
+                    "frontend_url": f"http://127.0.0.1:{frontend_port}",
+                    "tenant_id": synthetic["tenant_id"],
+                    "username": synthetic["admin_email"],
+                    "password": synthetic["admin_password"],
+                    "release_file": str(artifact_dir / "release-runtime"),
+                    "source": synthetic["source"],
+                }, indent=2), encoding="utf-8")
+                print(json.dumps({"runtime_ready": True, "runtime_manifest": str(runtime_manifest)}))
+                while not (artifact_dir / "release-runtime").exists():
+                    if api_process.poll() is not None or worker_process.poll() is not None or frontend_process.poll() is not None:
+                        raise RuntimeError("isolated runtime process exited before dynamic scans completed")
+                    time.sleep(1)
             if api_log.exists():
                 shutil.copy2(api_log, log_dir / "isolated_api.log")
             if worker_log_path.exists():
@@ -356,6 +417,16 @@ def main() -> int:
                     api_process.wait(timeout=5)
             if api_log_handle is not None:
                 api_log_handle.close()
+
+            if frontend_process is not None and frontend_process.poll() is None:
+                frontend_process.terminate()
+                try:
+                    frontend_process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    frontend_process.kill()
+                    frontend_process.wait(timeout=5)
+            if frontend_log_handle is not None:
+                frontend_log_handle.close()
 
             if worker_process is not None and worker_process.poll() is None:
                 worker_process.terminate()

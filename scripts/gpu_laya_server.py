@@ -16,7 +16,6 @@ from contextlib import asynccontextmanager
 # Must set USE_TF=0 before importing laya
 os.environ.setdefault("USE_TF", "0")
 import warnings
-warnings.filterwarnings("ignore", category=RuntimeWarning, module="laya")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -30,13 +29,16 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+_raw_allowed_origins = os.getenv("LAYA_ALLOWED_ORIGINS", "")
+_allowed_origins = [origin.strip() for origin in _raw_allowed_origins.split(",") if origin.strip()]
+if _allowed_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_allowed_origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type", "Authorization", "X-Request-ID"],
+    )
 
 class PredictRequest(BaseModel):
     text: str
@@ -60,6 +62,7 @@ class LayaEngine:
         self.device = "cpu"
         self.gpu_name = "None"
         self.load_time_s = 0.0
+        self.calibration_warnings: list[str] = []
 
     def load_model(self):
         import laya
@@ -82,7 +85,15 @@ class LayaEngine:
         
         print(f"[Laya GPU Server] Loading model from '{model_source}' onto [{target_device}: {self.gpu_name}]...")
         t0 = time.perf_counter()
-        self.router = laya.load(model_source, device=target_device)
+        self.calibration_warnings = []
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", RuntimeWarning)
+            self.router = laya.load(model_source, device=target_device)
+            for item in caught:
+                if issubclass(item.category, RuntimeWarning):
+                    msg = str(item.message)
+                    self.calibration_warnings.append(msg)
+                    print(f"[Laya Server][CALIBRATION WARNING] {msg}")
         self.load_time_s = time.perf_counter() - t0
         print(f"[Laya GPU Server] Loaded successfully in {self.load_time_s:.2f}s!")
         
@@ -128,7 +139,9 @@ def health_check():
         "gpu_name": engine.gpu_name,
         "vram_allocated_mb": vram_alloc,
         "vram_reserved_mb": vram_res,
-        "load_time_s": round(engine.load_time_s, 2)
+        "load_time_s": round(engine.load_time_s, 2),
+        "confidence_calibrated": len(engine.calibration_warnings) == 0,
+        "calibration_warnings": engine.calibration_warnings,
     }
 
 

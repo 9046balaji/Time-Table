@@ -30,6 +30,7 @@ from app.testing.frozen_schema_bootstrap import (
     BASELINE,
     BASELINE_SHA256,
     MANIFEST,
+    MANIFEST_SQL,
     SOURCE_REVISION,
     _asyncpg_url,
     _is_empty,

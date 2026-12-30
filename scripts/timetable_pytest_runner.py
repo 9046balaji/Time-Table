@@ -113,7 +113,7 @@ def run(config, root):
     merged, exit_code, plan = None, 1, []
     backend_container = os.getenv("TIMETABLE_BACKEND_CONTAINER", "vfstr_backend")
     environment = os.environ.copy()
-    environment.update(TIMETABLE_PYTEST_CHILD="1", PYTHONIOENCODING="utf-8")
+    environment.update(TIMETABLE_PYTEST_CHILD="1", PYTHONIOENCODING="utf-8", PYTHONNOUSERSITE="1")
     outputs = []
     before = source_hashes(root)
     coverage_complete = False
@@ -148,7 +148,7 @@ def run(config, root):
         maxfail = config.getoption("maxfail")
         if maxfail:
             arguments.extend(["--maxfail", str(maxfail)])
-        if lane in {"backend", "services", "retained_p08"}:
+        if lane in {"backend", "sequential_solver", "services", "retained_p08"}:
             extra = {"TIMETABLE_PYTEST_CHILD": "1", "TIMETABLE_SELECTED_NODEIDS": container_path(selection)}
             if lane == "services":
                 extra.update(RUN_LAYA_SERVICE_TESTS="1", RUN_LIVE_PROVIDER_TESTS="1")
@@ -267,6 +267,7 @@ def run(config, root):
             merged, exit_code = ET.Element("testsuites"), 5
         else:
             execute("backend", lane_nodes(plan, "backend"))
+            execute("sequential_solver", lane_nodes(plan, "sequential_solver"))
             execute("host", lane_nodes(plan, "host"))
             if lane_nodes(plan, "clone") or lane_nodes(plan, "master"):
                 from timetable_test_environments import disposable_databases
