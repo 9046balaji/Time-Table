@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import {
+  Download,
   Search,
   Plus,
   Edit,
@@ -12,7 +13,9 @@ import {
 } from "lucide-react";
 import { confirmMasterDeletion } from "@/lib/master-delete-review";
 import { formatApiError } from "@/lib/api-errors";
+import { downloadCsv } from "@/lib/csv-export";
 import { Subject } from "@/lib/types";
+import { getSavedEnum, getSavedPositiveInt, getSavedState, saveState } from "@/lib/persistence";
 import { CurriculumDetailModal } from "./CurriculumDetailModal";
 import { CurriculumEditModal } from "./CurriculumEditModal";
 
@@ -35,7 +38,11 @@ const getSubjectTypeLabel = (subject: Subject): string => {
   if ((subject.lecture_hours || 0) > 0 || slotType === "L") types.push("Lecture");
   if ((subject.tutorial_hours || 0) > 0 || slotType === "T") types.push("Tutorial");
   if (isPractical) types.push("Practical Lab");
-  if (types.length > 0) return types.join(" + ");
+  if (types.length === 1) return types[0];
+  if (types.length > 1) {
+    const shortMap: Record<string, string> = { Lecture: "Lec", Tutorial: "Tut", "Practical Lab": "Lab" };
+    return types.map((t) => shortMap[t] || t).join(" · ");
+  }
 
   const specialTypes: Record<string, string> = {
     LIBRARY: "Library",
@@ -53,7 +60,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
   subjectList,
   initialSearch = "",
   initialSubjectId = null,
-  activeVersionId,
+  activeVersionId: _activeVersionId,
   activeVersionLabel,
   onAddSubject,
   onUpdateSubject,
@@ -64,6 +71,32 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
   const manuallySelectedViewMode = React.useRef(false);
   const [quickFilter, setQuickFilter] = useState<"ALL" | "LEC" | "LAB" | "GPU">("ALL");
   const [sortBy, setSortBy] = useState<"CODE_ASC" | "CODE_DESC" | "NAME_ASC" | "NAME_DESC" | "HOURS_DESC" | "HOURS_ASC">("CODE_ASC");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(12);
+  const [prefsHydrated, setPrefsHydrated] = useState(false);
+
+  useEffect(() => {
+    if (initialSearch) {
+      setSearchQuery(initialSearch);
+    } else {
+      setSearchQuery(getSavedState('vfstr_configure_subjects_search', undefined, ''));
+    }
+    setQuickFilter(getSavedEnum('vfstr_configure_subjects_filter', ['ALL', 'LEC', 'LAB', 'GPU'] as const, 'ALL'));
+    setSortBy(getSavedEnum('vfstr_configure_subjects_sort', ['CODE_ASC', 'CODE_DESC', 'NAME_ASC', 'NAME_DESC', 'HOURS_DESC', 'HOURS_ASC'] as const, 'CODE_ASC'));
+    const savedView = getSavedState<string>('vfstr_configure_subjects_view', undefined, '');
+    if (savedView === 'grid' || savedView === 'table') {
+      manuallySelectedViewMode.current = true;
+      setViewMode(savedView);
+    } else {
+      setViewMode(window.innerWidth <= 1023 ? "grid" : "table");
+    }
+    const savedSize = getSavedPositiveInt('vfstr_configure_subjects_page_size');
+    if (savedSize && [12, 24, 50].includes(savedSize)) setItemsPerPage(savedSize);
+    const savedPage = getSavedPositiveInt('vfstr_configure_subjects_page');
+    if (savedPage) setCurrentPage(savedPage);
+    setPrefsHydrated(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const applyResponsiveDefault = () => {
@@ -72,7 +105,6 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
       }
     };
 
-    applyResponsiveDefault();
     window.addEventListener("resize", applyResponsiveDefault);
     return () => window.removeEventListener("resize", applyResponsiveDefault);
   }, []);
@@ -80,13 +112,24 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
   const selectViewMode = (mode: "grid" | "table") => {
     manuallySelectedViewMode.current = true;
     setViewMode(mode);
+    saveState('vfstr_configure_subjects_view', mode);
   };
 
   useEffect(() => {
+    if (!prefsHydrated) return;
     if (initialSearch) {
       setSearchQuery(initialSearch);
     }
-  }, [initialSearch]);
+  }, [initialSearch, prefsHydrated]);
+
+  useEffect(() => {
+    if (!prefsHydrated) return;
+    saveState('vfstr_configure_subjects_search', searchQuery);
+    saveState('vfstr_configure_subjects_filter', quickFilter);
+    saveState('vfstr_configure_subjects_sort', sortBy);
+    saveState('vfstr_configure_subjects_page_size', itemsPerPage);
+    if (manuallySelectedViewMode.current) saveState('vfstr_configure_subjects_view', viewMode);
+  }, [prefsHydrated, searchQuery, quickFilter, sortBy, viewMode, itemsPerPage]);
 
   // Selected Subject for Centered Master Dossier Modal
   const [selectedSubject, setSelectedSubject] = useState<Subject | null>(null);
@@ -163,14 +206,42 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
       });
   }, [subjectList, searchQuery, quickFilter, sortBy]);
 
-  // Pagination
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 12;
+  const filtersActive = Boolean(searchQuery.trim()) || quickFilter !== 'ALL';
+  const clearFilters = () => { setSearchQuery(''); setQuickFilter('ALL'); setCurrentPage(1); };
+  const exportCoursesCsv = () => {
+    downloadCsv(
+      'courses.csv',
+      ['Code', 'Title', 'Type', 'Lecture Hours', 'Tutorial Hours', 'Lab Hours', 'Total Weekly', 'GPU Required'],
+      filteredSubjects.map((sub) => [
+        sub.code,
+        sub.full_name || sub.name || '',
+        getSubjectTypeLabel(sub),
+        sub.lecture_hours || 0,
+        sub.tutorial_hours || 0,
+        sub.lab_hours || 0,
+        (sub.lecture_hours || 0) + (sub.tutorial_hours || 0) + (sub.lab_hours || 0),
+        sub.gpu_required ? 'Yes' : 'No',
+      ]),
+    );
+  };
 
-  // Reset page when search, filter, or sort changes
+  // Pagination
+  const prevSubjectFilterKey = React.useRef<string | null>(null);
+
+  // Reset page when search, filter, or sort changes (skip initial hydration restore)
   useEffect(() => {
-    setCurrentPage(1);
-  }, [searchQuery, quickFilter, sortBy, viewMode]);
+    if (!prefsHydrated) return;
+    const key = `${searchQuery}|${quickFilter}|${sortBy}|${viewMode}|${itemsPerPage}`;
+    if (prevSubjectFilterKey.current !== null && prevSubjectFilterKey.current !== key) {
+      setCurrentPage(1);
+    }
+    prevSubjectFilterKey.current = key;
+  }, [prefsHydrated, searchQuery, quickFilter, sortBy, viewMode, itemsPerPage]);
+
+  useEffect(() => {
+    if (!prefsHydrated) return;
+    saveState('vfstr_configure_subjects_page', currentPage);
+  }, [prefsHydrated, currentPage]);
 
   const paginatedSubjects = useMemo(() => {
     const start = (currentPage - 1) * itemsPerPage;
@@ -258,7 +329,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
       <div className="bg-white dark:bg-[#0f1011] p-3.5 rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="relative w-full sm:flex-1 sm:max-w-sm">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#64748d] dark:text-[#8a8f98]" aria-hidden="true" />
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#475569] dark:text-[#8a8f98]" aria-hidden="true" />
             <input
               type="text"
               aria-label="Search courses"
@@ -268,7 +339,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
                 setSearchQuery(e.target.value);
                 setCurrentPage(1);
               }}
-              className="w-full h-9 pl-8 pr-3 bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] rounded-lg text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] text-[#0d253d] dark:text-[#f7f8f8] placeholder:text-[#64748d] dark:placeholder:text-[#8a8f98]"
+              className="w-full h-9 pl-8 pr-3 bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] rounded-lg text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] text-[#0d253d] dark:text-[#f7f8f8] placeholder:text-[#475569] dark:placeholder:text-[#8a8f98]"
             />
           </div>
 
@@ -286,6 +357,23 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
               <option value="HOURS_DESC">Sort: Weekly periods ↓</option>
               <option value="HOURS_ASC">Sort: Weekly periods ↑</option>
             </select>
+            <button
+              type="button"
+              onClick={exportCoursesCsv}
+              disabled={filteredSubjects.length === 0}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a] bg-[#f6f9fc] dark:bg-[#141516] px-2.5 text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] hover:border-[#cbd5e1] disabled:opacity-50 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" /> Export CSV
+            </button>
+            {filtersActive && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="h-9 px-2.5 rounded-lg text-xs font-semibold text-[#533afd] dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+              >
+                Clear filters
+              </button>
+            )}
 
             <div className="flex h-9 items-center bg-[#f6f9fc] dark:bg-[#141516] p-0.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a]">
               <button
@@ -297,7 +385,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
                 className={`p-1.5 rounded-md transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
                   viewMode === "grid"
                     ? "bg-white dark:bg-[#0f1011] text-[#533afd] dark:text-indigo-300 shadow-sm font-bold"
-                    : "text-[#64748d] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
+                    : "text-[#475569] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
                 }`}
               >
                 <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
@@ -311,7 +399,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
                 className={`p-1.5 rounded-md transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
                   viewMode === "table"
                     ? "bg-white dark:bg-[#0f1011] text-[#533afd] dark:text-indigo-300 shadow-sm font-bold"
-                    : "text-[#64748d] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
+                    : "text-[#475569] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
                 }`}
               >
                 <List className="w-3.5 h-3.5" aria-hidden="true" />
@@ -336,7 +424,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
             className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "ALL"
                 ? "bg-[#0d253d] dark:bg-[#f7f8f8] text-white dark:text-[#0d253d] shadow-sm"
-                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
+                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#475569] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
             All ({subjectList.length})
@@ -348,7 +436,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
             className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "LEC"
                 ? "bg-[#533afd] text-white shadow-sm"
-                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
+                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#475569] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
             Theory Lectures
@@ -360,7 +448,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
             className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "LAB"
                 ? "bg-[#533afd] text-white shadow-sm"
-                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
+                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#475569] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
             Practical Labs
@@ -371,8 +459,8 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
             aria-pressed={quickFilter === "GPU"}
             className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "GPU"
-                ? "bg-amber-600 text-white shadow-sm"
-                : "bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70"
+                ? "bg-amber-700 text-white shadow-sm"
+                : "bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70"
             }`}
           >
             <Cpu className="w-3 h-3 inline mr-1" aria-hidden="true" /> GPU AI/ML
@@ -403,47 +491,49 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
               >
                 <div>
                   {/* Header Tag */}
-                  <div className="flex justify-between items-start mb-2">
-                    <span className="text-xs font-semibold text-[#533afd] dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/60 px-2.5 py-0.5 rounded-lg border border-indigo-200/80 dark:border-indigo-800/70 font-mono">
+                  <div className="flex justify-between items-center gap-2 mb-2.5">
+                    <span className="text-xs font-semibold text-[#533afd] dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/60 px-2.5 py-0.5 rounded-md border border-indigo-200/80 dark:border-indigo-800/70 font-mono whitespace-nowrap shrink-0">
                       {sub.code}
                     </span>
 
                     {sub.gpu_required ? (
-                      <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 px-2 py-0.5 rounded-md border border-amber-200 dark:border-amber-800">
-                        <Cpu className="w-3 h-3 text-amber-600" aria-hidden="true" /> GPU Required
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 px-2 py-0.5 rounded-md border border-amber-200 dark:border-amber-800 whitespace-nowrap shrink-0">
+                        <Cpu className="w-3 h-3 text-amber-700 dark:text-amber-400" aria-hidden="true" /> GPU
                       </span>
                     ) : (
-                      <span className="text-xs font-semibold text-[#64748d] dark:text-[#8a8f98]">
+                      <span className="text-[11px] font-medium text-[#475569] dark:text-[#8a8f98] whitespace-nowrap truncate">
                         {getSubjectTypeLabel(sub)}
                       </span>
                     )}
                   </div>
 
-                  <h3 className="font-semibold text-[#0d253d] dark:text-[#f7f8f8] text-base group-hover:text-[#533afd] dark:group-hover:text-indigo-300 transition-colors motion-reduce:transition-none">
+                  <h3 className="font-semibold text-[#0d253d] dark:text-[#f7f8f8] text-sm leading-snug group-hover:text-[#533afd] dark:group-hover:text-indigo-300 transition-colors motion-reduce:transition-none line-clamp-2 min-h-[2.5rem]">
                     {sub.full_name || sub.name}
                   </h3>
 
                   {/* Credit Breakdown Bar */}
-                  <div className="mt-4 flex items-center gap-2 text-xs font-bold flex-wrap">
-                    <span className="px-2 py-1 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 rounded-lg border border-blue-200 dark:border-blue-800">
-                      L: {sub.lecture_hours || 0}h
-                    </span>
-                    <span className="px-2 py-1 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 rounded-lg border border-emerald-200 dark:border-emerald-800">
-                      T: {sub.tutorial_hours || 0}h
-                    </span>
-                    <span className="px-2 py-1 bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 rounded-lg border border-purple-200 dark:border-purple-800">
-                      P: {sub.lab_hours || 0}h
-                    </span>
-                    <span className="text-slate-500 dark:text-slate-400 text-xs ml-auto">
-                      Total {totalHours} hrs/wk
+                  <div className="mt-3 flex items-center justify-between gap-2 text-[11px] font-semibold">
+                    <div className="flex items-center gap-1.5">
+                      <span className="px-1.5 py-0.5 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 rounded border border-blue-200 dark:border-blue-800 tabular-nums whitespace-nowrap">
+                        L {sub.lecture_hours || 0}
+                      </span>
+                      <span className="px-1.5 py-0.5 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 rounded border border-emerald-200 dark:border-emerald-800 tabular-nums whitespace-nowrap">
+                        T {sub.tutorial_hours || 0}
+                      </span>
+                      <span className="px-1.5 py-0.5 bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 rounded border border-purple-200 dark:border-purple-800 tabular-nums whitespace-nowrap">
+                        P {sub.lab_hours || 0}
+                      </span>
+                    </div>
+                    <span className="text-[#475569] dark:text-[#8a8f98] tabular-nums whitespace-nowrap">
+                      {totalHours}h/wk
                     </span>
                   </div>
                 </div>
 
                 {/* Action Hint */}
-                <div className="mt-5 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-purple-600 dark:text-purple-400 font-bold group-hover:translate-x-0.5 transition-transform">
-                  <span>Inspect Syllabus & Policies</span>
-                  <span>→</span>
+                <div className="mt-4 pt-2.5 border-t border-[#e3e8ee] dark:border-[#23252a] flex items-center justify-between text-xs text-[#533afd] dark:text-indigo-300 font-semibold group-hover:translate-x-0.5 transition-transform motion-reduce:transition-none">
+                  <span>View details</span>
+                  <span aria-hidden="true">→</span>
                 </div>
               </div>
             );
@@ -453,14 +543,14 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
         <div className="bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-2xl shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-[#f6f9fc] dark:bg-[#141516] border-b border-[#e3e8ee] dark:border-[#23252a] text-[#64748d] dark:text-[#8a8f98] uppercase text-xs font-bold tracking-wider">
+              <thead className="bg-[#f6f9fc] dark:bg-[#141516] border-b border-[#e3e8ee] dark:border-[#23252a] text-[#475569] dark:text-[#8a8f98] uppercase text-xs font-bold tracking-wider">
                 <tr>
-                  <th className="py-3.5 px-4">Course Code</th>
-                  <th className="py-3.5 px-4">Course Full Name</th>
-                  <th className="py-3.5 px-4">Type</th>
-                  <th className="py-3.5 px-4">L-T-P Hours</th>
-                  <th className="py-3.5 px-4">Hardware Req</th>
-                  <th className="py-3.5 px-4 text-right">Actions</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Course Code</th>
+                  <th className="py-3 px-4">Course Name</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Type</th>
+                  <th className="py-3 px-4 whitespace-nowrap">L-T-P</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Hardware</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-200 font-medium">
@@ -480,36 +570,36 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
                       }}
                       className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-purple-500"
                     >
-                      <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
-                        <span className="bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 px-2 py-1 rounded-lg border border-purple-200 dark:border-purple-800 font-mono">
+                      <td className="py-3 px-4 align-middle whitespace-nowrap">
+                        <span className="inline-flex bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 px-2 py-0.5 rounded-md border border-purple-200 dark:border-purple-800 font-mono text-xs font-semibold whitespace-nowrap">
                           {sub.code}
                         </span>
                       </td>
-                      <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
+                      <td className="py-3 px-4 align-middle font-semibold text-[#0d253d] dark:text-[#f7f8f8]">
                         {sub.full_name || sub.name}
                       </td>
-                      <td className="py-3.5 px-4">
-                        <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${
-                          isLab ? 'bg-purple-50 dark:bg-purple-950 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800' : 'bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800'
+                      <td className="py-3 px-4 align-middle whitespace-nowrap">
+                        <span className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap ${
+                          isLab ? 'bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800' : 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800'
                         }`}>
                           {getSubjectTypeLabel(sub)}
                         </span>
                       </td>
-                      <td className="py-3.5 px-4">
-                        <span className="font-mono text-xs font-bold text-slate-800 dark:text-slate-200">
+                      <td className="py-3 px-4 align-middle whitespace-nowrap tabular-nums">
+                        <span className="font-mono text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8]">
                           {sub.lecture_hours || 0}-{sub.tutorial_hours || 0}-{sub.lab_hours || 0}
                         </span>
-                        <span className="text-slate-500 dark:text-slate-400 text-xs ml-1.5 font-medium">
-                          ({(sub.lecture_hours || 0) + (sub.tutorial_hours || 0) + (sub.lab_hours || 0)}h/wk)
+                        <span className="text-[#475569] dark:text-[#8a8f98] text-[11px] ml-1.5 font-medium">
+                          {(sub.lecture_hours || 0) + (sub.tutorial_hours || 0) + (sub.lab_hours || 0)}h/wk
                         </span>
                       </td>
-                      <td className="py-3.5 px-4">
+                      <td className="py-3 px-4 align-middle whitespace-nowrap">
                         {sub.gpu_required ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                            <Cpu className="w-3 h-3 text-amber-600" /> GPU Required
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 whitespace-nowrap">
+                            <Cpu className="w-3 h-3 text-amber-700 dark:text-amber-400" aria-hidden="true" /> GPU
                           </span>
                         ) : (
-                          <span className="text-slate-500 dark:text-slate-400 text-xs">Standard Venue</span>
+                          <span className="text-[#475569] dark:text-[#8a8f98] text-xs">—</span>
                         )}
                       </td>
                       <td className="py-3.5 px-4 text-right">
@@ -517,7 +607,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
                           <button
                             type="button"
                             onClick={() => handleOpenEditModal(sub)}
-                            className="p-2 text-[#64748d] dark:text-[#8a8f98] hover:text-[#533afd] dark:hover:text-indigo-300 hover:bg-[#f6f9fc] dark:hover:bg-[#18191a] rounded-lg transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+                            className="p-2 text-[#475569] dark:text-[#8a8f98] hover:text-[#533afd] dark:hover:text-indigo-300 hover:bg-[#f6f9fc] dark:hover:bg-[#18191a] rounded-lg transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                             aria-label={`Edit course ${sub.code}`}
                             title="Edit Course"
                           >
@@ -527,7 +617,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
                             <button
                               type="button"
                               onClick={() => void handleDeleteTableSubject(sub)}
-                              className="p-2 text-[#64748d] dark:text-[#8a8f98] hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+                              className="p-2 text-[#475569] dark:text-[#8a8f98] hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                               aria-label={`Delete course ${sub.code}`}
                               title="Delete Course"
                             >
@@ -546,12 +636,24 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
       )}
 
       {/* Pagination Controls */}
-      {totalPages > 1 && (
+      {filteredSubjects.length > 0 && (
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white dark:bg-[#0f1011] p-4 rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] shadow-sm text-xs font-medium">
-          <span className="text-[#64748d] dark:text-[#8a8f98] tabular-nums">
-            Showing <strong>{(currentPage - 1) * itemsPerPage + 1}</strong> to <strong>{Math.min(currentPage * itemsPerPage, filteredSubjects.length)}</strong> of <strong>{filteredSubjects.length}</strong> curriculum courses
-          </span>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-[#475569] dark:text-[#8a8f98] tabular-nums">
+              Showing <strong>{(currentPage - 1) * itemsPerPage + 1}</strong> to <strong>{Math.min(currentPage * itemsPerPage, filteredSubjects.length)}</strong> of <strong>{filteredSubjects.length}</strong> curriculum courses
+            </span>
+            <select
+              aria-label="Courses per page"
+              value={itemsPerPage}
+              onChange={(e) => setItemsPerPage(Number(e.target.value))}
+              className="h-8 px-2 rounded-lg bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] cursor-pointer"
+            >
+              <option value={12}>12 / page</option>
+              <option value={24}>24 / page</option>
+              <option value={50}>50 / page</option>
+            </select>
+          </div>
+          {totalPages > 1 && <div className="flex items-center gap-1.5">
             <button
               type="button"
               disabled={currentPage === 1}
@@ -569,7 +671,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
                   return (
                     <React.Fragment key={page}>
                       {prev && page - prev > 1 && (
-                        <span className="px-1 text-[#64748d] dark:text-[#8a8f98]">…</span>
+                        <span className="px-1 text-[#475569] dark:text-[#8a8f98]">…</span>
                       )}
                       <button
                         type="button"
@@ -577,7 +679,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
                         className={`w-8 h-8 rounded-xl font-bold text-xs tabular-nums transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
                           currentPage === page
                             ? "bg-[#533afd] text-white shadow-sm"
-                            : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
+                            : "bg-[#f6f9fc] dark:bg-[#141516] text-[#475569] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
                         }`}
                       >
                         {page}
@@ -595,7 +697,7 @@ export const CurriculumMasterProfile: React.FC<CurriculumMasterProfileProps> = (
             >
               <span>Next</span> →
             </button>
-          </div>
+          </div>}
         </div>
       )}
 

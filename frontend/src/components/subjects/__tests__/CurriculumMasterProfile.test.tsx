@@ -33,6 +33,7 @@ function DeletableCurriculum() {
 describe('CurriculumMasterProfile', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.clear();
     confirmMasterDeletion.mockResolvedValue(true);
   });
 

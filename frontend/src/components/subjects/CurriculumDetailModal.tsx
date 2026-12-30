@@ -57,9 +57,9 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
   };
 
   const handleCopySummary = async () => {
-    const text = `VFSTR ACSE Course Curriculum Specs - ${selectedSubject.code}: ${selectedSubject.full_name || (selectedSubject as any).name}\n` +
+    const text = `Course Curriculum Specs - ${selectedSubject.code}: ${selectedSubject.full_name || (selectedSubject as any).name}\n` +
       `Lecture: ${selectedSubject.lecture_hours || 0}h | Tutorial: ${selectedSubject.tutorial_hours || 0}h | Practical: ${selectedSubject.lab_hours || 0}h\n` +
-      `Slot Type: ${selectedSubject.slot_type} | Consecutive: ${selectedSubject.requires_consecutive || 2} periods | GPU: ${selectedSubject.gpu_required ? 'Yes' : 'No'}`;
+      `Slot Type: ${selectedSubject.slot_type} | Consecutive: ${selectedSubject.requires_consecutive ? `${selectedSubject.requires_consecutive} periods` : 'policy default'} | GPU: ${selectedSubject.gpu_required ? 'Yes' : 'No'}`;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedSummary(true);
@@ -85,31 +85,39 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
         className="relative w-full max-w-4xl bg-white dark:bg-[#0f1011] rounded-2xl shadow-2xl border border-[#e3e8ee] dark:border-[#23252a] p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-200 motion-reduce:animate-none my-auto max-h-[90vh] overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
       >
         {/* Modal Header Bar with Prev/Next Navigator & Prominent Edit Button */}
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-5 border-b border-[#e3e8ee] dark:border-[#23252a]">
-          <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-xl bg-[#533afd] flex items-center justify-center text-white font-bold text-base shrink-0">
-              <BookOpen className="w-6 h-6" aria-hidden="true" />
+        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 pb-5 border-b border-[#e3e8ee] dark:border-[#23252a]">
+          <div className="flex items-start gap-3.5 min-w-0 flex-1">
+            <div className="w-11 h-11 rounded-xl bg-[#533afd] flex items-center justify-center text-white font-bold text-base shrink-0">
+              <BookOpen className="w-5 h-5" aria-hidden="true" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs text-[#533afd] dark:text-indigo-300 font-bold bg-indigo-50/70 dark:bg-indigo-950/60 px-2.5 py-0.5 rounded-lg border border-indigo-200/80 dark:border-indigo-800/70 font-mono">
-                  COURSE {selectedSubject.code}
+                <span className="text-xs text-[#533afd] dark:text-indigo-300 font-bold bg-indigo-50/70 dark:bg-indigo-950/60 px-2.5 py-0.5 rounded-md border border-indigo-200/80 dark:border-indigo-800/70 font-mono whitespace-nowrap">
+                  {selectedSubject.code}
                 </span>
-                <span className="text-xs text-[#64748d] dark:text-[#8a8f98] font-semibold">
-                  {selectedSubject.slot_type === "P" ? "Practical Lab" : selectedSubject.slot_type === "T" ? "Tutorial" : "Lecture Course"} • {activeVersionLabel || "Current Curriculum"}
+                <span className="text-xs text-[#475569] dark:text-[#8a8f98] font-medium whitespace-nowrap">
+                  {(() => {
+                    const parts: string[] = [];
+                    if ((selectedSubject.lecture_hours || 0) > 0) parts.push("Lecture");
+                    if ((selectedSubject.tutorial_hours || 0) > 0) parts.push("Tutorial");
+                    if ((selectedSubject.lab_hours || 0) > 0 || selectedSubject.is_lab) parts.push("Practical");
+                    return parts.length ? parts.join(" · ") : (selectedSubject.slot_type === "P" ? "Practical Lab" : selectedSubject.slot_type === "T" ? "Tutorial" : "Lecture");
+                  })()}
                 </span>
               </div>
-              <h2 id="curriculum-detail-title" className="text-xl sm:text-2xl font-bold text-[#0d253d] dark:text-[#f7f8f8] mt-1">
+              <h2 id="curriculum-detail-title" className="text-xl font-bold text-[#0d253d] dark:text-[#f7f8f8] mt-1 leading-snug">
                 {selectedSubject.full_name || (selectedSubject as any).name}
               </h2>
-              <p className="text-xs text-[#64748d] dark:text-[#8a8f98]">
-                B.Tech ACSE Core &amp; Specialization Curriculum Track • {activeVersionLabel || "V14"}
-              </p>
+              {activeVersionLabel && (
+                <p className="text-xs text-[#475569] dark:text-[#8a8f98] mt-0.5">
+                  Active schedule: {activeVersionLabel}
+                </p>
+              )}
             </div>
           </div>
 
           {/* Action Buttons in Modal Header */}
-          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-between sm:justify-end">
+          <div className="flex items-center gap-2 w-full lg:w-auto justify-between lg:justify-end shrink-0">
             {/* Fast Course Switcher */}
             <div className="flex items-center bg-[#f6f9fc] dark:bg-[#141516] rounded-xl p-1 border border-[#e3e8ee] dark:border-[#23252a]">
               <button
@@ -117,12 +125,12 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
                 disabled={currentModalIndex <= 0}
                 onClick={onPrevSubject}
                 aria-label="Previous course"
-                className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-[#18191a] text-[#64748d] dark:text-[#8a8f98] disabled:opacity-30 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+                className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-[#18191a] text-[#475569] dark:text-[#8a8f98] disabled:opacity-30 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                 title="Previous Course"
               >
                 <ChevronLeft className="w-4 h-4" aria-hidden="true" />
               </button>
-              <span className="px-2 text-[10px] font-bold tabular-nums text-[#64748d] dark:text-[#8a8f98]">
+              <span className="px-2 text-[10px] font-bold tabular-nums text-[#475569] dark:text-[#8a8f98]">
                 {currentModalIndex + 1}/{totalSubjects}
               </span>
               <button
@@ -130,7 +138,7 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
                 disabled={currentModalIndex >= totalSubjects - 1}
                 onClick={onNextSubject}
                 aria-label="Next course"
-                className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-[#18191a] text-[#64748d] dark:text-[#8a8f98] disabled:opacity-30 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+                className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-[#18191a] text-[#475569] dark:text-[#8a8f98] disabled:opacity-30 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                 title="Next Course"
               >
                 <ChevronRight className="w-4 h-4" aria-hidden="true" />
@@ -150,15 +158,15 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
             {/* Prominent Edit Profile Button */}
             <button
               onClick={() => onOpenEdit(selectedSubject)}
-              className="it-button it-button-primary"
+              className="it-button it-button-primary whitespace-nowrap shrink-0"
             >
-              <Edit className="w-3.5 h-3.5" /> Edit Course Specs
+              <Edit className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> Edit Course
             </button>
 
             <button
               onClick={onClose}
               aria-label="Close course details"
-              className="p-2 text-[#64748d] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8] rounded-xl hover:bg-[#f6f9fc] dark:hover:bg-[#141516] transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+              className="p-2 text-[#475569] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8] rounded-xl hover:bg-[#f6f9fc] dark:hover:bg-[#141516] transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
             >
               <X className="w-5 h-5" aria-hidden="true" />
             </button>
@@ -168,27 +176,27 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
         {/* Teaching Hours Breakdown (L-T-P) Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
           <div className="p-4 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a] text-center">
-            <span className="text-[11px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase tracking-wider">Lecture (L)</span>
+            <span className="text-[11px] text-[#475569] dark:text-[#8a8f98] font-bold uppercase tracking-wider">Lecture (L)</span>
             <p className="text-2xl font-bold tabular-nums text-[#0d253d] dark:text-[#f7f8f8] mt-1">
-              {selectedSubject.lecture_hours || 0} <span className="text-xs font-semibold text-[#64748d] dark:text-[#8a8f98]">Hours</span>
+              {selectedSubject.lecture_hours || 0} <span className="text-xs font-semibold text-[#475569] dark:text-[#8a8f98]">Hours</span>
             </p>
-            <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] block mt-0.5">Theory Concepts &amp; Whiteboard</span>
+            <span className="text-[10px] text-[#475569] dark:text-[#8a8f98] block mt-0.5">Theory Concepts &amp; Whiteboard</span>
           </div>
 
           <div className="p-4 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a] text-center">
-            <span className="text-[11px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase tracking-wider">Tutorial (T)</span>
+            <span className="text-[11px] text-[#475569] dark:text-[#8a8f98] font-bold uppercase tracking-wider">Tutorial (T)</span>
             <p className="text-2xl font-bold tabular-nums text-[#0d253d] dark:text-[#f7f8f8] mt-1">
-              {selectedSubject.tutorial_hours || 0} <span className="text-xs font-semibold text-[#64748d] dark:text-[#8a8f98]">Hours</span>
+              {selectedSubject.tutorial_hours || 0} <span className="text-xs font-semibold text-[#475569] dark:text-[#8a8f98]">Hours</span>
             </p>
-            <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] block mt-0.5">Problem Solving &amp; Quizzes</span>
+            <span className="text-[10px] text-[#475569] dark:text-[#8a8f98] block mt-0.5">Problem Solving &amp; Quizzes</span>
           </div>
 
           <div className="p-4 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a] text-center">
-            <span className="text-[11px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase tracking-wider">Practical (P)</span>
+            <span className="text-[11px] text-[#475569] dark:text-[#8a8f98] font-bold uppercase tracking-wider">Practical (P)</span>
             <p className="text-2xl font-bold tabular-nums text-[#0d253d] dark:text-[#f7f8f8] mt-1">
-              {selectedSubject.lab_hours || 0} <span className="text-xs font-semibold text-[#64748d] dark:text-[#8a8f98]">Hours</span>
+              {selectedSubject.lab_hours || 0} <span className="text-xs font-semibold text-[#475569] dark:text-[#8a8f98]">Hours</span>
             </p>
-            <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] block mt-0.5">Hands-on Lab Experiments</span>
+            <span className="text-[10px] text-[#475569] dark:text-[#8a8f98] block mt-0.5">Hands-on Lab Experiments</span>
           </div>
         </div>
 
@@ -206,7 +214,7 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
             className={`pb-3 transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               modalTab === "credits"
                 ? "border-b-2 border-[#533afd] text-[#533afd] dark:text-indigo-300 font-bold"
-                : "text-[#64748d] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
+                : "text-[#475569] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
             Curriculum Structure &amp; Credits
@@ -223,7 +231,7 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
             className={`pb-3 transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               modalTab === "solver"
                 ? "border-b-2 border-[#533afd] text-[#533afd] dark:text-indigo-300 font-bold"
-                : "text-[#64748d] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
+                : "text-[#475569] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
             Solver Rules &amp; Consecutiveness (HC-08)
@@ -240,7 +248,7 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
             className={`pb-3 transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               modalTab === "venues"
                 ? "border-b-2 border-[#533afd] text-[#533afd] dark:text-indigo-300 font-bold"
-                : "text-[#64748d] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
+                : "text-[#475569] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
             Hardware &amp; Eligible Venues
@@ -253,20 +261,20 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
             <div className="p-4 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a] space-y-3">
               <h4 className="text-xs font-bold text-[#0d253d] dark:text-[#f7f8f8] uppercase tracking-wider">Total Weekly Contact Load</h4>
               <div className="flex items-center justify-between text-xs py-1 border-b border-[#e3e8ee] dark:border-[#23252a]">
-                <span className="text-[#64748d] dark:text-[#8a8f98]">Total Weekly Contact Hours:</span>
+                <span className="text-[#475569] dark:text-[#8a8f98]">Total Weekly Contact Hours:</span>
                 <span className="font-bold tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">
                   {(selectedSubject.lecture_hours || 0) + (selectedSubject.tutorial_hours || 0) + (selectedSubject.lab_hours || 0)} Contact Hours / Week
                 </span>
               </div>
               <div className="flex items-center justify-between text-xs py-1 border-b border-[#e3e8ee] dark:border-[#23252a]">
-                <span className="text-[#64748d] dark:text-[#8a8f98]">Academic Slot Code:</span>
+                <span className="text-[#475569] dark:text-[#8a8f98]">Academic Slot Code:</span>
                 <span className="font-bold text-[#533afd] dark:text-indigo-300 font-mono">
                   {selectedSubject.slot_type || (selectedSubject.is_lab ? "P" : "L")}
                 </span>
               </div>
               <div className="flex items-center justify-between text-xs py-1">
                 <span className="text-slate-500 dark:text-slate-400">Academic Department:</span>
-                <span className="font-semibold text-slate-800 dark:text-slate-200">Applied Computer Science & Engineering (ACSE)</span>
+                <span className="font-semibold text-slate-800 dark:text-slate-200">{(selectedSubject as any).department || "Configured Department"}</span>
               </div>
             </div>
           </div>
@@ -288,7 +296,9 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
               <div className="flex items-center justify-between text-xs py-1 border-b border-slate-200/60 dark:border-slate-700/60">
                 <span className="text-slate-600 dark:text-slate-400 font-semibold">HC-08 Lab Consecutiveness:</span>
                 <span className="font-bold text-purple-600 dark:text-purple-400">
-                  {selectedSubject.requires_consecutive || 2} Continuous Periods (Merged Cell)
+                  {selectedSubject.requires_consecutive
+                    ? `${selectedSubject.requires_consecutive} Continuous Periods (Merged Cell)`
+                    : "Programme Policy Default"}
                 </span>
               </div>
 
@@ -310,7 +320,9 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
                   {selectedSubject.gpu_required ? "Requires High-GPU Computing Cluster" : "Standard Lecture / General Lab Venue"}
                 </strong>
                 <span className="text-slate-500 dark:text-slate-400">
-                  {selectedSubject.gpu_required ? "Mapped to AFTF-12, AFTF-13, and AFTF-14 high-throughput nodes." : "Mapped to general classrooms (601-619) or standard labs (604-617)."}
+                  {selectedSubject.gpu_required
+                    ? "Routed to GPU-capable labs configured in your institution's venue registry."
+                    : "Routed to compatible classrooms or standard labs configured in your institution's venue registry."}
                 </span>
               </div>
             </div>
@@ -331,9 +343,9 @@ export const CurriculumDetailModal: React.FC<CurriculumDetailModalProps> = ({
             </button>
             <button
               onClick={() => onOpenEdit(selectedSubject)}
-              className="it-button it-button-primary"
+              className="it-button it-button-primary whitespace-nowrap shrink-0"
             >
-              <Edit className="w-3.5 h-3.5" /> Edit Course Specs
+              <Edit className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> Edit Course
             </button>
           </div>
         </div>

@@ -2,9 +2,10 @@
 
 import { confirmMasterDeletion } from '@/lib/master-delete-review';
 import { MasterRecordHistory } from "@/components/ui/MasterRecordHistory";
+import { SubjectDeliveryProfileSection } from "./SubjectDeliveryProfileSection";
 import { useDirtyForm, confirmDiscardMasterChanges } from "@/hooks/useDirtyForm";
 import { formatApiError } from "@/lib/api-errors";
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import {
   BookOpen,
   Sparkles,
@@ -48,7 +49,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
     tutorial_hours: 0,
     lab_hours: 0,
     slot_type: "L",
-    requires_consecutive: 2,
+    requires_consecutive: "" as string,
     gpu_required: false
   }, isOpen);
   const [isSaving, setIsSaving] = useState(false);
@@ -58,7 +59,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
   const [categoryNeedsReview, setCategoryNeedsReview] = useState(false);
   const [categoryConfirmed, setCategoryConfirmed] = useState(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (mutationError) mutationErrorRef.current?.focus();
   }, [mutationError]);
 
@@ -84,7 +85,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
         tutorial_hours: editingSubject.tutorial_hours ?? 0,
         lab_hours: editingSubject.lab_hours ?? 0,
         slot_type: category,
-        requires_consecutive: editingSubject.requires_consecutive ?? 2,
+        requires_consecutive: editingSubject.requires_consecutive != null ? String(editingSubject.requires_consecutive) : "",
         gpu_required: editingSubject.gpu_required ?? false
       });
     } else {
@@ -97,7 +98,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
         tutorial_hours: 0,
         lab_hours: 0,
         slot_type: "L",
-        requires_consecutive: 2,
+        requires_consecutive: "",
         gpu_required: false
       });
     }
@@ -118,14 +119,14 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
         tut = 0;
       } else if (type === "P") {
         lab = lab || 3;
-        consecutive = 2;
+        consecutive = consecutive || "2";
       } else if (type === "T") {
         tut = tut || 1;
         lab = 0;
       } else if (type === "T&P") {
         tut = tut || 1;
         lab = lab || 2;
-        consecutive = 2;
+        consecutive = consecutive || "2";
       }
 
       return {
@@ -165,7 +166,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
         lab_hours: Number(formData.lab_hours),
         slot_type: formData.slot_type,
         is_lab: isLab,
-        requires_consecutive: Number(formData.requires_consecutive),
+        requires_consecutive: formData.requires_consecutive.trim() ? Number(formData.requires_consecutive) : null,
         gpu_required: formData.gpu_required
       });
     } catch (error: unknown) {
@@ -189,9 +190,9 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
     }
   };
 
-  const handleClose = () => {
+  const handleClose = useCallback(() => {
     if (!isSaving && !isDeleting && confirmDiscardMasterChanges()) onClose();
-  };
+  }, [isSaving, isDeleting, onClose]);
   const dialogRef = useFocusTrap<HTMLDivElement>(isOpen, handleClose);
 
   if (!isOpen) return null;
@@ -213,20 +214,17 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
         {/* MODAL HEADER WITH LIVE PREVIEW */}
         <div className="flex items-start justify-between pb-5 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-4">
-            {/* Dynamic Subject Monogram Avatar */}
-            <div className={`w-14 h-14 rounded-2xl flex flex-col items-center justify-center font-semibold shadow-md border transition-colors motion-reduce:transition-none ${
+            {/* Dynamic Subject Icon */}
+            <div className={`w-12 h-12 rounded-xl shrink-0 flex items-center justify-center font-semibold shadow-sm border transition-colors motion-reduce:transition-none ${
               formData.gpu_required
-                ? "bg-gradient-to-br from-purple-600 to-indigo-700 text-white border-purple-400/40 shadow-purple-500/20"
+                ? "bg-purple-700 text-white border-purple-500/40"
                 : formData.slot_type === "P"
-                ? "bg-gradient-to-br from-indigo-600 to-blue-700 text-white border-indigo-400/40 shadow-indigo-500/20"
+                ? "bg-indigo-700 text-white border-indigo-500/40"
                 : formData.slot_type === "T"
-                ? "bg-gradient-to-br from-amber-600 to-orange-700 text-white border-amber-400/40 shadow-amber-500/20"
-                : "bg-gradient-to-br from-blue-600 to-indigo-700 text-white border-blue-400/40 shadow-blue-500/20"
+                ? "bg-amber-700 text-white border-amber-500/40"
+                : "bg-[#533afd] text-white border-indigo-500/40"
             }`}>
-              <BookOpen className="w-5 h-5 mb-0.5 opacity-90" />
-              <span className="text-xs font-semibold tracking-tight leading-none truncate max-w-[50px]">
-                {formData.code || "CRS"}
-              </span>
+              <BookOpen className="w-5 h-5" aria-hidden="true" />
             </div>
 
             <div>
@@ -322,7 +320,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
               Pedagogy Slot Category & Delivery Type
             </label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5" aria-label="Pedagogy slot category">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5" aria-label="Pedagogy slot category">
               {[
                 {
                   type: "L",
@@ -372,7 +370,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                         {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
                       </div>
                     </div>
-                    <span className="text-xs text-slate-500 dark:text-slate-400 mt-2 font-medium">
+                    <span className={`text-xs mt-1.5 font-medium text-left ${isSelected ? "text-slate-700 dark:text-slate-200" : "text-slate-600 dark:text-slate-400"}`}>
                       {item.desc}
                     </span>
                   </button>
@@ -514,6 +512,32 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
             </div>
           </div>
 
+          {/* SECTION 3B: OPTIONAL CONSECUTIVE PERIODS OVERRIDE (1-12) */}
+          <div className="p-4 bg-slate-50/80 dark:bg-slate-800/40 rounded-2xl border border-slate-200 dark:border-slate-700/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <label htmlFor="subject-requires-consecutive" className="text-xs font-semibold text-slate-900 dark:text-white block">
+                Consecutive Periods (Optional)
+              </label>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Leave blank to follow the programme&apos;s approved Academic Regulation default (technical ceiling: 12).
+              </p>
+            </div>
+            <input
+              id="subject-requires-consecutive"
+              type="number"
+              min={1}
+              max={12}
+              step={1}
+              placeholder="Policy default"
+              value={formData.requires_consecutive}
+              onChange={(e) => {
+                const v = e.target.value;
+                setFormData({ ...formData, requires_consecutive: v === "" ? "" : String(Math.min(12, Math.max(1, Number(v) || 1))) });
+              }}
+              className="w-full sm:w-32 text-center py-1.5 px-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-900 dark:text-white"
+            />
+          </div>
+
           {/* SECTION 4: GPU ACCELERATION TOGGLE CARD */}
           <button
             type="button"
@@ -537,7 +561,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
                   Requires High-Performance GPU Hardware Acceleration
                 </h4>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Instructs solver to allocate AFTF-12/13/14 GPU nodes for intensive DL/CV/MLOP practicals.
+                  Instructs solver to allocate compatible GPU-enabled laboratory rooms configured for this institution.
                 </p>
               </div>
             </div>
@@ -593,6 +617,7 @@ export const CurriculumEditModal: React.FC<CurriculumEditModalProps> = ({
           </div>
 
         </form>
+        {editingSubject?.id && <SubjectDeliveryProfileSection key={`profile-${editingSubject.id}`} subjectId={editingSubject.id} />}
         {editingSubject?.id && <MasterRecordHistory key={editingSubject.id} entityType="subjects" entityId={editingSubject.id} />}
       </div>
     </div>
