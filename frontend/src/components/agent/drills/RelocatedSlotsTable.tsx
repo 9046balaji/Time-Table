@@ -3,13 +3,8 @@
 import React, { useState, useMemo } from 'react';
 import {
   Search,
-  Filter,
   ArrowRight,
   ShieldCheck,
-  Building2,
-  Calendar,
-  User,
-  SlidersHorizontal,
 } from 'lucide-react';
 import { TimetableSlot } from './types';
 import { StudioExportActions } from '../StudioResultsTable';
@@ -40,7 +35,8 @@ export function RelocatedSlotsTable({
       const orig = (rep.id ? origMap.get(String(rep.id)) : undefined) || origMap.get(`${rep.section}_${rep.day}_${rep.period}`);
       const isRoomChanged = orig ? orig.room !== rep.room : true;
       const isTimeChanged = orig ? orig.day !== rep.day || String(orig.period) !== String(rep.period) : false;
-      const isLab = String(rep.subject || '').toLowerCase().includes('lab') || String(rep.room || '').includes('AFTF');
+      const repType = String((rep as TimetableSlot & { entry_type?: string; subject_type?: string }).entry_type || (rep as TimetableSlot & { subject_type?: string }).subject_type || '').toUpperCase();
+      const isLab = repType === 'P' || String(rep.subject || '').toLowerCase().includes('lab') || String(rep.room || '').toUpperCase().includes('LAB') || String(rep.room || '').toUpperCase().includes('GPU');
 
       return {
         repaired: rep,
@@ -141,12 +137,12 @@ export function RelocatedSlotsTable({
         </div>
       </div>
 
-      <div className="studio-toolbar p-3"><StudioExportActions title="Relocation report" filename="VFSTR_relocation_report" rows={filteredItems} columns={[{key:'section',label:'Section',value:r=>r.repaired.section},{key:'subject',label:'Subject',value:r=>r.repaired.subject},{key:'old',label:'Original slot',value:r=>`${r.original?.day || ''} P${r.original?.period || ''}`},{key:'new',label:'Proposed slot',value:r=>`${r.repaired.day} P${r.repaired.period}`},{key:'room0',label:'Original room',value:r=>r.original?.room || ''},{key:'room1',label:'Proposed room',value:r=>r.repaired.room}]}/></div>
+      <div className="studio-toolbar p-3"><StudioExportActions title="Relocation report" filename="relocation_report" rows={filteredItems} columns={[{key:'section',label:'Section',value:r=>r.repaired.section},{key:'subject',label:'Subject',value:r=>r.repaired.subject},{key:'old',label:'Original slot',value:r=>`${r.original?.day || ''} P${r.original?.period || ''}`},{key:'new',label:'Proposed slot',value:r=>`${r.repaired.day} P${r.repaired.period}`},{key:'room0',label:'Original room',value:r=>r.original?.room || ''},{key:'room1',label:'Proposed room',value:r=>r.repaired.room}]}/></div>
       {/* Table */}
       <div className="overflow-x-auto max-h-[580px] overflow-y-auto custom-scrollbar">
         <table className="w-full text-left border-collapse">
           <thead>
-            <tr className="bg-slate-100/70 dark:bg-slate-800/80 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 border-b border-slate-200 dark:border-slate-700">
+            <tr className="bg-slate-100/70 dark:bg-slate-800/80 text-[10px] font-extrabold uppercase tracking-wider text-slate-600 border-b border-slate-200 dark:border-slate-700">
               <th className="py-2 px-3">Cohort</th>
               <th className="py-2 px-3">Day &amp; Period</th>
               <th className="py-2 px-3">Course / Subject</th>
@@ -179,10 +175,10 @@ export function RelocatedSlotsTable({
                       {repaired.subject}
                     </div>
                   </td>
-                  <td className="py-2 px-3 text-[11px] text-slate-500 truncate max-w-[120px]">
+                  <td className="py-2 px-3 text-[11px] text-slate-600 truncate max-w-[120px]">
                     {Array.isArray(repaired.faculty)
                       ? repaired.faculty[0]
-                      : repaired.faculty || repaired.facultyName || 'ACSE Staff'}
+                      : repaired.faculty || repaired.facultyName || 'Assigned Faculty'}
                   </td>
                   <td className="py-2 px-3">
                     <div className="inline-flex items-center gap-1.5 font-mono text-[11px]">

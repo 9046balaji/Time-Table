@@ -5,11 +5,10 @@ import {
   ArrowRight,
   Search,
   CheckCircle2,
-  Building2,
   Users,
   ArrowUpDown,
   ArrowUp,
-  ArrowDown
+  ArrowDown,
 } from 'lucide-react';
 
 interface TimetableSlot {
@@ -35,18 +34,10 @@ interface DiffViewProps {
   loading?: boolean;
 }
 
-const PERIOD_TIMES: Record<number, string> = {
-  1: '08:15–09:05',
-  2: '09:05–09:55',
-  3: '10:10–11:00',
-  4: '11:00–11:50',
-  5: '11:50–12:40',
-  6: '13:40–14:30',
-  7: '14:30–15:20',
-  8: '15:20–16:05',
-};
+const PERIOD_TIMES: Record<number, string> = {};
 
 const DAY_ORDER: Record<string, number> = {
+  SUN: 0,
   MON: 1,
   TUE: 2,
   WED: 3,
@@ -226,7 +217,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
 
   return (
     <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-2xs space-y-2.5">
-      <div className="studio-toolbar"><StudioExportActions title="Before and after comparison" filename="VFSTR_comparison" rows={filteredSlots} columns={[{key:'section',label:'Section',value:r=>r.section},{key:'day',label:'Day',value:r=>r.day},{key:'period',label:'Period',value:r=>r.period},{key:'subject',label:'Subject',value:r=>r.subject},{key:'old',label:'Original room',value:r=>((r.id?origMap.get(String(r.id)):undefined)||origMap.get(`${r.section}_${r.day}_${r.period}`))?.room || ''},{key:'new',label:'Proposed room',value:r=>r.room},{key:'faculty',label:'Proposed faculty',value:r=>getFacultyStr(r.faculty)}]}/></div>
+      <div className="studio-toolbar"><StudioExportActions title="Before and after comparison" filename="schedule_comparison" rows={filteredSlots} columns={[{key:'section',label:'Section',value:r=>r.section},{key:'day',label:'Day',value:r=>r.day},{key:'period',label:'Period',value:r=>r.period},{key:'subject',label:'Subject',value:r=>r.subject},{key:'old',label:'Original room',value:r=>((r.id?origMap.get(String(r.id)):undefined)||origMap.get(`${r.section}_${r.day}_${r.period}`))?.room || ''},{key:'new',label:'Proposed room',value:r=>r.room},{key:'faculty',label:'Proposed faculty',value:r=>getFacultyStr(r.faculty)}]}/></div>
       {/* Top Bar: Title & Telemetry in a single compact row */}
       <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
         <div className="flex items-center gap-2">
@@ -258,7 +249,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
       {/* Impacted Sections Bar if present */}
       {sortedDisplacedSections.length > 0 && (
         <div className="flex flex-wrap items-center gap-1 text-[11px]">
-          <span className="text-slate-500 font-medium flex items-center gap-1">
+          <span className="text-slate-600 font-medium flex items-center gap-1">
             <Users className="w-3 h-3 text-indigo-500" /> Sections:
           </span>
           {sortedDisplacedSections.map((sec, idx) => (
@@ -319,7 +310,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
             className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-all cursor-pointer ${
               filterType === 'ALL'
                 ? 'bg-slate-200 dark:bg-slate-700 text-slate-900 dark:text-white'
-                : 'text-slate-500'
+                : 'text-slate-600'
             }`}
           >
             All
@@ -330,7 +321,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
             className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-all cursor-pointer ${
               filterType === 'ROOM_ONLY'
                 ? 'bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 font-bold'
-                : 'text-slate-500'
+                : 'text-slate-600'
             }`}
           >
             Rooms
@@ -341,7 +332,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
             className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition-all cursor-pointer ${
               filterType === 'FACULTY_ONLY'
                 ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 font-bold'
-                : 'text-slate-500'
+                : 'text-slate-600'
             }`}
           >
             Faculty
@@ -371,13 +362,13 @@ export const DiffView: React.FC<DiffViewProps> = ({
           </p>
         </div>
       ) : sortedSlots.length === 0 ? (
-        <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-center text-[11px] text-slate-500">
+        <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-center text-[11px] text-slate-600">
           No slots matched filter criteria.
         </div>
       ) : (
         <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
           <table className="w-full text-left text-[11px]">
-            <thead className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[10px] font-bold text-slate-500 uppercase tracking-wider select-none">
+            <thead className="bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 text-[10px] font-bold text-slate-600 uppercase tracking-wider select-none">
               <tr>
                 <th
                   onClick={() => handleSort('section')}
@@ -426,7 +417,10 @@ export const DiffView: React.FC<DiffViewProps> = ({
                 const facChanged = orig && origFac !== repFac;
                 const stage = (rep as any).repair_stage || (roomChanged ? 'STAGE 1 MATCH' : 'RELIEF ALLOC');
                 const periodNum = Number(rep.period);
-                const slotTime = PERIOD_TIMES[periodNum] || `P${rep.period}`;
+                const repAny = rep as unknown as Record<string, unknown>;
+                const repStart = typeof repAny.start_time === 'string' ? repAny.start_time.slice(0, 5) : '';
+                const repEnd = typeof repAny.end_time === 'string' ? repAny.end_time.slice(0, 5) : '';
+                const slotTime = repStart && repEnd ? `${repStart}–${repEnd}` : (PERIOD_TIMES[periodNum] || `P${rep.period}`);
 
                 return (
                   <tr key={idx} className="hover:bg-indigo-50/40 dark:hover:bg-indigo-950/20 transition-colors font-mono">
@@ -475,7 +469,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
 
                     {/* Strategy */}
                     <td className="py-1.5 px-2.5 text-right">
-                      <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] text-slate-500">
+                      <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] text-slate-600">
                         {stage}
                       </span>
                     </td>

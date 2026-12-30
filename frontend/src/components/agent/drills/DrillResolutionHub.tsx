@@ -32,7 +32,7 @@ export function DrillResolutionHub({
   onApproveRepair,
   onRollback,
   loading,
-  activeScenarioName,
+  activeScenarioName: _activeScenarioName,
 }: DrillResolutionHubProps) {
   const [activeView, setActiveView] = useState<'table' | 'diff'>('table');
   const [isCommitModalOpen, setIsCommitModalOpen] = useState(false);
@@ -55,7 +55,7 @@ export function DrillResolutionHub({
               <h3 className="font-black text-base text-slate-900 dark:text-white">
                 Incident Drill Resolution Hub &bull; Standby Mode
               </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-600 dark:text-slate-400">
                 No repair result is available. Trigger a drill to request a candidate and review the returned validation evidence.
               </p>
             </div>
@@ -73,22 +73,22 @@ export function DrillResolutionHub({
           <div className="p-4 rounded-2xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 space-y-1">
             <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Room inventory</div>
             <div className="text-xl font-black text-slate-900 dark:text-white font-mono">Not measured</div>
-            <p className="text-[10.5px] text-slate-500">Venue inventory is not attached to this view</p>
+            <p className="text-[10.5px] text-slate-600">Venue inventory is not attached to this view</p>
           </div>
           <div className="p-4 rounded-2xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 space-y-1">
             <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Section scope</div>
             <div className="text-xl font-black text-slate-700 dark:text-slate-300 font-mono">Not measured</div>
-            <p className="text-[10.5px] text-slate-500">Section scope is not attached to this view</p>
+            <p className="text-[10.5px] text-slate-600">Section scope is not attached to this view</p>
           </div>
           <div className="p-4 rounded-2xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 space-y-1">
             <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Faculty workload data</div>
             <div className="text-xl font-black text-slate-700 dark:text-slate-300 font-mono">Not measured</div>
-            <p className="text-[10.5px] text-slate-500">Faculty workload evidence is not attached</p>
+            <p className="text-[10.5px] text-slate-600">Faculty workload evidence is not attached</p>
           </div>
           <div className="p-4 rounded-2xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 space-y-1">
             <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Conflict count</div>
             <div className="text-xl font-black text-slate-700 dark:text-slate-300 font-mono">Not measured</div>
-            <p className="text-[10.5px] text-slate-500">Independent conflict validation is not attached</p>
+            <p className="text-[10.5px] text-slate-600">Independent conflict validation is not attached</p>
           </div>
         </div>
 
@@ -97,7 +97,7 @@ export function DrillResolutionHub({
           <div className="text-[11px] font-black uppercase tracking-wider text-slate-400">
             Validation evidence:
           </div>
-          <p role="status" className="text-xs text-slate-500 dark:text-slate-400">No agent votes or independent validation records were returned.</p>
+          <p role="status" className="text-xs text-slate-600 dark:text-slate-400">No agent votes or independent validation records were returned.</p>
         </div>
       </div>
     );
@@ -108,7 +108,7 @@ export function DrillResolutionHub({
       {/* ── 1. Impact KPI Scorecards Bar (Apple HIG Metrics) ── */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-2xs space-y-1.5">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
             <TrendingUp className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
             <span>Stability Score</span>
           </div>
@@ -118,11 +118,11 @@ export function DrillResolutionHub({
             </span>
             <span className="text-xs font-semibold text-slate-600 dark:text-slate-400">reported</span>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">Reported repair stability metric</p>
+          <p className="text-[11px] text-slate-600 dark:text-slate-400">Reported repair stability metric</p>
         </div>
 
         <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-2xs space-y-1.5">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
             <RotateCcw className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
             <span>Relocated Slots</span>
           </div>
@@ -132,11 +132,11 @@ export function DrillResolutionHub({
             </span>
             <span className="text-xs font-semibold text-slate-600 dark:text-slate-400">Slots Replaced</span>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">Solver identity not included</p>
+          <p className="text-[11px] text-slate-600 dark:text-slate-400">Solver identity not included</p>
         </div>
 
         <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-2xs space-y-1.5">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
             <Users className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
             <span>Displaced Cohorts</span>
           </div>
@@ -146,18 +146,18 @@ export function DrillResolutionHub({
             </span>
             <span className="text-xs font-semibold text-slate-600 dark:text-slate-400">Sections</span>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">Sections requiring re-routing</p>
+          <p className="text-[11px] text-slate-600 dark:text-slate-400">Sections requiring re-routing</p>
         </div>
 
         <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-2xs space-y-1.5">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
             <span>Physical Clashes</span>
           </div>
           <div className="flex items-baseline gap-2">
             <span className="text-2xl font-black text-slate-700 dark:text-slate-300 font-mono">Not measured</span>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">Independent checker result not supplied</p>
+          <p className="text-[11px] text-slate-600 dark:text-slate-400">Independent checker result not supplied</p>
         </div>
       </div>
 
@@ -173,10 +173,10 @@ export function DrillResolutionHub({
               {agentAudits.length ? `${agentAudits.length} records` : 'Not measured'}
             </span>
           </div>
-          <span className="text-xs text-slate-500 dark:text-slate-400">No audit attached</span>
+          <span className="text-xs text-slate-600 dark:text-slate-400">No audit attached</span>
         </div>
 
-        <p role="status" className="text-xs text-slate-500 dark:text-slate-400">No agent votes or independent validation records were returned.</p>
+        <p role="status" className="text-xs text-slate-600 dark:text-slate-400">No agent votes or independent validation records were returned.</p>
       </div>
 
       {/* ── 3. Relocation Matrix Toolbar (Apple HIG Segmented View Switcher) ── */}
@@ -243,7 +243,7 @@ export function DrillResolutionHub({
           <span className="font-bold text-slate-900 dark:text-white text-xs block">
             Ready to submit repair candidate?
           </span>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+          <span className="text-[11px] text-slate-600 dark:text-slate-400">
             Applying submits this candidate to the server. The server must validate it and report the persistence outcome.
           </span>
         </div>
@@ -292,7 +292,7 @@ export function DrillResolutionHub({
                 <h3 id="commit-dialog-title" className="text-base font-bold text-slate-900 dark:text-white">
                   Submit repair candidate?
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                   This submits {repairedEntries.length} candidate rows for server-side validation and persistence. This panel has no independent validation or audit-history result to display.
                 </p>
               </div>

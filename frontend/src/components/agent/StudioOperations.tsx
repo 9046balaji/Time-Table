@@ -120,7 +120,7 @@ export function StudioOperations({ versionId }: { versionId?: number }) {
             <StudioResultsTable
               key={result.title}
               title={result.title}
-              filename="VFSTR_operational_report"
+              filename="operational_report"
               rows={result.rows}
               columns={columns}
             />

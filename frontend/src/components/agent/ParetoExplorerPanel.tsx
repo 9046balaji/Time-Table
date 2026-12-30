@@ -28,7 +28,7 @@ const GOALS = [
 ];
 const METRICS = [{key:'faculty_fatigue_score',label:'Faculty workload & fatigue'}, {key:'student_gap_score',label:'Student schedule compactness'}, {key:'campus_transit_score',label:'Campus locality'}, {key:'afternoon_load_score',label:'Afternoon balance'}] as const;
 
-export function ParetoExplorerPanel({versionId, onApplyProfile, onReviewCandidate}: {versionId?: number; onApplyProfile?: (key: string, name: string) => void; onReviewCandidate?: (entries: TimetableSlot[]) => void}) {
+export function ParetoExplorerPanel({versionId, versionLabel, onApplyProfile, onReviewCandidate}: {versionId?: number; versionLabel?: string; onApplyProfile?: (key: string, name: string) => void; onReviewCandidate?: (entries: TimetableSlot[]) => void}) {
   const [goal, setGoal] = useState(GOALS[0].key);
   const [baseline, setBaseline] = useState<Scores | null>(null);
   const [proposed, setProposed] = useState<Scores | null>(null);
@@ -70,8 +70,8 @@ export function ParetoExplorerPanel({versionId, onApplyProfile, onReviewCandidat
       ? [...entry.faculty].map((f) => String(f).trim()).sort().join(',')
       : String(entry.faculty || '').trim();
     const subj = String(entry.subject || '').trim().toUpperCase();
-    const rm = String(entry.room || '').replace(/[\s\-]/g, '').toUpperCase();
-    const sec = String(entry.section || '').replace(/[\s\-]/g, '').toUpperCase();
+    const rm = String(entry.room || '').replace(/[\s-]/g, '').toUpperCase();
+    const sec = String(entry.section || '').replace(/[\s-]/g, '').toUpperCase();
     return `${sec}|${String(entry.day).toUpperCase()}|${entry.period}|${subj}|${rm}|${fac}`;
   };
   const originalSet = new Set(original.map(coordinates));
@@ -138,7 +138,7 @@ export function ParetoExplorerPanel({versionId, onApplyProfile, onReviewCandidat
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 bg-muted/30 rounded-2xl border border-border">
         <span className="text-xs font-semibold text-muted-foreground">
-          Source version {versionId || 'not selected'} · Scores evaluated on a 0–100 scale (higher is better)
+          Source version {versionLabel || versionId || 'not selected'} · Scores evaluated on a 0–100 scale (higher is better)
         </span>
         <button
           type="button"
@@ -161,7 +161,7 @@ export function ParetoExplorerPanel({versionId, onApplyProfile, onReviewCandidat
       {baseline && (
         <StudioResultsTable
           title="Quality comparison"
-          filename="VFSTR_quality_comparison"
+          filename="quality_comparison"
           rows={METRICS.map((metric) => ({
             measure: metric.label,
             current: baseline.objectives[metric.key],

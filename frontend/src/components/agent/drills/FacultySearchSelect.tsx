@@ -5,10 +5,7 @@ import {
   Search,
   User,
   ChevronDown,
-  Award,
-  Clock,
   Check,
-  ShieldCheck,
 } from 'lucide-react';
 import { FacultyEntity } from './types';
 
@@ -66,7 +63,7 @@ export function FacultySearchSelect({
     return facultyList.find((f) => f.name === selectedFacultyName) || (facultyList.length > 0 ? facultyList[0] : {
       name: selectedFacultyName || 'Select Faculty...',
       cadre: 'Faculty Member',
-      department: 'ACSE Department',
+      department: 'Unassigned',
       weekly_hours: 0,
       max_hours: 16,
       headroom: 16,
@@ -75,7 +72,7 @@ export function FacultySearchSelect({
 
   return (
     <div className="relative font-sans text-xs">
-      <label className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-1">
+      <label className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-400 block mb-1">
         {label}
       </label>
 
@@ -98,7 +95,7 @@ export function FacultySearchSelect({
               </span>
             </div>
             <div className="text-[10px] text-slate-400 truncate flex items-center gap-1.5">
-              <span>{selectedFaculty.department || 'ACSE'}</span>
+              <span>{selectedFaculty.department || 'General'}</span>
               <span>•</span>
               <span className="font-mono text-emerald-600 dark:text-emerald-400 font-bold">
                 {selectedFaculty.weekly_hours || 12}h assigned ({selectedFaculty.headroom || 2}h headroom)
@@ -148,7 +145,7 @@ export function FacultySearchSelect({
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as any)}
-              className="bg-transparent text-[10px] font-bold text-slate-500 dark:text-slate-400 outline-none cursor-pointer"
+              className="bg-transparent text-[10px] font-bold text-slate-600 dark:text-slate-400 outline-none cursor-pointer"
             >
               <option value="name">Sort: Name</option>
               <option value="headroom_desc">Headroom ↓</option>
@@ -187,7 +184,7 @@ export function FacultySearchSelect({
                         </span>
                       </div>
                       <div className="text-[9.5px] text-slate-400 flex items-center gap-1 mt-0.5">
-                        <span>{fac.department || 'ACSE'}</span>
+                        <span>{fac.department || 'General'}</span>
                         <span>•</span>
                         <span className="font-mono text-emerald-600 dark:text-emerald-400">
                           {fac.weekly_hours || 12}h assigned

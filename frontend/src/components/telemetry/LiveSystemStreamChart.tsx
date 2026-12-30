@@ -35,7 +35,7 @@ export const LiveSystemStreamChart: React.FC<LiveSystemStreamChartProps> = ({
             <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
               Live System Resource Stream (1-Second Tick)
             </h3>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-slate-600">
               Host CPU load & Fast Memory RSS trajectory (Rolling 30s Window)
             </p>
           </div>
@@ -55,7 +55,7 @@ export const LiveSystemStreamChart: React.FC<LiveSystemStreamChartProps> = ({
 
       <div className="h-64 w-full pt-2">
         {data.length === 0 ? (
-          <div className="h-full flex items-center justify-center text-xs text-slate-400 font-bold">
+          <div className="h-full flex items-center justify-center text-xs text-slate-600 dark:text-slate-400 font-bold">
             Streaming live telemetry data...
           </div>
         ) : (

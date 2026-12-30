@@ -3,17 +3,9 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
-  Activity,
   Radio,
-  Cpu,
   RefreshCw,
-  ArrowLeft,
-  CheckCircle2,
-  AlertTriangle,
-  Server,
-  Layers,
-  Sparkles,
-  Bot
+  Bot,
 } from 'lucide-react';
 import { useTelemetryStore } from '@/lib/telemetryStore';
 import { LiveSystemStreamChart } from '@/components/telemetry/LiveSystemStreamChart';
@@ -36,10 +28,8 @@ export default function TelemetryMissionControlPage() {
 
   type TelemetrySubTab = 'all' | 'infra' | 'solver' | 'agents';
   const [activeSubTab, setActiveSubTabState] = useState<TelemetrySubTab>('all');
-  const [isClient, setIsClient] = useState(false);
 
   useEffect(() => {
-    setIsClient(true);
     setActiveSubTabState(getSavedState<TelemetrySubTab>('vfstr_telemetry_subtab', 'tab', 'all'));
   }, []);
   const setActiveSubTab = (tab: TelemetrySubTab) => {
@@ -91,7 +81,7 @@ export default function TelemetryMissionControlPage() {
             <div className="flex items-center gap-2 px-3 py-1.5 bg-slate-800/80 border border-slate-700/80 rounded-xl text-xs font-mono">
               <span className={`w-2 h-2 rounded-full ${connectionStatus === 'connected' ? 'bg-emerald-500 animate-ping' : 'bg-amber-500'}`} />
               <span className="font-bold text-slate-200">
-                {connectionStatus === 'connected' ? 'LIVE STREAMING (1s)' : 'FALLBACK POLLING (2s)'}
+                {connectionStatus === 'connected' ? 'LIVE STREAMING (1s)' : 'FALLBACK POLLING (5s)'}
               </span>
               <span className="text-slate-300 text-[11px] tabular-nums">RTT: {latencyRttMs}ms</span>
             </div>

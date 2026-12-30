@@ -1,9 +1,8 @@
 'use client';
 
-import React, { useState, useId } from 'react';
+import React, { useState } from 'react';
 import {
   ShieldCheck,
-  Zap,
   BookOpen,
   Users,
   Building2,
@@ -13,8 +12,6 @@ import {
   Sliders,
   RotateCcw,
   Play,
-  Settings2,
-  HelpCircle,
   Sparkles,
 } from 'lucide-react';
 
@@ -52,7 +49,7 @@ const DEFAULT_POLICIES: AgentPolicyConfig[] = [
   },
   {
     id: 'faculty_workload',
-    name: 'Faculty Workload & AICTE Caps',
+    name: 'Faculty Workload & Policy Caps',
     agentName: 'FacultyWorkloadAgent',
     category: 'academic',
     ruleCodes: ['HC-02', 'SC-01', 'SC-02', 'SC-03'],
@@ -128,8 +125,6 @@ export function AgentPolicyStudio({
   const [consensusThreshold, setConsensusThreshold] = useState<number>(7);
   const [isAuditing, setIsAuditing] = useState(false);
   const [auditSuccess, setAuditSuccess] = useState<string | null>(null);
-
-  const policySearchId = useId();
 
   const agentIcons: Record<string, React.ComponentType<{ className?: string }>> = {
     SectionCurriculumAgent: BookOpen,
@@ -284,13 +279,13 @@ export function AgentPolicyStudio({
             {
               id: 'balanced' as PolicyPreset,
               title: 'Balanced Academic',
-              tag: 'Standard VFSTR',
+              tag: 'Default Baseline',
               desc: 'Sets balanced objective weights; hard-rule support and independent validation are reported separately.',
             },
             {
               id: 'research' as PolicyPreset,
               title: 'Research & Faculty High-Impact',
-              tag: 'AICTE Workload',
+              tag: 'Policy Workload',
               desc: 'Prioritizes faculty workload objectives where approved policy and solver support are available.',
             },
             {

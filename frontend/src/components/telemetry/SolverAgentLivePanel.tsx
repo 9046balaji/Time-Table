@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Bot, Cpu, CheckCircle2, ShieldCheck, Sparkles, Layers, ArrowUpRight } from 'lucide-react';
+import { Bot, Cpu, CheckCircle2, Sparkles } from 'lucide-react';
 
 interface SolverAgentLivePanelProps {
   solverData: {
@@ -63,7 +63,7 @@ export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
               <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
                 Google OR-Tools CP-SAT Search Telemetry
               </h3>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-slate-600">
                 Lazy Clause Generation + CDCL Conflict Analysis
               </p>
             </div>
@@ -73,7 +73,7 @@ export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
               {solverData.active_search_workers} Workers Active
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-500">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600">
               Idle
             </span>
           )}
@@ -83,39 +83,39 @@ export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
           <>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-100 dark:border-slate-800">
-                <span className="text-[10px] font-bold text-slate-400 uppercase">Optimality Gap</span>
-                <div className="text-lg font-black text-emerald-600 dark:text-emerald-400 mt-0.5">
+                <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase">Optimality Gap</span>
+                <div className="text-lg font-black text-emerald-700 dark:text-emerald-400 mt-0.5">
                   {solverData.optimality_gap_percent != null
                     ? `${Number(solverData.optimality_gap_percent).toFixed(1)}%`
                     : '0.0%'}
                 </div>
-                <div className="text-[9.5px] font-medium text-slate-500">Provably Optimal</div>
+                <div className="text-[9.5px] font-medium text-slate-600">Provably Optimal</div>
               </div>
 
               <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-100 dark:border-slate-800">
-                <span className="text-[10px] font-bold text-slate-400 uppercase">Solve Time</span>
+                <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase">Solve Time</span>
                 <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5">
                   {solverData.last_run_seconds != null ? `${solverData.last_run_seconds}s` : '—'}
                 </div>
-                <div className="text-[9.5px] font-medium text-slate-500">Last Macro Run</div>
+                <div className="text-[9.5px] font-medium text-slate-600">Last Macro Run</div>
               </div>
 
               <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-100 dark:border-slate-800">
-                <span className="text-[10px] font-bold text-slate-400 uppercase">Boolean Vars</span>
+                <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase">Boolean Vars</span>
                 <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5">
                   {solverData.boolean_variables_count != null
                     ? `${(solverData.boolean_variables_count / 1000).toFixed(0)}k`
                     : '—'}
                 </div>
-                <div className="text-[9.5px] font-medium text-slate-500">Interval Tasks</div>
+                <div className="text-[9.5px] font-medium text-slate-600">Interval Tasks</div>
               </div>
 
               <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-100 dark:border-slate-800">
-                <span className="text-[10px] font-bold text-slate-400 uppercase">CDCL Clauses</span>
+                <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase">CDCL Clauses</span>
                 <div className="text-lg font-black text-purple-600 dark:text-purple-400 mt-0.5">
                   {solverData.cdcl_conflict_clauses ?? '—'}
                 </div>
-                <div className="text-[9.5px] font-medium text-slate-500">Learned Constraints</div>
+                <div className="text-[9.5px] font-medium text-slate-600">Learned Constraints</div>
               </div>
             </div>
 
@@ -137,7 +137,7 @@ export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
           </>
         ) : (
           <div className="py-8 text-center bg-slate-50 dark:bg-slate-800/20 rounded-xl border border-dashed border-slate-200 dark:border-slate-800">
-            <p className="text-xs text-slate-500 max-w-sm mx-auto">
+            <p className="text-xs text-slate-600 max-w-sm mx-auto">
               No solver telemetry stream available yet. Launch a solve run via the Schedule Wizard to view CDCL clauses, optimality gap, and interval task telemetry.
             </p>
           </div>
@@ -157,7 +157,7 @@ export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
               <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
                 Neuro-Symbolic Agent Society & Laya System 1
               </h3>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-slate-600">
                 ModernBERT 421M non-autoregressive + Gemini 1.5 Pro
               </p>
             </div>
@@ -167,7 +167,7 @@ export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
               {agentData.multi_agent_society.active_agents_count} Agents Online
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-500">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600">
               Standby
             </span>
           )}
@@ -177,7 +177,7 @@ export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
           <>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-100 dark:border-slate-800">
-                <span className="text-[10px] font-bold text-slate-400 uppercase">System 1 Latency</span>
+                <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase">System 1 Latency</span>
                 <div className="text-lg font-black text-violet-600 dark:text-violet-400 mt-0.5">
                   {agentData.laya_system_1?.inference_latency_ms != null ? (
                     <>{agentData.laya_system_1.inference_latency_ms} <span className="text-xs">ms</span></>
@@ -185,29 +185,29 @@ export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
                     '—'
                   )}
                 </div>
-                <div className="text-[9.5px] font-medium text-slate-500">Sub-35ms Path</div>
+                <div className="text-[9.5px] font-medium text-slate-600">Sub-35ms Path</div>
               </div>
 
               <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-100 dark:border-slate-800">
-                <span className="text-[10px] font-bold text-slate-400 uppercase">Laya Confidence</span>
+                <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase">Laya Confidence</span>
                 <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5">
                   {agentData.laya_system_1?.confidence_score != null
                     ? `${(agentData.laya_system_1.confidence_score * 100).toFixed(1)}%`
                     : '—'}
                 </div>
-                <div className="text-[9.5px] font-medium text-slate-500">Triage Accuracy</div>
+                <div className="text-[9.5px] font-medium text-slate-600">Triage Accuracy</div>
               </div>
 
               <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-100 dark:border-slate-800">
-                <span className="text-[10px] font-bold text-slate-400 uppercase">Consensus Approvals</span>
+                <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase">Consensus Approvals</span>
                 <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5">
                   {agentData.multi_agent_society?.multisig_consensus_approved ?? 0}
                 </div>
-                <div className="text-[9.5px] font-medium text-slate-500">Multisig Quorum</div>
+                <div className="text-[9.5px] font-medium text-slate-600">Multisig Quorum</div>
               </div>
 
               <div className="p-3 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-100 dark:border-slate-800">
-                <span className="text-[10px] font-bold text-slate-400 uppercase">System 2 TTFT</span>
+                <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 uppercase">System 2 TTFT</span>
                 <div className="text-lg font-black text-slate-900 dark:text-white mt-0.5">
                   {agentData.gemini_system_2?.time_to_first_token_ms != null ? (
                     <>{agentData.gemini_system_2.time_to_first_token_ms} <span className="text-xs">ms</span></>
@@ -215,7 +215,7 @@ export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
                     '—'
                   )}
                 </div>
-                <div className="text-[9.5px] font-medium text-slate-500">Gemini 1.5 Pro</div>
+                <div className="text-[9.5px] font-medium text-slate-600">Gemini 1.5 Pro</div>
               </div>
             </div>
 
@@ -233,7 +233,7 @@ export const SolverAgentLivePanel: React.FC<SolverAgentLivePanelProps> = ({
           </>
         ) : (
           <div className="py-8 text-center bg-slate-50 dark:bg-slate-800/20 rounded-xl border border-dashed border-slate-200 dark:border-slate-800">
-            <p className="text-xs text-slate-500 max-w-sm mx-auto">
+            <p className="text-xs text-slate-600 max-w-sm mx-auto">
               No agent society telemetry stream recorded yet. The OODA consensus loop activates during automated scheduling or conflict arbitration.
             </p>
           </div>

@@ -153,9 +153,9 @@ export function StudioResultsTable<T>({
         <StudioExportActions title={title} filename={filename} rows={filtered} columns={columns} />
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 p-2.5 bg-muted/30 rounded-2xl border border-border">
+      <div className="flex flex-wrap items-center gap-2.5 p-2.5 bg-muted/30 rounded-2xl border border-border">
         <div className="relative flex-1 min-w-[200px] max-w-sm">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
           <span className="sr-only">Search {title}</span>
           <input
             placeholder={`Search ${title.toLowerCase()}…`}
@@ -164,7 +164,7 @@ export function StudioResultsTable<T>({
               setQuery(e.target.value);
               setPage(1);
             }}
-            className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-border bg-card text-foreground text-xs outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary shadow-2xs placeholder:text-muted-foreground/70"
+            className="w-full !pl-8 !pr-3 py-1.5 rounded-xl border border-border bg-card text-foreground text-xs outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary shadow-2xs placeholder:text-muted-foreground/70"
           />
         </div>
 
@@ -183,9 +183,10 @@ export function StudioResultsTable<T>({
           </button>
         )}
 
-        <div className="flex items-center gap-2">
-          <label className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">Rows</label>
+        <div className="flex items-center gap-2 ml-auto shrink-0">
+          <label htmlFor={`rows-${filename}`} className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground whitespace-nowrap">Rows</label>
           <select
+            id={`rows-${filename}`}
             aria-label={`Rows per page for ${title}`}
             value={size}
             onChange={(e) => {

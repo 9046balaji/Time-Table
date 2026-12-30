@@ -5,7 +5,6 @@ import {
   X,
   ShieldCheck,
   CheckCircle2,
-  AlertTriangle,
   BookOpen,
   Users,
   Building2,
@@ -54,7 +53,7 @@ export function AgentConsensusModal({
               <h3 className="font-black text-sm text-slate-900 dark:text-white">
                 Validation vote records
               </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              <p className="text-[11px] text-slate-600 dark:text-slate-400">
                 Displays the votes returned by the audit endpoint; each vote only covers the checks implemented by that endpoint.
               </p>
             </div>
@@ -71,7 +70,7 @@ export function AgentConsensusModal({
         {/* Score Summary */}
         <div className="px-4 py-3 bg-indigo-50/50 dark:bg-indigo-950/20 border-b border-indigo-100 dark:border-indigo-900/40 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-600">
               Approved votes:
             </span>
             <span className="font-mono text-emerald-600 dark:text-emerald-400 font-extrabold">
@@ -112,7 +111,7 @@ export function AgentConsensusModal({
 
                   <div className="flex items-center gap-1.5">
                     {vote.ruleCode && (
-                      <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 border border-slate-200 dark:border-slate-700">
+                      <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 border border-slate-200 dark:border-slate-700">
                         {vote.ruleCode}
                       </span>
                     )}

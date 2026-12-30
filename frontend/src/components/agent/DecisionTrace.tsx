@@ -36,7 +36,7 @@ export const DecisionTrace: React.FC<DecisionTraceProps> = ({ events, currentSte
       <div className="flex items-center justify-between mb-4">
         <div>
           <h2 className="text-lg font-bold text-slate-900 dark:text-white">Agent Decision Trace</h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">Structured audit feed & execution step telemetry</p>
+          <p className="text-xs text-slate-600 dark:text-slate-400">Structured audit feed & execution step telemetry</p>
         </div>
         <div className="flex items-center gap-2">
           <span className="text-xs font-mono px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 font-semibold border border-indigo-200 dark:border-indigo-800">

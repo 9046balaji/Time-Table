@@ -4,11 +4,8 @@ import React, { useState, useMemo } from 'react';
 import {
   Search,
   Building2,
-  SlidersHorizontal,
   ChevronDown,
-  Layers,
   Cpu,
-  Users,
   Check,
 } from 'lucide-react';
 import { RoomEntity } from './types';
@@ -32,8 +29,16 @@ export function RoomSearchSelect({
 }: RoomSearchSelectProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [buildingFilter, setBuildingFilter] = useState<'ALL' | 'NB' | 'AF'>('ALL');
+  const [buildingFilter, setBuildingFilter] = useState<string>('ALL');
   const [sortBy, setSortBy] = useState<'code' | 'capacity_desc' | 'capacity_asc'>('code');
+
+  const buildingOptions = useMemo(
+    () =>
+      Array.from(
+        new Set(rooms.map((r) => String(r.building || '').trim()).filter((b) => b && b !== 'Unspecified'))
+      ).sort((a, b) => a.localeCompare(b)),
+    [rooms]
+  );
 
   // Filter & sort rooms
   const filteredRooms = useMemo(() => {
@@ -42,13 +47,13 @@ export function RoomSearchSelect({
         // Type filter
         const type = (r.room_type || '').toLowerCase();
         const code = r.code.toUpperCase();
+        const isGpu = type.includes('gpu') || Boolean((r as { gpu_capable?: boolean }).gpu_capable);
         if (filterType === 'classroom' && !type.includes('classroom')) return false;
-        if (filterType === 'gpu' && !code.includes('AFTF') && !type.includes('gpu')) return false;
-        if (filterType === 'lab' && !type.includes('lab') && !code.includes('AFTF')) return false;
+        if (filterType === 'gpu' && !isGpu) return false;
+        if (filterType === 'lab' && !type.includes('lab') && !isGpu) return false;
 
         // Building filter
-        if (buildingFilter === 'NB' && code.includes('AFTF')) return false;
-        if (buildingFilter === 'AF' && !code.includes('AFTF')) return false;
+        if (buildingFilter !== 'ALL' && String(r.building || '').trim() !== buildingFilter) return false;
 
         // Search Query
         if (searchQuery.trim()) {
@@ -75,15 +80,16 @@ export function RoomSearchSelect({
   const selectedRoom = useMemo(() => {
     return rooms.find((r) => r.code === selectedRoomCode) || {
       code: selectedRoomCode,
-      capacity: 70,
-      building: selectedRoomCode.includes('AFTF') ? 'Applied Facilities' : 'New Block',
-      room_type: selectedRoomCode.includes('AFTF') ? 'GPU Lab' : 'Classroom',
+      capacity: undefined,
+      building: '',
+      room_type: '',
     };
   }, [rooms, selectedRoomCode]);
+  const selectedIsGpu = (selectedRoom.room_type || '').toLowerCase().includes('gpu') || Boolean((selectedRoom as { gpu_capable?: boolean }).gpu_capable);
 
   return (
     <div className="relative font-sans text-xs">
-      <label className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-1">
+      <label className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-400 block mb-1">
         {label}
       </label>
 
@@ -96,7 +102,7 @@ export function RoomSearchSelect({
       >
         <div className="flex items-center gap-2 min-w-0">
           <div className="p-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 shrink-0">
-            {selectedRoom.code.includes('AFTF') ? (
+            {selectedIsGpu ? (
               <Cpu className="w-3.5 h-3.5" />
             ) : (
               <Building2 className="w-3.5 h-3.5" />
@@ -105,12 +111,14 @@ export function RoomSearchSelect({
           <div className="truncate">
             <div className="font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
               <span>Room {selectedRoom.code}</span>
-              <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300">
-                {selectedRoom.capacity || 70} seats
-              </span>
+              {selectedRoom.capacity ? (
+                <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300">
+                  {selectedRoom.capacity} seats
+                </span>
+              ) : null}
             </div>
             <div className="text-[10px] text-slate-400 truncate">
-              {selectedRoom.building || (selectedRoom.code.includes('AFTF') ? 'Applied Facilities' : 'New Block')} • {selectedRoom.room_type || 'Hall'}
+              {selectedRoom.building || 'Campus'} • {selectedRoom.room_type || 'Venue'}
             </div>
           </div>
         </div>
@@ -127,36 +135,31 @@ export function RoomSearchSelect({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search room (e.g. 215, AFTF-12)..."
-              className="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-indigo-500"
+              placeholder="Search room code, building, or type..."
+              className="w-full !pl-8 !pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white placeholder:text-slate-500 outline-none focus:ring-2 focus:ring-indigo-500"
               autoFocus
             />
           </div>
 
           {/* Filter Pills & Sorting */}
           <div className="flex items-center justify-between gap-1 text-[10px] pt-1 border-t border-slate-100 dark:border-slate-800">
-            <div className="flex items-center gap-1">
-              <span className="text-slate-400 font-bold">Block:</span>
-              {(['ALL', 'NB', 'AF'] as const).map((b) => (
-                <button
-                  key={b}
-                  type="button"
-                  onClick={() => setBuildingFilter(b)}
-                  className={`px-1.5 py-0.5 rounded-md font-bold transition-all cursor-pointer ${
-                    buildingFilter === b
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200'
-                  }`}
-                >
-                  {b === 'ALL' ? 'All' : b === 'NB' ? 'New Block' : 'Applied Fac'}
-                </button>
+            <select
+              aria-label="Filter by building"
+              value={buildingFilter}
+              onChange={(e) => setBuildingFilter(e.target.value)}
+              className="bg-transparent text-[10px] font-bold text-slate-600 dark:text-slate-400 outline-none cursor-pointer max-w-[140px]"
+            >
+              <option value="ALL">All buildings</option>
+              {buildingOptions.map((b) => (
+                <option key={b} value={b}>{b}</option>
               ))}
-            </div>
+            </select>
 
             <select
+              aria-label="Sort rooms"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as any)}
-              className="bg-transparent text-[10px] font-bold text-slate-500 dark:text-slate-400 outline-none cursor-pointer"
+              className="bg-transparent text-[10px] font-bold text-slate-600 dark:text-slate-400 outline-none cursor-pointer"
             >
               <option value="code">Sort: Room #</option>
               <option value="capacity_desc">Capacity ↓</option>
@@ -195,7 +198,7 @@ export function RoomSearchSelect({
                         </span>
                       </div>
                       <div className="text-[9.5px] text-slate-400">
-                        {room.code.includes('AFTF') ? 'Applied Facilities' : 'New Block'} • {room.room_type || 'Lecture Hall'}
+                        {room.building || 'Campus'} • {room.room_type || 'Lecture Hall'}
                       </div>
                     </div>
                     {isSelected && <Check className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />}

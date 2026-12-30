@@ -18,6 +18,7 @@ import { AdvancedDiagnostics, WorkspaceHeading } from '../StudioUI';
 import { DiffView } from '../DiffView';
 import { RelocatedSlotsTable } from './RelocatedSlotsTable';
 import { getApiBaseUrl } from '@/lib/api';
+import { getSavedState, saveState } from '@/lib/persistence';
 import {
   DrillScenarioId,
   TimetableSlot,
@@ -66,11 +67,14 @@ export function EmergencyDrillsContainer({
   onNavigateToSubstituteTab,
 }: EmergencyDrillsContainerProps) {
   const [validation, setValidation] = useState<{fingerprint: string; unanimous: boolean; votes: AgentVoteRecord[]} | null>(null);
-  const [repairView, setRepairView] = useState<'table' | 'comparison'>('table');
+  const [repairView, setRepairViewState] = useState<'table' | 'comparison'>(() => getSavedState<'table' | 'comparison'>('vfstr_disrupt_repair_view', 'table', 'table'));
+  const setRepairView = (v: 'table' | 'comparison') => { setRepairViewState(v); saveState('vfstr_disrupt_repair_view', v, 'table'); };
   const [checking, setChecking] = useState(false);
   const [validationError, setValidationError] = useState('');
-  // Active preset domain in Left Column: Venues, Faculty, or Policy
-  const [presetDomain, setPresetDomain] = useState<'venues' | 'faculty' | 'policy'>('venues');
+  // Active preset domain (persisted)
+  const [presetDomain, setPresetDomainState] = useState<'venues' | 'faculty' | 'policy'>(() => getSavedState<'venues' | 'faculty' | 'policy'>('vfstr_disrupt_domain', 'venues', 'venues'));
+  const setPresetDomain = (v: 'venues' | 'faculty' | 'policy') => { setPresetDomainState(v); saveState('vfstr_disrupt_domain', v, 'venues'); };
+  const [dataError, setDataError] = useState('');
 
   // Active scenario identifier for loading state
   const [activeScenarioId, setActiveScenarioId] = useState<string | null>(null);
@@ -80,19 +84,36 @@ export function EmergencyDrillsContainer({
   const [rawFaculty, setRawFaculty] = useState<any[]>([]);
   const [rawSections, setRawSections] = useState<any[]>([]);
 
-  const [selectedClassroom, setSelectedClassroom] = useState<string>('215');
-  const [selectedGpuLab, setSelectedGpuLab] = useState<string>('AFTF-12');
+  const [selectedClassroom, setSelectedClassroom] = useState<string>('');
+  const [selectedGpuLab, setSelectedGpuLab] = useState<string>('');
   const [selectedFacultyName, setSelectedFacultyName] = useState<string>('');
-  const [selectedCohort, setSelectedCohort] = useState<string>('IV CS');
+  const [selectedCohort, setSelectedCohort] = useState<string>('');
 
   // Load live DB entities on mount
   useEffect(() => {
     const apiBase = getApiBaseUrl();
-    Promise.all([
-      authenticatedFetch(`${apiBase}/api/v1/rooms`).then((r) => r.json()).catch(() => []),
-      authenticatedFetch(`${apiBase}/api/v1/faculty`).then((r) => r.json()).catch(() => []),
-      authenticatedFetch(`${apiBase}/api/v1/sections`).then((r) => r.json()).catch(() => []),
-    ]).then(([roomsData, facData, secData]) => {
+    Promise.allSettled([
+      authenticatedFetch(`${apiBase}/api/v1/rooms`).then((r) => {
+        if (!r.ok) throw new Error(`Rooms HTTP ${r.status}`);
+        return r.json();
+      }),
+      authenticatedFetch(`${apiBase}/api/v1/faculty`).then((r) => {
+        if (!r.ok) throw new Error(`Faculty HTTP ${r.status}`);
+        return r.json();
+      }),
+      authenticatedFetch(`${apiBase}/api/v1/sections`).then((r) => {
+        if (!r.ok) throw new Error(`Sections HTTP ${r.status}`);
+        return r.json();
+      }),
+    ]).then(([roomsRes, facRes, secRes]) => {
+      const errs: string[] = [];
+      if (roomsRes.status === 'rejected') errs.push(String(roomsRes.reason?.message || 'Rooms failed to load'));
+      if (facRes.status === 'rejected') errs.push(String(facRes.reason?.message || 'Faculty failed to load'));
+      if (secRes.status === 'rejected') errs.push(String(secRes.reason?.message || 'Sections failed to load'));
+      setDataError(errs.join(' · '));
+      const roomsData = roomsRes.status === 'fulfilled' ? roomsRes.value : [];
+      const facData = facRes.status === 'fulfilled' ? facRes.value : [];
+      const secData = secRes.status === 'fulfilled' ? secRes.value : [];
       const rooms: any[] = Array.isArray(roomsData) ? roomsData : roomsData?.items || [];
       const facs: any[] = Array.isArray(facData) ? facData : facData?.items || [];
       const secs: any[] = Array.isArray(secData) ? secData : secData?.items || [];
@@ -101,25 +122,27 @@ export function EmergencyDrillsContainer({
       setRawFaculty(facs);
       setRawSections(secs);
 
-      // Smart Defaults
+      // Dynamic Defaults from live institution data
       const classrooms = rooms.filter((r) => String(r.room_type || '').toLowerCase() === 'classroom');
       if (classrooms.length > 0) {
-        setSelectedClassroom(String(classrooms[0].code || classrooms[0].room_code || '215'));
+        setSelectedClassroom(String(classrooms[0].code || classrooms[0].room_code || ''));
+      } else if (rooms.length > 0) {
+        setSelectedClassroom(String(rooms[0].code || rooms[0].room_code || ''));
       }
       const gpuRooms = rooms.filter(
-        (r) => String(r.code || '').includes('AFTF') || String(r.room_type || '').toLowerCase().includes('gpu')
+        (r) => Boolean(r.gpu_capable) || String(r.room_type || '').toLowerCase().includes('gpu') || String(r.room_type || '').toLowerCase().includes('lab')
       );
       if (gpuRooms.length > 0) {
-        setSelectedGpuLab(String(gpuRooms[0].code || gpuRooms[0].room_code || 'AFTF-12'));
+        setSelectedGpuLab(String(gpuRooms[0].code || gpuRooms[0].room_code || ''));
       }
       if (facs.length > 0) {
-        setSelectedFacultyName(String(facs[0].name || '').replace(/^[:\s\-\.]+/, '').trim());
+        setSelectedFacultyName(String(facs[0].name || '').replace(/^[:\s.-]+/, '').trim());
       }
-      const seniors = secs.filter((s) => String(s.name || '').startsWith('IV '));
+      const seniors = secs.filter((s) => Number(s.year_level) === 4);
       if (seniors.length > 0) {
-        setSelectedCohort(String(seniors[0].name || 'IV CS'));
+        setSelectedCohort(String(seniors[0].name || ''));
       } else if (secs.length > 0) {
-        setSelectedCohort(String(secs[0].name || 'II AIML-A'));
+        setSelectedCohort(String(secs[0].name || ''));
       }
     });
   }, []);
@@ -131,19 +154,19 @@ export function EmergencyDrillsContainer({
       .map((r) => {
         const code = String(r.code || r.room_code || '').trim();
         const isGpu = Boolean(r.gpu_capable) || String(r.room_type || '').toLowerCase().includes('gpu');
-        const building = String(r.block || r.building_block || (code.includes('AFTF') ? 'Applied Facilities' : 'New Block'));
-        const floor = code.startsWith('6') ? 6 : code.startsWith('2') ? 2 : code.startsWith('1') ? 1 : 3;
+        const building = String(r.block || r.building_block || 'Unspecified');
+        const floor = Number(r.floor ?? 0);
         return {
           code,
           name: r.name || `Room ${code}`,
-          room_type: r.room_type || (isGpu ? 'GPU Lab' : 'Classroom'),
-          capacity: r.capacity || (isGpu ? 60 : 70),
+          room_type: r.room_type || (isGpu ? 'GPU Lab' : 'Unspecified'),
+          capacity: Number(r.capacity ?? 0),
           building,
           floor,
           is_gpu: isGpu,
         };
       })
-      .filter((r) => r.code && r.code !== '--' && r.code !== 'None' && r.code !== 'null' && r.code !== '/AL/IL');
+      .filter((r) => r.code && r.code !== '--' && r.code !== 'None' && r.code !== 'null');
   }, [rawRooms]);
 
   const facultyEntities: FacultyEntity[] = useMemo(() => {
@@ -152,7 +175,7 @@ export function EmergencyDrillsContainer({
     }
     return rawFaculty
       .map((f, i) => {
-        const name = String(f.name || '').replace(/^[:\s\-\.]+/, '').trim();
+        const name = String(f.name || '').replace(/^[:\s.-]+/, '').trim();
         const cadre = String(f.designation || f.cadre || 'Faculty');
         const maxHours = Number(f.max_hours_per_week || f.max_weekly_hours || f.max_hours || (cadre.toLowerCase().includes('assistant') ? 16 : cadre.toLowerCase().includes('associate') ? 14 : 12));
         const assigned = new Set(originalEntries.filter(entry => {
@@ -163,7 +186,7 @@ export function EmergencyDrillsContainer({
           id: f.id || i,
           name,
           cadre,
-          department: f.department || 'ACSE',
+          department: f.department || 'General',
           weekly_hours: assigned,
           max_hours: maxHours,
           headroom: Math.max(0, maxHours - assigned),
@@ -173,21 +196,33 @@ export function EmergencyDrillsContainer({
   }, [rawFaculty, originalEntries]);
 
   const sectionEntities: SectionEntity[] = useMemo(() => {
+    const romanByLevel: Record<number, string> = { 1: 'I', 2: 'II', 3: 'III', 4: 'IV', 5: 'V' };
     return rawSections
       .map((s, i) => {
         const name = String(s.name || '').trim();
-        const year = name.startsWith('II ') ? 'II' : name.startsWith('III ') ? 'III' : 'IV';
-        const quota = year === 'II' ? 36 : year === 'III' ? 45 : 39;
+        const levelNum = Number(s.year_level ?? s.year);
+        const year = Number.isFinite(levelNum) && levelNum > 0
+          ? romanByLevel[levelNum] || String(levelNum)
+          : name.startsWith('I ') ? 'I'
+          : name.startsWith('II ') ? 'II'
+          : name.startsWith('III ') ? 'III'
+          : name.startsWith('IV ') ? 'IV'
+          : name.startsWith('V ') ? 'V'
+          : '—';
+        const scheduledCount = originalEntries.filter(
+          (e) => String(e.section || '').trim().toUpperCase() === name.toUpperCase()
+        ).length;
+        const quota = Number(s.weekly_quota || s.quota_hours || scheduledCount || 0);
         return {
           id: s.id || i,
           name,
           year,
-          student_count: s.strength || s.capacity || 0,
+          student_count: Number(s.strength || s.capacity || 0),
           quota_hours: quota,
         };
       })
       .filter((s) => s.name && s.name !== '--');
-  }, [rawSections]);
+  }, [rawSections, originalEntries]);
 
   // Handle Scenario trigger and update right view without disorienting left panel tabs
   const handleTrigger = async (
@@ -224,44 +259,48 @@ export function EmergencyDrillsContainer({
 
   return (
     <div className="space-y-3 font-sans">
-      <section className="bg-card border border-border rounded-2xl p-3 sm:p-4 shadow-sm space-y-3">
-        <WorkspaceHeading
-          title="Manage disruptions"
-          description="Choose a room, faculty member or policy scenario, then preview its repair."
-          compact
-        />
-
-        <div className="flex flex-wrap items-center justify-between gap-2 p-1 bg-muted/40 rounded-2xl border border-border">
-          <div className="flex items-center gap-1 p-1 bg-card rounded-xl border border-border shadow-2xs">
-            {([
-              { id: 'venues', label: 'Rooms & equipment', Icon: Building2 },
-              { id: 'faculty', label: 'Faculty absence', Icon: UserX },
-              { id: 'policy', label: 'Academic policies', Icon: BookOpen },
-            ] as const).map(({ id, label, Icon }) => (
-              <button
-                type="button"
-                key={id}
-                aria-pressed={presetDomain === id}
-                onClick={() => setPresetDomain(id)}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                  presetDomain === id
-                    ? 'bg-primary text-primary-foreground shadow-xs font-extrabold'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{label}</span>
-              </button>
-            ))}
-          </div>
-
-          <span className="text-[11px] font-extrabold uppercase tracking-wider px-3 py-1 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30 flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
-            Simulation · Live Timetable Protected
-          </span>
+      <div className="flex flex-wrap items-end justify-between gap-2 pb-2 border-b border-border">
+        <div>
+          <h2 className="text-base sm:text-lg font-black text-foreground tracking-tight">Manage disruptions</h2>
+          <p className="text-xs text-muted-foreground mt-0.5">Choose a room, faculty member, or policy scenario to preview its repair.</p>
         </div>
+        <span className="text-[11px] font-extrabold uppercase tracking-wider px-3 py-1 rounded-full bg-amber-500/10 text-amber-800 dark:text-amber-300 border border-amber-500/30 flex items-center gap-1.5">
+          <span className="w-1.5 h-1.5 rounded-full bg-amber-600 dark:bg-amber-400"></span>
+          Simulation · Live Timetable Protected
+        </span>
+      </div>
 
-        {presetDomain === 'venues' && (
+      <div className="flex items-center gap-1 p-1 bg-card rounded-xl border border-border shadow-2xs w-fit">
+        {([
+          { id: 'venues', label: 'Rooms & equipment', Icon: Building2 },
+          { id: 'faculty', label: 'Faculty absence', Icon: UserX },
+          { id: 'policy', label: 'Academic policies', Icon: BookOpen },
+        ] as const).map(({ id, label, Icon }) => (
+          <button
+            type="button"
+            key={id}
+            aria-pressed={presetDomain === id}
+            onClick={() => setPresetDomain(id)}
+            className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+              presetDomain === id
+                ? 'bg-primary text-primary-foreground shadow-xs font-extrabold'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <Icon className="w-3.5 h-3.5" />
+            <span>{label}</span>
+          </button>
+        ))}
+      </div>
+
+      {dataError && (
+        <div role="alert" className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs font-semibold text-red-800 dark:text-red-200 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>Some disruption data failed to load: {dataError}</span>
+        </div>
+      )}
+
+      {presetDomain === 'venues' && (
           <VenueIncidentPanel
             rooms={roomEntities}
             selectedClassroom={selectedClassroom}
@@ -297,7 +336,6 @@ export function EmergencyDrillsContainer({
             activeScenarioId={activeScenarioId}
           />
         )}
-      </section>
 
       {loading && (
         <div
@@ -329,11 +367,11 @@ export function EmergencyDrillsContainer({
                 onClick={() => setRepairView('table')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                   repairView === 'table'
-                    ? 'bg-card text-foreground shadow-2xs font-extrabold'
+                    ? 'bg-primary text-primary-foreground shadow-xs font-extrabold'
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
-                <Table className="w-3.5 h-3.5 text-primary" />
+                <Table className={`w-3.5 h-3.5 ${repairView === 'table' ? 'text-primary-foreground' : 'text-primary'}`} />
                 <span>Relocation table</span>
               </button>
               <button
@@ -342,11 +380,11 @@ export function EmergencyDrillsContainer({
                 onClick={() => setRepairView('comparison')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                   repairView === 'comparison'
-                    ? 'bg-card text-foreground shadow-2xs font-extrabold'
+                    ? 'bg-primary text-primary-foreground shadow-xs font-extrabold'
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
-                <Columns className="w-3.5 h-3.5 text-primary" />
+                <Columns className={`w-3.5 h-3.5 ${repairView === 'comparison' ? 'text-primary-foreground' : 'text-primary'}`} />
                 <span>Before / after comparison</span>
               </button>
             </div>

@@ -71,6 +71,7 @@ export function EntitySelect({
   onChange,
   disabled = false,
   compact = false,
+  grow = false,
 }: {
   label: string;
   value: string;
@@ -78,11 +79,12 @@ export function EntitySelect({
   onChange: (value: string) => void;
   disabled?: boolean;
   compact?: boolean;
+  grow?: boolean;
 }) {
   const id = useId();
   return (
-    <div className={`flex flex-col ${compact ? 'gap-1' : 'gap-1.5'} flex-1 min-w-[170px]`}>
-      <label htmlFor={id} className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">
+    <div className={`flex flex-col ${compact ? 'gap-1' : 'gap-1.5'} ${grow ? 'flex-1 min-w-[170px]' : 'w-auto min-w-[125px] max-w-[260px]'}`}>
+      <label htmlFor={id} className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground whitespace-nowrap">
         {label}
       </label>
       <select
@@ -91,7 +93,7 @@ export function EntitySelect({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         disabled={disabled}
-        className={`bg-card border border-border text-foreground rounded-xl ${compact ? 'min-h-9 px-2.5 py-1' : 'min-h-[38px] px-3 py-1.5'} text-xs font-bold shadow-2xs outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer`}
+        className={`w-full bg-card border border-border text-foreground rounded-xl ${compact ? 'min-h-9 px-2.5 py-1' : 'min-h-[38px] px-3 py-1.5'} text-xs font-bold shadow-2xs outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer`}
       >
         {!options.length && <option value="">No options available</option>}
         {options.map((option) => (

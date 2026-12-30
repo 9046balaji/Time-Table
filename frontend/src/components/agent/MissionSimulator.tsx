@@ -36,9 +36,18 @@ export const MissionSimulator: React.FC<MissionSimulatorProps> = ({ onTriggerSce
   useEffect(() => {
     const apiBase = getApiBaseUrl();
     Promise.all([
-      authenticatedFetch(`${apiBase}/api/v1/rooms`).then((r) => r.json()).catch(() => []),
-      authenticatedFetch(`${apiBase}/api/v1/faculty`).then((r) => r.json()).catch(() => []),
-      authenticatedFetch(`${apiBase}/api/v1/sections`).then((r) => r.json()).catch(() => []),
+      authenticatedFetch(`${apiBase}/api/v1/rooms`).then((r) => {
+        if (!r.ok) throw new Error(`Rooms HTTP ${r.status}`);
+        return r.json();
+      }),
+      authenticatedFetch(`${apiBase}/api/v1/faculty`).then((r) => {
+        if (!r.ok) throw new Error(`Faculty HTTP ${r.status}`);
+        return r.json();
+      }),
+      authenticatedFetch(`${apiBase}/api/v1/sections`).then((r) => {
+        if (!r.ok) throw new Error(`Sections HTTP ${r.status}`);
+        return r.json();
+      }),
     ]).then(([roomsData, facData, secData]) => {
       const rooms: any[] = Array.isArray(roomsData) ? roomsData : roomsData?.items || [];
       const facs: any[] = Array.isArray(facData) ? facData : facData?.items || [];
@@ -48,75 +57,81 @@ export const MissionSimulator: React.FC<MissionSimulatorProps> = ({ onTriggerSce
       setData({ rooms, facs, secs });
 
       const classroomRooms = rooms.filter((r) => String(r.room_type || r.type || '').toLowerCase() === 'classroom');
-      const normalRoom = classroomRooms.find((r) => String(r.code || '').includes('604')) || classroomRooms[0] || rooms[0];
-      const gpuRooms = rooms.filter((r) => String(r.code || '').includes('AFTF') || String(r.room_type || '').toLowerCase().includes('gpu'));
+      const normalRoom = classroomRooms[0] || rooms[0];
+      const gpuRooms = rooms.filter((r) => Boolean(r.gpu_capable) || String(r.room_type || '').toLowerCase().includes('gpu') || String(r.room_type || '').toLowerCase().includes('lab'));
       const gpuRoom = gpuRooms[0] || rooms[1] || rooms[0];
-      const firstFac = facs.find((f: any) => (f.name || '').toLowerCase().includes('srikantha')) || facs[0];
-      const y2 = secs.find((s) => (s.name || '').startsWith('II ')) || secs[0];
-      const y3Sections = secs.filter((s) => (s.name || '').startsWith('III '));
+      const firstFac = facs[0];
+      const y2 = secs.find((s) => Number(s.year_level) === 2) || secs[0];
+      const y3Sections = secs.filter((s) => Number(s.year_level) === 3);
       const y3A = y3Sections[0] || secs[0];
       const y3B = y3Sections[1] || y3A;
-      const y4 = secs.find((s) => (s.name || '').startsWith('IV ')) || secs[0];
+      const y4 = secs.find((s) => Number(s.year_level) === 4) || secs[0];
 
       if (normalRoom && firstFac && y2 && y3A && y4) {
         setEntities({
           classroom: normalRoom.code || normalRoom.room_code,
           gpuLab: gpuRoom?.code || gpuRoom?.room_code || normalRoom.code,
-          facultyName: (firstFac.name || '').replace(/^[:\s\-\.]+/, '').trim(),
+          facultyName: (firstFac.name || '').replace(/^[:\s.-]+/, '').trim(),
           yr2Sec: y2.name,
           yr3Secs: [y3A.name, y3B.name],
           yr4Sec: y4.name,
         });
       }
+    }).catch((err) => {
+      console.error('Failed to load mission simulator entities:', err);
     });
   }, []);
 
   // Sorted options lists
+  const rooms = data?.rooms;
+  const facs = data?.facs;
+  const secs = data?.secs;
+
   const sortedClassrooms = useMemo(() => {
-    if (!data?.rooms) return [];
+    if (!rooms) return [];
     return Array.from(
       new Set(
-        data.rooms
+        rooms
           .filter((r) => String(r.room_type || '').toLowerCase() === 'classroom')
           .map((r) => String(r.code || r.room_code || '').trim())
           .filter((code) => code && code !== '--' && code !== 'None' && code !== 'null')
       )
     ).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
-  }, [data?.rooms]);
+  }, [rooms]);
 
   const sortedLabs = useMemo(() => {
-    if (!data?.rooms) return [];
+    if (!rooms) return [];
     return Array.from(
       new Set(
-        data.rooms
-          .filter((r) => String(r.room_type || '').toLowerCase().includes('lab') || String(r.code || '').includes('AFTF'))
+        rooms
+          .filter((r) => String(r.room_type || '').toLowerCase().includes('lab') || Boolean(r.gpu_capable))
           .map((r) => String(r.code || r.room_code || '').trim())
           .filter((code) => code && code !== '--' && code !== 'None' && code !== 'null')
       )
     ).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
-  }, [data?.rooms]);
+  }, [rooms]);
 
   const sortedFaculty = useMemo(() => {
-    if (!data?.facs) return [];
+    if (!facs) return [];
     return Array.from(
       new Set(
-        data.facs
-          .map((f) => String(f.name || '').replace(/^[:\s\-\.]+/, '').trim())
+        facs
+          .map((f) => String(f.name || '').replace(/^[:\s.-]+/, '').trim())
           .filter((name) => name && name !== '--' && name !== 'None')
       )
     ).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
-  }, [data?.facs]);
+  }, [facs]);
 
   const sortedSections = useMemo(() => {
-    if (!data?.secs) return [];
+    if (!secs) return [];
     return Array.from(
       new Set(
-        data.secs
+        secs
           .map((s) => String(s.name || '').trim())
           .filter((name) => name && name !== '--')
       )
     ).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
-  }, [data?.secs]);
+  }, [secs]);
 
   const handleSimulate = async (scId: string, target?: string, sections?: string[]) => {
     setActiveScenarioId(scId);
@@ -263,7 +278,7 @@ export const MissionSimulator: React.FC<MissionSimulatorProps> = ({ onTriggerSce
                     <ChevronDown className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 w-3 h-3 text-slate-400" />
                   </div>
                 ) : (
-                  <div className="h-6 px-1.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10px] text-slate-500 font-medium flex items-center justify-between">
+                  <div className="h-6 px-1.5 rounded-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10px] text-slate-600 font-medium flex items-center justify-between">
                     <span>Institutional</span>
                     <ShieldCheck className="w-3 h-3 text-purple-500" />
                   </div>

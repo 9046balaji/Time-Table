@@ -27,7 +27,7 @@ export const ContainerFleetGrid: React.FC<ContainerFleetGridProps> = ({ containe
             <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
               Docker Container Fleet Status & Live Resource Meters
             </h3>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-slate-600">
               {containers.length > 0
                 ? `${containers.length} service${containers.length === 1 ? '' : 's'} monitored in infrastructure network`
                 : 'Awaiting container telemetry probe'}
@@ -35,7 +35,7 @@ export const ContainerFleetGrid: React.FC<ContainerFleetGridProps> = ({ containe
           </div>
         </div>
         {containers.length === 0 ? (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-500">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-600">
             No Containers Detected
           </span>
         ) : allHealthy ? (
@@ -50,7 +50,7 @@ export const ContainerFleetGrid: React.FC<ContainerFleetGridProps> = ({ containe
       </div>
 
       {containers.length === 0 ? (
-        <div className="py-6 text-center text-xs text-slate-400 bg-slate-50 dark:bg-slate-800/30 rounded-xl border border-dashed border-slate-200 dark:border-slate-800">
+        <div className="py-6 text-center text-xs text-slate-600 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/30 rounded-xl border border-dashed border-slate-200 dark:border-slate-800">
           No active Docker container telemetry reported by the daemon.
         </div>
       ) : (
@@ -81,7 +81,13 @@ export const ContainerFleetGrid: React.FC<ContainerFleetGridProps> = ({ containe
                 <div className="p-1.5 bg-white dark:bg-slate-900 rounded-lg shadow-2xs">
                   {icon}
                 </div>
-                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                  ['healthy', 'running'].includes((c.status || '').toLowerCase())
+                    ? 'bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300'
+                    : (c.status || '').toLowerCase() === 'unknown'
+                      ? 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                      : 'bg-amber-100 dark:bg-amber-950/80 text-amber-700 dark:text-amber-300'
+                }`}>
                   ● {c.status}
                 </span>
               </div>
@@ -90,37 +96,45 @@ export const ContainerFleetGrid: React.FC<ContainerFleetGridProps> = ({ containe
                 <div className="font-mono font-black text-xs text-slate-900 dark:text-white truncate">
                   {c.name}
                 </div>
-                <div className="text-[10px] text-slate-500 font-medium truncate">
+                <div className="text-[10px] text-slate-600 font-medium truncate">
                   {c.role}
                 </div>
               </div>
 
               <div className="space-y-1.5 pt-1 border-t border-slate-200 dark:border-slate-700/60">
                 <div className="flex justify-between text-[10px]">
-                  <span className="text-slate-400 font-medium">CPU</span>
-                  <span className="font-bold text-slate-700 dark:text-slate-300">{c.cpu}%</span>
+                  <span className="text-slate-600 dark:text-slate-400 font-medium">CPU</span>
+                  <span className="font-bold text-slate-700 dark:text-slate-300">
+                    {typeof c.cpu === 'number' ? `${c.cpu}%` : '—'}
+                  </span>
                 </div>
-                <div className="w-full bg-slate-200 dark:bg-slate-700 rounded-full h-1 overflow-hidden">
-                  <div
-                    className="bg-blue-600 h-full rounded-full transition-all duration-500"
-                    style={{ width: `${Math.min(c.cpu * 4, 100)}%` }}
-                  />
-                </div>
+                {typeof c.cpu === 'number' && (
+                  <div className="w-full bg-slate-200 dark:bg-slate-700 rounded-full h-1 overflow-hidden">
+                    <div
+                      className="bg-blue-600 h-full rounded-full transition-all duration-500"
+                      style={{ width: `${Math.min(c.cpu * 4, 100)}%` }}
+                    />
+                  </div>
+                )}
 
                 <div className="flex justify-between text-[10px]">
-                  <span className="text-slate-400 font-medium">Memory</span>
-                  <span className="font-bold text-slate-700 dark:text-slate-300">{c.mem_mb} MB</span>
+                  <span className="text-slate-600 dark:text-slate-400 font-medium">Memory</span>
+                  <span className="font-bold text-slate-700 dark:text-slate-300">
+                    {typeof c.mem_mb === 'number' ? `${c.mem_mb} MB` : '—'}
+                  </span>
                 </div>
-                <div className="w-full bg-slate-200 dark:bg-slate-700 rounded-full h-1 overflow-hidden">
-                  <div
-                    className="bg-purple-600 h-full rounded-full transition-all duration-500"
-                    style={{ width: `${Math.min((c.mem_mb / 256) * 100, 100)}%` }}
-                  />
-                </div>
+                {typeof c.mem_mb === 'number' && (
+                  <div className="w-full bg-slate-200 dark:bg-slate-700 rounded-full h-1 overflow-hidden">
+                    <div
+                      className="bg-purple-600 h-full rounded-full transition-all duration-500"
+                      style={{ width: `${Math.min((c.mem_mb / 256) * 100, 100)}%` }}
+                    />
+                  </div>
+                )}
               </div>
 
-              <div className="text-[9px] font-mono text-slate-400 pt-0.5">
-                {c.uptime}
+              <div className="text-[9px] font-mono text-slate-600 dark:text-slate-400 pt-0.5">
+                {c.uptime || 'Not directly probed'}
               </div>
             </div>
           );

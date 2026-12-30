@@ -3,21 +3,17 @@ import { authenticatedFetch, getAuthToken } from '@/lib/auth';
 
 import { useEffect, useState, useCallback } from 'react';
 import { useSearchParams } from 'next/navigation';
-import Link from 'next/link';
 import '@/components/agent/studio.css';
 import {
-  Activity, AlertTriangle, CheckCircle2, ShieldCheck, RotateCcw,
-  Bot, Zap, UserCheck, Calendar, Radio, Compass,
-  Cpu, Database, Users, Workflow, ChevronUp, X, AlertCircle
+  AlertTriangle, ShieldCheck, RotateCcw,
+  Zap, UserCheck, Calendar, ClipboardList, Radio, Compass,
+  Cpu, Users, Workflow, X, AlertCircle
 } from 'lucide-react';
-import { getApiBaseUrl, getWsBaseUrl } from '@/lib/api';
+import { getApiBaseUrl, getWsBaseUrl, timetableApi } from '@/lib/api';
 import { getSavedState, saveState, saveActiveVersion, getActiveVersion } from '@/lib/persistence';
-import { sortVersionsByOrder, pickDefaultVersion } from '@/lib/versionSort';
+import { selectAgentTimetableVersion } from './versionSelection';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
-import { DecisionTrace } from '@/components/agent/DecisionTrace';
-import { MissionSimulator } from '@/components/agent/MissionSimulator';
 import { EmergencyDrillsContainer } from '@/components/agent/drills/EmergencyDrillsContainer';
-import { DiffView } from '@/components/agent/DiffView';
 import { MultiAgentSynthesisWorkspace } from '@/components/agent/MultiAgentSynthesisWorkspace';
 import { SubstituteDispatcherPanel } from '@/components/agent/SubstituteDispatcherPanel';
 import { ExamSchedulerPanel } from '@/components/agent/ExamSchedulerPanel';
@@ -51,11 +47,9 @@ type AgentSession = {
 export default function AgentConsolePage() {
   type AgentWorkspaceTab = 'synthesis' | 'simulation' | 'substitute' | 'exam' | 'pareto';
   const [activeTab, setActiveTabState] = useState<AgentWorkspaceTab>('synthesis');
-  const [isClient, setIsClient] = useState(false);
   const searchParams = useSearchParams();
 
   useEffect(() => {
-    setIsClient(true);
     // URL param takes priority over localStorage — allows deep-linking from notifications
     const tabParam = searchParams.get('tab') as AgentWorkspaceTab | null;
     const validTabs: AgentWorkspaceTab[] = ['synthesis', 'simulation', 'substitute', 'exam', 'pareto'];
@@ -73,12 +67,16 @@ export default function AgentConsolePage() {
   const [isRollbackModalOpen, setIsRollbackModalOpen] = useState(false);
   const [session, setSession] = useState<AgentSession | null>(null);
   const [activeVersionId, setActiveVersionId] = useState<number | undefined>(undefined);
+  const [activeVersionLabel, setActiveVersionLabel] = useState<string>('');
   const [qualityDraft, setQualityDraft] = useState<{ versionId: number; entries: TimetableSlot[] } | null>(null);
   const [appliedDirective, setAppliedDirective] = useState<string>('');
   const [originalEntries, setOriginalEntries] = useState<any[]>([]);
   const [repairedEntries, setRepairedEntries] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [versionLoadFailed, setVersionLoadFailed] = useState(false);
+  const [timetableLoadFailed, setTimetableLoadFailed] = useState(false);
+  const [timetableRetryKey, setTimetableRetryKey] = useState(0);
 
   const topologyModalRef = useFocusTrap<HTMLDivElement>({
     isOpen: showAgentTopology,
@@ -90,6 +88,28 @@ export default function AgentConsolePage() {
   });
 
   const apiBase = getApiBaseUrl();
+
+  const loadAvailableVersion = useCallback(async () => {
+    setTimetableLoadFailed(false);
+    let payload: unknown;
+    try {
+      const response = await timetableApi.getVersions();
+      payload = response.data;
+    } catch {
+      throw new Error('Timetable versions could not be loaded. Check access or connectivity, then retry.');
+    }
+    const selected = selectAgentTimetableVersion(payload, getActiveVersion());
+    if (!selected) {
+      setActiveVersionId(undefined);
+      setActiveVersionLabel('');
+      throw new Error('No timetable versions are saved for this institution yet. Create a timetable version, then retry.');
+    }
+
+    setActiveVersionId(selected.id);
+    const label = selected.version_label || `V#${selected.id}`;
+    setActiveVersionLabel(label);
+    saveActiveVersion(selected.id, 'version_id', label, selected.created_at_ist || undefined);
+  }, [apiBase]);
 
   const loadSession = useCallback(async (sessionId?: number) => {
     if (sessionId) {
@@ -107,12 +127,13 @@ export default function AgentConsolePage() {
 
   const createSession = useCallback(async () => {
     setLoading(true);
+    setError(null);
     // The version list is independent of session creation. Start it alongside
     // the session request so Agent Studio startup does not pay both latencies
     // in sequence.
-    const versionsPromise = authenticatedFetch(`${apiBase}/api/v1/timetable/versions`)
-      .then(async (response) => response.ok ? await response.json() : null)
-      .catch(() => null);
+    const versionsPromise = loadAvailableVersion()
+      .then(() => null)
+      .catch((versionError) => versionError instanceof Error ? versionError.message : 'Timetable versions could not be loaded.');
     try {
       const res = await authenticatedFetch(`${apiBase}/api/v1/agent/sessions`, {
         method: 'POST',
@@ -128,20 +149,9 @@ export default function AgentConsolePage() {
       const sessionData = await res.json();
       setSession(sessionData);
       setRepairedEntries([]);
-      setError(null);
-
-      // Dynamically resolve active version from DB (prefer full institutional schedule with all sections)
-      try {
-        const vList = await versionsPromise;
-        if (Array.isArray(vList) && vList.length > 0) {
-          const sortedVList = sortVersionsByOrder(vList);
-          const savedVer = getActiveVersion();
-          const matched = savedVer ? sortedVList.find((v: any) => String(v.id) === String(savedVer)) : null;
-          const cur = matched || pickDefaultVersion(sortedVList) || sortedVList[0];
-          setActiveVersionId(cur.id);
-          saveActiveVersion(cur.id, 'version_id', cur.version_label || `V#${cur.id}`, cur.created_at_ist || undefined);
-        }
-      } catch { }
+      const versionError = await versionsPromise;
+      setVersionLoadFailed(Boolean(versionError));
+      setError(versionError);
 
       return sessionData;
     } catch (err) {
@@ -149,7 +159,7 @@ export default function AgentConsolePage() {
     } finally {
       setLoading(false);
     }
-  }, [apiBase]);
+  }, [apiBase, loadAvailableVersion]);
 
   const triggerScenario = async (scenarioType: string, targetCode?: string, affectedSections?: string[], extra?: Record<string, unknown>) => {
     setLoading(true);
@@ -292,14 +302,49 @@ export default function AgentConsolePage() {
   }, [createSession]);
 
   useEffect(() => {
-    if (!activeVersionId) return;
-    const controller = new AbortController();
-    authenticatedFetch(`${apiBase}/api/v1/timetable?version_id=${activeVersionId}&section_name=ALL`, { signal: controller.signal })
-      .then(response => { if (!response.ok) throw new Error('Could not load the selected timetable.'); return response.json(); })
-      .then(data => { if (!controller.signal.aborted) setOriginalEntries(data.entries || []); })
-      .catch(error => { if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'Could not load timetable.'); });
-    return () => controller.abort();
-  }, [activeVersionId, apiBase]);
+    if (!activeVersionId) {
+      setOriginalEntries([]);
+      return;
+    }
+    let cancelled = false;
+    timetableApi.getTimetable(activeVersionId, 'ALL')
+      .then(res => {
+        const data = res.data;
+        if (!data || typeof data !== 'object' || !Array.isArray(data.entries)) {
+          throw new Error('The selected timetable response has an unexpected format.');
+        }
+        if (!cancelled) {
+          setOriginalEntries(data.entries);
+          setTimetableLoadFailed(false);
+          setError(null);
+        }
+      })
+      .catch(loadError => {
+        if (!cancelled) {
+          setTimetableLoadFailed(true);
+          setError(loadError instanceof Error ? loadError.message : 'Could not load timetable.');
+        }
+      });
+    return () => { cancelled = true; };
+  }, [activeVersionId, apiBase, timetableRetryKey]);
+
+  const retryDataLoading = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      if (versionLoadFailed) {
+        await loadAvailableVersion();
+        setVersionLoadFailed(false);
+      } else if (activeVersionId) {
+        setTimetableRetryKey((current) => current + 1);
+      }
+    } catch (loadError) {
+      setVersionLoadFailed(true);
+      setError(loadError instanceof Error ? loadError.message : 'Timetable data could not be loaded.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (!session?.id) return;
@@ -312,8 +357,16 @@ export default function AgentConsolePage() {
       socket.onmessage = (evt) => {
         try {
           const data = JSON.parse(evt.data);
+          window.dispatchEvent(
+            new CustomEvent('vfstr-agent-stream-message', {
+              detail: { sessionId: session.id, message: data },
+            }),
+          );
           if (data.type === 'AGENT_EVENT' || data.type === 'SESSION_UPDATE') {
-            loadSession(session.id).catch(() => { });
+            loadSession(session.id).catch((err) => {
+              console.warn('Failed to refresh agent session from stream:', err);
+              setError(err instanceof Error ? err.message : 'Unable to refresh agent session state.');
+            });
           }
         } catch { }
       };
@@ -378,7 +431,7 @@ export default function AgentConsolePage() {
                   <h2 id="topology-modal-title" className="text-sm font-bold text-slate-900 dark:text-white">
                     Multi-Agent Society Topology &amp; Microservices
                   </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
                     High-assurance neuro-symbolic arbitration network operating under Model Context Protocol.
                   </p>
                 </div>
@@ -386,7 +439,7 @@ export default function AgentConsolePage() {
               <button
                 type="button"
                 onClick={() => setShowAgentTopology(false)}
-                className="text-xs text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white font-bold cursor-pointer p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                className="text-xs text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white font-bold cursor-pointer p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
                 ✕ Close
               </button>
@@ -398,7 +451,7 @@ export default function AgentConsolePage() {
                   Icon: Radio,
                   title: '1. Monitoring & Telemetry',
                   items: [
-                    { name: 'Room & Venue Sizing', tag: 'IoT', desc: 'Monitors capacity & ensures sufficient seats via Kalman sensor filter.' },
+                    { name: 'Room & Venue Sizing', tag: 'Campus', desc: 'Monitors capacity & ensures sufficient seats for assigned sections.' },
                     { name: 'Substitute Dispatcher', tag: 'WhatsApp', desc: 'Detects leave & dispatches replacement invitations.' },
                   ],
                 },
@@ -407,9 +460,9 @@ export default function AgentConsolePage() {
                   Icon: Users,
                   title: '2. Academic Constraints',
                   items: [
-                    { name: 'Curriculum Quotas', tag: 'HC-12', desc: 'Enforces weekly quotas: Yr2 36h, Yr3 45h, Yr4 39h.' },
-                    { name: 'Faculty Workload', tag: 'AICTE', desc: 'Audits weekly rank caps & prevents >5h daily fatigue.' },
-                    { name: 'Venue Block Locality', tag: 'Campus', desc: 'Enforces GPU suitability & minimizes New Block transit.' },
+                    { name: 'Curriculum Quotas', tag: 'HC-12', desc: 'Enforces configured weekly section quotas and protected periods.' },
+                    { name: 'Faculty Workload', tag: 'Policy', desc: 'Audits configured rank caps and daily teaching limits.' },
+                    { name: 'Venue Block Locality', tag: 'Campus', desc: 'Checks room suitability, capacity, and building locality.' },
                   ],
                 },
                 {
@@ -417,8 +470,8 @@ export default function AgentConsolePage() {
                   Icon: Cpu,
                   title: '3. Arbitration & Consensus',
                   items: [
-                    { name: 'Master Arbiter', tag: 'Laya 421M', desc: 'Sub-35ms neuro-symbolic triage for root-cause conflicts.' },
-                    { name: 'Consensus Engine', tag: 'Multisig', desc: 'Coordinates Architect, Solver, and Validator votes.' },
+                    { name: 'Master Arbiter', tag: 'Triage', desc: 'Coordinates conflict triage and root-cause diagnostics.' },
+                    { name: 'Consensus Engine', tag: 'Multisig', desc: 'Collects hard-gate and advisory votes from all seven agents.' },
                     { name: 'LNS Local Repair', tag: 'CP-SAT', desc: 'Bounded CP-SAT solver for minimal-disruption fixes.' },
                   ],
                 },
@@ -427,8 +480,8 @@ export default function AgentConsolePage() {
                   Icon: ShieldCheck,
                   title: '4. Mathematical Gatekeeper',
                   items: [
-                    { name: 'Zero-Clash Validator', tag: 'Gate', desc: 'Evaluates 1,000 slots: exactly 0 room and teacher overlaps.' },
-                    { name: 'High-Assurance Writer', tag: 'Locks', desc: 'Deadlock-free canonical ascending ID transactional commits.' },
+                    { name: 'Zero-Clash Validator', tag: 'Gate', desc: 'Checks all schedule entries for room, faculty, and cohort overlaps.' },
+                    { name: 'High-Assurance Writer', tag: 'Locks', desc: 'Transactional commits with ascending ID lock ordering.' },
                     { name: 'MCP Tool Gateway', tag: 'JSON-RPC', desc: 'Standardized Model Context Protocol execution interfaces.' },
                   ],
                 },
@@ -456,7 +509,7 @@ export default function AgentConsolePage() {
                           {tag}
                         </span>
                       </div>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
                         {desc}
                       </p>
                     </div>
@@ -478,14 +531,21 @@ export default function AgentConsolePage() {
             <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
             <span className="font-medium">{error}</span>
           </div>
-          <button
-            type="button"
-            onClick={() => setError(null)}
-            aria-label="Dismiss error notification"
-            className="text-red-500 hover:text-red-700 dark:hover:text-red-300 font-bold cursor-pointer p-1 rounded-md hover:bg-red-100/60"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            {(versionLoadFailed || timetableLoadFailed) && (
+              <button type="button" onClick={() => void retryDataLoading()} disabled={loading} className="rounded-md border border-red-300 px-2 py-1 font-semibold hover:bg-red-100 disabled:opacity-50">
+                {loading ? 'Retrying…' : 'Retry loading'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setError(null)}
+              aria-label="Dismiss error notification"
+              className="text-red-500 hover:text-red-700 dark:hover:text-red-300 font-bold cursor-pointer p-1 rounded-md hover:bg-red-100/60"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -511,7 +571,7 @@ export default function AgentConsolePage() {
           { id: 'synthesis', label: 'Timetable Builder', Icon: Calendar },
           { id: 'simulation', label: 'Disruptions', Icon: Zap },
           { id: 'substitute', label: 'Substitutes', Icon: UserCheck },
-          { id: 'exam', label: 'Exams', Icon: Calendar },
+          { id: 'exam', label: 'Exams', Icon: ClipboardList },
           { id: 'pareto', label: 'Quality', Icon: Compass },
         ] as const).map(({ id, label, Icon }) => {
           const isSelected = activeTab === id;
@@ -525,11 +585,11 @@ export default function AgentConsolePage() {
               tabIndex={isSelected ? 0 : -1}
               onClick={() => setActiveTab(id)}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer shrink-0 ${isSelected
-                  ? 'bg-card text-foreground shadow-xs border border-border font-extrabold'
-                  : 'text-muted-foreground hover:text-foreground hover:bg-card/50 border border-transparent'
+                  ? 'bg-primary text-primary-foreground shadow-xs border border-primary font-extrabold'
+                  : 'text-muted-foreground hover:text-foreground hover:bg-card border border-transparent'
                 }`}
             >
-              <Icon size={15} className={isSelected ? 'text-primary' : 'text-muted-foreground'} aria-hidden="true" />
+              <Icon size={15} className={isSelected ? 'text-primary-foreground' : 'text-muted-foreground'} aria-hidden="true" />
               <span>{label}</span>
             </button>
           );
@@ -545,7 +605,7 @@ export default function AgentConsolePage() {
             sessionId={session?.id}
             initialDirective={appliedDirective}
             initialEntries={qualityDraft?.versionId === activeVersionId ? qualityDraft?.entries : undefined}
-            onVersionChange={id => { setActiveVersionId(id); saveActiveVersion(id); }}
+            onVersionChange={id => { if (id !== activeVersionId) setActiveVersionLabel(''); setActiveVersionId(id); saveActiveVersion(id); }}
           />
         )}
 
@@ -580,6 +640,7 @@ export default function AgentConsolePage() {
         {activeTab === 'pareto' && (
           <div className="studio-stack"><ParetoExplorerPanel
             versionId={activeVersionId}
+            versionLabel={activeVersionLabel}
             onReviewCandidate={entries => { if (activeVersionId) setQualityDraft({ versionId: activeVersionId, entries }); setActiveTab('synthesis'); }}
             onApplyProfile={(profileId, profileName) => {
               setAppliedDirective(`Optimize schedule emphasizing ${profileName} profile (Focus ID: ${profileId})`);
@@ -606,7 +667,7 @@ export default function AgentConsolePage() {
                 <h3 id="rollback-title" className="text-base font-bold text-slate-900 dark:text-white">
                   Confirm Schedule Rollback?
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                   This will revert the active session back to the pre-disruption snapshot. Any unsaved multi-agent repairs and slot relocations will be discarded.
                 </p>
               </div>

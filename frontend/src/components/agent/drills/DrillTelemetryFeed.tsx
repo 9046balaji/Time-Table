@@ -1,19 +1,7 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import {
-  Radio,
-  Cpu,
-  Layers,
-  Search,
-  Filter,
-  CheckCircle2,
-  Clock,
-  ShieldCheck,
-  Pause,
-  Play,
-  Download,
-} from 'lucide-react';
+import { Search } from 'lucide-react';
 import { DecisionTrace, DecisionTraceEvent } from '../DecisionTrace';
 
 interface DrillTelemetryFeedProps {
@@ -27,7 +15,6 @@ export function DrillTelemetryFeed({
 }: DrillTelemetryFeedProps) {
   const [searchLog, setSearchLog] = useState('');
   const [filterType, setFilterType] = useState<'ALL' | 'DECISION' | 'SOLVER' | 'AUDIT'>('ALL');
-  const [isPaused, setIsPaused] = useState(false);
 
   const filteredEvents = useMemo(() => {
     return events.filter((e) => {
@@ -53,7 +40,7 @@ export function DrillTelemetryFeed({
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs flex items-center justify-between">
           <div>
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
               System 1 Engine
             </div>
             <div className="font-extrabold text-indigo-600 dark:text-indigo-400 font-mono text-sm mt-0.5">
@@ -67,7 +54,7 @@ export function DrillTelemetryFeed({
 
         <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs flex items-center justify-between">
           <div>
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
               Bounded CP-SAT LNS
             </div>
             <div className="font-extrabold text-slate-900 dark:text-white font-mono text-sm mt-0.5">
@@ -81,7 +68,7 @@ export function DrillTelemetryFeed({
 
         <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs flex items-center justify-between">
           <div>
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
               Database Concurrency
             </div>
             <div className="font-extrabold text-emerald-600 dark:text-emerald-400 font-mono text-sm mt-0.5">

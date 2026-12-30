@@ -180,8 +180,7 @@
   letter-spacing: 0.04em;
 }
 
-.studio input:not([type='checkbox']):not([type='radio']),
-.studio select {
+:where(.studio input:not([type='checkbox']):not([type='radio']), .studio select) {
   background: var(--color-card);
   color: var(--color-text-primary);
   border: 1px solid var(--color-border);
@@ -196,8 +195,7 @@
   transition: border-color 150ms ease, box-shadow 150ms ease;
 }
 
-.studio input:not([type='checkbox']):not([type='radio']):focus,
-.studio select:focus {
+:where(.studio input:not([type='checkbox']):not([type='radio']), .studio select):focus {
   border-color: var(--color-primary);
   box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
 }
