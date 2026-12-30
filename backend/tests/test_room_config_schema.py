@@ -14,11 +14,33 @@ from app.services.configure_service import ConfigureService
 pytestmark = pytest.mark.no_db
 
 
+def _room_payload(schema, **overrides):
+    values = {
+        "code": "TEST",
+        "room_type": "classroom",
+        "capacity": 60,
+        "block": "North Wing",
+    }
+    values.update(overrides)
+    return schema(**values)
+
+
+@pytest.mark.parametrize("schema", [RoomCreate, ApiRoomCreate])
+@pytest.mark.parametrize("field", ["room_type", "capacity", "block"])
+def test_room_create_requires_institution_venue_configuration(schema, field):
+    values = {"code": "TEST", "room_type": "classroom", "capacity": 60, "block": "North Wing"}
+    values.pop(field)
+
+    with pytest.raises(ValidationError):
+        schema(**values)
+
+
 def test_room_create_normalizes_identity_and_aliases():
     room = RoomCreate(
         code=" nb607 ",
         room_type="PROJECT_ROOM",
         capacity=250,
+        block="North Wing",
         aliases=[" 607 ", "nb-607"],
     )
 
@@ -27,10 +49,17 @@ def test_room_create_normalizes_identity_and_aliases():
     assert room.aliases == ["607", "NB-607"]
 
 
+@pytest.mark.parametrize("schema", [RoomCreate, ApiRoomCreate])
+def test_room_create_does_not_assume_floor_or_department(schema):
+    room = _room_payload(schema)
+    assert room.floor is None
+    assert room.dept_id is None
+
+
 @pytest.mark.parametrize("capacity", [0, 5001])
 def test_room_capacity_is_consistent_for_create_and_update(capacity):
     with pytest.raises(ValidationError):
-        RoomCreate(code="TEST", capacity=capacity)
+        _room_payload(RoomCreate, capacity=capacity)
     with pytest.raises(ValidationError):
         RoomUpdate(capacity=capacity)
 
@@ -60,7 +89,7 @@ def test_room_responses_preserve_unclassified_imported_rooms(schema):
 @pytest.mark.parametrize("schema", [RoomCreate, RoomUpdate, ApiRoomCreate, ApiRoomUpdate])
 def test_room_write_schemas_keep_unclassified_type_rejected(schema):
     with pytest.raises(ValidationError):
-        schema(code="N-110", room_type="unspecified")
+        _room_payload(schema, code="N-110", room_type="unspecified")
 
 
 def test_configure_service_serializes_imported_unclassified_room():
@@ -92,11 +121,11 @@ def test_configure_service_serializes_imported_unclassified_room():
 @pytest.mark.parametrize("capacity", [0, 5001, 10000])
 def test_all_room_write_schemas_reject_out_of_range_capacity(schema, capacity):
     with pytest.raises(ValidationError):
-        schema(code="TEST", capacity=capacity)
+        _room_payload(schema, capacity=capacity)
 
 
 @pytest.mark.parametrize("schema", [RoomCreate, RoomUpdate, ApiRoomCreate, ApiRoomUpdate])
 @pytest.mark.parametrize("capacity", [1, 501, 5000])
 def test_all_room_write_schemas_accept_capacity_boundaries(schema, capacity):
-    assert schema(code="TEST", capacity=capacity).capacity == capacity
+    assert _room_payload(schema, capacity=capacity).capacity == capacity
 

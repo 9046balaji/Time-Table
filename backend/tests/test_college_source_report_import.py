@@ -20,8 +20,26 @@ from app.services.solver_calendar_inputs import load_tenant_solver_calendar_inpu
 from app.services.wizard_generation_provenance import verify_period_config_snapshot
 
 
-REPORT_PATH = Path(__file__).resolve().parents[2] / "CSE_4th_Year_Source_Only_Setup_Report.xlsx"
-APPROVAL_MAPPINGS_PATH = Path(__file__).resolve().parents[2] / "CSE4_Source_Based_Approval_Mappings.xlsx"
+import os
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _resolve_workbook_fixture(filename: str) -> Path:
+    env_dir = os.getenv("TT_CSE4_FIXTURE_DIR", "").strip()
+    if env_dir:
+        cand = Path(env_dir) / filename
+        if cand.is_file():
+            return cand
+    for base in (_REPO_ROOT, _REPO_ROOT / "unwanted"):
+        cand = base / filename
+        if cand.is_file():
+            return cand
+    return _REPO_ROOT / filename
+
+
+REPORT_PATH = _resolve_workbook_fixture("CSE_4th_Year_Source_Only_Setup_Report.xlsx")
+APPROVAL_MAPPINGS_PATH = _resolve_workbook_fixture("CSE4_Source_Based_Approval_Mappings.xlsx")
 
 
 def test_cse4_approval_mappings_report_is_complete_and_stays_pending():

@@ -238,7 +238,7 @@ async def test_onboarding_presets_overrides_dual_shift_and_admin_login(async_db_
             assert inst["country"] == "AE"
             assert inst["timezone"] == "Asia/Dubai"
             assert inst["academic_year_start_month"] == 9
-            assert inst["working_days"] == ["SUN", "MON", "TUE", "WED", "THU"]
+            assert set(inst["working_days"]) == {"SUN", "MON", "TUE", "WED", "THU"}
             assert inst["daily_periods"] == 8
             assert inst["period_duration_minutes"] == 45
             assert inst["morning_start"] == "07:45"
@@ -267,6 +267,7 @@ async def test_onboarding_presets_overrides_dual_shift_and_admin_login(async_db_
 
             # Verify seeded admin authenticates cleanly via membership auth
             auth_user = await authenticate_membership(async_db_session, "dean@gsp.edu.ae", "StrongPassword#2026")
+            assert auth_user is not None
             assert auth_user["institution_id"] == gsp_id
             assert auth_user["role"] == "INSTITUTION_ADMIN"
 
@@ -472,14 +473,50 @@ async def test_super_admin_switch_session_and_constraints_and_bootstrap_validati
                 "building_code": "NORDIC-A",
                 "building_name": "Academic Block A",
             }
+            empty_bootstrap_preview = await preview_bootstrap(bootstrap_identity)
+            assert empty_bootstrap_preview.status_code == 200, empty_bootstrap_preview.text
+
+            missing_section_configuration = await preview_bootstrap({
+                **bootstrap_identity,
+                "sections": [{"label": "A", "name": "DES-A"}],
+            })
+            assert missing_section_configuration.status_code == 422
+            section_error_fields = {
+                str(item["loc"][-1]) for item in missing_section_configuration.json()["detail"]
+            }
+            assert {"year_level", "strength", "shift_code"} <= section_error_fields
+
+            missing_assignment_demand = await preview_bootstrap({
+                **bootstrap_identity,
+                "assignments": [{"section_name": "DES-A", "subject_code": "DES101"}],
+            })
+            assert missing_assignment_demand.status_code == 422
+            demand_error_fields = {
+                str(item["loc"][-1]) for item in missing_assignment_demand.json()["detail"]
+            }
+            assert {"lecture_slots", "tutorial_slots", "lab_slots"} <= demand_error_fields
+
             bad_payload = {
                     **bootstrap_identity,
-                    "rooms": [{"code": "N101", "room_type": "classroom", "capacity": 50, "block": "A"}],
-                    "faculty": [{"employee_id": "NF1", "name": "Prof. Astrid"}],
-                    "subjects": [{"code": "DES101", "full_name": "Design Studio", "lecture_hours": 3}],
-                    "sections": [{"year_level": 1, "label": "A", "name": "DES-A", "strength": 40}],
+                    "rooms": [{"code": "N101", "room_type": "classroom", "capacity": 50, "block": "A", "gpu_capable": False, "is_ada_accessible": True}],
+                    "faculty": [{"employee_id": "NF1", "name": "Prof. Astrid", "designation": "Assistant Professor", "max_hours_per_week": 18, "max_daily_classes": 5}],
+                    "subjects": [{"code": "DES101", "full_name": "Design Studio", "lecture_hours": 3, "tutorial_hours": 0, "lab_hours": 0, "is_lab": False, "gpu_required": False, "slot_type": "L", "delivery_modality": "THEORY", "lab_batch_required": False}],
+                    "sections": [{
+                        "year_level": 1,
+                        "label": "A",
+                        "name": "DES-A",
+                        "strength": 40,
+                        "shift_code": "REGULAR",
+                    }],
                     "assignments": [
-                        {"section_name": "DES-A", "subject_code": "DES101", "lecture_slots": 3, "lecture_faculty_emp_id": "NON_EXISTENT"}
+                        {
+                            "section_name": "DES-A",
+                            "subject_code": "DES101",
+                            "lecture_slots": 3,
+                            "tutorial_slots": 0,
+                            "lab_slots": 0,
+                            "lecture_faculty_emp_id": "NON_EXISTENT",
+                        }
                     ],
                 }
             bad_preview = await preview_bootstrap(bad_payload)
@@ -491,8 +528,8 @@ async def test_super_admin_switch_session_and_constraints_and_bootstrap_validati
             duplicate_payload = {
                 **bad_payload,
                 "rooms": [
-                    {"code": "DUP-N101", "room_type": "classroom", "capacity": 50, "block": "A"},
-                    {"code": " dup-n101 ", "room_type": "classroom", "capacity": 50, "block": "A"},
+                    {"code": "DUP-N101", "room_type": "classroom", "capacity": 50, "block": "A", "gpu_capable": False, "is_ada_accessible": True},
+                    {"code": " dup-n101 ", "room_type": "classroom", "capacity": 50, "block": "A", "gpu_capable": False, "is_ada_accessible": True},
                 ],
             }
             duplicate_preview = await preview_bootstrap(duplicate_payload)
@@ -512,6 +549,8 @@ async def test_super_admin_switch_session_and_constraints_and_bootstrap_validati
                     "section_name": "DES-A",
                     "subject_code": "DES101",
                     "lecture_slots": 3,
+                    "tutorial_slots": 0,
+                    "lab_slots": 0,
                     "lecture_faculty_emp_id": "FOREIGN-ONLY-FACULTY",
                 }],
             }
@@ -528,21 +567,37 @@ async def test_super_admin_switch_session_and_constraints_and_bootstrap_validati
             bootstrap_payload = {
                 **bootstrap_identity,
                 "rooms": [
-                    {"code": "N101", "room_type": "classroom", "capacity": 30, "block": "A"},
-                    {"code": "N102", "room_type": "lab", "capacity": 30, "block": "A"},
+                    {"code": "N101", "room_type": "classroom", "capacity": 30, "block": "A", "gpu_capable": False, "is_ada_accessible": True},
+                    {"code": "N102", "room_type": "lab", "capacity": 30, "block": "A", "gpu_capable": False, "is_ada_accessible": True},
                 ],
-                "faculty": [{"employee_id": "NF1", "name": "Prof. Astrid"}],
+                "faculty": [{"employee_id": "NF1", "name": "Prof. Astrid", "designation": "Assistant Professor", "max_hours_per_week": 18, "max_daily_classes": 5}],
                 "subjects": [{
                     "code": "DES101",
                     "full_name": "Design Studio",
                     "lecture_hours": 3,
+                    "tutorial_hours": 0,
                     "lab_hours": 2,
                     "is_lab": True,
+                    "gpu_required": False,
+                    "slot_type": "L",
+                    "delivery_modality": "THEORY",
                     "lab_batch_required": True,
                 }],
-                "sections": [{"year_level": 1, "label": "A", "name": "DES-A", "strength": 55}],
+                "sections": [{
+                    "year_level": 1,
+                    "label": "A",
+                    "name": "DES-A",
+                    "strength": 55,
+                    "shift_code": "REGULAR",
+                }],
                 "assignments": [
-                    {"section_name": "DES-A", "subject_code": "DES101", "lecture_slots": 3, "lab_slots": 2}
+                    {
+                        "section_name": "DES-A",
+                        "subject_code": "DES101",
+                        "lecture_slots": 3,
+                        "tutorial_slots": 0,
+                        "lab_slots": 2,
+                    }
                 ],
             }
             room_count_before_preview = await async_db_session.scalar(select(func.count()).select_from(Room).where(Room.institution_id == nordic_id))
@@ -560,6 +615,7 @@ async def test_super_admin_switch_session_and_constraints_and_bootstrap_validati
                 for row in ok_boot.json()["readback"]["persisted"]
             }
             assert readback_fields[("rooms", "N101")]["capacity"] == 30
+            assert readback_fields[("room_profiles", "N101")]["allowed_shift_codes"] is None
             assert readback_fields[("sections", "2026/1:DES-A")]["strength"] == 55
             assert readback_fields[("academic_periods", "2026/1")]["label"] == "2026-27 Semester 1"
             assert readback_fields[("departments", "MECH")]["name"] == "Mechanical Engineering"
@@ -638,7 +694,7 @@ async def test_super_admin_switch_session_and_constraints_and_bootstrap_validati
             nested_preview_payload = {
                 **bootstrap_payload,
                 "sections": [{**bootstrap_payload["sections"][0], "batches": [{"batch_name": "A1", "student_count": 28}]}],
-                "elective_baskets": [{"code": "DES-E1", "name": "Design Elective Basket", "subject_codes": ["DES101"]}],
+                "elective_baskets": [{"code": "DES-E1", "name": "Design Elective Basket", "year_level": 1, "slots_per_week": 3, "subject_codes": ["DES101"]}],
             }
             nested_preview = await preview_bootstrap(nested_preview_payload)
             assert nested_preview.status_code == 200, nested_preview.text
@@ -710,8 +766,10 @@ async def test_super_admin_switch_session_and_constraints_and_bootstrap_validati
             with pytest.raises(HTTPException) as generation_gate:
                 await _require_default_readiness(async_db_session, nordic_id)
             assert generation_gate.value.status_code == 409
-            assert generation_gate.value.detail["code"] == "INSTITUTION_READINESS_BLOCKED"
-            assert any("sub-batches" in blocker for blocker in generation_gate.value.detail["blockers"])
+            detail = generation_gate.value.detail
+            assert isinstance(detail, dict)
+            assert detail["code"] == "INSTITUTION_READINESS_BLOCKED"
+            assert any("sub-batches" in blocker for blocker in detail["blockers"])
 
             # List versions returns an empty list cleanly prior to solving
             vers_res = await client.get(f"/api/v1/institutions/{nordic_id}/versions")

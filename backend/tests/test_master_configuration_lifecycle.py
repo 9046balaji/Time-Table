@@ -81,9 +81,12 @@ async def test_institution_curriculum_and_reference_rename_lifecycle(async_db_se
             department = await create("departments", {"code": "TEST", "name": "Test department"})
             branch = await create("branches", {"dept_id": department["id"], "code": "TEST-AI", "name": "Test AI"})
             year = await create("academic-years", {"year": 2026, "semester": 1, "is_current": True})
-            room = await create("rooms", {"code": "T101", "dept_id": department["id"], "capacity": 60})
+            room = await create("rooms", {"code": "T101", "dept_id": department["id"], "room_type": "classroom", "capacity": 60, "block": "A"})
             course = await create("subjects", {"code": "TEST101", "full_name": "Test computing", "dept_id": department["id"]})
-            teacher = await create("faculty", {"name": "Test instructor", "dept_id": department["id"], "employee_id": "TEST-F01"})
+            teacher = await create("faculty", {
+                "name": "Test instructor", "dept_id": department["id"], "employee_id": "TEST-F01",
+                "designation": "Assistant Professor", "relief_hours": 0, "max_hours_per_week": 16, "max_daily_classes": 5,
+            })
             sections = []
             for label in ("A", "B"):
                 sections.append(await create("sections", {
@@ -182,7 +185,7 @@ async def test_institution_curriculum_and_reference_rename_lifecycle(async_db_se
             readiness = await client.get("/api/v1/configure/readiness")
             assert readiness.status_code == 200, readiness.text
             assert readiness.json()["counts"]["sections"] == 2
-            assert any(issue["code"] == "MISSING_PROTECTION" for issue in readiness.json()["issues"])
+            assert not any(issue["code"] == "MISSING_PROTECTION" for issue in readiness.json()["issues"])
             legacy = (await async_db_session.execute(select(SectionSubject).where(
                 SectionSubject.section_id == sections[0]["id"],
             ))).scalar_one()

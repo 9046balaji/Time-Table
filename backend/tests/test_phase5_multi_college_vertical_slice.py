@@ -122,22 +122,22 @@ async def _provision_college_b_via_api(client: AsyncClient) -> Dict[str, Any]:
             "building_code": "BLK-A",
             "building_name": "Block A",
             "rooms": [
-                {"code": "B101", "room_type": "classroom", "capacity": 70, "block": "BLK-A", "equipment_tags": ["PROJECTOR"], "allowed_shift_codes": ["REGULAR"]},
-                {"code": "B102", "room_type": "classroom", "capacity": 70, "block": "BLK-A", "equipment_tags": ["PROJECTOR"], "allowed_shift_codes": ["REGULAR"]},
-                {"code": "B-LAB1", "room_type": "computer_lab", "capacity": 35, "block": "BLK-A", "equipment_tags": ["FPGA", "LAB"], "allowed_shift_codes": ["REGULAR"]},
+                {"code": "B101", "room_type": "classroom", "capacity": 70, "block": "BLK-A", "gpu_capable": False, "is_ada_accessible": True, "equipment_tags": ["PROJECTOR"], "allowed_shift_codes": ["REGULAR"]},
+                {"code": "B102", "room_type": "classroom", "capacity": 70, "block": "BLK-A", "gpu_capable": False, "is_ada_accessible": True, "equipment_tags": ["PROJECTOR"], "allowed_shift_codes": ["REGULAR"]},
+                {"code": "B-LAB1", "room_type": "computer_lab", "capacity": 35, "block": "BLK-A", "gpu_capable": False, "is_ada_accessible": True, "equipment_tags": ["FPGA", "LAB"], "allowed_shift_codes": ["REGULAR"]},
             ],
             "faculty": [
-                {"employee_id": "BF1", "name": "Prof. Aarav", "max_hours_per_week": 20, "max_daily_classes": 5},
-                {"employee_id": "BF2", "name": "Prof. Diya", "max_hours_per_week": 20, "max_daily_classes": 5},
-                {"employee_id": "BF3", "name": "Prof. Kabir", "max_hours_per_week": 20, "max_daily_classes": 5},
-                {"employee_id": "BF4", "name": "Prof. Meera", "max_hours_per_week": 20, "max_daily_classes": 5},
+                {"employee_id": "BF1", "name": "Prof. Aarav", "designation": "Assistant Professor", "max_hours_per_week": 20, "max_daily_classes": 5},
+                {"employee_id": "BF2", "name": "Prof. Diya", "designation": "Assistant Professor", "max_hours_per_week": 20, "max_daily_classes": 5},
+                {"employee_id": "BF3", "name": "Prof. Kabir", "designation": "Assistant Professor", "max_hours_per_week": 20, "max_daily_classes": 5},
+                {"employee_id": "BF4", "name": "Prof. Meera", "designation": "Assistant Professor", "max_hours_per_week": 20, "max_daily_classes": 5},
             ],
             "subjects": [
-                {"code": "CS201", "full_name": "Algorithms", "lecture_hours": 3, "slot_type": "L", "delivery_modality": "THEORY"},
-                {"code": "CS202", "full_name": "Operating Systems", "lecture_hours": 3, "slot_type": "L", "delivery_modality": "THEORY"},
-                {"code": "CS301L", "full_name": "FPGA Architecture Lab", "lecture_hours": 0, "lab_hours": 2, "is_lab": True, "slot_type": "P", "delivery_modality": "LABORATORY", "required_equipment_tags": ["FPGA"], "lab_batch_required": True},
-                {"code": "PE301", "full_name": "Cloud Economics", "lecture_hours": 2, "slot_type": "L", "delivery_modality": "THEORY"},
-                {"code": "PE302", "full_name": "Edge Robotics", "lecture_hours": 2, "slot_type": "L", "delivery_modality": "THEORY"},
+                {"code": "CS201", "full_name": "Algorithms", "lecture_hours": 3, "tutorial_hours": 0, "lab_hours": 0, "is_lab": False, "gpu_required": False, "slot_type": "L", "delivery_modality": "THEORY", "lab_batch_required": False},
+                {"code": "CS202", "full_name": "Operating Systems", "lecture_hours": 3, "tutorial_hours": 0, "lab_hours": 0, "is_lab": False, "gpu_required": False, "slot_type": "L", "delivery_modality": "THEORY", "lab_batch_required": False},
+                {"code": "CS301L", "full_name": "FPGA Architecture Lab", "lecture_hours": 0, "tutorial_hours": 0, "lab_hours": 2, "is_lab": True, "gpu_required": False, "slot_type": "P", "delivery_modality": "LABORATORY", "required_equipment_tags": ["FPGA"], "lab_batch_required": True},
+                {"code": "PE301", "full_name": "Cloud Economics", "lecture_hours": 2, "tutorial_hours": 0, "lab_hours": 0, "is_lab": False, "gpu_required": False, "slot_type": "L", "delivery_modality": "THEORY", "lab_batch_required": False},
+                {"code": "PE302", "full_name": "Edge Robotics", "lecture_hours": 2, "tutorial_hours": 0, "lab_hours": 0, "is_lab": False, "gpu_required": False, "slot_type": "L", "delivery_modality": "THEORY", "lab_batch_required": False},
             ],
             "sections": [
                 {
@@ -173,11 +173,11 @@ async def _provision_college_b_via_api(client: AsyncClient) -> Dict[str, Any]:
                 }
             ],
             "assignments": [
-                {"section_name": "B-CSE-A", "subject_code": "CS201", "lecture_slots": 3, "lecture_faculty_emp_id": "BF1"},
-                {"section_name": "B-CSE-A", "subject_code": "CS301L", "lab_slots": 2, "lab_faculty_emp_id": "BF3"},
-                {"section_name": "B-CSE-A", "subject_code": "PE301", "lecture_slots": 2, "lecture_faculty_emp_id": "BF4"},
-                {"section_name": "B-CSE-B", "subject_code": "CS202", "lecture_slots": 3, "lecture_faculty_emp_id": "BF2"},
-                {"section_name": "B-CSE-B", "subject_code": "PE302", "lecture_slots": 2, "lecture_faculty_emp_id": "BF1"},
+                {"section_name": "B-CSE-A", "subject_code": "CS201", "lecture_slots": 3, "tutorial_slots": 0, "lab_slots": 0, "lecture_faculty_emp_id": "BF1"},
+                {"section_name": "B-CSE-A", "subject_code": "CS301L", "lecture_slots": 0, "tutorial_slots": 0, "lab_slots": 2, "lab_faculty_emp_id": "BF3"},
+                {"section_name": "B-CSE-A", "subject_code": "PE301", "lecture_slots": 2, "tutorial_slots": 0, "lab_slots": 0, "lecture_faculty_emp_id": "BF4"},
+                {"section_name": "B-CSE-B", "subject_code": "CS202", "lecture_slots": 3, "tutorial_slots": 0, "lab_slots": 0, "lecture_faculty_emp_id": "BF2"},
+                {"section_name": "B-CSE-B", "subject_code": "PE302", "lecture_slots": 2, "tutorial_slots": 0, "lab_slots": 0, "lecture_faculty_emp_id": "BF1"},
             ],
         }
     preview_resp = await client.post(
@@ -391,16 +391,19 @@ async def test_readiness_score_progression_and_preflight_unsat_blocker(async_db_
                         "code": "Q401",
                         "full_name": "Quantum Fabrication Lab",
                         "lecture_hours": 0,
+                        "tutorial_hours": 0,
                         "lab_hours": 2,
                         "is_lab": True,
+                        "gpu_required": False,
                         "slot_type": "P",
                         "delivery_modality": "LABORATORY",
                         "required_equipment_tags": ["QUANTUM_RIG"],
+                        "lab_batch_required": False,
                     },
                 ],
                 "assignments": [
                     *prov["bootstrap_payload"]["assignments"],
-                    {"section_name": "B-CSE-A", "subject_code": "Q401", "lab_slots": 2, "lab_faculty_emp_id": "BF1"},
+                    {"section_name": "B-CSE-A", "subject_code": "Q401", "lecture_slots": 0, "tutorial_slots": 0, "lab_slots": 2, "lab_faculty_emp_id": "BF1"},
                 ],
             }
             impossible_preview = await client.post(

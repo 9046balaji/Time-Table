@@ -120,6 +120,8 @@ async def test_delete_section_blocks_timetable_and_curriculum_cascades():
         _QueryResult(scalar_value=40),
         _QueryResult(scalar_value=0),
         _QueryResult(rows=[]),
+        _QueryResult(scalar_value=0),
+        _QueryResult(rows=[]),
     ]
     service.section_repo.delete = AsyncMock()
 
@@ -127,7 +129,7 @@ async def test_delete_section_blocks_timetable_and_curriculum_cascades():
         await service.delete_section(7)
 
     service.section_repo.delete.assert_not_awaited()
-    assert db.execute.await_count == 4
+    assert db.execute.await_count == 6
 
 
 @pytest.mark.asyncio
@@ -164,6 +166,64 @@ async def test_create_section_respects_explicit_branch_and_year():
     submitted = service.section_repo.create.await_args.args[0]
     assert submitted["branch_id"] == 2
     assert submitted["year_level"] == 4
+
+
+@pytest.mark.parametrize(
+    "missing_field",
+    ["branch_id", "year_level", "label", "name", "strength", "academic_year_id"],
+)
+def test_section_create_requires_institution_owned_identity_and_strength(missing_field):
+    from pydantic import ValidationError
+
+    payload = {
+        "branch_id": 1,
+        "year_level": 2,
+        "label": "A",
+        "name": "Year 2 Computing-A",
+        "strength": 42,
+        "academic_year_id": 3,
+    }
+    del payload[missing_field]
+
+    with pytest.raises(ValidationError):
+        SectionCreate.model_validate(payload)
+
+
+def test_section_configure_accepts_positive_institution_year_levels():
+    from app.schemas.configure import SectionResponse, SectionUpdate
+
+    payload = {
+        "branch_id": 1,
+        "year_level": 5,
+        "label": "A",
+        "name": "Year V Computing-A",
+        "strength": 42,
+        "academic_year_id": 3,
+    }
+    assert SectionCreate.model_validate(payload).year_level == 5
+    assert SectionUpdate.model_validate({"year_level": 5}).year_level == 5
+    assert SectionCreate.model_validate({**payload, "year_level": 9}).year_level == 9
+    assert SectionUpdate.model_validate({"year_level": 9}).year_level == 9
+    assert SectionCreate.model_validate({**payload, "year_level": 12, "strength": 250}).strength == 250
+    assert SectionUpdate.model_validate({"year_level": 12, "strength": 250}).strength == 250
+    assert SectionResponse.model_validate({"id": 17, **{**payload, "year_level": 12, "strength": 250}}).year_level == 12
+
+
+@pytest.mark.parametrize("field", ["name", "label"])
+def test_section_create_rejects_blank_name_and_label(field):
+    from pydantic import ValidationError
+
+    payload = {
+        "branch_id": 1,
+        "year_level": 2,
+        "label": "A",
+        "name": "Year 2 Computing-A",
+        "strength": 42,
+        "academic_year_id": 3,
+    }
+    payload[field] = "   "
+    with pytest.raises(ValidationError):
+        SectionCreate.model_validate(payload)
 
 
 @pytest.mark.asyncio
@@ -221,6 +281,7 @@ async def test_assignment_demand_above_unapproved_section_quota_can_be_saved():
         )]),
         _QueryResult(scalar_one_or_none_value=None),
     ]
+    service._effective_max_lab_consecutive = AsyncMock(return_value=2)
     db.refresh = AsyncMock(side_effect=lambda assignment: setattr(assignment, "id", 90))
     service._invalidate_entity_caches = AsyncMock()
     payload = SectionSubjectMapRequest(
@@ -270,7 +331,11 @@ async def test_assignment_update_preserves_unchanged_legacy_practical_override()
     )
     service.section_repo.get_by_id = AsyncMock(return_value=section)
     db.get.return_value = SimpleNamespace(id=21, institution_id=1)
-    db.execute.side_effect = [_QueryResult(scalar_one_or_none_value=assignment)]
+    db.execute.side_effect = [
+        _QueryResult(scalar_one_or_none_value=assignment),
+    ]
+    service._effective_max_lab_consecutive = AsyncMock(return_value=2)
+    service._validate_continuous_calendar_capacity = AsyncMock()
     service._invalidate_entity_caches = AsyncMock()
     payload = SectionSubjectMapRequest(
         section_id=7,
@@ -294,7 +359,12 @@ async def test_assignment_update_cannot_change_override_to_legacy_value():
     service.section_repo.get_by_id = AsyncMock(return_value=SimpleNamespace(year_level=2, institution_id=1))
     db.get.return_value = SimpleNamespace(id=21, institution_id=1)
     assignment = SimpleNamespace(lab_consecutive_override=2)
-    db.execute.side_effect = [_QueryResult(scalar_one_or_none_value=assignment)]
+    db.execute.side_effect = [
+        _QueryResult(scalar_value=None),
+        _QueryResult(scalar_one_or_none_value=assignment),
+    ]
+    service._effective_max_lab_consecutive = AsyncMock(return_value=2)
+    service._validate_continuous_calendar_capacity = AsyncMock()
     payload = SectionSubjectMapRequest(
         section_id=7,
         subject_id=21,
@@ -349,13 +419,15 @@ async def test_room_utilization_counts_unique_occupied_period_rows_not_session_s
     service.room_repo.count = AsyncMock(return_value=1)
     service.room_repo.find_by_filters = AsyncMock(return_value=[room])
     service._resolve_version_id = AsyncMock(return_value=46)
-    db.execute.return_value = _QueryResult(rows=[SimpleNamespace(
-        room_id=1, session_count=49, occupied_periods=46,
-    )])
+    db.execute.side_effect = [
+        _QueryResult(rows=[SimpleNamespace(room_id=1, session_count=49, occupied_periods=46)]),
+        _QueryResult(scalar_one_or_none_value=None),
+        _QueryResult(scalar_value=48),
+    ]
 
     result = await service.list_rooms(version_id=46)
 
-    query = str(db.execute.await_args.args[0])
+    query = str(db.execute.await_args_list[0].args[0])
     assert "COUNT(DISTINCT time_slot_id)" in query
     assert "SUM(COALESCE(span_periods" not in query
     assert result[0].session_count == 49
@@ -365,16 +437,17 @@ async def test_room_utilization_counts_unique_occupied_period_rows_not_session_s
 
 @pytest.mark.asyncio
 @pytest.mark.no_db
-async def test_clone_section_curriculum_copies_all_rows_atomically():
+async def test_clone_section_curriculum_copies_all_rows_without_year_based_weekly_cap():
     service, db = _service_with_db()
+    db.info = {"institution_id": 7}
     service.section_repo.get_by_id = AsyncMock(side_effect=[
         SimpleNamespace(id=1, branch_id=3, year_level=2),
         SimpleNamespace(id=2, branch_id=3, year_level=2),
     ])
     source_row = SimpleNamespace(
         subject_id=9,
-        lecture_slots_needed=3,
-        tutorial_slots_needed=1,
+        lecture_slots_needed=40,
+        tutorial_slots_needed=10,
         lab_slots_needed=0,
         lecture_faculty_id=11,
         tutorial_faculty_id=None,
@@ -391,8 +464,9 @@ async def test_clone_section_curriculum_copies_all_rows_atomically():
     ))
 
     assert result.copied_assignments == 1
-    assert result.total_slots == 4
+    assert result.total_slots == 50
     db.add_all.assert_called_once()
+    assert db.add_all.call_args.args[0][0].institution_id == 7
     db.commit.assert_awaited_once()
 
 
@@ -739,7 +813,7 @@ async def test_csv_import_commits_valid_file_as_one_batch():
 
     result = await service.import_csv_data(
         "rooms",
-        b"code,room_type,capacity,dept_id\nR101,classroom,60,1\nR102,computer_lab,40,1\n",
+        b"code,room_type,capacity,block,dept_id\nR101,classroom,60,North Block,1\nR102,computer_lab,40,North Block,1\n",
     )
 
     assert result.success is True
@@ -773,7 +847,7 @@ async def test_csv_import_reports_success_when_post_commit_cache_invalidation_fa
 @pytest.mark.asyncio
 @pytest.mark.no_db
 @pytest.mark.parametrize("entity_type,content", [
-    ("rooms", b"code,room_type,capacity,dept_id\nR101,classroom,60,1,UNDECLARED\n"),
+    ("rooms", b"code,room_type,capacity,block,dept_id\nR101,classroom,60,North Block,1,UNDECLARED\n"),
     ("assignments", b"section_id,subject_id,lecture_slots_needed,tutorial_slots_needed,lab_slots_needed\n1,2,1,0,0,UNDECLARED\n"),
 ])
 async def test_csv_import_rejects_extra_values_in_all_or_nothing_rows(entity_type, content):
@@ -809,7 +883,7 @@ async def test_csv_preview_rejects_extra_values_without_accepting_the_row():
     ]
 
     preview = await service.preview_csv_data(
-        "rooms", b"code,room_type,capacity,dept_id\nR101,classroom,60,1,UNDECLARED\n",
+        "rooms", b"code,room_type,capacity,block,dept_id\nR101,classroom,60,North Block,1,UNDECLARED\n",
     )
 
     assert preview.can_commit is False
@@ -833,7 +907,7 @@ async def test_csv_import_preview_reports_duplicates_and_does_not_partially_comm
 
     preview = await service.preview_csv_data(
         "rooms",
-        b"code,room_type,capacity,dept_id\nR101,classroom,60,1\nR101,classroom,60,1\n",
+        b"code,room_type,capacity,block,dept_id\nR101,classroom,60,North Block,1\nR101,classroom,60,North Block,1\n",
     )
     db.execute.side_effect = [
         _QueryResult(rows=[]),
@@ -843,7 +917,7 @@ async def test_csv_import_preview_reports_duplicates_and_does_not_partially_comm
     ]
     result = await service.import_csv_data(
         "rooms",
-        b"code,room_type,capacity,dept_id\nR101,classroom,60,1\nR101,classroom,60,1\n",
+        b"code,room_type,capacity,block,dept_id\nR101,classroom,60,North Block,1\nR101,classroom,60,North Block,1\n",
     )
 
     assert preview.can_commit is False

@@ -22,7 +22,9 @@ def test_incremental_target_guard_rejects_missing_or_published_targets(target):
         _assert_incremental_target_is_draft(target)
 
     assert raised.value.status_code == 409
-    assert raised.value.detail["code"] in {
+    detail = raised.value.detail
+    assert isinstance(detail, dict)
+    assert detail["code"] in {
         "INCREMENTAL_TARGET_MISSING",
         "INCREMENTAL_TARGET_PUBLISHED",
     }

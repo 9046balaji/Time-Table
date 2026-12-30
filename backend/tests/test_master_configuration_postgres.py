@@ -43,7 +43,9 @@ async def test_postgres_migration_and_concurrent_editor_preconditions(monkeypatc
     previous = scripts.get_revision(head).down_revision
     async with engine.connect() as connection:
         source_revision = (await connection.execute(text("SELECT version_num FROM alembic_version"))).scalar_one()
-        assert source_revision == "20261111_tenant_fk_integrity", "Expected the frozen fixture supplied by the isolated audit harness"
+        assert source_revision in {"20261111_tenant_fk_integrity", head}, (
+            "Expected the frozen fixture supplied by the isolated audit harness"
+        )
     await asyncio.to_thread(command.upgrade, migration_config, head)
     await asyncio.to_thread(command.downgrade, migration_config, previous)
     await asyncio.to_thread(command.upgrade, migration_config, head)

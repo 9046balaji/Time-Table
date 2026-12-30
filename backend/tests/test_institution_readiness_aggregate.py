@@ -21,8 +21,11 @@ class _Rows:
 
 
 class _ScopeDb:
-    def __init__(self, sections, profiles):
-        self.results = iter([_Rows(sections), _Rows(profiles)])
+    def __init__(self, sections, profiles, active_shifts=None):
+        items = [_Rows(sections), _Rows(profiles)]
+        if active_shifts is not None:
+            items.append(_Rows(active_shifts))
+        self.results = iter(items)
 
     async def execute(self, _statement):
         return next(self.results)
@@ -60,6 +63,7 @@ async def test_active_section_readiness_aggregates_every_shift_fail_closed(monke
             SimpleNamespace(section_id=17, shift_code="MORNING"),
             SimpleNamespace(section_id=18, shift_code="EVENING"),
         ],
+        active_shifts=[SimpleNamespace(code="REGULAR")],
     )
 
     async def activate_scope(_db, _institution_id):
