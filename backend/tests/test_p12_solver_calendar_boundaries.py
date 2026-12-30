@@ -31,9 +31,14 @@ def test_direct_solver_calendar_validator_rejects_malformed_period_values(period
 
 
 def test_direct_hybrid_calendar_does_not_silently_ignore_unsupported_coordinates():
-    with pytest.raises(InvalidSolverCalendar, match="does not support weekday"):
+    # Dynamic multi-institution calendars support Sunday; out-of-range periods
+    # and unknown weekdays must still fail closed.
+    assert HybridCPSATSolver._available_calendar_slots([
+        {"id": 1, "day": "SUN", "period": 1, "is_blocked": False},
+    ]) is not None
+    with pytest.raises(InvalidSolverCalendar, match="supports teaching periods 1–8"):
         HybridCPSATSolver._available_calendar_slots([
-            {"id": 1, "day": "SUN", "period": 1, "is_blocked": False},
+            {"id": 2, "day": "MON", "period": 9, "is_blocked": False},
         ])
 
 

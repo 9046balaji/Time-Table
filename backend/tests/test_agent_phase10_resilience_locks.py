@@ -17,7 +17,13 @@ def test_phase10_ga_validation_gate():
             "student_count": 20, "day": "MON", "period": 1, "faculty": ["Dr. Reddy"],
         }
     ]
-    res = ga.optimize(initial_entries)
+    res = ga.optimize(
+        initial_entries,
+        validation_context={
+            "sections": [{"id": "SEC-A", "name": "SEC-A", "student_count": 20}],
+            "rooms": [{"code": "NB601", "room_type": "CLASSROOM", "capacity": 40}],
+        },
+    )
 
     assert res["algorithm"] == "GeneticAlgorithm"
     assert "is_validated" in res

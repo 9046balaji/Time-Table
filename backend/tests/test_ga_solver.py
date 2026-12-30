@@ -81,7 +81,9 @@ def test_ga_does_not_replace_valid_seed_with_better_scoring_rejected_child(monke
     monkeypatch.setattr(module.ConflictChecker, "detect", lambda self, entries, **kw:
                         SimpleNamespace(total_hard_violations=int(entries[0]["period"] == 2)))
     result = GeneticAlgorithmOptimizer(population_size=2, generations=1).optimize(
-        seed, available_coordinates=[("MON", 1), ("MON", 2)]
+        seed,
+        available_coordinates=[("MON", 1), ("MON", 2)],
+        validation_context={"sections": [{"id": 1, "student_count": 10}], "rooms": [{"code": "X", "capacity": 20}]},
     )
     assert result["retained_valid_seed"] is True
     assert result["candidate_hard_violations"] == 1

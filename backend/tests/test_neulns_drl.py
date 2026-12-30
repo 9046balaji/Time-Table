@@ -3,6 +3,7 @@ backend/tests/test_neulns_drl.py
 Tests for NeuLNS Deep RL Contextual Policy Network in RLAdaptiveLNS.
 """
 
+from types import SimpleNamespace
 import pytest
 from solver.adaptive_lns_rl import HAS_TORCH, RLAdaptiveLNS, DestroyOperatorType, RepairOperatorType
 from solver.conflict_checker import ConflictChecker, ClashReport, ClashDetail
@@ -26,8 +27,8 @@ class _MatrixChecker(ConflictChecker):
 
 def _schedule(room_a="R1", room_b="R1"):
     return [
-        {"id": "a", "section": "S1", "subject_code": "C1", "type": "L", "day": "MON", "period": 1, "room": room_a, "faculty": "F1"},
-        {"id": "b", "section": "S2", "subject_code": "C2", "type": "L", "day": "MON", "period": 1, "room": room_b, "faculty": "F2"},
+        {"id": "a", "institution_id": 1, "section": "S1", "subject_code": "C1", "type": "L", "day": "MON", "period": 1, "room": room_a, "faculty": "F1"},
+        {"id": "b", "institution_id": 1, "section": "S2", "subject_code": "C2", "type": "L", "day": "MON", "period": 1, "room": room_b, "faculty": "F2"},
     ]
 
 
@@ -35,7 +36,21 @@ def _acceptance_inputs():
     return {
         "required_demand": {("S1", "C1", "L"): 1, ("S2", "C2", "L"): 1},
         "time_slots": [{"day": "MON", "period": 1, "is_blocked": False}],
-        "acceptance_context": {"policy": {}},
+        "acceptance_context": {
+            "institution_id": 1,
+            "academic_year_id": 1,
+            "approved_policy_snapshot": SimpleNamespace(
+                institution_id=1, academic_year_id=1, policy_sha256="test-policy-sha"
+            ),
+            "rooms": [
+                {"code": "R1", "capacity": 60, "room_type": "classroom"},
+                {"code": "R2", "capacity": 60, "room_type": "classroom"},
+            ],
+            "sections": [
+                {"id": "S1", "name": "S1", "student_count": 30},
+                {"id": "S2", "name": "S2", "student_count": 30},
+            ],
+        },
     }
 
 
@@ -60,7 +75,7 @@ def test_acceptance_evaluator_failure_is_not_evaluated_and_keeps_baseline():
     checker = _MatrixChecker()
     checker.matrix_error = True
     engine = RLAdaptiveLNS(checker=checker)
-    initial = _schedule()
+    initial = _schedule("R1", "R2")
     engine.select_destroy_operator = lambda **kwargs: DestroyOperatorType.ROOM_NEIGHBORHOOD_DESTROY
     engine.select_repair_operator = lambda: RepairOperatorType.GREEDY_BEST_FIT_INSERT
     engine.apply_destroy_operator = lambda *args: {"a", "b"}
@@ -107,14 +122,28 @@ def test_zero_clash_schedule_outside_supplied_tenant_calendar_is_not_accepted(
     # deliberately passes so this verifies RL-ALNS itself binds acceptance to
     # the authoritative calendar rather than relying on conflict counts.
     initial = [
-        {"id": "a", "section": "S1", "subject_code": "C1", "type": "L", "day": "MON", "period": 2, "room": "R1", "faculty": "F1"},
-        {"id": "b", "section": "S2", "subject_code": "C2", "type": "L", "day": "MON", "period": 2, "room": "R2", "faculty": "F2"},
+        {"id": "a", "institution_id": 1, "section": "S1", "subject_code": "C1", "type": "L", "day": "MON", "period": 2, "room": "R1", "faculty": "F1"},
+        {"id": "b", "institution_id": 1, "section": "S2", "subject_code": "C2", "type": "L", "day": "MON", "period": 2, "room": "R2", "faculty": "F2"},
     ]
     result = engine.optimize_schedule(
         initial, [], max_iterations=1,
         required_demand={("S1", "C1", "L"): 1, ("S2", "C2", "L"): 1},
         time_slots=time_slots,
-        acceptance_context={"policy": {}},
+        acceptance_context={
+            "institution_id": 1,
+            "academic_year_id": 1,
+            "approved_policy_snapshot": SimpleNamespace(
+                institution_id=1, academic_year_id=1, policy_sha256="test-policy-sha"
+            ),
+            "rooms": [
+                {"code": "R1", "capacity": 60, "room_type": "classroom"},
+                {"code": "R2", "capacity": 60, "room_type": "classroom"},
+            ],
+            "sections": [
+                {"id": "S1", "name": "S1", "student_count": 30},
+                {"id": "S2", "name": "S2", "student_count": 30},
+            ],
+        },
     )
 
     assert result["accepted"] is False

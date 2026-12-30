@@ -19,7 +19,7 @@ def test_ga_atomic_lab_repair_enforces_continuity_and_valid_start_periods():
     ]
 
     ga = GeneticAlgorithmOptimizer(population_size=15, generations=20, mutation_rate=0.1)
-    res = ga.optimize(initial, output_roomless=True)
+    res = ga.optimize(initial, output_roomless=True, validation_context={"sections": [], "rooms": []})
 
     assert res["is_validated"] is True
     assert res["validation_passed"] is True
@@ -57,7 +57,7 @@ def test_ga_mutation_preserves_atomic_lab_blocks():
 
     # Run with 100% mutation rate to aggressively exercise lab pair mutation
     ga = GeneticAlgorithmOptimizer(population_size=10, generations=15, mutation_rate=1.0)
-    res = ga.optimize(initial, output_roomless=True)
+    res = ga.optimize(initial, output_roomless=True, validation_context={"sections": [], "rooms": []})
 
     assert res["is_validated"] is True
     assert res["hard_violations"] == 0
@@ -99,7 +99,7 @@ def test_ga_handles_multiple_distinct_labs_in_section():
     ]
 
     ga = GeneticAlgorithmOptimizer(population_size=20, generations=25, mutation_rate=0.2)
-    res = ga.optimize(initial, output_roomless=True)
+    res = ga.optimize(initial, output_roomless=True, validation_context={"sections": [], "rooms": []})
 
     assert res["is_validated"] is True
     assert res["hard_violations"] == 0
