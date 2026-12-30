@@ -19,7 +19,10 @@ import {
   Download
 } from "lucide-react";
 import { Room, RoomScheduleEntry } from "@/lib/types";
+import type { RoomCreateRequest } from "@/lib/types";
 import { timetableApi } from "@/lib/api";
+import { getSavedEnum, getSavedPositiveInt, getSavedState, saveState } from "@/lib/persistence";
+import { downloadCsv } from "@/lib/csv-export";
 import { VenueDetailModal } from "./VenueDetailModal";
 import { VenueEditModal } from "./VenueEditModal";
 
@@ -32,7 +35,7 @@ interface VenueMasterProfileProps {
   loading?: boolean;
   loadError?: string | null;
   onRetryLoad?: () => void;
-  onAddRoom?: (newRoom: Partial<Room>) => Promise<void>;
+  onAddRoom?: (newRoom: RoomCreateRequest) => Promise<void>;
   onUpdateRoom?: (id: number, updatedRoom: Partial<Room>) => Promise<void>;
   onDeleteRoom?: (id: number) => Promise<void>;
   onImportRooms?: (file: File) => Promise<void>;
@@ -59,6 +62,12 @@ const roomBlockLabel = (room: Room) => {
     ? "Location not recorded"
     : block;
 };
+const formatFloorLabel = (floor?: string | number | null, short = false) => {
+  const raw = String(floor ?? "").trim();
+  if (!raw) return short ? "—" : "Floor not recorded";
+  if (/^\d+$/.test(raw)) return short ? `Fl. ${raw}` : `Floor ${raw}`;
+  return short ? raw : `Level ${raw}`;
+};
 
 export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
   roomList,
@@ -84,7 +93,60 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
   const [viewMode, setViewMode] = useState<"grid" | "table">("table");
   const manuallySelectedView = useRef(false);
   const [quickFilter, setQuickFilter] = useState<"ALL" | "CLASS" | "LAB" | "GPU" | "SPECIAL" | "UNCLASSIFIED">("ALL");
+  const [blockFilter, setBlockFilter] = useState<string>("ALL");
+  const [capacityFilter, setCapacityFilter] = useState<"ALL" | "SMALL" | "MEDIUM" | "LARGE">("ALL");
   const [sortBy, setSortBy] = useState<"CODE_ASC" | "CAPACITY_DESC" | "CAPACITY_ASC" | "BLOCK_ASC">("CODE_ASC");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(12);
+  const [prefsHydrated, setPrefsHydrated] = useState(false);
+  const [configuredCalendarSlots, setConfiguredCalendarSlots] = useState<Array<{ day?: string | null; period?: number | null; is_blocked?: boolean }>>([]);
+  const [calendarLoadError, setCalendarLoadError] = useState<string | null>(null);
+  const bookableSlotCount = useMemo(() => {
+    const active = configuredCalendarSlots.filter((s) => !s?.is_blocked && s?.day && s?.period != null && Number(s.period) > 0);
+    return active.length > 0 ? new Set(active.map((s) => `${String(s.day).trim().toUpperCase()}-${Number(s.period)}`)).size : null;
+  }, [configuredCalendarSlots]);
+
+  useEffect(() => {
+    let active = true;
+    setCalendarLoadError(null);
+    timetableApi.getConfiguredTimeSlots()
+      .then((res) => {
+        if (!active) return;
+        const rows = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+        setConfiguredCalendarSlots(rows);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setConfiguredCalendarSlots([]);
+        setCalendarLoadError(err instanceof Error ? err.message : 'Unable to load configured operating calendar.');
+      });
+    return () => { active = false; };
+  }, [activeVersionId]);
+
+  useEffect(() => {
+    if (initialSearch) {
+      setSearchQuery(initialSearch);
+    } else {
+      setSearchQuery(getSavedState('vfstr_configure_rooms_search', undefined, ''));
+    }
+    setQuickFilter(getSavedEnum('vfstr_configure_rooms_filter', ['ALL', 'CLASS', 'LAB', 'GPU', 'SPECIAL', 'UNCLASSIFIED'] as const, 'ALL'));
+    setBlockFilter(getSavedState('vfstr_configure_rooms_block_filter', undefined, 'ALL') || 'ALL');
+    setCapacityFilter(getSavedEnum('vfstr_configure_rooms_capacity_filter', ['ALL', 'SMALL', 'MEDIUM', 'LARGE'] as const, 'ALL'));
+    setSortBy(getSavedEnum('vfstr_configure_rooms_sort', ['CODE_ASC', 'CAPACITY_DESC', 'CAPACITY_ASC', 'BLOCK_ASC'] as const, 'CODE_ASC'));
+    const savedView = getSavedState<string>('vfstr_configure_rooms_view', undefined, '');
+    if (savedView === 'grid' || savedView === 'table') {
+      manuallySelectedView.current = true;
+      setViewMode(savedView);
+    } else if (typeof window.matchMedia === "function") {
+      setViewMode(window.matchMedia("(max-width: 1023px)").matches ? "grid" : "table");
+    }
+    const savedSize = getSavedPositiveInt('vfstr_configure_rooms_page_size');
+    if (savedSize && [12, 24, 50].includes(savedSize)) setItemsPerPage(savedSize);
+    const savedPage = getSavedPositiveInt('vfstr_configure_rooms_page');
+    if (savedPage) setCurrentPage(savedPage);
+    setPrefsHydrated(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
@@ -92,16 +154,25 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
     const applyResponsiveView = () => {
       if (!manuallySelectedView.current) setViewMode(compactViewport.matches ? "grid" : "table");
     };
-    applyResponsiveView();
     compactViewport.addEventListener?.("change", applyResponsiveView);
     return () => compactViewport.removeEventListener?.("change", applyResponsiveView);
   }, []);
 
   useEffect(() => {
-    if (initialSearch) {
-      setSearchQuery(initialSearch);
-    }
-  }, [initialSearch]);
+    if (!prefsHydrated) return;
+    if (initialSearch) setSearchQuery(initialSearch);
+  }, [initialSearch, prefsHydrated]);
+
+  useEffect(() => {
+    if (!prefsHydrated) return;
+    saveState('vfstr_configure_rooms_search', searchQuery);
+    saveState('vfstr_configure_rooms_filter', quickFilter);
+    saveState('vfstr_configure_rooms_block_filter', blockFilter);
+    saveState('vfstr_configure_rooms_capacity_filter', capacityFilter);
+    saveState('vfstr_configure_rooms_sort', sortBy);
+    saveState('vfstr_configure_rooms_page_size', itemsPerPage);
+    if (manuallySelectedView.current) saveState('vfstr_configure_rooms_view', viewMode);
+  }, [prefsHydrated, searchQuery, quickFilter, blockFilter, capacityFilter, sortBy, viewMode, itemsPerPage]);
 
   // Selected Room for Centered Master Dossier Modal
   const [selectedRoom, setSelectedRoom] = useState<Room | null>(null);
@@ -204,6 +275,14 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
           if (!matchCode && !matchBlock && !matchType && !matchClassificationStatus && !matchCap && !matchFloor && !matchGpu && !matchAlias) return false;
         }
 
+        if (blockFilter !== "ALL" && (rm.block || "").trim() !== blockFilter) return false;
+        if (capacityFilter !== "ALL") {
+          const cap = Number(rm.capacity || 0);
+          if (capacityFilter === "SMALL" && cap >= 40) return false;
+          if (capacityFilter === "MEDIUM" && (cap < 40 || cap > 65)) return false;
+          if (capacityFilter === "LARGE" && cap <= 65) return false;
+        }
+
         const normType = roomTypeFor(rm);
         if (quickFilter === "UNCLASSIFIED") return hasPendingRoomClassification(rm);
         if (quickFilter === "CLASS") {
@@ -236,16 +315,47 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
         }
         return compareCodes(a.code || "", b.code || "");
       });
-  }, [roomList, searchQuery, quickFilter, sortBy]);
+  }, [roomList, searchQuery, quickFilter, blockFilter, capacityFilter, sortBy]);
+
+  const blockOptions = useMemo(() => (
+    Array.from(new Set(roomList.map((rm) => (rm.block || "").trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b))
+  ), [roomList]);
+  const filtersActive = Boolean(searchQuery.trim()) || quickFilter !== "ALL" || blockFilter !== "ALL" || capacityFilter !== "ALL";
+  const clearFilters = () => { setSearchQuery(""); setQuickFilter("ALL"); setBlockFilter("ALL"); setCapacityFilter("ALL"); setCurrentPage(1); };
+  const exportRoomsCsv = () => {
+    downloadCsv(
+      'venues.csv',
+      ['Code', 'Aliases', 'Type', 'Block', 'Floor', 'Capacity', 'GPU Capable', 'Occupied Slots'],
+      filteredRooms.map((rm) => [
+        rm.code,
+        (rm.aliases || []).join('; '),
+        rm.room_type || rm.type || '',
+        rm.block || '',
+        rm.floor ?? '',
+        rm.capacity ?? '',
+        rm.gpu_capable ? 'Yes' : 'No',
+        rm.occupied_slots ?? '',
+      ]),
+    );
+  };
 
   // Pagination for grid/table
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 12;
+  const prevRoomFilterKey = useRef<string | null>(null);
 
-  // Reset page when search, filter, or sort changes
+  // Reset page when search, filter, or sort changes (skip initial hydration restore)
   useEffect(() => {
-    setCurrentPage(1);
-  }, [searchQuery, quickFilter, sortBy, viewMode]);
+    if (!prefsHydrated) return;
+    const key = `${searchQuery}|${quickFilter}|${blockFilter}|${capacityFilter}|${sortBy}|${viewMode}|${itemsPerPage}`;
+    if (prevRoomFilterKey.current !== null && prevRoomFilterKey.current !== key) {
+      setCurrentPage(1);
+    }
+    prevRoomFilterKey.current = key;
+  }, [prefsHydrated, searchQuery, quickFilter, blockFilter, capacityFilter, sortBy, viewMode, itemsPerPage]);
+
+  useEffect(() => {
+    if (!prefsHydrated) return;
+    saveState('vfstr_configure_rooms_page', currentPage);
+  }, [prefsHydrated, currentPage]);
 
   const paginatedRooms = useMemo(() => {
     const start = (currentPage - 1) * itemsPerPage;
@@ -288,7 +398,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
     setShowEditModal(true);
   };
 
-  const handleSaveForm = async (payload: Partial<Room>) => {
+  const handleSaveForm = async (payload: RoomCreateRequest) => {
     setIsSaving(true);
     setMutationError(null);
     try {
@@ -346,7 +456,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
       <div className="bg-white dark:bg-[#0f1011] p-3.5 rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="relative w-full sm:flex-1 sm:max-w-sm">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#64748d] dark:text-[#8a8f98]" aria-hidden="true" />
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#475569] dark:text-[#8a8f98]" aria-hidden="true" />
             <input
               type="text"
               aria-label="Search venues"
@@ -356,27 +466,30 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                 setSearchQuery(e.target.value);
                 setCurrentPage(1);
               }}
-              className="w-full h-9 pl-8 pr-3 bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] rounded-lg text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] text-[#0d253d] dark:text-[#f7f8f8] placeholder:text-[#64748d] dark:placeholder:text-[#8a8f98]"
+              className="w-full h-9 pl-8 pr-3 bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] rounded-lg text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] text-[#0d253d] dark:text-[#f7f8f8] placeholder:text-[#475569] dark:placeholder:text-[#8a8f98]"
             />
           </div>
 
           <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
-            <input
-              ref={importInputRef}
-              type="file"
-              accept=".csv,text/csv"
-              className="sr-only"
-              onChange={(event) => void handleImportFile(event.target.files?.[0])}
-            />
             {onImportRooms && (
-              <button
-                type="button"
-                disabled={bulkActionPending}
-                onClick={() => importInputRef.current?.click()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a] bg-[#f6f9fc] dark:bg-[#141516] px-2.5 text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] hover:border-[#cbd5e1] dark:hover:border-[#34373e] disabled:opacity-50 transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] cursor-pointer"
-              >
-                <Upload className="h-3.5 w-3.5" aria-hidden="true" /> Import CSV
-              </button>
+              <>
+                <input
+                  ref={importInputRef}
+                  type="file"
+                  accept=".csv,text/csv"
+                  aria-label="Import venues CSV file"
+                  className="sr-only"
+                  onChange={(event) => void handleImportFile(event.target.files?.[0])}
+                />
+                <button
+                  type="button"
+                  disabled={bulkActionPending}
+                  onClick={() => importInputRef.current?.click()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a] bg-[#f6f9fc] dark:bg-[#141516] px-2.5 text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] hover:border-[#cbd5e1] dark:hover:border-[#34373e] disabled:opacity-50 transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] cursor-pointer"
+                >
+                  <Upload className="h-3.5 w-3.5" aria-hidden="true" /> Import CSV
+                </button>
+              </>
             )}
             {onExportRooms && (
               <button
@@ -386,6 +499,45 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                 className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a] bg-[#f6f9fc] dark:bg-[#141516] px-2.5 text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] hover:border-[#cbd5e1] dark:hover:border-[#34373e] disabled:opacity-50 transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] cursor-pointer"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" /> Export utilization
+              </button>
+            )}
+            {blockOptions.length > 0 && (
+              <select
+                aria-label="Filter venues by block"
+                value={blockFilter}
+                onChange={(e) => setBlockFilter(e.target.value)}
+                className="h-9 max-w-[145px] px-2.5 rounded-lg bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] cursor-pointer"
+              >
+                <option value="ALL">All blocks</option>
+                {blockOptions.map((blk) => <option key={blk} value={blk}>{blk}</option>)}
+              </select>
+            )}
+            <select
+              aria-label="Filter venues by capacity"
+              value={capacityFilter}
+              onChange={(e) => setCapacityFilter(e.target.value as typeof capacityFilter)}
+              className="h-9 px-2.5 rounded-lg bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] cursor-pointer"
+            >
+              <option value="ALL">Any seats</option>
+              <option value="SMALL">&lt; 40 seats</option>
+              <option value="MEDIUM">40–65 seats</option>
+              <option value="LARGE">&gt; 65 seats</option>
+            </select>
+            <button
+              type="button"
+              onClick={exportRoomsCsv}
+              disabled={loading || filteredRooms.length === 0}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a] bg-[#f6f9fc] dark:bg-[#141516] px-2.5 text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] hover:border-[#cbd5e1] disabled:opacity-50 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" /> Export CSV
+            </button>
+            {filtersActive && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="h-9 px-2.5 rounded-lg text-xs font-semibold text-[#533afd] dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+              >
+                Clear filters
               </button>
             )}
             <select
@@ -410,7 +562,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                 className={`p-1.5 rounded-md transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
                   viewMode === "grid"
                     ? "bg-white dark:bg-[#0f1011] text-[#533afd] dark:text-indigo-300 shadow-sm font-bold"
-                    : "text-[#64748d] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
+                    : "text-[#475569] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
                 }`}
               >
                 <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
@@ -424,7 +576,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                 className={`p-1.5 rounded-md transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
                   viewMode === "table"
                     ? "bg-white dark:bg-[#0f1011] text-[#533afd] dark:text-indigo-300 shadow-sm font-bold"
-                    : "text-[#64748d] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
+                    : "text-[#475569] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
                 }`}
               >
                 <List className="w-3.5 h-3.5" aria-hidden="true" />
@@ -449,7 +601,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
             className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "ALL"
                 ? "bg-[#0d253d] dark:bg-[#f7f8f8] text-white dark:text-[#0d253d] shadow-sm"
-                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
+                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#475569] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
             All ({countLabel(roomList.length)})
@@ -461,7 +613,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
             className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "CLASS"
                 ? "bg-[#533afd] text-white shadow-sm"
-                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
+                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#475569] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
             Classrooms ({countLabel(roomList.filter((r) => (r.room_type || "").toLowerCase().includes("class") && !r.gpu_capable).length)})
@@ -473,7 +625,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
             className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "LAB"
                 ? "bg-[#533afd] text-white shadow-sm"
-                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
+                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#475569] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
             Computer Labs ({countLabel(roomList.filter((r) => ((r.room_type || "").toLowerCase().includes("lab") || (r.room_type || "").toLowerCase().includes("computer")) && !r.gpu_capable && !(r.room_type || "").toLowerCase().includes("gpu")).length)})
@@ -484,8 +636,8 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
             aria-pressed={quickFilter === "GPU"}
             className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "GPU"
-                ? "bg-amber-600 text-white shadow-sm"
-                : "bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70"
+                ? "bg-amber-700 text-white shadow-sm"
+                : "bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800/70"
             }`}
           >
             <Cpu className="w-3 h-3 inline mr-1" aria-hidden="true" /> GPU Labs ({countLabel(roomList.filter((r) => r.gpu_capable || (r.room_type || "").toLowerCase().includes("gpu")).length)})
@@ -497,7 +649,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
             className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "SPECIAL"
                 ? "bg-[#533afd] text-white shadow-sm"
-                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
+                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#475569] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
             Special / Virtual ({countLabel(roomList.filter((r) => ["virtual", "project", "activity", "seminar"].some((k) => (r.room_type || "").toLowerCase().includes(k))).length)})
@@ -573,60 +725,59 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
               >
                 <div>
                   {/* Header Tag */}
-                  <div className="flex justify-between items-start mb-2">
-                    <span className="text-xs font-semibold text-[#533afd] dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/60 px-2.5 py-0.5 rounded-lg border border-indigo-200/80 dark:border-indigo-800/70 font-mono">
-                      ROOM {rm.code}
+                  <div className="flex justify-between items-center gap-2 mb-2.5">
+                    <span className="text-xs font-semibold text-[#533afd] dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/60 px-2.5 py-0.5 rounded-md border border-indigo-200/80 dark:border-indigo-800/70 font-mono whitespace-nowrap shrink-0">
+                      {rm.code}
                     </span>
 
                     {isGpu ? (
-                      <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 px-2 py-0.5 rounded-md border border-amber-200 dark:border-amber-800">
-                        <Cpu className="w-3 h-3 text-amber-600" aria-hidden="true" /> GPU Compute Rig
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 px-2 py-0.5 rounded-md border border-amber-200 dark:border-amber-800 whitespace-nowrap shrink-0">
+                        <Cpu className="w-3 h-3 text-amber-600 dark:text-amber-400" aria-hidden="true" /> GPU Lab
                       </span>
                     ) : (
-                      <span className={`text-xs font-semibold px-2 py-0.5 rounded-md border ${pendingClassification
+                      <span className={`text-[11px] font-medium px-2 py-0.5 rounded-md border truncate ${pendingClassification
                         ? "text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800"
-                        : "text-[#64748d] dark:text-[#8a8f98] border-transparent"
+                        : "text-[#475569] dark:text-[#8a8f98] border-transparent"
                       }`}>
                         {venueType}
                       </span>
                     )}
                   </div>
 
-                  <h3 className="font-semibold text-[#0d253d] dark:text-[#f7f8f8] text-base group-hover:text-[#533afd] dark:group-hover:text-indigo-300 transition-colors motion-reduce:transition-none">
+                  <h3 className="font-semibold text-[#0d253d] dark:text-[#f7f8f8] text-sm group-hover:text-[#533afd] dark:group-hover:text-indigo-300 transition-colors motion-reduce:transition-none truncate" title={roomBlockLabel(rm)}>
                     {roomBlockLabel(rm)}
                   </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    {rm.floor ? `Floor ${rm.floor}` : "Floor not recorded"} • {rm.is_available === false ? "Unavailable" : "Available"}
+                  <p className="text-[11px] text-[#475569] dark:text-[#8a8f98] mt-0.5 truncate">
+                    {formatFloorLabel(rm.floor)} · {rm.is_available === false ? "Unavailable" : "Available"}
                   </p>
                   {!!rm.aliases?.length && (
-                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                      <span className="font-semibold">Also known as:</span> {rm.aliases.join(", ")}
+                    <p className="mt-1 text-[11px] text-[#475569] dark:text-[#8a8f98] truncate" title={`Aliases: ${rm.aliases.join(", ")}`}>
+                      Aliases: {rm.aliases.join(", ")}
                     </p>
                   )}
 
                   {/* Seat Specs Pill & Live Occupancy Load */}
                   <div className="mt-3.5 space-y-2">
-                    <div className="flex items-center justify-between text-xs font-bold">
-                      <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700">
-                        <Users className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
-                        <span>{isVirtualVenue(rm) ? "N/A (virtual capacity)" : `${cap} Seats`}</span>
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+                      <div className="inline-flex items-center gap-1 bg-[#f6f9fc] dark:bg-[#141516] text-[#0d253d] dark:text-[#f7f8f8] px-2 py-1 rounded-md border border-[#e3e8ee] dark:border-[#23252a] whitespace-nowrap shrink-0">
+                        <Users className="w-3 h-3 text-[#475569] dark:text-[#8a8f98]" aria-hidden="true" />
+                        <span className="tabular-nums">{isVirtualVenue(rm) ? "Virtual" : `${cap} seats`}</span>
                       </div>
 
                       {rm.occupied_slots !== undefined && isVirtualVenue(rm) && (
-                        <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                        <div className="inline-flex items-center gap-1 rounded-md border border-[#e3e8ee] bg-[#f6f9fc] px-2 py-1 text-[11px] font-semibold text-slate-600 dark:border-[#23252a] dark:bg-[#141516] dark:text-slate-300 truncate">
                           <span>{virtualScheduleLabel(rm)}</span>
                         </div>
                       )}
                       {rm.occupied_slots !== undefined && !isVirtualVenue(rm) && (
-                        <div className={`flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs font-semibold border ${
+                        <div className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold border whitespace-nowrap tabular-nums ${
                           rm.occupied_slots === 0
-                            ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-700'
-                            : rm.occupied_slots > 48
-                            ? 'bg-amber-50 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
-                            : 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                            ? 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                            : bookableSlotCount !== null && rm.occupied_slots > bookableSlotCount
+                            ? 'bg-amber-50 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                            : 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
                         }`}>
-                          <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                          <span>{rm.occupied_slots}/48 Slots ({rm.utilization_pct ?? 0}%)</span>
+                          <span>{bookableSlotCount !== null ? `${rm.occupied_slots}/${bookableSlotCount} · ${Math.round(rm.utilization_pct ?? 0)}%` : `${rm.occupied_slots} slots`}</span>
                         </div>
                       )}
                     </div>
@@ -636,7 +787,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                       <div className="w-full bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none ${
-                            rm.occupied_slots > 48
+                            bookableSlotCount !== null && rm.occupied_slots > bookableSlotCount
                               ? 'bg-amber-500'
                               : rm.occupied_slots >= 40
                               ? 'bg-blue-600'
@@ -652,9 +803,9 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                 </div>
 
                 {/* Action Hint */}
-                <div className="mt-4 pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-emerald-700 dark:text-emerald-400 font-bold group-hover:translate-x-0.5 transition-transform">
-                  <span>Inspect Occupancy & Specs</span>
-                  <span>→</span>
+                <div className="mt-4 pt-2.5 border-t border-[#e3e8ee] dark:border-[#23252a] flex items-center justify-between text-xs text-emerald-700 dark:text-emerald-400 font-semibold group-hover:translate-x-0.5 transition-transform motion-reduce:transition-none">
+                  <span>Inspect schedule</span>
+                  <span aria-hidden="true">→</span>
                 </div>
               </div>
             );
@@ -664,16 +815,16 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
         <div className="bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-2xl shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-[#f6f9fc] dark:bg-[#141516] border-b border-[#e3e8ee] dark:border-[#23252a] text-[#64748d] dark:text-[#8a8f98] uppercase text-xs font-bold tracking-wider">
+              <thead className="bg-[#f6f9fc] dark:bg-[#141516] border-b border-[#e3e8ee] dark:border-[#23252a] text-[#475569] dark:text-[#8a8f98] uppercase text-xs font-bold tracking-wider">
                 <tr>
-                  <th className="py-3.5 px-4">Room Code</th>
-                  <th className="py-3.5 px-4">Aliases</th>
-                  <th className="py-3.5 px-4">Venue Type</th>
-                  <th className="py-3.5 px-4">Block & Floor</th>
-                  <th className="py-3.5 px-4">Capacity</th>
-                  <th className="py-3.5 px-4">Weekly Occupancy</th>
-                  <th className="py-3.5 px-4">Hardware Capability</th>
-                  <th className="py-3.5 px-4 text-right">Actions</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Room Code</th>
+                  <th className="py-3 px-3">Aliases</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Venue Type</th>
+                  <th className="py-3 px-3">Block &amp; Floor</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Capacity</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Occupancy</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Hardware</th>
+                  <th className="py-3 px-3 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-200 font-medium">
@@ -688,60 +839,64 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                       onClick={() => setSelectedRoom(rm)}
                       className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
                     >
-                      <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
-                        <span className="bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 px-2 py-1 rounded-lg border border-emerald-200 dark:border-emerald-800 font-mono">
+                      <td className="py-3 px-3 align-middle whitespace-nowrap">
+                        <span className="inline-flex items-center justify-center bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800 font-mono text-xs font-semibold whitespace-nowrap">
                           {rm.code}
                         </span>
                       </td>
-                      <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400">
+                      <td className="py-3 px-3 align-middle text-[#475569] dark:text-[#8a8f98] max-w-[155px] truncate" title={rm.aliases?.length ? rm.aliases.join(", ") : undefined}>
                         {rm.aliases?.length ? rm.aliases.join(", ") : "—"}
                       </td>
-                      <td className="py-3.5 px-4">
+                      <td className="py-3 px-3 align-middle whitespace-nowrap">
                         <span className={`font-semibold ${pendingClassification
                           ? "text-amber-800 dark:text-amber-300"
-                          : "text-slate-800 dark:text-slate-200"
+                          : "text-[#0d253d] dark:text-[#f7f8f8]"
                         }`}>
-                          {venueType}
+                          {venueType === "GPU Compute Rig" ? "GPU Lab" : venueType}
                         </span>
                       </td>
-                      <td className="py-3.5 px-4 text-slate-500 dark:text-slate-400">
-                        {roomBlockLabel(rm)} ({rm.floor ? `Fl. ${rm.floor}` : "floor not recorded"})
+                      <td className="py-3 px-3 align-middle text-[#475569] dark:text-[#8a8f98] whitespace-nowrap">
+                        {roomBlockLabel(rm)} <span className="text-[#475569] dark:text-[#8a8f98]">· {formatFloorLabel(rm.floor, true)}</span>
                       </td>
-                      <td className="py-3.5 px-4 font-bold">
-                        <div className="flex items-center gap-1.5">
-                          <Users className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                          <span>{isVirtualVenue(rm) ? 'N/A (virtual capacity)' : `${rm.capacity} seats`}</span>
+                      <td className="py-3 px-3 align-middle font-semibold whitespace-nowrap tabular-nums">
+                        <div className="inline-flex items-center gap-1.5">
+                          <Users className="w-3.5 h-3.5 text-[#475569] dark:text-[#8a8f98]" aria-hidden="true" />
+                          <span>{isVirtualVenue(rm) ? 'Virtual' : `${rm.capacity} seats`}</span>
                         </div>
                       </td>
-                      <td className="py-3.5 px-4 font-bold">
-                        <div className="flex flex-col gap-0.5">
-                          <span className="text-xs text-slate-900 dark:text-white font-semibold">
-                            {rm.occupied_slots === undefined ? '—' : isVirtualVenue(rm) ? virtualScheduleLabel(rm) : `${rm.occupied_slots} / 48 slots`}
+                      <td className="py-3 px-3 align-middle whitespace-nowrap">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs text-[#0d253d] dark:text-[#f7f8f8] font-semibold tabular-nums">
+                            {rm.occupied_slots === undefined ? '—' : isVirtualVenue(rm) ? virtualScheduleLabel(rm) : bookableSlotCount !== null ? `${rm.occupied_slots} / ${bookableSlotCount}` : `${rm.occupied_slots} slots`}
                           </span>
                           {rm.utilization_pct !== undefined && !isVirtualVenue(rm) && (
-                            <span className={`text-xs font-bold ${
-                              rm.occupied_slots && rm.occupied_slots > 48 ? 'text-amber-700' : 'text-slate-500'
+                            <span className={`inline-flex px-1.5 py-0.5 rounded text-[11px] font-semibold tabular-nums ${
+                              bookableSlotCount !== null && rm.occupied_slots && rm.occupied_slots > bookableSlotCount
+                                ? 'bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800'
+                                : 'bg-[#f6f9fc] text-[#475569] border border-[#e3e8ee] dark:bg-[#141516] dark:text-[#8a8f98] dark:border-[#23252a]'
                             }`}>
-                              {rm.utilization_pct}% utilization
+                              {rm.utilization_pct}%
                             </span>
                           )}
                         </div>
                       </td>
-                      <td className="py-3.5 px-4">
+                      <td className="py-3 px-3 align-middle whitespace-nowrap">
                         {isGpu ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                            <Cpu className="w-3 h-3 text-amber-600" /> GPU Compute Rig
+                          <span title="GPU Compute Rig" className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 whitespace-nowrap">
+                            <Cpu className="w-3 h-3 text-amber-700 dark:text-amber-400" aria-hidden="true" /> GPU Rig
                           </span>
+                        ) : pendingClassification ? (
+                          <span className="text-amber-800 dark:text-amber-300 text-xs">Not verified</span>
                         ) : (
-                          <span className="text-slate-500 dark:text-slate-400 text-xs">{pendingClassification ? "Hardware not verified" : "Standard Rig"}</span>
+                          <span className="text-[#475569] dark:text-[#8a8f98] text-xs">—</span>
                         )}
                       </td>
-                      <td className="py-3.5 px-4 text-right">
+                      <td className="py-3 px-3 align-middle text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
                           <button
                             type="button"
                             onClick={() => setSelectedRoom(rm)}
-                            className="p-2 text-[#64748d] dark:text-[#8a8f98] hover:text-[#533afd] dark:hover:text-indigo-300 hover:bg-[#f6f9fc] dark:hover:bg-[#18191a] rounded-lg transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+                            className="p-2 text-[#475569] dark:text-[#8a8f98] hover:text-[#533afd] dark:hover:text-indigo-300 hover:bg-[#f6f9fc] dark:hover:bg-[#18191a] rounded-lg transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                             aria-label={`View details for venue ${rm.code}`}
                             title="View Venue Details"
                           >
@@ -750,7 +905,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                           <button
                             type="button"
                             onClick={() => handleOpenEditModal(rm)}
-                            className="p-2 text-[#64748d] dark:text-[#8a8f98] hover:text-[#533afd] dark:hover:text-indigo-300 hover:bg-[#f6f9fc] dark:hover:bg-[#18191a] rounded-lg transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+                            className="p-2 text-[#475569] dark:text-[#8a8f98] hover:text-[#533afd] dark:hover:text-indigo-300 hover:bg-[#f6f9fc] dark:hover:bg-[#18191a] rounded-lg transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                             aria-label={`Edit venue ${rm.code}`}
                             title="Edit Venue"
                           >
@@ -760,7 +915,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                             <button
                               type="button"
                               onClick={(event) => { event.stopPropagation(); void handleDeleteVenueFromList(rm); }}
-                              className="p-2 text-[#64748d] dark:text-[#8a8f98] hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+                              className="p-2 text-[#475569] dark:text-[#8a8f98] hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                               aria-label={`Delete venue ${rm.code}`}
                               title="Delete Venue"
                               disabled={isDeleting}
@@ -780,12 +935,24 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
       ))}
 
       {/* Pagination Controls */}
-      {!loading && !loadError && totalPages > 1 && (
+      {!loading && !loadError && filteredRooms.length > 0 && (
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white dark:bg-[#0f1011] p-4 rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] shadow-sm text-xs font-medium">
-          <span className="text-[#64748d] dark:text-[#8a8f98] tabular-nums">
-            Showing <strong>{(currentPage - 1) * itemsPerPage + 1}</strong> to <strong>{Math.min(currentPage * itemsPerPage, filteredRooms.length)}</strong> of <strong>{filteredRooms.length}</strong> active department venues
-          </span>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-[#475569] dark:text-[#8a8f98] tabular-nums">
+              Showing <strong>{(currentPage - 1) * itemsPerPage + 1}</strong> to <strong>{Math.min(currentPage * itemsPerPage, filteredRooms.length)}</strong> of <strong>{filteredRooms.length}</strong> active department venues
+            </span>
+            <select
+              aria-label="Venues per page"
+              value={itemsPerPage}
+              onChange={(e) => setItemsPerPage(Number(e.target.value))}
+              className="h-8 px-2 rounded-lg bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] cursor-pointer"
+            >
+              <option value={12}>12 / page</option>
+              <option value={24}>24 / page</option>
+              <option value={50}>50 / page</option>
+            </select>
+          </div>
+          {totalPages > 1 && <div className="flex items-center gap-1.5">
             <button
               type="button"
               disabled={currentPage === 1}
@@ -803,7 +970,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                   return (
                     <React.Fragment key={page}>
                       {prev && page - prev > 1 && (
-                        <span className="px-1 text-[#64748d] dark:text-[#8a8f98]">…</span>
+                        <span className="px-1 text-[#475569] dark:text-[#8a8f98]">…</span>
                       )}
                       <button
                         type="button"
@@ -811,7 +978,7 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
                         className={`w-8 h-8 rounded-xl font-bold text-xs tabular-nums transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
                           currentPage === page
                             ? "bg-[#533afd] text-white shadow-sm"
-                            : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
+                            : "bg-[#f6f9fc] dark:bg-[#141516] text-[#475569] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
                         }`}
                       >
                         {page}
@@ -829,10 +996,15 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
             >
               <span>Next</span> →
             </button>
-          </div>
+          </div>}
         </div>
       )}
 
+      {calendarLoadError && (
+        <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+          Operating calendar unavailable: {calendarLoadError}
+        </div>
+      )}
       {/* 4. EXECUTIVE CENTERED VENUE MASTER DOSSIER MODAL */}
       <VenueDetailModal
         selectedRoom={selectedRoom}
@@ -846,6 +1018,8 @@ export const VenueMasterProfile: React.FC<VenueMasterProfileProps> = ({
         onPrevRoom={handlePrevModalRoom}
         onNextRoom={handleNextModalRoom}
         onClose={() => setSelectedRoom(null)}
+        calendarDays={Array.from(new Set(configuredCalendarSlots.filter((s) => !s?.is_blocked).map((s) => String(s?.day || '').trim().toUpperCase()).filter(Boolean)))}
+        calendarPeriods={Array.from(new Set(configuredCalendarSlots.filter((s) => !s?.is_blocked).map((s) => Number(s?.period)).filter((p) => Number.isFinite(p) && p > 0))).sort((a, b) => a - b)}
         onOpenEdit={(rm) => {
           setSelectedRoom(null);
           handleOpenEditModal(rm);

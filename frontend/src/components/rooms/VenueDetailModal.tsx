@@ -29,21 +29,35 @@ interface VenueDetailModalProps {
   onClose: () => void;
   onOpenEdit: (room: Room) => void;
   activeVersionLabel?: string;
+  calendarDays?: string[];
+  calendarPeriods?: number[];
+  periodTimes?: Record<number, string>;
 }
 
 
-const DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT"];
-const PERIOD_TIMES: Record<number, string> = {
-  1: "08:15 – 09:05",
-  2: "09:05 – 09:55",
-  3: "10:10 – 11:00",
-  4: "11:00 – 11:50",
-  5: "11:50 – 12:40",
-  6: "13:40 – 14:30",
-  7: "14:30 – 15:20",
-  8: "15:20 – 16:05",
+const DEFAULT_DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT"];
+const DAY_ORDER = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
+const sortDaysCanonically = (days: string[]) =>
+  [...new Set(days.map((d) => d.trim().toUpperCase()).filter(Boolean))].sort((a, b) => {
+    const ai = DAY_ORDER.indexOf(a.slice(0, 3));
+    const bi = DAY_ORDER.indexOf(b.slice(0, 3));
+    return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi) || a.localeCompare(b);
+  });
+const formatVenueTypeLabel = (raw?: string | null) => {
+  const cleaned = (raw || "classroom").replaceAll("_", " ").trim().toLowerCase();
+  return cleaned
+    .replace(/\b\w/g, (ch) => ch.toUpperCase())
+    .replace(/\bGpu\b/g, "GPU")
+    .replace(/\bAi\b/g, "AI")
+    .replace(/\bMl\b/g, "ML")
+    .replace(/\bAv\b/g, "AV");
 };
-const PERIODS = [1, 2, 3, 4, 5, 6, 7, 8];
+const formatFloorDetail = (floor?: string | number | null) => {
+  const raw = String(floor ?? "").trim();
+  if (!raw) return "Floor not recorded";
+  return /^\d+$/.test(raw) ? `Floor ${raw}` : `Level ${raw}`;
+};
+const DEFAULT_PERIODS = [1, 2, 3, 4, 5, 6, 7, 8];
 
 const roomSessionKey = (entry: RoomScheduleEntry) => [
   entry.day.trim().toUpperCase(),
@@ -92,6 +106,9 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
   onClose,
   onOpenEdit,
   activeVersionLabel,
+  calendarDays,
+  calendarPeriods,
+  periodTimes,
 }) => {
   const [modalTab, setModalTab] = useState<"schedule" | "hardware" | "compliance">("schedule");
   const [selectedSlotDetails, setSelectedSlotDetails] = useState<(RoomScheduleEntry & { empty?: boolean }) | null>(null);
@@ -118,6 +135,20 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
     setCopyError(null);
   }, [selectedRoom?.id]);
 
+  const activeDays = useMemo(() => {
+    if (calendarDays && calendarDays.length > 0) return sortDaysCanonically(calendarDays);
+    const seen = roomSchedule.map((s) => String(s.day || "").trim().toUpperCase()).filter(Boolean);
+    if (seen.length === 0) return DEFAULT_DAYS;
+    return sortDaysCanonically([...DEFAULT_DAYS, ...seen]);
+  }, [calendarDays, roomSchedule]);
+  const activePeriods = useMemo(() => {
+    if (calendarPeriods && calendarPeriods.length > 0) return [...calendarPeriods].sort((a, b) => a - b);
+    const maxObserved = roomSchedule.reduce((max, s) => Math.max(max, Number(s.period) || 0), 0);
+    if (maxObserved <= DEFAULT_PERIODS.length) return DEFAULT_PERIODS;
+    return Array.from({ length: maxObserved }, (_, i) => i + 1);
+  }, [calendarPeriods, roomSchedule]);
+  const totalWeeklySlots = activeDays.length * activePeriods.length;
+
   const roomOccupancy = useMemo(() => projectRoomPeriodCoordinates(roomSchedule), [roomSchedule]);
   const occupiedPeriods = roomOccupancy.size;
   const overlapCount = Array.from(roomOccupancy.values()).filter((count) => count > 1).length;
@@ -125,8 +156,8 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
   if (!selectedRoom) return null;
 
   const handleCopySchedule = async () => {
-    const text = `VFSTR ACSE Venue Schedule - Room ${selectedRoom.code} (${selectedRoom.room_type?.toUpperCase()}) [${activeVersionLabel || 'Active Schedule'}]\n` +
-      `Total Occupied Periods: ${occupiedPeriods}/48 (${roomSchedule.length} sessions)\n` +
+    const text = `Venue Schedule - Room ${selectedRoom.code} (${(selectedRoom.room_type || "UNSPECIFIED").toUpperCase()}) [${activeVersionLabel || 'Active Schedule'}]\n` +
+      `Total Occupied Periods: ${occupiedPeriods}/${totalWeeklySlots} (${roomSchedule.length} sessions)\n` +
 
       roomSchedule.map(s => `${s.day} P${s.period}: ${s.subject} (${s.section || 'Cohort'}) - ${Array.isArray(s.faculty) ? s.faculty.join(', ') : s.faculty || 'Faculty'}`).join('\n');
     try {
@@ -170,18 +201,18 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs text-[#533afd] dark:text-indigo-300 font-bold bg-indigo-50/70 dark:bg-indigo-950/60 px-2.5 py-0.5 rounded-lg border border-indigo-200/80 dark:border-indigo-800/70 font-mono">
+                <span className="text-xs text-[#533afd] dark:text-indigo-300 font-bold bg-indigo-50/70 dark:bg-indigo-950/60 px-2.5 py-0.5 rounded-lg border border-indigo-200/80 dark:border-indigo-800/70 font-mono whitespace-nowrap">
                   ROOM {selectedRoom.code}
                 </span>
-                <span className="text-xs text-[#64748d] dark:text-[#8a8f98] font-semibold">
-                  {selectedRoom.room_type?.replace("_", " ").toUpperCase() || "CLASSROOM"}
+                <span className="text-xs text-[#475569] dark:text-[#8a8f98] font-semibold whitespace-nowrap">
+                  {formatVenueTypeLabel(selectedRoom.room_type || selectedRoom.type)}
                 </span>
               </div>
               <h2 id="venue-detail-title" className="text-xl sm:text-2xl font-bold text-[#0d253d] dark:text-[#f7f8f8] mt-1">
-                Venue {selectedRoom.code} Master Dossier
+                Venue {selectedRoom.code}
               </h2>
-              <p className="text-xs text-[#64748d] dark:text-[#8a8f98]">
-                {selectedRoom.block || "Block not recorded"} • {selectedRoom.floor ? `Floor ${selectedRoom.floor}` : "Floor not recorded"}
+              <p className="text-xs text-[#475569] dark:text-[#8a8f98]">
+                {selectedRoom.block || "Block not recorded"} · {formatFloorDetail(selectedRoom.floor)}
               </p>
             </div>
           </div>
@@ -195,12 +226,12 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
                 disabled={currentModalIndex <= 0}
                 onClick={onPrevRoom}
                 aria-label="Previous venue"
-                className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-[#18191a] text-[#64748d] dark:text-[#8a8f98] disabled:opacity-30 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+                className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-[#18191a] text-[#475569] dark:text-[#8a8f98] disabled:opacity-30 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                 title="Previous Venue"
               >
                 <ChevronLeft className="w-4 h-4" aria-hidden="true" />
               </button>
-              <span className="px-2 text-[10px] font-bold tabular-nums text-[#64748d] dark:text-[#8a8f98]">
+              <span className="px-2 text-[10px] font-bold tabular-nums text-[#475569] dark:text-[#8a8f98]">
                 {currentModalIndex + 1}/{totalRooms}
               </span>
               <button
@@ -208,7 +239,7 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
                 disabled={currentModalIndex >= totalRooms - 1}
                 onClick={onNextRoom}
                 aria-label="Next venue"
-                className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-[#18191a] text-[#64748d] dark:text-[#8a8f98] disabled:opacity-30 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+                className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-[#18191a] text-[#475569] dark:text-[#8a8f98] disabled:opacity-30 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                 title="Next Venue"
               >
                 <ChevronRight className="w-4 h-4" aria-hidden="true" />
@@ -228,16 +259,16 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
             {/* Prominent Edit Profile Button */}
             <button
               onClick={() => onOpenEdit(selectedRoom)}
-              className="it-button it-button-primary"
+              className="it-button it-button-primary whitespace-nowrap shrink-0"
             >
-              <Edit className="w-3.5 h-3.5" /> Edit Venue Specs
+              <Edit className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> Edit Venue Specs
             </button>
 
             <button
               type="button"
               onClick={onClose}
               aria-label="Close venue details"
-              className="p-2 text-[#64748d] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8] rounded-xl hover:bg-[#f6f9fc] dark:hover:bg-[#141516] transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+              className="p-2 text-[#475569] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8] rounded-xl hover:bg-[#f6f9fc] dark:hover:bg-[#141516] transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
             >
               <X className="w-5 h-5" aria-hidden="true" />
             </button>
@@ -247,24 +278,24 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
         {/* Quick Venue Specs Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div className="p-3 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a]">
-            <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase">Seating Capacity</span>
+            <span className="text-[10px] text-[#475569] dark:text-[#8a8f98] font-bold uppercase">Seating Capacity</span>
             <p className="text-lg font-bold tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">{selectedRoom.capacity} Students</p>
           </div>
           <div className="p-3 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a]">
-            <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase">Venue Type</span>
+            <span className="text-[10px] text-[#475569] dark:text-[#8a8f98] font-bold uppercase tracking-wide">Venue Type</span>
             <p className="text-lg font-bold text-[#0d253d] dark:text-[#f7f8f8]">
-              {(selectedRoom.room_type || selectedRoom.type || "classroom").replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase())}
+              {formatVenueTypeLabel(selectedRoom.room_type || selectedRoom.type)}
             </p>
           </div>
           <div className="p-3 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a]">
-            <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase">Occupancy Load</span>
+            <span className="text-[10px] text-[#475569] dark:text-[#8a8f98] font-bold uppercase tracking-wide">Occupancy Load</span>
             <p className="text-lg font-bold tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">
-              {scheduleError ? "Not evaluated" : loadingSchedule ? "Loading…" : `${occupiedPeriods} / 48 periods`}
+              {scheduleError ? "Not evaluated" : loadingSchedule ? "Loading…" : `${occupiedPeriods} / ${totalWeeklySlots} periods`}
             </p>
           </div>
           <div className="p-3 bg-[#f6f9fc] dark:bg-[#141516] rounded-xl border border-[#e3e8ee] dark:border-[#23252a]">
-            <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase">Solver HC-01 Status</span>
-            <p className={`text-lg font-bold flex items-center gap-1 ${overlapCount > 0 ? "text-red-600 dark:text-red-400" : scheduleError || loadingSchedule ? "text-[#64748d] dark:text-[#8a8f98]" : "text-emerald-600 dark:text-emerald-400"}`}>
+            <span className="text-[10px] text-[#475569] dark:text-[#8a8f98] font-bold uppercase tracking-wide whitespace-nowrap">Overlap Check (HC-01)</span>
+            <p className={`text-lg font-bold flex items-center gap-1 ${overlapCount > 0 ? "text-red-700 dark:text-red-400" : scheduleError || loadingSchedule ? "text-[#475569] dark:text-[#8a8f98]" : "text-emerald-700 dark:text-emerald-400"}`}>
               <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" /> {scheduleError ? "Not evaluated" : loadingSchedule ? "Loading…" : overlapCount > 0 ? `${overlapCount} overlap(s)` : "No overlaps"}
             </p>
           </div>
@@ -341,41 +372,51 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
 
             {loadingSchedule && !scheduleError && <p role="status" className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">Loading this venue’s schedule…</p>}
             {!loadingSchedule && !scheduleError && <div role="region" tabIndex={0} className="overflow-x-auto rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]" aria-label="Weekly occupancy matrix; scroll horizontally to view all days">
-            <div className="grid min-w-[600px] grid-cols-6 gap-2 bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800">
-              {DAYS.map((day) => (
-                <div key={day} className="text-center">
-                  <span className="text-[11px] font-extrabold text-slate-700 dark:text-slate-300 block mb-2">{day}</span>
-                  <div className="space-y-1.5">
-                    {PERIODS.map((p) => {
-                      const slot = getScheduledSlot(day, p);
-                      if (slot) {
-                        return (
-                          <button
-                            type="button"
-                            key={p}
-                            onClick={() => setSelectedSlotDetails({ ...slot, day, period: p })}
-                            className="w-full py-2 px-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[9px] font-bold shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] leading-tight truncate cursor-pointer transition-colors motion-reduce:transition-none"
-                          >
-                            <span className="block font-black">{slot.subject || `P${p}`}</span>
-                            <span className="block opacity-90 text-[8px] font-medium">{slot.section || ""}</span>
-                            <span className="block opacity-75 text-[7.5px] font-mono truncate">{Array.isArray(slot.faculty) ? slot.faculty[0] : slot.faculty || ""}</span>
-                          </button>
-                        );
-                      }
-
+            <div className="grid min-w-[680px] gap-1.5 bg-slate-50 dark:bg-slate-800/60 p-3 rounded-2xl border border-slate-200 dark:border-slate-800" style={{ gridTemplateColumns: `44px repeat(${Math.max(1, activeDays.length)}, minmax(0, 1fr))` }}>
+              <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase flex items-center justify-center">Per</div>
+              {activeDays.map((day) => (
+                <div key={day} className="py-1.5 px-2 bg-slate-200/80 dark:bg-slate-700/80 rounded-lg text-center">
+                  <span className="text-[11px] font-bold text-slate-800 dark:text-slate-200">{day}</span>
+                </div>
+              ))}
+              {activePeriods.map((p) => (
+                <React.Fragment key={p}>
+                  <div className="flex flex-col items-center justify-center text-[10px] font-bold tabular-nums text-slate-600 dark:text-slate-300">
+                    <span>P{p}</span>
+                    {periodTimes?.[p] && <span className="text-[8px] font-normal text-slate-500 dark:text-slate-400">{periodTimes[p].split('-')[0]}</span>}
+                  </div>
+                  {activeDays.map((day) => {
+                    const slot = getScheduledSlot(day, p);
+                    if (slot) {
+                      const facLabel = Array.isArray(slot.faculty) ? slot.faculty.join(", ") : slot.faculty || "";
+                      const tooltip = [slot.subject || `P${p}`, slot.section, facLabel].filter(Boolean).join(" · ");
                       return (
                         <button
                           type="button"
-                          key={p}
-                          onClick={() => setSelectedSlotDetails({ day, period: p, empty: true })}
-                          className="w-full py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[9px] text-slate-600 dark:text-slate-400 hover:border-emerald-400 cursor-pointer transition-colors"
+                          key={`${day}-${p}`}
+                          onClick={() => setSelectedSlotDetails({ ...slot, day, period: p })}
+                          title={tooltip}
+                          className="min-w-0 min-h-[54px] w-full py-1.5 px-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-left shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] cursor-pointer flex flex-col justify-center overflow-hidden transition-colors motion-reduce:transition-none"
                         >
-                          P{p} Free
+                          <span className="block truncate font-semibold text-[10px] leading-tight">{slot.subject || `P${p}`}</span>
+                          {slot.section && <span className="block truncate opacity-95 text-[9px] font-medium leading-tight mt-0.5">{slot.section}</span>}
+                          {facLabel && <span className="block truncate opacity-85 text-[8.5px] leading-tight">{facLabel}</span>}
                         </button>
                       );
-                    })}
-                  </div>
-                </div>
+                    }
+
+                    return (
+                      <button
+                        type="button"
+                        key={`${day}-${p}`}
+                        onClick={() => setSelectedSlotDetails({ day, period: p, empty: true })}
+                        className="min-h-[54px] w-full px-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[10px] font-medium text-slate-600 dark:text-slate-400 hover:border-emerald-600 cursor-pointer transition-colors motion-reduce:transition-none flex items-center justify-center"
+                      >
+                        Free
+                      </button>
+                    );
+                  })}
+                </React.Fragment>
               ))}
             </div>
             </div>}
@@ -385,8 +426,8 @@ export const VenueDetailModal: React.FC<VenueDetailModalProps> = ({
               <div className="p-4 bg-emerald-50/70 dark:bg-emerald-950/40 rounded-2xl border border-emerald-200 dark:border-emerald-800/60 animate-in fade-in duration-150 motion-reduce:animate-none">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded-lg bg-emerald-600 text-white text-[10px] font-bold">
-                      {selectedSlotDetails.day} Period {selectedSlotDetails.period} ({PERIOD_TIMES[selectedSlotDetails.period]})
+                    <span className="px-2 py-0.5 rounded-lg bg-emerald-700 text-white text-[10px] font-bold">
+                      {selectedSlotDetails.day} Period {selectedSlotDetails.period}{periodTimes?.[selectedSlotDetails.period] ? ` (${periodTimes[selectedSlotDetails.period]})` : ""}
                     </span>
                     <h4 className="text-xs font-bold text-slate-900 dark:text-white">
                       {selectedSlotDetails.empty ? "Available Unallocated Slot" : `Course: ${selectedSlotDetails.subject || "Session"}`}

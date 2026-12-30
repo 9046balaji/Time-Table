@@ -17,7 +17,7 @@ const room = {
 };
 
 describe('VenueEditModal', () => {
-  it('uses the API defaults when registering a new venue', () => {
+  it('requires institution-owned room data instead of pre-filling another campus defaults', () => {
     render(
       <VenueEditModal
         isOpen
@@ -27,9 +27,11 @@ describe('VenueEditModal', () => {
       />,
     );
 
-    expect(screen.getByRole('slider', { name: 'Venue seating capacity' })).toHaveValue('60');
-    expect(screen.getByLabelText('Venue floor')).toHaveValue('6');
-    expect(screen.getByLabelText('Block / Building Location')).toHaveValue('U-Block');
+    expect(screen.getByRole('radio', { name: /Classroom \(Theory\)/i })).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByRole('spinbutton', { name: 'Venue seating capacity' })).toHaveValue(null);
+    expect(screen.getByLabelText('Venue floor')).toHaveValue('');
+    expect(screen.getByLabelText(/Block \/ Building Location/)).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Register Master Venue' })).toBeDisabled();
   });
 
   it('uses roving radio focus and arrow keys to change the venue category', () => {
@@ -94,7 +96,7 @@ describe('VenueEditModal', () => {
     })));
   });
 
-  it('keeps capacities above 500 intact and exposes the supported range to keyboard users', async () => {
+  it('keeps capacities above 500 intact and exposes the supported numeric range', async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     render(
       <VenueEditModal
@@ -105,23 +107,20 @@ describe('VenueEditModal', () => {
       />,
     );
 
-    const capacity = screen.getByRole('slider', { name: 'Venue seating capacity' });
+    const capacity = screen.getByRole('spinbutton', { name: 'Venue seating capacity' });
     expect(capacity).toHaveAttribute('min', '1');
     expect(capacity).toHaveAttribute('max', '5000');
     expect(capacity).toHaveAttribute('step', '1');
-    expect(capacity).toHaveValue('999');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Increase venue seating capacity' }));
-    expect(capacity).toHaveValue('1000');
+    expect(capacity).toHaveValue(999);
 
     fireEvent.change(capacity, { target: { value: '2500' } });
-    expect(capacity).toHaveValue('2500');
+    expect(capacity).toHaveValue(2500);
     fireEvent.click(screen.getByRole('button', { name: 'Update Venue Specifications' }));
 
     await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ capacity: 2500 })));
   });
 
-  it('disables the capacity controls at their supported minimum and maximum', () => {
+  it('exposes the supported capacity minimum and maximum', () => {
     const { rerender } = render(
       <VenueEditModal
         isOpen
@@ -130,7 +129,9 @@ describe('VenueEditModal', () => {
         onSave={vi.fn().mockResolvedValue(undefined)}
       />,
     );
-    expect(screen.getByRole('button', { name: 'Decrease venue seating capacity' })).toBeDisabled();
+    const minimum = screen.getByRole('spinbutton', { name: 'Venue seating capacity' });
+    expect(minimum).toHaveAttribute('min', '1');
+    expect(minimum).toHaveAttribute('max', '5000');
 
     rerender(
       <VenueEditModal
@@ -140,7 +141,9 @@ describe('VenueEditModal', () => {
         onSave={vi.fn().mockResolvedValue(undefined)}
       />,
     );
-    expect(screen.getByRole('button', { name: 'Increase venue seating capacity' })).toBeDisabled();
+    const maximum = screen.getByRole('spinbutton', { name: 'Venue seating capacity' });
+    expect(maximum).toHaveAttribute('min', '1');
+    expect(maximum).toHaveAttribute('max', '5000');
   });
 
   it('requires one inline confirmation before deletion', () => {

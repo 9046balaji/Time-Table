@@ -46,7 +46,7 @@ describe('VenueDetailModal', () => {
 
     const dialog = screen.getByRole('dialog');
     const matrix = screen.getByRole('region', { name: 'Weekly occupancy matrix; scroll horizontally to view all days' });
-    expect(matrix.firstElementChild).toHaveClass('min-w-[600px]');
+    expect(matrix.firstElementChild).toHaveClass('min-w-[680px]');
     expect(matrix).toHaveClass('overflow-x-auto');
     expect(dialog).toHaveClass('motion-reduce:animate-none');
   });
@@ -68,7 +68,7 @@ describe('VenueDetailModal', () => {
 
     expect(screen.getByText('3 / 48 periods')).toBeInTheDocument();
     expect(screen.getAllByText('AI Lab')).toHaveLength(3);
-    expect(screen.getByText('No overlaps')).toHaveClass('text-emerald-600');
+    expect(screen.getByText('No overlaps')).toHaveClass('text-emerald-700');
     expect(screen.getByRole('tab', { name: /Weekly Occupancy Matrix/ })).toHaveClass('text-emerald-700');
   });
 

@@ -1,6 +1,6 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const confirmMasterDeletionMock = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/master-delete-review', () => ({ confirmMasterDeletion: confirmMasterDeletionMock }));
@@ -8,6 +8,10 @@ vi.mock('@/lib/master-delete-review', () => ({ confirmMasterDeletion: confirmMas
 import { VenueMasterProfile } from '../VenueMasterProfile';
 
 describe('VenueMasterProfile list density', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
   it('provides a semantic keyboard control to open venue details from the table', async () => {
     render(<VenueMasterProfile roomList={[
       { id: 10, code: 'ACCESS-10', capacity: 30, room_type: 'classroom' },
@@ -17,7 +21,7 @@ describe('VenueMasterProfile list density', () => {
     const viewDetails = screen.getByRole('button', { name: 'View details for venue ACCESS-10' });
     expect(viewDetails).toBeInTheDocument();
     fireEvent.click(viewDetails);
-    expect(screen.getByRole('dialog')).toHaveTextContent('Venue ACCESS-10 Master Dossier');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Venue ACCESS-10');
   });
 
   afterEach(() => {
@@ -65,7 +69,7 @@ describe('VenueMasterProfile list density', () => {
 
     expect(screen.getByRole('row', { name: /N-110/ })).toHaveTextContent('Needs classification');
     expect(screen.getByRole('row', { name: /N-110/ })).toHaveTextContent('Location not recorded');
-    expect(screen.getByRole('row', { name: /N-110/ })).toHaveTextContent('Hardware not verified');
+    expect(screen.getByRole('row', { name: /N-110/ })).toHaveTextContent('Not verified');
     expect(screen.getByRole('button', { name: 'Needs classification (1)' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Needs classification (1)' }));
@@ -81,7 +85,7 @@ describe('VenueMasterProfile list density', () => {
     expect(screen.getByRole('columnheader', { name: 'Aliases' })).toBeInTheDocument();
     expect(screen.getByRole('row', { name: /NB-607/ })).toHaveTextContent('607, OLD-607');
     fireEvent.click(screen.getByRole('button', { name: 'Show venues as cards' }));
-    expect(screen.getByText('Also known as:').parentElement).toHaveTextContent('Also known as: 607, OLD-607');
+    expect(screen.getByText('Aliases: 607, OLD-607')).toBeInTheDocument();
   });
 
   it('shows virtual venue schedule counts without physical utilization in table and card views', () => {
@@ -93,7 +97,7 @@ describe('VenueMasterProfile list density', () => {
     expect(screen.queryByText('12 / 48 slots')).not.toBeInTheDocument();
     expect(screen.queryByText('25% utilization')).not.toBeInTheDocument();
     expect(screen.queryByText('999 seats')).not.toBeInTheDocument();
-    expect(screen.getByText('N/A (virtual capacity)')).toBeInTheDocument();
+    expect(screen.getByText('Virtual')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Show venues as cards' }));
     expect(screen.getByText('N/A (virtual) · 8 scheduled sessions')).toBeInTheDocument();
@@ -105,8 +109,8 @@ describe('VenueMasterProfile list density', () => {
       { id: 3, code: 'ROOM-01', capacity: 60, room_type: 'classroom', occupied_slots: 36, session_count: 30, utilization_pct: 75 },
     ]} />);
 
-    expect(screen.getByText('36 / 48 slots')).toBeInTheDocument();
-    expect(screen.getByText('75% utilization')).toBeInTheDocument();
+    expect(screen.getByText('36 slots')).toBeInTheDocument();
+    expect(screen.getByText('75%')).toBeInTheDocument();
   });
 
   it('switches to cards by default at compact viewport widths', async () => {
