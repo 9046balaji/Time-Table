@@ -9,6 +9,6 @@ class InstitutionalSlotLock(BaseModel):
     lock_type = Column(String(50), nullable=False, index=True)  # "MINORS_HONORS", "SL_EL", "COUNSELLING", "MAINTENANCE"
     day = Column(String(10), nullable=False)  # "MON", "WED", "THU", etc.
     period = Column(Integer, nullable=False)  # 1..8
-    target_year_level = Column(Integer, nullable=True)  # 4 for SL/EL, None for all years
+    target_year_level = Column(Integer, nullable=True)  # Configured level; None applies across all academic years.
     description = Column(String(200), nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)

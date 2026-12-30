@@ -21,6 +21,8 @@ class TimetableVersion(BaseModel):
     constraint_config_snapshot = Column(JSON().with_variant(JSONB, "postgresql"), nullable=True)
     # Nullable, immutable canonical calendar/session sidecar. Legacy versions
     # remain NULL until explicitly created through the P04 bridge.
+    calendar_id = Column(String(80), nullable=True)
+    calendar_version = Column(Integer, nullable=True)
     session_contract_snapshot = Column(JSON().with_variant(JSONB, "postgresql"), nullable=True)
 
     __table_args__ = (
@@ -72,6 +74,7 @@ class TimetableEntry(BaseModel):
     timetable_version_id = Column(Integer, ForeignKey("timetable_versions.id", ondelete="CASCADE"), nullable=False)
     section_id = Column(Integer, ForeignKey("sections.id", ondelete="CASCADE"), nullable=False)
     subject_id = Column(Integer, ForeignKey("subjects.id", ondelete="CASCADE"), nullable=True, index=True)
+    source_section_subject_id = Column(Integer, ForeignKey("section_subjects.id", ondelete="SET NULL"), nullable=True, index=True)
     room_id = Column(Integer, ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True, index=True)
     time_slot_id = Column(Integer, ForeignKey("time_slots.id"), nullable=False, index=True)
     faculty_ids = Column(JSON().with_variant(JSONB, "postgresql"), nullable=True)  # List[int]: [lead_id, co1_id, co2_id]

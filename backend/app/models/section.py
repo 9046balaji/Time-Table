@@ -9,7 +9,7 @@ class Section(BaseModel):
 
     institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True)
     branch_id = Column(Integer, ForeignKey("branches.id"), nullable=False)
-    year_level = Column(Integer, nullable=False, default=2)  # 1, 2, 3, 4
+    year_level = Column(Integer, nullable=False, default=2)  # Positive institution-owned academic level; no global duration is assumed.
     label = Column(String(50), nullable=False)  # "A", "B", "C", "II MSC (DS)", etc.
     name = Column(String(50), nullable=False, index=True)  # "II AIML-A"
 

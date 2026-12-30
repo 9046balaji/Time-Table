@@ -90,6 +90,7 @@ class AcademicRegulation(BaseModel):
     min_weekly_periods = Column(Integer, default=20, nullable=False)
     max_weekly_periods = Column(Integer, default=48, nullable=False)
     default_lab_block_size = Column(Integer, default=2, nullable=False)
+    max_lab_block_size = Column(Integer, nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
 
     __table_args__ = (
@@ -119,6 +120,7 @@ class CalendarShift(BaseModel):
     is_active = Column(Boolean, default=True, nullable=False)
 
     __table_args__ = (
+        UniqueConstraint("institution_id", "id", name="uq_calendar_shifts_inst_id"),
         Index("uq_calendar_shifts_global_code", "institution_id", "code", unique=True, postgresql_where=academic_year_id.is_(None), sqlite_where=academic_year_id.is_(None)),
         Index("uq_calendar_shifts_year_code", "institution_id", "academic_year_id", "code", unique=True, postgresql_where=academic_year_id.is_not(None), sqlite_where=academic_year_id.is_not(None)),
         ForeignKeyConstraint(
@@ -177,6 +179,7 @@ class SectionProfile(BaseModel):
     program_id = Column(Integer, nullable=True, index=True)
     regulation_id = Column(Integer, nullable=True, index=True)
     shift_code = Column(String(20), default="REGULAR", nullable=False)
+    shift_profile_id = Column(Integer, nullable=True, index=True)
 
     __table_args__ = (
         UniqueConstraint("institution_id", "section_id", name="uq_section_profiles_inst_section"),
@@ -185,6 +188,12 @@ class SectionProfile(BaseModel):
             ["sections.institution_id", "sections.id"],
             name="fk_section_profiles_section_composite",
             ondelete="CASCADE",
+        ),
+        TenantSetNullForeignKeyConstraint(
+            ["institution_id", "shift_profile_id"],
+            ["calendar_shifts.institution_id", "calendar_shifts.id"],
+            name="fk_section_profiles_shift_composite",
+            set_null_columns=("shift_profile_id",),
         ),
         TenantSetNullForeignKeyConstraint(
             ["institution_id", "campus_id"],

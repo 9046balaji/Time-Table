@@ -1,6 +1,7 @@
 from sqlalchemy import Column, String, Integer, Time, Boolean, UniqueConstraint, ForeignKey, ForeignKeyConstraint, Index, CheckConstraint
 from sqlalchemy.orm import relationship
 from app.models.base import BaseModel
+from app.models.constraints import TenantSetNullForeignKeyConstraint
 
 
 class TimeSlot(BaseModel):
@@ -11,6 +12,7 @@ class TimeSlot(BaseModel):
     # bind to the academic period and shift that generated their version.
     academic_year_id = Column(Integer, nullable=True)
     shift_code = Column(String(20), nullable=False, default="REGULAR", server_default="REGULAR")
+    shift_profile_id = Column(Integer, nullable=True, index=True)
     day = Column(String(3), nullable=False, index=True)  # "MON".."SUN"
     period = Column(Integer, nullable=True)  # Dynamic teaching period; NULL for break/lunch
     coordinate_span = Column(Integer, nullable=False, default=1, server_default="1")
@@ -53,6 +55,12 @@ class TimeSlot(BaseModel):
             ["academic_years.institution_id", "academic_years.id"],
             name="fk_time_slots_year_tenant",
             ondelete="RESTRICT",
+        ),
+        TenantSetNullForeignKeyConstraint(
+            ["institution_id", "shift_profile_id"],
+            ["calendar_shifts.institution_id", "calendar_shifts.id"],
+            name="fk_time_slots_shift_composite",
+            set_null_columns=("shift_profile_id",),
         ),
     )
 

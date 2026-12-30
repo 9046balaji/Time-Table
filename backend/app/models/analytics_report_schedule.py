@@ -10,6 +10,7 @@ from sqlalchemy import (
     Index,
     Integer,
     JSON,
+    SmallInteger,
     String,
     Time,
     UniqueConstraint,
@@ -27,8 +28,8 @@ class AnalyticsReportSchedule(BaseModel):
     version_id = Column(Integer, nullable=True)
     follow_current_version = Column(Boolean, nullable=False, default=False, server_default=text("false"))
     frequency = Column(String(12), nullable=False)
-    day_of_week = Column(Integer, nullable=True)
-    day_of_month = Column(Integer, nullable=True)
+    day_of_week = Column(SmallInteger, nullable=True)
+    day_of_month = Column(SmallInteger, nullable=True)
     local_time = Column(Time, nullable=False)
     timezone = Column(String(64), nullable=False)
     recipient_user_ids = Column(JSON().with_variant(JSONB, "postgresql"), nullable=False)

@@ -34,7 +34,9 @@ try:
     from app.models.branch import Branch
     from app.models.section import Section
     from app.models.faculty import Faculty
+    from app.models.export_profile import ExportProfile, ExportProfileSection
     from app.models.faculty_subject_competency import FacultySubjectCompetency
+    from app.models.self_service import SelfServiceSubmission, ResourceManagerAssignment
     from app.models.subject import Subject
     from app.models.section_subject import SectionSubject
     from app.models.room import Room
@@ -45,6 +47,7 @@ try:
     from app.models.timetable_backup import TimetableVersionBackup, TimetableEntryBackup
     from app.models.solver_run import SolverRun
     from app.models.solve_job import SolveJob, SolveJobEvent
+    from app.models.solver_execution import SolverExecution
     from app.models.what_if_scenario import WhatIfScenarioEvidence
     from app.models.clash_report import ClashReport
     from app.models.analytics_audit_run import AnalyticsAuditRun
@@ -75,6 +78,8 @@ except ImportError:
     InstitutionPeriodConfig = InstitutionConstraintConfig = InstitutionalMandatorySession = None  # type: ignore[assignment,misc]
     ElectiveBasket = ElectiveBasketSubject = SectionBatch = None  # type: ignore[assignment,misc]
     Department = AcademicYear = Branch = Section = Faculty = FacultySubjectCompetency = None  # type: ignore[assignment,misc]
+    ExportProfile = ExportProfileSection = None  # type: ignore[assignment,misc]
+    SelfServiceSubmission = ResourceManagerAssignment = None  # type: ignore[assignment,misc]
     Subject = SectionSubject = Room = TimeSlot = None  # type: ignore[assignment,misc]
     TimetableVersion = TimetableEntry = TimetableEntryFaculty = MultiFacultyAssignment = None  # type: ignore[assignment,misc]
     TimetableVersionBackup = TimetableEntryBackup = None  # type: ignore[assignment,misc]
@@ -110,7 +115,11 @@ __all__ = [
     "Branch",
     "Section",
     "Faculty",
+    "ExportProfile",
+    "ExportProfileSection",
     "FacultySubjectCompetency",
+    "SelfServiceSubmission",
+    "ResourceManagerAssignment",
     "Subject",
     "SectionSubject",
     "Room",

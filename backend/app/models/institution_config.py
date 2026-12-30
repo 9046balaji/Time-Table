@@ -2,6 +2,7 @@ from sqlalchemy import CheckConstraint, Column, String, Integer, Boolean, Time, 
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 from app.models.base import BaseModel
+from app.models.constraints import TenantSetNullForeignKeyConstraint
 
 
 class InstitutionPeriodConfig(BaseModel):
@@ -10,6 +11,7 @@ class InstitutionPeriodConfig(BaseModel):
     institution_id = Column(Integer, ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True)
     academic_year_id = Column(Integer, nullable=True)
     shift_id = Column(String(20), default="REGULAR", nullable=False)
+    shift_profile_id = Column(Integer, nullable=True, index=True)
     day = Column(String(3), nullable=False)
     period = Column(Integer, nullable=False)
     coordinate_span = Column(Integer, nullable=False, default=1, server_default="1")
@@ -30,6 +32,12 @@ class InstitutionPeriodConfig(BaseModel):
             ["academic_years.institution_id", "academic_years.id"],
             name="fk_period_config_year_tenant",
             ondelete="RESTRICT",
+        ),
+        TenantSetNullForeignKeyConstraint(
+            ["institution_id", "shift_profile_id"],
+            ["calendar_shifts.institution_id", "calendar_shifts.id"],
+            name="fk_period_config_shift_composite",
+            set_null_columns=("shift_profile_id",),
         ),
     )
 

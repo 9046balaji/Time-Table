@@ -20,6 +20,7 @@ class Faculty(BaseModel):
     phone = Column(String(30), default="N/A", nullable=True)
     email = Column(String(100), nullable=True)
     is_external = Column(Boolean, default=False, nullable=False)
+    is_lab_only = Column(Boolean, default=False, nullable=False)
     aliases = Column(JSON().with_variant(JSONB, "postgresql"), default=list, nullable=True)
     # Institution-wide allow-list format: {"MON": [1, 2, ..., 16], "TUE": [...]}
     # Only listed weekdays are restricted; an empty array blocks that weekday.

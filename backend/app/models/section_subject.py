@@ -56,15 +56,15 @@ class SectionSubject(BaseModel):
             set_null_columns=("lab_lead_faculty_id",),
         ),
         CheckConstraint(
-            "lecture_slots_needed BETWEEN 0 AND 48 AND lecture_slots_needed = CAST(lecture_slots_needed AS INTEGER)",
+            "lecture_slots_needed BETWEEN 0 AND 168 AND lecture_slots_needed = CAST(lecture_slots_needed AS INTEGER)",
             name="ck_section_subject_lecture_slots_bounds",
         ),
         CheckConstraint(
-            "tutorial_slots_needed BETWEEN 0 AND 48 AND tutorial_slots_needed = CAST(tutorial_slots_needed AS INTEGER)",
+            "tutorial_slots_needed BETWEEN 0 AND 168 AND tutorial_slots_needed = CAST(tutorial_slots_needed AS INTEGER)",
             name="ck_section_subject_tutorial_slots_bounds",
         ),
         CheckConstraint(
-            "lab_slots_needed BETWEEN 0 AND 48 AND lab_slots_needed = CAST(lab_slots_needed AS INTEGER)",
+            "lab_slots_needed BETWEEN 0 AND 168 AND lab_slots_needed = CAST(lab_slots_needed AS INTEGER)",
             name="ck_section_subject_lab_slots_bounds",
         ),
     )
