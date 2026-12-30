@@ -1,4 +1,15 @@
 # Optional neural accelerators for solver experimentation. The API and worker
-# images intentionally install only backend/requirements.txt by default.
+# images intentionally install only backend/pyproject.toml default groups.
+# Remediated CVE-2025-32434 (CRITICAL) & CVE-2026-24747 (HIGH): locked CPU-only build.
+# Resolved for Python 3.11 compatibility (networkx 3.7 requires >=3.12).
 --extra-index-url https://download.pytorch.org/whl/cpu
-torch==2.4.1+cpu
+torch==2.16.0+cpu
+filelock==4.6.2
+fsspec==2026.9.0
+jinja2==3.1.6
+markupsafe==3.0.4
+mpmath==1.3.0
+networkx==3.6.1
+setuptools==78.1.0
+sympy==1.14.0
+typing-extensions==4.16.0

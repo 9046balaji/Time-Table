@@ -5,9 +5,9 @@ from fastapi import FastAPI, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DataError, DBAPIError, IntegrityError, OperationalError
 from app.core.config import settings
-from app.core.database import engine, AsyncSessionLocal, ensure_database, get_db
+from app.core.database import engine, AsyncSessionLocal, ensure_database, establish_tenant_context, get_db
 from app.api.v1.router import api_v1_router
 from app.services.seed_service import SeedService
 from app.core.logging_config import setup_backend_logging, RequestAndErrorLoggingMiddleware
@@ -15,6 +15,10 @@ from app.core.logging_config import setup_backend_logging, RequestAndErrorLoggin
 # Initialize enterprise file and console logging (new file created per startup)
 setup_backend_logging()
 logger = logging.getLogger("app.main")
+
+# Compensating runtime mitigation for transitive Pillow CVE-2026-137940 across all entrypoints.
+from app.core.security_mitigations import apply_pillow_imagemath_mitigation as _apply_pillow_mitigation
+_apply_pillow_mitigation()
 
 REQUIRED_POSTGRES_TABLES = (
     "substitute_offers",
@@ -161,13 +165,23 @@ app.add_middleware(RequestAndErrorLoggingMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(AnalyticsRequestMetricsMiddleware)
 
-# CORS configuration with explicit origins when allow_credentials=True
+# CORS configuration with explicit origins, methods, and headers when allow_credentials=True
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=[
+        "Authorization",
+        "Content-Type",
+        "Accept",
+        "Origin",
+        "X-Requested-With",
+        "X-CSRF-Token",
+        "X-Institution-Id",
+        "X-Request-ID",
+        "X-Idempotency-Key",
+    ],
 )
 
 # Protect solver endpoints from concurrent execution flooding (RFC 6585)
@@ -175,6 +189,16 @@ app.add_middleware(SolverRateLimiterMiddleware, max_requests=10, window_seconds=
 
 # Protect authentication endpoints from credential brute-force and stuffing attacks (RFC 6585)
 app.add_middleware(AuthRateLimiterMiddleware, max_requests=20, window_seconds=60)
+
+# Configuration-driven Host header validation (fails closed in production when unset/wildcard)
+import os as _os
+_env_name = (_os.getenv("ENVIRONMENT") or "").strip().lower()
+_trusted_hosts = [h.strip() for h in (settings.TRUSTED_HOSTS or "").split(",") if h.strip()]
+if _env_name == "production" and (not _trusted_hosts or "*" in _trusted_hosts):
+    raise RuntimeError("ENVIRONMENT=production requires explicit TRUSTED_HOSTS without wildcard '*'.")
+if _trusted_hosts and "*" not in _trusted_hosts:
+    from starlette.middleware.trustedhost import TrustedHostMiddleware
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=_trusted_hosts)
 
 
 @app.get("/health", tags=["Health"])
@@ -249,6 +273,88 @@ async def job_readiness_check():
     )
 
 
+@app.exception_handler(IntegrityError)
+async def database_integrity_error_handler(request: Request, exc: IntegrityError):
+    """Return 409 Conflict on FK/unique/check constraint violations instead of unhandled 500."""
+    orig = getattr(exc, "orig", None)
+    cause = getattr(orig, "__cause__", None) if orig is not None else None
+    code_name = type(cause or orig or exc).__name__
+    logger.warning(
+        "Database integrity conflict for %s %s (%s)",
+        request.method,
+        request.url.path,
+        code_name,
+    )
+    return JSONResponse(
+        status_code=409,
+        content={"detail": "Operation conflicts with existing records or relational constraints."},
+    )
+
+
+@app.exception_handler(DBAPIError)
+async def database_dbapi_data_error_handler(request: Request, exc: DBAPIError):
+    """Catch asyncpg.DataError wrapped inside SQLAlchemy DBAPIError (e.g. int32 overflow)."""
+    orig = getattr(exc, "orig", None)
+    cause = getattr(orig, "__cause__", None) if orig is not None else None
+    orig_name = type(orig).__name__ if orig is not None else ""
+    cause_name = type(cause).__name__ if cause is not None else ""
+    msg = str(orig or exc).lower()
+    if (
+        isinstance(exc, DataError)
+        or orig_name in {"DataError", "CharacterNotInRepertoireError", "UntranslatableCharacterError"}
+        or cause_name in {"DataError", "CharacterNotInRepertoireError", "UntranslatableCharacterError"}
+        or "value out of int32 range" in msg
+        or "invalid input for query argument" in msg
+        or "invalid byte sequence" in msg
+        or "null byte" in msg
+        or "surrogates not allowed" in msg
+        or "character with byte sequence" in msg
+    ):
+        logger.warning(
+            "Invalid data value for %s %s (%s/%s/%s)",
+            request.method,
+            request.url.path,
+            type(exc).__name__,
+            orig_name,
+            cause_name,
+        )
+        return JSONResponse(
+            status_code=422,
+            content={"detail": "Input value is out of range or contains invalid characters for the target field."},
+        )
+    raise exc
+
+
+@app.exception_handler(UnicodeEncodeError)
+async def unicode_encode_error_handler(request: Request, exc: UnicodeEncodeError):
+    """Return 422 when a request supplies lone UTF-16 surrogates or unencodable characters."""
+    logger.warning(
+        "Invalid Unicode sequence for %s %s (%s)",
+        request.method,
+        request.url.path,
+        type(exc).__name__,
+    )
+    return JSONResponse(
+        status_code=422,
+        content={"detail": "Input contains invalid Unicode characters."},
+    )
+
+
+@app.exception_handler(DataError)
+async def database_data_error_handler(request: Request, exc: DataError):
+    """Return 422 when a request supplies an out-of-range integer or malformed DB value."""
+    logger.warning(
+        "Invalid data value for %s %s (%s)",
+        request.method,
+        request.url.path,
+        type(exc).__name__,
+    )
+    return JSONResponse(
+        status_code=422,
+        content={"detail": "Input value is out of range or invalid for the target field."},
+    )
+
+
 @app.exception_handler(OperationalError)
 async def database_unavailable_handler(request: Request, exc: OperationalError):
     """Return a retryable service error when PostgreSQL is temporarily unreachable."""
@@ -290,7 +396,12 @@ if authenticated_mcp_v2_app is not None:
     app.mount(f"{settings.API_V1_STR}/agent/mcp/v2", authenticated_mcp_v2_app)
 
 # Global compatibility route aliases for legacy or frontend calls
-@app.get(f"{settings.API_V1_STR}/versions", tags=["Timetable"], include_in_schema=False)
+@app.get(
+    f"{settings.API_V1_STR}/versions",
+    tags=["Timetable"],
+    include_in_schema=False,
+    dependencies=[Depends(establish_tenant_context)],
+)
 async def versions_alias(db=Depends(get_db)):
     from app.api.v1.timetable import list_timetable_versions
     return await list_timetable_versions(db=db)

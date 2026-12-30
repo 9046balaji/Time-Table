@@ -3,7 +3,7 @@
 # ========================================================
 # Stage 1: Build virtual environment with Astral uv (Ultra-Fast)
 # ========================================================
-FROM python:3.11-slim AS builder
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS builder
 
 WORKDIR /app
 
@@ -14,60 +14,54 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     VIRTUAL_ENV=/opt/venv
 
 # Install official Astral uv binary
-COPY --from=ghcr.io/astral-sh/uv:0.6.14 /uv /bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.6.14@sha256:3362a526af7eca2fcd8604e6a07e873fb6e4286d8837cb753503558ce1213664 /uv /bin/uv
 
-# Create virtual environment
-RUN uv venv /opt/venv
-ENV PATH="/opt/venv/bin:$PATH"
-
-# Install only API, database, task queue, and solver dependencies.
-# Model inference dependencies are isolated in the separate laya_gpu image.
-COPY requirements.txt requirements.txt
+# Install locked, reproducible production-only dependencies (excludes dev & security groups)
+# from pyproject.toml + uv.lock. Model inference dependencies live in laya_gpu.
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv
+COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv pip install -r requirements.txt
+    uv sync --frozen --no-dev --no-install-project
+
+# Repoint venv interpreter symlinks from builder's /usr/local/bin/python3 to DHI's /usr/bin/python3
+# so exec-form CLI entrypoints (/opt/venv/bin/celery, alembic, uvicorn) execute cleanly.
+RUN ln -sf /usr/bin/python3 /opt/venv/bin/python && \
+    ln -sf /usr/bin/python3 /opt/venv/bin/python3 && \
+    ln -sf /usr/bin/python3.11 /opt/venv/bin/python3.11 && \
+    mkdir -p /app_links/backend /app_links/data /app_links/models /app_links/time_table /app_links/logs && \
+    ln -sf /app/parser /app_links/backend/parser && \
+    ln -sf /app/solver /app_links/backend/solver && \
+    ln -sf /app/tasks /app_links/backend/tasks && \
+    ln -sf /app/app /app_links/backend/app && \
+    ln -sf /app/main.py /app_links/backend/main.py
 
 # ========================================================
-# Stage 2: Ultra-lightweight & secure production runner
+# Stage 2: Docker Hardened Image (minimal glibc, non-root UID 65532, shell-less)
+# Public CIS-hardened Debian 13 runtime matching CPython 3.11.18 ABI (OR-Tools manylinux).
+# Note: Rollback baseline tag remains preserved as time_table-backend:v9-candidate.
 # ========================================================
-FROM python:3.11-slim AS runner
+FROM dhi.io/python:3.11-debian13@sha256:7bb7aa2fa2feca2a02608f2818ff69cb79cc0da33b717b91b49f047121fde380 AS runner
 
 WORKDIR /app
 
+ARG GIT_COMMIT=""
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    GIT_COMMIT="${GIT_COMMIT}" \
     PATH="/opt/venv/bin:$PATH" \
-    PYTHONPATH="/app:/app/.."
+    PYTHONPATH="/opt/venv/lib/python3.11/site-packages:/app:/app/.."
 
-# Install uv in runner for CLI/task ergonomics
-COPY --from=ghcr.io/astral-sh/uv:0.6.14 /uv /bin/uv
+# Copy virtual environment, staged directories/symlinks, and app source owned by nonroot (65532)
+COPY --from=builder --chown=65532:65532 /opt/venv /opt/venv
+COPY --from=builder --chown=65532:65532 /app_links /app
+COPY --chown=65532:65532 . /app
 
-# Create non-privileged system user for zero-trust security
-RUN groupadd -g 10001 appgroup && \
-    useradd -u 10001 -g appgroup -s /sbin/nologin -d /app appuser
-
-# Pre-create runtime directories with appuser permissions
-RUN mkdir -p /app/backend /app/data /app/models /app/time_table /app/logs && \
-    chown -R appuser:appgroup /app
-
-# Copy virtual environment from builder stage
-COPY --from=builder --chown=appuser:appgroup /opt/venv /opt/venv
-
-# Copy app source code with proper ownership
-COPY --chown=appuser:appgroup . .
-
-# Create internal directory structure link for module imports
-RUN ln -sf /app/parser /app/backend/parser && \
-    ln -sf /app/solver /app/backend/solver && \
-    ln -sf /app/tasks /app/backend/tasks && \
-    ln -sf /app/app /app/backend/app && \
-    ln -sf /app/main.py /app/backend/main.py
-
-# Switch to non-root user
-USER appuser:appgroup
+# Explicit non-root runtime user (matches dhi.io/python default)
+USER 65532:65532
 
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready')" || exit 1
+  CMD ["python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready', timeout=4)"]
 
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+CMD ["python3", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

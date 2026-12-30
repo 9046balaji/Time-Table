@@ -105,7 +105,11 @@ async def run_phase_b_solve():
 
         print("[Step 4] Calling generate_from_wizard across 44 sections...")
         t_solve_start = time.time()
-        response = await generate_from_wizard(req)
+        from types import SimpleNamespace
+        from fastapi.responses import JSONResponse
+        raw_response = await generate_from_wizard(req)
+        assert not isinstance(raw_response, JSONResponse), f"Unexpected JSONResponse: {raw_response.body}"
+        response = SimpleNamespace(**raw_response) if isinstance(raw_response, dict) else raw_response
         solve_elapsed = round(time.time() - t_solve_start, 2)
 
         print(f"\n[Step 5] Solver Completed in {solve_elapsed}s:")

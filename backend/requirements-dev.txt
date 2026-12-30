@@ -1,0 +1,9 @@
+# Development, testing, and code-quality dependencies.
+# Excluded from production container images built from pyproject.toml + uv.lock.
+pytest==9.0.3
+pytest-asyncio==1.3.0
+pytest-xdist>=3.8.0
+pytest-cov>=7.0.0
+pymupdf>=1.24.0
+ruff==0.6.9
+mypy==1.11.0

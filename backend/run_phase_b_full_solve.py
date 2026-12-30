@@ -37,7 +37,9 @@ async def main():
     print("STARTING CONTROLLED PHASE B 44-SECTION FULL GENERATION ON phase_b_disposable_db")
     print("=" * 80)
 
-    pw = os.environ.get("TIMETABLE_APP_PASSWORD", "MQ7z3j8ZfJr3BmgnH8RJLE7yoxXWuELvB9NZ")
+    pw = os.environ.get("TIMETABLE_APP_PASSWORD")
+    if not pw:
+        raise RuntimeError("TIMETABLE_APP_PASSWORD must be explicitly configured.")
     db_url = f"postgresql+asyncpg://timetable_app:{pw}@postgres:5432/phase_b_disposable_db"
     engine = create_async_engine(db_url, echo=False)
     async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
