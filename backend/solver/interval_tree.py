@@ -3,7 +3,7 @@ backend/solver/interval_tree.py
 Interval Tree & Segment Tree for Continuous Lab Spans & Break Guard Verification.
 
 Synthesized from Section 5.3 of Timetable_Mathematical_Formulations_And_Data_Structures_Optimization_Report.md:
-- Replaces naive linear slot iteration with an O(log P) Augmented Interval Tree.
+- Uses a height-dependent augmented interval tree.
 - Supports fast collision and overlap queries for continuous 2h/3h practical sessions.
 - Enforces morning break (09:55-10:10 / between P2 and P3) and lunch interval
   (12:40-13:40 / between P5 and P6) boundary crossings in logarithmic time.
@@ -28,7 +28,7 @@ class IntervalNode:
 class IntervalTree:
     """
     Augmented Interval Search Tree for 1-indexed discrete time periods [1..8].
-    Provides O(log N) insertion, overlap queries, and range clash detection.
+    Insert and first overlap cost O(height), linear for ordered insertions.
     """
 
     # Periods bordering institutional breaks
@@ -47,7 +47,7 @@ class IntervalTree:
         return self.root is None
 
     def insert(self, low: int, high: int, data: Optional[Any] = None) -> None:
-        """Inserts an interval [low, high] into the tree in O(log N) time."""
+        """Insert a closed interval without consuming the Python call stack."""
         if low > high:
             low, high = high, low
         self.root = self._insert_node(self.root, low, high, data)
@@ -59,18 +59,19 @@ class IntervalTree:
         if node is None:
             return IntervalNode(low, high, data)
 
-        if low < node.low:
-            node.left = self._insert_node(node.left, low, high, data)
-        else:
-            node.right = self._insert_node(node.right, low, high, data)
-
-        # Update max_high of current node
-        node.max_high = max(
-            node.high,
-            node.left.max_high if node.left else -1,
-            node.right.max_high if node.right else -1,
-        )
-        return node
+        current = node
+        while True:
+            current.max_high = max(current.max_high, high)
+            if low < current.low:
+                if current.left is None:
+                    current.left = IntervalNode(low, high, data)
+                    return node
+                current = current.left
+            else:
+                if current.right is None:
+                    current.right = IntervalNode(low, high, data)
+                    return node
+                current = current.right
 
     def overlaps_any(self, low: int, high: int) -> bool:
         """Returns True if [low, high] intersects any existing interval in O(log N) time."""
@@ -112,18 +113,18 @@ class IntervalTree:
     def _find_all_overlaps(
         self, node: Optional[IntervalNode], low: int, high: int, results: List[Tuple[int, int, Any]]
     ) -> None:
-        if node is None:
-            return
-
-        if node.low <= high and low <= node.high:
-            results.append((node.low, node.high, node.data))
-
-        if node.left and node.left.max_high >= low:
-            self._find_all_overlaps(node.left, low, high, results)
-
-        # Search right subtree if the node's low is <= query high
-        if node.right and node.low <= high:
-            self._find_all_overlaps(node.right, low, high, results)
+        stack = [node] if node is not None else []
+        while stack:
+            current = stack.pop()
+            if current.max_high < low:
+                continue
+            if current.low <= high and low <= current.high:
+                results.append((current.low, current.high, current.data))
+            # Push right first to preserve the original left-first result order.
+            if current.right and current.low <= high:
+                stack.append(current.right)
+            if current.left:
+                stack.append(current.left)
 
     @classmethod
     def crosses_morning_break(cls, low: int, high: int) -> bool:
@@ -136,25 +137,37 @@ class IntervalTree:
         return low <= 5 and high >= 6
 
     @classmethod
-    def validate_lab_span(cls, start_period: int, duration: int) -> Dict[str, Any]:
+    def validate_lab_span(
+        cls,
+        start_period: int,
+        duration: int,
+        *,
+        max_period: Optional[int] = None,
+        break_boundaries: Optional[List[Tuple[int, int]]] = None,
+    ) -> Dict[str, Any]:
         """
         Validates whether a continuous lab session [start, start + duration - 1]
         satisfies institutional non-crossing invariants.
         """
         end_period = start_period + duration - 1
-        crosses_break = cls.crosses_morning_break(start_period, end_period)
-        crosses_lunch = cls.crosses_lunch_break(start_period, end_period)
-        exceeds_day = end_period > 8 or start_period < 1
+        effective_max = int(max_period) if max_period is not None else 8
+        if break_boundaries is not None:
+            crosses_break = any(start_period <= b_lo and end_period >= b_hi for b_lo, b_hi in break_boundaries)
+            crosses_lunch = False
+        else:
+            crosses_break = cls.crosses_morning_break(start_period, end_period)
+            crosses_lunch = cls.crosses_lunch_break(start_period, end_period)
+        exceeds_day = end_period > effective_max or start_period < 1
 
         is_valid = not (crosses_break or crosses_lunch or exceeds_day)
 
         reasons = []
         if crosses_break:
-            reasons.append("Lab session crosses mandatory Morning Break (09:55-10:10 / P2->P3)")
+            reasons.append("Lab session crosses mandatory Break boundary")
         if crosses_lunch:
             reasons.append("Lab session crosses mandatory Lunch Interval (12:40-13:40 / P5->P6)")
         if exceeds_day:
-            reasons.append(f"Lab session [{start_period}..{end_period}] exceeds standard 8 periods/day")
+            reasons.append(f"Lab session [{start_period}..{end_period}] exceeds configured {effective_max} periods/day")
 
         return {
             "start_period": start_period,

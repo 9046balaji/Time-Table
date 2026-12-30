@@ -17,6 +17,10 @@ from app.services.mus_synthesizer import MUSSynthesizer, ConflictExplanation
 logger = logging.getLogger(__name__)
 
 
+class CoreNotVerified(RuntimeError):
+    """No irreducible conflict can be certified within the supplied checks."""
+
+
 class QuickXplain:
     """
     Recursive divide-and-conquer Minimal Unsatisfiable Subset (MUS) extractor.
@@ -30,31 +34,48 @@ class QuickXplain:
         if not entries:
             return True
         report: ClashReport = self.checker.detect(entries)
+        if report.candidate_coordinate_unevaluated_items or report.custom_rule_unevaluated_items:
+            raise CoreNotVerified("Conflict oracle reported unevaluated inputs")
         return report.total_hard_violations == 0
 
     def find_minimal_unsatisfiable_subset(
         self,
         background: List[Dict[str, Any]],
-        constraints: List[Dict[str, Any]]
+        constraints: List[Dict[str, Any]],
+        *,
+        max_checks: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         """
         Public entry point for QuickXplain.
         Returns the minimal irreducible subset of `constraints` that conflicts with `background`.
         """
-        # If background is already inconsistent, the conflict is in background
-        if not self.is_consistent(background):
-            return self._qx([], background)
+        checks = 0
 
-        # If combined is consistent, no conflict exists
-        if self.is_consistent(background + constraints):
+        def consistent(rows):
+            nonlocal checks
+            if max_checks is not None and checks >= max_checks:
+                raise CoreNotVerified("Conflict oracle budget exhausted")
+            checks += 1
+            return self.is_consistent(rows)
+
+        # Preserve the existing behavior of diagnosing an inconsistent background.
+        if not consistent(background):
+            background, constraints = [], background
+        elif consistent(background + constraints):
             return []
-
-        return self._qx(background, constraints)
+        core = self._qx(background, constraints, consistent)
+        if not core or consistent(background + core):
+            raise CoreNotVerified("Conflict could not be reproduced")
+        for index in range(len(core)):
+            if not consistent(background + core[:index] + core[index + 1:]):
+                raise CoreNotVerified("Conflict failed the single-deletion check")
+        return core
 
     def _qx(
         self,
         b: List[Dict[str, Any]],
-        c: List[Dict[str, Any]]
+        c: List[Dict[str, Any]],
+        consistent: Callable[[List[Dict[str, Any]]], bool],
     ) -> List[Dict[str, Any]]:
         """
         Recursive core of QuickXplain (Junker 2004).
@@ -66,7 +87,7 @@ class QuickXplain:
             return []
 
         # If b is inconsistent, no constraints from c are needed
-        if not self.is_consistent(b):
+        if not consistent(b):
             return []
 
         # Base case 2: singleton constraint
@@ -79,15 +100,15 @@ class QuickXplain:
         c2 = c[split_idx:]
 
         # Test b + c1
-        if not self.is_consistent(b + c1):
+        if not consistent(b + c1):
             # The conflict is contained within c1
-            return self._qx(b, c1)
+            return self._qx(b, c1, consistent)
 
         # Delta2: conflict in c2 given b + c1
-        delta2 = self._qx(b + c1, c2)
+        delta2 = self._qx(b + c1, c2, consistent)
 
         # Delta1: conflict in c1 given b + delta2
-        delta1 = self._qx(b + delta2, c1)
+        delta1 = self._qx(b + delta2, c1, consistent)
 
         return delta1 + delta2
 
@@ -108,7 +129,7 @@ class QuickXplain:
                 "day": clash.day,
                 "period": clash.period,
                 "coordinate": [clash.day, clash.period],
-                "room": clash.key if clash.clash_type == "ROOM" else None,
+                "room": clash.key if clash.clash_type in {"ROOM", "ROOM_TYPE", "CAPACITY"} else None,
                 "faculty": clash.key if clash.clash_type == "FACULTY" else None,
                 "section": clash.section_a,
                 "other_section": clash.section_b,

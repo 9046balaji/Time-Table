@@ -30,6 +30,20 @@ def _parse_minutes(raw: Any) -> Optional[int]:
     return None
 
 
+def _positive_recorded_integer(value: Any) -> Optional[int]:
+    """Parse a configured positive seat count without manufacturing a default."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    if isinstance(value, float):
+        return int(value) if value.is_integer() and value > 0 else None
+    if isinstance(value, str) and value.strip().isdecimal():
+        parsed = int(value.strip())
+        return parsed if parsed > 0 else None
+    return None
+
+
 @dataclass(frozen=True)
 class TimeGridTopology:
     """Derived calendar topology separating teaching periods from break boundaries."""
@@ -96,6 +110,58 @@ class TimeGridTopology:
                 if any((window[idx], window[idx + 1]) in guards for idx in range(width - 1)):
                     continue
                 windows.append(window)
+            out[day] = windows
+        return out
+
+    def fatigue_windows_by_day(self, span: int = 4, major_break_minutes: int = 30) -> Dict[str, List[Tuple[int, ...]]]:
+        """Return contiguous teaching-period windows split only by major breaks (e.g. lunch >= 30m).
+
+        Short tea/passing breaks (< major_break_minutes) do NOT reset faculty fatigue, matching
+        ConflictChecker's HC-10 consecutive-teaching audit. Falls back to break_guard_pairs when
+        slot clock timestamps are unavailable.
+        """
+        width = max(1, int(span))
+        slot_times: Dict[Tuple[str, int], Tuple[int, int]] = {}
+        for slot in self.usable_teaching_slots:
+            day = _canon_day(slot.get("day"))
+            raw_p = slot.get("period")
+            if isinstance(raw_p, bool) or raw_p is None:
+                continue
+            try:
+                p = int(raw_p)
+            except (TypeError, ValueError):
+                continue
+            st = _parse_minutes(slot.get("start_time"))
+            en = _parse_minutes(slot.get("end_time"))
+            if st is not None and en is not None and en > st:
+                slot_times[(day, p)] = (st, en)
+
+        if not slot_times:
+            return self.consecutive_windows_by_day(span=width)
+
+        out: Dict[str, List[Tuple[int, ...]]] = {}
+        for day in self.operating_days:
+            periods = sorted(self.usable_periods_by_day.get(day, set()))
+            guards = self.break_guard_pairs_by_day.get(day, set())
+            windows: List[Tuple[int, ...]] = []
+            for start in periods:
+                window = tuple(start + offset for offset in range(width))
+                if any(p not in self.usable_periods_by_day.get(day, set()) for p in window):
+                    continue
+                crosses_major_break = False
+                for idx in range(width - 1):
+                    p_cur, p_next = window[idx], window[idx + 1]
+                    t_cur = slot_times.get((day, p_cur))
+                    t_next = slot_times.get((day, p_next))
+                    if t_cur is not None and t_next is not None:
+                        if (t_next[0] - t_cur[1]) >= major_break_minutes:
+                            crosses_major_break = True
+                            break
+                    elif (p_cur, p_next) in guards:
+                        crosses_major_break = True
+                        break
+                if not crosses_major_break:
+                    windows.append(window)
             out[day] = windows
         return out
 
@@ -283,7 +349,10 @@ def is_room_eligible_for_profile(
 ) -> bool:
     """Enforce Phase 3 shift isolation, required equipment tags, and sub-batch sizing."""
     r_id = room.get("id")
-    r_cap = int(room.get("capacity") or 0)
+    r_cap = _positive_recorded_integer(room.get("capacity"))
+    effective_section_strength = _positive_recorded_integer(section_strength)
+    if r_cap is None or effective_section_strength is None:
+        return False
     r_prof = (room_profiles or {}).get(r_id) or {}
     s_prof = _section_profile_for(section_id, section_profiles, section_record_id)
     sub_key = raw_subject_id if raw_subject_id is not None else subject_id
@@ -315,17 +384,40 @@ def is_room_eligible_for_profile(
             return False
 
     # 3. Sub-batch adjusted room capacity
-    effective_needed_seats = section_strength
+    effective_needed_seats = effective_section_strength
     if sub_prof.get("lab_batch_required"):
         batches = (section_batches or {}).get(section_id) or []
         if batches:
-            effective_needed_seats = max(int(b.get("student_count") or 0) for b in batches) or section_strength
+            batch_counts = [
+                count for batch in batches
+                if (count := _positive_recorded_integer(batch.get("student_count"))) is not None
+            ]
+            effective_needed_seats = max(batch_counts) if batch_counts else effective_section_strength
         else:
             # Default 2 balanced lab sub-batches if lab_batch_required flag enabled
-            effective_needed_seats = (section_strength + 1) // 2
+            effective_needed_seats = (effective_section_strength + 1) // 2
 
     if r_cap > 0 and effective_needed_seats > r_cap:
         return False
+
+    # 4. Accessibility requirement check (opt-in; fail closed when required and unknown/false)
+    requires_accessible = bool(
+        s_prof.get("requires_ada_accessible")
+        or s_prof.get("requires_accessibility")
+        or sub_prof.get("requires_ada_accessible")
+        or sub_prof.get("requires_accessibility")
+    )
+    if requires_accessible:
+        if "is_ada_accessible" in r_prof:
+            room_accessible = bool(r_prof.get("is_ada_accessible"))
+        elif "is_ada_accessible" in room:
+            room_accessible = bool(room.get("is_ada_accessible"))
+        elif "accessible" in room:
+            room_accessible = bool(room.get("accessible"))
+        else:
+            room_accessible = False
+        if not room_accessible:
+            return False
     return True
 
 
@@ -386,6 +478,23 @@ def preflight_pigeonhole_audit(
         slots_by_shift[sh] += int(slot.get("coordinate_span") or 1)
     total_usable_slots = len(topology.usable_teaching_slots)
 
+    invalid_capacity_rooms = [
+        str(room.get("code") or room.get("id") or "unknown")
+        for room in rooms
+        if room.get("id") != "VIRTUAL_LIBRARY"
+        and "virtual" not in str(room.get("room_type") or "").lower()
+        and _positive_recorded_integer(room.get("capacity")) is None
+    ]
+    if invalid_capacity_rooms:
+        blockers.append({
+            "proof_code": "ROOM_CAPACITY_MISSING",
+            "room_ids": invalid_capacity_rooms,
+            "message": (
+                "Room-capacity feasibility cannot be established; positive capacity is missing or invalid for "
+                + ", ".join(invalid_capacity_rooms[:10]) + "."
+            ),
+        })
+
     demand_by_section: Dict[Any, int] = defaultdict(int)
     by_sec: Dict[Any, List[Dict[str, Any]]] = defaultdict(list)
     for ss in section_subjects:
@@ -417,16 +526,33 @@ def preflight_pigeonhole_audit(
                 "message": f"Section {s_name} requires {sec_need} slots/week but only {avail} usable slots exist in calendar.",
             })
 
-        s_strength = int(sec.get("student_count") or sec.get("strength") or 60)
+        physical_subjects = []
         for ss in by_sec.get(sid, []):
             needed = int(ss.get("total_slots_needed") or ss.get("required_slots") or ss.get("slots_needed") or 0)
             if needed <= 0:
                 continue
-            sub_code = str(ss.get("subject_code") or "")
             sub_type = str(ss.get("subject_type") or "L").upper()
             # Skip virtual/self-directed rooms check
             if sub_type in {"LIBRARY", "LIB", "SL", "SL_EL", "MINORS_HONORS", "COUNSELLING"}:
                 continue
+            physical_subjects.append(ss)
+
+        if not physical_subjects:
+            continue
+
+        raw_strength = sec.get("student_count") if sec.get("student_count") is not None else sec.get("strength")
+        s_strength = _positive_recorded_integer(raw_strength)
+        if s_strength is None:
+            blockers.append({
+                "proof_code": "SECTION_STRENGTH_MISSING",
+                "section_id": sid,
+                "section_name": s_name,
+                "message": f"Section {s_name} has no valid recorded student strength; room feasibility cannot be established.",
+            })
+            continue
+
+        for ss in physical_subjects:
+            sub_code = str(ss.get("subject_code") or "")
             eligible = [
                 r for r in rooms
                 if is_room_eligible_for_profile(
@@ -442,7 +568,7 @@ def preflight_pigeonhole_audit(
                     raw_subject_id=ss.get("_raw_subject_id") or ss.get("subject_record_id"),
                 )
             ]
-            if not eligible and rooms:
+            if not eligible:
                 blockers.append({
                     "proof_code": "NO_ELIGIBLE_ROOM_FOR_SUBJECT",
                     "section_id": sid,

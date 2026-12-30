@@ -2,16 +2,10 @@
 backend/solver/neural_warm_start.py
 Heterogeneous Graph Neural Network (GNN) Warm-Start Engine for CP-SAT.
 
-Implements Technique 1 of docs/AI_AND_MATHEMATICAL_OPTIMIZATION_MASTER_REPORT.md:
-- Formulates timetable instances as a Heterogeneous Bipartite Graph G = (V, E):
-  • V_S: Student Sections (features: year, strength, branch)
-  • V_C: Courses/Subjects (features: contact hours, lab/theory modality, credit weight)
-  • V_R: Venues/Rooms (features: capacity, lab type, GPU capability, floor, block)
-  • V_F: Faculty (features: cadre index, max hours, leadership status)
-- Executes multi-hop relational message passing using pure PyTorch tensors (zero external C++ dependencies).
-- Predicts probability distribution across 48 discrete time slots for each (Section, Course) pair.
-- Extracts high-confidence assignments as soft CP-SAT Variable Hints (model.AddHint()),
-  slashing cold-start solve times by up to 85% while preserving 100% zero-clash safety.
+Experimental checkpoint-backed graph model for CP-SAT warm-start hints. It uses a
+fixed 48-slot representation and is disabled unless remote inference is explicitly
+enabled with a configured checkpoint path. The normal path emits deterministic
+hints; CP-SAT and independent validation remain responsible for correctness.
 """
 
 from __future__ import annotations
@@ -150,6 +144,18 @@ class HeterogeneousGNNWarmStarter:
         self.hidden_dim = hidden_dim
         self.model: Optional[Any] = None
         self._inference_enabled = False
+        import os
+
+        self._remote_checkpoint_path = os.environ.get("GNN_REMOTE_CHECKPOINT_PATH", "").strip()
+        # Operators must verify checkpoint provenance and calendar compatibility
+        # before enabling remote inference through these deployment settings.
+        self._remote_inference_enabled = (
+            os.environ.get("GNN_REMOTE_WARM_START_ENABLED", "").strip().lower()
+            in {"1", "true", "yes", "on"}
+            and bool(self._remote_checkpoint_path)
+        )
+        self._remote_request_attempted = False
+        self._remote_hints_used = False
         self.policy_status: Dict[str, Any] = {
             "available": False,
             "status": "disabled_untrained" if HAS_TORCH else "unavailable_torch_missing",
@@ -161,8 +167,40 @@ class HeterogeneousGNNWarmStarter:
         """Load a trained PyTorch state_dict checkpoint and enable neural inference."""
         if not HAS_TORCH:
             return False
+        import hashlib
+        import json
         import os
         if not checkpoint_path or not os.path.isfile(checkpoint_path):
+            return False
+        # Require explicit verified provenance sidecar (<ckpt>.manifest.json) before
+        # enabling neural inference (UE-06 / UE-12 / checkpoint provenance mandate).
+        manifest_path = f"{checkpoint_path}.manifest.json"
+        if not os.path.isfile(manifest_path):
+            logger.warning("HeterogeneousGNNWarmStarter: rejecting checkpoint without provenance manifest: %s", manifest_path)
+            self.policy_status = {
+                "available": False,
+                "status": "rejected_missing_provenance_manifest",
+                "checkpoint_path": checkpoint_path,
+                "fallback": "deterministic_rule_based",
+            }
+            return False
+        try:
+            with open(manifest_path, "r", encoding="utf-8") as mf:
+                manifest = json.load(mf)
+            if not manifest.get("training_verified"):
+                raise ValueError("training_verified flag is not true")
+            expected_sha = str(manifest.get("sha256") or "").strip().lower()
+            actual_sha = hashlib.sha256(open(checkpoint_path, "rb").read()).hexdigest().lower()
+            if not expected_sha or actual_sha != expected_sha:
+                raise ValueError("checkpoint SHA-256 mismatch against manifest")
+        except Exception as exc:
+            logger.warning("HeterogeneousGNNWarmStarter: rejected unverified checkpoint (%s)", exc)
+            self.policy_status = {
+                "available": False,
+                "status": f"rejected_invalid_provenance: {exc}",
+                "checkpoint_path": checkpoint_path,
+                "fallback": "deterministic_rule_based",
+            }
             return False
         model = BipartiteGraphMessagePassing(hidden_dim=self.hidden_dim)
         state = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
@@ -174,6 +212,8 @@ class HeterogeneousGNNWarmStarter:
             "available": True,
             "status": "enabled_verified_checkpoint",
             "checkpoint_path": checkpoint_path,
+            "checkpoint_sha256": actual_sha,
+            "manifest_version": manifest.get("schema_version"),
             "fallback": "deterministic_rule_based",
         }
         return True
@@ -315,7 +355,7 @@ class HeterogeneousGNNWarmStarter:
         confidence_threshold: float = 0.03,
     ) -> List[Dict[str, Any]]:
         """
-        Executes GNN forward pass and outputs CP-SAT warm start hints.
+        Uses explicitly enabled checkpoint inference, or deterministic rule-based hints.
         """
         start_t = time.perf_counter()
         hints: List[Dict[str, Any]] = []
@@ -325,7 +365,9 @@ class HeterogeneousGNNWarmStarter:
 
         # Never allow random or externally assigned weights to generate hints.
         # Enabling this path requires an explicit verified checkpoint lifecycle.
-        if not HAS_TORCH:
+        if not HAS_TORCH and self._remote_inference_enabled:
+            self._remote_request_attempted = True
+            self.policy_status["checkpoint_path"] = self._remote_checkpoint_path
             remote_hints = self._try_remote_gpu_warm_start(
                 sections=sections,
                 section_subjects=section_subjects,
@@ -333,7 +375,8 @@ class HeterogeneousGNNWarmStarter:
                 time_slots=time_slots,
                 confidence_threshold=confidence_threshold,
             )
-            if remote_hints is not None:
+            self._remote_hints_used = bool(remote_hints)
+            if remote_hints:
                 return remote_hints
         if not self._inference_enabled or not HAS_TORCH or self.model is None:
             logger.info(
@@ -608,30 +651,30 @@ class HeterogeneousGNNWarmStarter:
         confidence_threshold: float = 0.08,
     ) -> Optional[List[Dict[str, Any]]]:
         """Offload GNN warm-start inference to vfstr_laya_gpu when local PyTorch is absent."""
-        import json
         import os
-        import urllib.request
+        from urllib.parse import urlparse
+        import httpx
 
         base_url = os.environ.get("LAYA_SERVICE_URL", "").strip()
         if not base_url:
             return None
-        payload = json.dumps({
+        parsed = urlparse(f"{base_url.rstrip('/')}/gnn/warm_start")
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            logger.warning("Ignoring LAYA_SERVICE_URL with unsupported scheme: %s", parsed.scheme)
+            return None
+        payload = {
             "sections": sections,
             "section_subjects": section_subjects,
             "rooms": rooms,
             "time_slots": time_slots,
-            "checkpoint_path": self.policy_status.get("checkpoint_path"),
+            "checkpoint_path": self._remote_checkpoint_path or self.policy_status.get("checkpoint_path"),
             "confidence_threshold": confidence_threshold,
-        }).encode("utf-8")
-        req = urllib.request.Request(
-            f"{base_url.rstrip('/')}/gnn/warm_start",
-            data=payload,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
+        }
         try:
-            with urllib.request.urlopen(req, timeout=5.0) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
+            with httpx.Client(timeout=5.0, follow_redirects=False) as client:
+                resp = client.post(parsed.geturl(), json=payload)
+                resp.raise_for_status()
+                data = resp.json()
                 if isinstance(data, dict) and isinstance(data.get("hints"), list):
                     self._inference_enabled = bool(data.get("inference_enabled", False))
                     if isinstance(data.get("policy_status"), dict):

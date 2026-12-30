@@ -15,6 +15,19 @@ from collections import deque
 from typing import Dict, List, Optional, Tuple
 
 
+def _positive_recorded_integer(value: object) -> Optional[int]:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    if isinstance(value, float):
+        return int(value) if value.is_integer() and value > 0 else None
+    if isinstance(value, str) and value.strip().isdecimal():
+        parsed = int(value.strip())
+        return parsed if parsed > 0 else None
+    return None
+
+
 class HopcroftKarpRoomAssigner:
     """
     Computes maximum cardinality room assignment for a single time slot.
@@ -130,17 +143,35 @@ class HopcroftKarpRoomAssigner:
         LAB_TYPES = {"lab", "computer_lab", "gpu_lab", "project_lab"}
         graph: Dict[str, List[str]] = {}
 
+        invalid_rooms = [
+            str(room.get("code") or room.get("id") or "unknown")
+            for room in rooms
+            if _positive_recorded_integer(room.get("capacity")) is None
+        ]
+        if invalid_rooms:
+            raise ValueError(
+                "Room matching requires positive recorded capacity; invalid for "
+                + ", ".join(invalid_rooms[:10]) + "."
+            )
+
         for sess in sessions:
             sess_id = str(sess.get("id") or sess.get("session_id", ""))
             sub_type = str(sess.get("subject_type", "L")).upper()
-            size = int(sess.get("student_count") or sess.get("strength") or 60)
+            raw_size = sess.get("student_count") if sess.get("student_count") is not None else sess.get("strength")
+            size = _positive_recorded_integer(raw_size)
+            if size is None:
+                raise ValueError(
+                    f"Room matching requires positive recorded enrollment for session {sess_id or 'unknown'}."
+                )
             needs_lab = sub_type in ("P", "LAB", "PRACTICAL")
 
             compatible: List[str] = []
             for room in rooms:
                 r_code = str(room.get("code") or room.get("id") or "")
                 r_type = str(room.get("room_type", "classroom")).lower()
-                r_cap = int(room.get("capacity", 0))
+                r_cap = _positive_recorded_integer(room.get("capacity"))
+                if r_cap is None:
+                    continue
 
                 # HC-05: Capacity check
                 if r_cap < size:

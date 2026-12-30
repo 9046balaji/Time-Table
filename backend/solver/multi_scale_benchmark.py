@@ -278,7 +278,16 @@ def run_benchmark_tier(
     ).audit_feasibility()
     graph_ms = (time.perf_counter() - t1) * 1000.0
 
-    eff_hier = (len(wl.sections) >= 8) if use_hierarchical is None else use_hierarchical
+    from backend.solver.strategy_selector import select_solver_strategy
+    strategy_decision = select_solver_strategy(
+        sections=wl.sections,
+        section_subjects=wl.section_subjects,
+        rooms=wl.rooms,
+        time_slots=wl.time_slots,
+        timeout_seconds=timeout_seconds,
+        override=use_hierarchical,
+    )
+    eff_hier = strategy_decision.use_hierarchical
     cfg = SolverConfig(
         algorithm="CP-SAT",
         timeout_seconds=timeout_seconds,

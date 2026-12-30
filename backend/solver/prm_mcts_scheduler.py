@@ -33,8 +33,26 @@ class ProcessRewardModel:
     Process Reward Model (PRM) for dense step-level timetable verification.
     """
 
-    def __init__(self, checker: Optional[ConflictChecker] = None):
-        self.checker = checker or ConflictChecker()
+    def __init__(
+        self,
+        checker: Optional[ConflictChecker] = None,
+        *,
+        max_period: int = 8,
+        allowed_lab_starts: Optional[Tuple[int, ...]] = None,
+        max_lab_duration: Optional[int] = None,
+        late_periods: Optional[Tuple[int, ...]] = None,
+        operating_days: Optional[Tuple[str, ...]] = None,
+    ):
+        self.max_period = max(1, int(max_period))
+        self.allowed_lab_starts = tuple(allowed_lab_starts) if allowed_lab_starts is not None else tuple(range(1, self.max_period + 1))
+        self.max_lab_duration = int(max_lab_duration) if max_lab_duration is not None else self.max_period
+        self.late_periods = set(late_periods) if late_periods is not None else set()
+        self.operating_days = operating_days
+        self.checker = checker or ConflictChecker(
+            operating_days=operating_days,
+            max_period=self.max_period,
+            allow_dynamic_calendar=True,
+        )
 
     def evaluate_step(
         self,
@@ -65,22 +83,19 @@ class ProcessRewardModel:
         except (TypeError, ValueError):
             duration, period = 0, 0
 
-        # The institutional HC-08 contract allows practical blocks of at most
-        # two periods, beginning only at these starts. A missing duration on a
-        # lab means the standard two-period block; three-period labs are never
-        # made valid by selecting a particular start time.
+        # Enforce configured lab continuity bounds (no hardcoded P1/3/4/6/7 or P8 cap).
         if is_lab and (
             duration < 1
-            or duration > 2
-            or period not in (1, 3, 4, 6, 7)
-            or period + duration - 1 > 8
+            or duration > self.max_lab_duration
+            or period not in self.allowed_lab_starts
+            or period + duration - 1 > self.max_period
         ):
             return PRMEvaluationResult(
                 is_valid=False,
                 reward=0.0,
                 rationale=(
-                    "VIOLATES HC-08 LAB CONTINUITY: practical sessions must use 1–2 periods, "
-                    "start at Periods 1, 3, 4, 6, or 7, and finish by Period 8."
+                    f"VIOLATES HC-08 LAB CONTINUITY: practical session start={period}, "
+                    f"duration={duration} outside configured allowed starts/max_period={self.max_period}."
                 ),
                 hard_violations=1,
                 penalties={"HC-08": 1.0},
@@ -119,8 +134,8 @@ class ProcessRewardModel:
             penalties["capacity_shortage"] = 0.25
             score -= 0.25
 
-        # Diurnal Shift preference (SC-09: core theory in P3-P5)
-        if not is_lab and period in (7, 8):
+        # Late-period preference only when configured (no hardcoded P7-P8 assumption).
+        if not is_lab and self.late_periods and period in self.late_periods:
             penalties["late_evening_theory"] = 0.08
             score -= 0.08
 
@@ -195,6 +210,9 @@ class MCTSLookaheadScheduler:
         iterations: int = 30,
         exploration_c: float = 1.414,
         allow_period_moves: bool = True,
+        valid_move_periods: Optional[Tuple[int, ...]] = None,
+        deadline_monotonic: Optional[float] = None,
+        max_time_s: Optional[float] = None,
     ) -> Dict[str, Any]:
         """
         Executes MCTS with dense PRM guidance over candidate schedule slot repairs.
@@ -205,7 +223,22 @@ class MCTSLookaheadScheduler:
         best_score = 0.0
         pruned_branches_count = 0
 
+        import time
+        end = deadline_monotonic if deadline_monotonic is not None else float("inf")
+        if max_time_s is not None:
+            end = min(end, time.monotonic() + max(0.0, max_time_s))
+        def timeout():
+            return dict(resolved=False, status="TIMEOUT", validation_status="NOT_EVALUATED",
+                        actions_scored=scored, busy_pruned=skipped_busy,
+                        repaired_schedule=list(base_schedule), best_reward=best_score,
+                        pruned_branches_count=pruned_branches_count, total_nodes_evaluated=root.visits,
+                        final_violations=None)
+        estimate = 0.0
+        scored = 0
+        skipped_busy = 0
         for _ in range(iterations):
+            if time.monotonic() >= end:
+                return timeout()
             node = root
 
             # 1. Selection
@@ -231,20 +264,41 @@ class MCTSLookaheadScheduler:
                 target_slot,
             )
             candidate_actions = []
+            future_disrupted_ids = {
+                str(s["id"]) for s in disrupted_slots[node.depth + 1:] if s.get("id")
+            }
+            # Cheap rejection only for the exact same physical slot. All
+            # survivors still pass through the full PRM and final checker.
+            busy = set()
+            if latest_slot.get("time_slot_id") is not None:
+                busy = {str(e["room_id"]) for e in node.schedule
+                        if e.get("room_id") is not None
+                        and e.get("time_slot_id") == latest_slot["time_slot_id"]
+                        and str(e.get("id")) != t_id
+                        and str(e.get("id")) not in future_disrupted_ids}
 
             # Generate room candidates
             for rm in available_rooms:
+                if rm.get("id") is not None and str(rm["id"]) in busy:
+                    skipped_busy += 1
+                    pruned_branches_count += 1
+                    continue
                 r_code = str(rm.get("code") or rm.get("roomCode"))
                 if r_code not in ConflictChecker.IGNORED_ROOM_CODES:
                     act = dict(latest_slot)
                     act["room"] = r_code
                     act["roomCode"] = r_code
+                    if rm.get("id") is not None:
+                        act["room_id"] = rm["id"]
+                    if rm.get("room_type"):
+                        act["room_type"] = rm["room_type"]
                     act["room_capacity"] = int(rm.get("capacity", 70))
                     candidate_actions.append(act)
 
-            # Generate period candidates
+            # Generate period candidates from configured calendar bounds (not hardcoded 1,2,3,5,6).
             if allow_period_moves and not latest_slot.get("is_lab"):
-                for p in (1, 2, 3, 5, 6):
+                move_periods = valid_move_periods if valid_move_periods is not None else tuple(range(1, self.prm.max_period + 1))
+                for p in move_periods:
                     act = dict(latest_slot)
                     act["period"] = p
                     candidate_actions.append(act)
@@ -252,23 +306,28 @@ class MCTSLookaheadScheduler:
             # Evaluate each candidate action with PRM against committed/already-repaired entries
             # (exclude not-yet-repaired future disrupted slots so their pre-existing clashes
             # do not prematurely prune valid repairs for the current target slot).
-            future_disrupted_ids = {
-                str(s.get("id", "")) for s in disrupted_slots[node.depth + 1:] if s.get("id")
-            }
             eval_base = (
                 [e for e in node.schedule if str(e.get("id", "")) not in future_disrupted_ids]
                 if future_disrupted_ids
                 else node.schedule
             )
             for action in candidate_actions:
+                start = time.monotonic()
+                if start + estimate >= end:
+                    return timeout()
                 eval_res = self.prm.evaluate_step(eval_base, action)
+                scored += 1
+                estimate = max(estimate, (time.monotonic() - start) * 1.25)
+                if time.monotonic() >= end:
+                    return timeout()
 
                 if not eval_res.is_valid or eval_res.reward == 0.0:
                     pruned_branches_count += 1
                     continue  # Prune branch immediately!
 
                 # Construct child node
-                new_sched = [dict(e) for e in node.schedule]
+                # Descendants replace the changed row, never mutate siblings.
+                new_sched = list(node.schedule)
                 act_id = str(action.get("id", ""))
                 idx = next((i for i, e in enumerate(new_sched) if str(e.get("id", "")) == act_id), None)
                 if idx is not None:
@@ -300,13 +359,18 @@ class MCTSLookaheadScheduler:
                 curr = curr.parent
 
         checker = ConflictChecker()
+        if time.monotonic() + estimate >= end:
+            return timeout()
         final_check = checker.detect(best_schedule)
+        if time.monotonic() >= end:
+            return timeout()
 
         return {
             "resolved": final_check.total_hard_violations == 0,
             "best_reward": best_score,
             "pruned_branches_count": pruned_branches_count,
             "total_nodes_evaluated": root.visits,
+            "actions_scored": scored, "busy_pruned": skipped_busy,
             "repaired_schedule": best_schedule,
             "final_violations": final_check.total_hard_violations,
         }

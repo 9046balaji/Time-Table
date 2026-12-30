@@ -34,27 +34,94 @@ class GeneticAlgorithmOptimizer:
         *,
         available_coordinates: Optional[List[Tuple[str, int]]] = None,
         output_roomless: bool = False,
+        time_slots: Optional[List[Dict[str, Any]]] = None,
+        validation_context: Optional[Dict[str, Any]] = None,
+        repair_inputs: Optional[Any] = None,
     ) -> Dict[str, Any]:
         """
         Executes population generation, tournament selection, crossover, and mutation.
         Returns optimized entries dictionary with runtime and fitness metrics.
         """
         start_time = time.perf_counter()
+        if repair_inputs is not None:
+            from backend.solver.repair_pipeline import RepairInputs
+            if not isinstance(repair_inputs, RepairInputs):
+                raise ValueError("Authoritative repair inputs required")
+            if output_roomless or validation_context is not None:
+                raise ValueError("Persisted GA requires one authoritative physical repair context")
+            if time_slots is not None and time_slots != repair_inputs.time_slots:
+                raise ValueError("GA calendar differs from the persisted version")
+            time_slots = repair_inputs.time_slots
         if not initial_entries:
             return {
                 "algorithm": "GeneticAlgorithm",
                 "runtime_seconds": 0.0,
                 "generations": 0,
                 "fitness_score": 0,
-                "hard_violations": 0,
+                "hard_violations": None,
                 "soft_violations": 0,
+                "soft_penalty": None,
+                "soft_penalty_metric": "NOT_EVALUATED",
+                "soft_penalty_status": "NOT_EVALUATED",
+                "validation_status": "NOT_EVALUATED",
+                "is_validated": False,
+                "validation_passed": False,
                 "optimized_entries": []
             }
 
         # Each row is one demand-period gene. Repair coordinates while rows
         # retain their original identities and positions; never insert, drop,
         # or shuffle genes to resolve a clash.
-        base_candidate = self._repair_coordinates(initial_entries, available_coordinates)
+        if time_slots is not None and available_coordinates is None:
+            available_coordinates = [
+                (str(slot["day"]), slot["period"]) for slot in time_slots
+                if not slot.get("is_blocked") and slot.get("day") and type(slot.get("period")) is int
+            ]
+        coordinates = self._normalize_coordinates(available_coordinates)
+        slot_index: Dict[Tuple[str, str, int], List[Dict[str, Any]]] = defaultdict(list)
+        for slot in time_slots or []:
+            if slot.get("is_blocked") or slot.get("id") is None:
+                continue
+            shift = str(slot.get("shift_id") or slot.get("shift_code") or "").strip().upper()
+            slot_index[shift, str(slot.get("day")).upper()[:3], slot.get("period")].append(slot)
+        binding_conflict = False
+
+        def repair(genes: List[Dict[str, Any]]) -> Optional[List[Dict[str, Any]]]:
+            nonlocal binding_conflict
+            candidate = self._repair_coordinates(genes, coordinates)
+            if candidate is None:
+                return None
+            # Rebind moved genes only to a unique slot in the same shift.
+            # A coordinate pair alone cannot identify a foreign key.
+            for old, new in zip(initial_entries, candidate):
+                if any(old.get(k) is not None for k in ("time_slot_id", "start_time", "end_time")):
+                    if (str(old.get("day")).upper()[:3], old.get("period")) == (new["day"], new["period"]):
+                        for key in ("time_slot_id", "start_time", "end_time"):
+                            if key in old or key in new:
+                                new[key] = old.get(key)
+                    else:
+                        shift = str(old.get("shift_id") or old.get("shift_code") or "").strip().upper()
+                        matches = slot_index.get((shift, new["day"], new["period"]), [])
+                        if len(matches) != 1 or any(
+                            old.get(k) is not None and matches[0].get(k) is None for k in ("start_time", "end_time")
+                        ):
+                            binding_conflict = True
+                            return None
+                        slot = matches[0]
+                        new["time_slot_id"] = slot["id"]
+                        for key in ("start_time", "end_time"):
+                            if key in slot:
+                                new[key] = slot[key]
+                if old.get("room") != new.get("room"):
+                    if any(old.get(k) is not None for k in ("room_id", "room_capacity", "room_type")):
+                        binding_conflict = True
+                        return None
+                for alias in ("room_code", "roomCode"):
+                    if alias in new and new.get("room") and old.get(alias) == old.get("room"):
+                        new[alias] = new["room"]
+            return candidate
+
+        base_candidate = repair(initial_entries)
         if base_candidate is None:
             return {
                 "algorithm": "GeneticAlgorithm",
@@ -65,7 +132,7 @@ class GeneticAlgorithmOptimizer:
                 "soft_violations": 0,
                 "is_validated": False,
                 "validation_passed": False,
-                "status": "INFEASIBLE_CLASS_COORDINATES",
+                "status": "UNRESOLVED_BINDING" if binding_conflict else "INFEASIBLE_CLASS_COORDINATES",
                 "optimized_entries": [],
             }
 
@@ -75,18 +142,17 @@ class GeneticAlgorithmOptimizer:
         population: List[List[Dict[str, Any]]] = [base_candidate]
         for _ in range(1, self.population_size):
             variant = [dict(e) for e in base_candidate]
-            # Perturb ~5% of entries into valid period ranges (1..8)
             for item in variant:
                 if random.random() < 0.05:
-                    item["period"] = random.randint(1, 8)
-            population.append(self._repair_coordinates(variant, available_coordinates) or
+                    item["day"], item["period"] = random.choice(coordinates)
+            population.append(repair(variant) or
                               [dict(e) for e in base_candidate])
 
         best_individual = base_candidate
         best_eval = FitnessEvaluator.evaluate(best_individual)
 
         # Collect valid room codes from initial candidate set
-        candidate_rooms = list({str(e.get("room", "")).strip() for e in initial_entries if e.get("room")})
+        candidate_rooms = sorted({str(e.get("room", "")).strip() for e in initial_entries if e.get("room")})
 
         for gen in range(1, self.generations + 1):
             # Evaluate Population
@@ -111,24 +177,90 @@ class GeneticAlgorithmOptimizer:
                     candidate_rooms=candidate_rooms,
                     mutate_rooms=not output_roomless,
                 )
-                new_population.append(self._repair_coordinates(child, available_coordinates) or
+                new_population.append(repair(child) or
                                       [dict(e) for e in p1])
 
             population = new_population
 
-        runtime = round(max(0.0, time.perf_counter() - start_time), 2)
-
         # Enforce zero-hard-violation ConflictChecker validation gate (Risk D)
+        check_context = dict(validation_context or {})
+        if time_slots is not None:
+            check_context["time_slots"] = time_slots
         checker = ConflictChecker()
-        eval_entries = [dict(entry) for entry in best_individual]
-        if output_roomless or not candidate_rooms:
-            for entry in eval_entries:
-                if not entry.get("room") or "__CLASS_ONLY__" in str(entry.get("room")):
-                    entry["room"] = "VIRTUAL"
-        report = checker.detect(eval_entries)
-        lab_audit = ConstraintRules.audit_lab_starting_periods(eval_entries)
-        lab_violations = len(lab_audit.get("violations", []))
-        total_hard_violations = report.total_hard_violations + lab_violations
+
+        def hard_checks(individual: List[Dict[str, Any]]) -> Tuple[int, int]:
+            if repair_inputs is not None:
+                # The shared gate expands persisted spans, checks identities,
+                # locks and demand, then runs independent and policy checks.
+                gate = repair_inputs.check(initial_entries, individual)
+                return (0, 0) if gate["status"] == "VALIDATED" else (1, 1)
+            eval_entries = [dict(entry) for entry in individual]
+            if output_roomless or not candidate_rooms:
+                for entry in eval_entries:
+                    if not entry.get("room") or "__CLASS_ONLY__" in str(entry.get("room")):
+                        entry["room"] = "VIRTUAL"
+            report = checker.detect(
+                eval_entries, check_extended_rules=True, context=check_context
+            )
+            lab_audit = ConstraintRules.audit_lab_starting_periods(
+                eval_entries, time_slots=check_context.get("time_slots")
+            )
+            reference_count = 0
+            if validation_context is not None and not output_roomless:
+                from backend.solver.independent_reference_validator import validate_schedule_independently
+
+                reference = validate_schedule_independently(
+                    individual, **{**validation_context, "time_slots": time_slots if time_slots is not None
+                                   else validation_context.get("time_slots", [])}
+                )
+                reference_count = reference.total_violations
+            return report.total_hard_violations + len(lab_audit.get("violations", [])), reference_count
+
+        # SR-07: Fail closed / mark NOT_EVALUATED when no authoritative context is supplied.
+        # Context-free legacy checks produced 1,629 false findings on valid V302 schedules.
+        has_authoritative_context = (repair_inputs is not None) or (validation_context is not None)
+        if not has_authoritative_context:
+            runtime = round(max(0.0, time.perf_counter() - start_time), 2)
+            output_entries = [dict(entry) for entry in best_individual]
+            if output_roomless:
+                for entry in output_entries:
+                    for key in ("room", "room_code", "room_id", "room_type", "room_capacity"):
+                        entry.pop(key, None)
+            return {
+                "algorithm": "GeneticAlgorithm",
+                "runtime_seconds": runtime,
+                "generations": self.generations,
+                "fitness_score": best_eval["fitness_score"],
+                "hard_violations": None,
+                "candidate_hard_violations": None,
+                "candidate_reference_violations": None,
+                "validation_source": "UNVERIFIED_NO_CONTEXT",
+                "validation_status": "NOT_EVALUATED",
+                "retained_valid_seed": False,
+                "soft_violations": best_eval["soft_violations"],
+                "soft_penalty": best_eval["soft_violations"],
+                "soft_penalty_metric": "GA_FITNESS_PENALTY",
+                "soft_penalty_status": "MEASURED",
+                "is_validated": False,
+                "validation_passed": False,
+                "class_coordinates_unique": self._has_unique_section_coordinates(best_individual),
+                "optimized_entries": output_entries,
+            }
+
+        # Fitness is a search heuristic. Never replace a valid starting
+        # schedule with a higher-scoring child rejected by the full checks.
+        native_count, reference_count = hard_checks(best_individual)
+        # The checks overlap. Do not add the same clash twice.
+        candidate_violations = max(native_count, reference_count)
+        retained_seed = bool(
+            candidate_violations and best_individual != base_candidate
+            and hard_checks(base_candidate) == (0, 0)
+        )
+        if retained_seed:
+            best_individual = base_candidate
+            best_eval = FitnessEvaluator.evaluate(base_candidate)
+        total_hard_violations = 0 if retained_seed else candidate_violations
+        runtime = round(max(0.0, time.perf_counter() - start_time), 2)
 
         is_validated = total_hard_violations == 0
         output_entries = [dict(entry) for entry in best_individual]
@@ -142,7 +274,15 @@ class GeneticAlgorithmOptimizer:
             "generations": self.generations,
             "fitness_score": best_eval["fitness_score"],
             "hard_violations": total_hard_violations,
+            "candidate_hard_violations": candidate_violations,
+            "candidate_reference_violations": reference_count if validation_context is not None and not output_roomless else None,
+            "validation_source": "REPAIR_PIPELINE" if repair_inputs is not None else "AUTHORITATIVE_CONTEXT",
+            "validation_status": "VALIDATED" if is_validated else "REJECTED",
+            "retained_valid_seed": retained_seed,
             "soft_violations": best_eval["soft_violations"],
+            "soft_penalty": best_eval["soft_violations"],
+            "soft_penalty_metric": "GA_FITNESS_PENALTY",
+            "soft_penalty_status": "MEASURED",
             "is_validated": is_validated,
             "validation_passed": is_validated,
             "class_coordinates_unique": self._has_unique_section_coordinates(best_individual),
@@ -151,11 +291,16 @@ class GeneticAlgorithmOptimizer:
 
     @staticmethod
     def _normalize_coordinates(available_coordinates: Optional[List[Tuple[str, int]]]) -> List[Tuple[str, int]]:
-        days = ("MON", "TUE", "WED", "THU", "FRI", "SAT")
-        aliases = {"MONDAY": "MON", "TUESDAY": "TUE", "WEDNESDAY": "WED",
-                   "THURSDAY": "THU", "FRIDAY": "FRI", "SATURDAY": "SAT"}
-        raw_coordinates = (available_coordinates if available_coordinates is not None
-                           else [(day, period) for day in days for period in range(1, 9)])
+        days = ("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT")
+        aliases = {
+            "SUNDAY": "SUN", "MONDAY": "MON", "TUESDAY": "TUE", "WEDNESDAY": "WED",
+            "THURSDAY": "THU", "FRIDAY": "FRI", "SATURDAY": "SAT",
+        }
+        raw_coordinates = (
+            available_coordinates
+            if available_coordinates is not None
+            else [(day, period) for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT") for period in range(1, 9)]
+        )
         normalized = set()
         for raw_day, raw_period in raw_coordinates:
             day_value = raw_day.strip().upper()
@@ -163,7 +308,7 @@ class GeneticAlgorithmOptimizer:
             if day not in days or isinstance(raw_period, bool):
                 continue
             period = raw_period
-            if not 1 <= period <= 8:
+            if not 1 <= period <= 24:
                 continue
             normalized.add((day, period))
         day_order = {day: index for index, day in enumerate(days)}
@@ -240,7 +385,7 @@ class GeneticAlgorithmOptimizer:
                 return None
             by_section[section].append(index)
 
-        days = ("MON", "TUE", "WED", "THU", "FRI", "SAT")
+        days = ("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT")
         aliases = {"MONDAY": "MON", "TUESDAY": "TUE", "WEDNESDAY": "WED",
                    "THURSDAY": "THU", "FRIDAY": "FRI", "SATURDAY": "SAT"}
         day_index = {day: index for index, day in enumerate(days)}
@@ -303,8 +448,8 @@ class GeneticAlgorithmOptimizer:
             # Phase 2: Repair pending lab pairs to atomic (day, p) and (day, p+1) blocks
             for idx1, idx2 in pending_lab_pairs:
                 old_day, old_period = preferences[idx1]
-                if old_day not in day_index or not 1 <= old_period <= 8:
-                    old_day, old_period = "MON", 1
+                if old_day not in day_index or not 1 <= old_period <= 24:
+                    old_day, old_period = (coordinates[0][0], coordinates[0][1]) if coordinates else ("MON", 1)
                 candidate_blocks = [
                     (c[0], c[1])
                     for c in coordinates
@@ -345,8 +490,8 @@ class GeneticAlgorithmOptimizer:
             # Phase 4: Repair pending singletons
             for index in pending_singletons:
                 old_day, old_period = preferences[index]
-                if old_day not in day_index or not 1 <= old_period <= 8:
-                    old_day, old_period = "MON", 1
+                if old_day not in day_index or not 1 <= old_period <= 24:
+                    old_day, old_period = (coordinates[0][0], coordinates[0][1]) if coordinates else ("MON", 1)
                 choices = [coordinate for coordinate in coordinates if coordinate not in occupied]
                 if not choices:
                     return None
@@ -399,7 +544,17 @@ class GeneticAlgorithmOptimizer:
     ) -> List[Dict[str, Any]]:
         """Multi-dimensional genetic mutation perturbing period, day, or room allocation."""
         mutated = [dict(e) for e in individual]
-        days = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
+        ts_days = list(dict.fromkeys(
+            str(s.get("day", "")).strip().upper()[:3]
+            for s in (getattr(self, "time_slots", None) or [])
+            if s.get("day") and not s.get("is_blocked")
+        ))
+        ind_days = list(dict.fromkeys(
+            str(e.get("day", "")).strip().upper()[:3]
+            for e in individual
+            if e.get("day")
+        ))
+        days = ts_days or ind_days or ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
         rooms = ((candidate_rooms or list({str(e.get("room", "")).strip()
                                            for e in individual if e.get("room")}))
                  if mutate_rooms else [])
@@ -413,6 +568,13 @@ class GeneticAlgorithmOptimizer:
         valid_lab_starts = sorted(
             ConstraintRules.derive_valid_lab_start_periods(getattr(self, "time_slots", None))
         )
+        ts_periods = sorted({
+            int(s["period"])
+            for s in (getattr(self, "time_slots", None) or [])
+            if isinstance(s.get("period"), int) and not s.get("is_blocked")
+        })
+        valid_periods = ts_periods or list(range(1, 9))
+        lab_allowed_days = [d for d in days if d != "SAT"] if len(days) > 5 and "SAT" in days else list(days)
 
         for indexes in by_section.values():
             lab_pairs, singletons = self._group_section_lab_pairs(mutated, indexes)
@@ -420,18 +582,15 @@ class GeneticAlgorithmOptimizer:
             for idx1, idx2 in lab_pairs:
                 if random.random() < self.mutation_rate:
                     roll = random.random()
-                    if roll < 0.60:
-                        # Period shift: atomic 2-period shift to a valid lab starting period
+                    if roll < 0.60 and valid_lab_starts:
                         p = random.choice(valid_lab_starts)
                         mutated[idx1]["period"] = p
                         mutated[idx2]["period"] = p + 1
-                    elif roll < 0.85:
-                        # Day redistribution (labs avoid Saturday)
-                        new_day = random.choice(days[:5])
+                    elif roll < 0.85 and lab_allowed_days:
+                        new_day = random.choice(lab_allowed_days)
                         mutated[idx1]["day"] = new_day
                         mutated[idx2]["day"] = new_day
                     elif rooms:
-                        # Alternative venue mutation
                         new_room = random.choice(rooms)
                         mutated[idx1]["room"] = new_room
                         mutated[idx2]["room"] = new_room
@@ -441,10 +600,10 @@ class GeneticAlgorithmOptimizer:
                 if random.random() < self.mutation_rate:
                     roll = random.random()
                     if roll < 0.60:
-                        item["period"] = random.randint(1, 8)
+                        item["period"] = random.choice(valid_periods)
                     elif roll < 0.85:
                         stype = str(item.get("type") or item.get("entry_type") or item.get("subject_type") or "L").upper()
-                        allowed_days = days[:5] if stype in ("P", "LAB") else days
+                        allowed_days = lab_allowed_days if stype in ("P", "LAB") else days
                         item["day"] = random.choice(allowed_days)
                     elif rooms:
                         item["room"] = random.choice(rooms)

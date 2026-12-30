@@ -46,21 +46,13 @@ class HybridCPSATSolver:
     Hybrid Boolean-Interval Timetable Solver using CP-SAT native interval scheduling propagators.
     """
 
-    SLOT_COUNT: int = 48  # 6 days * 8 periods = 48 continuous discrete points
-    DAYS: Tuple[str, ...] = ("MON", "TUE", "WED", "THU", "FRI", "SAT")
+    from app.services.solver_calendar_inputs import ALL_WEEKDAYS as DAYS
     PERIODS_PER_DAY: int = 8
+    SLOT_COUNT = len(DAYS) * PERIODS_PER_DAY
 
-    # Identical room clusters for lexicographical symmetry breaking (Upgrade 2)
-    IDENTICAL_ROOM_CLUSTERS: List[List[str]] = [
-        ["601", "602", "603"],
-        ["NB601", "NB602", "NB603"],
-        ["607", "608", "609"],
-        ["NB607", "NB608", "NB609"],
-        ["611", "612"],
-        ["NB611", "NB612"],
-        ["AFTF-12", "AFTF-13", "AFTF-14"],
-        ["AFTF12", "AFTF13", "AFTF14"],
-    ]
+    # Identical room clusters for lexicographical symmetry breaking (populated dynamically
+    # from equivalent room attributes per institution; never hardcoded to one campus).
+    IDENTICAL_ROOM_CLUSTERS: List[List[str]] = []
     _PLACEHOLDER_FACULTY: Set[str] = {
         "NONE", "NULL", "UNASSIGNED", "TBD", "TBA", "NA", "N/A", "NOTASSIGNED", "NOT ASSIGNED", "--", "-", ""
     }
@@ -105,7 +97,7 @@ class HybridCPSATSolver:
 
     @classmethod
     def slot_index_to_day_period(cls, slot_idx: int) -> Tuple[str, int]:
-        """Converts continuous integer [0..47] to (day, period 1..8)."""
+        """Decode a slot using this calendar's stride."""
         day_idx = slot_idx // cls.PERIODS_PER_DAY
         period = (slot_idx % cls.PERIODS_PER_DAY) + 1
         day = cls.DAYS[min(day_idx, len(cls.DAYS) - 1)]
@@ -113,7 +105,7 @@ class HybridCPSATSolver:
 
     @classmethod
     def day_period_to_slot_index(cls, day: str, period: int) -> int:
-        """Converts (day, period 1..8) to continuous integer [0..47]."""
+        """Encode a one-based teaching period."""
         norm_day = day.upper()[:3]
         day_idx = cls.DAYS.index(norm_day) if norm_day in cls.DAYS else 0
         return day_idx * cls.PERIODS_PER_DAY + (period - 1)
@@ -127,7 +119,8 @@ class HybridCPSATSolver:
             from app.services.solver_calendar_inputs import validate_legacy_solver_time_slots
         except ImportError:
             from backend.app.services.solver_calendar_inputs import validate_legacy_solver_time_slots
-        coordinates = validate_legacy_solver_time_slots(time_slots)
+        coordinates = validate_legacy_solver_time_slots(time_slots, include_sunday=True,
+                                                        max_period=cls.PERIODS_PER_DAY)
         available: Set[int] = set()
         for day, period in coordinates:
             slot = next(
@@ -158,6 +151,21 @@ class HybridCPSATSolver:
         Builds and solves the hybrid interval-scheduling constraint model.
         """
         start_time = time.perf_counter()
+        cancel = kwargs.get("cancel_check")
+        end = time.monotonic() + float(self.timeout_seconds)
+        if kwargs.get("deadline_monotonic") is not None:
+            end = min(end, float(kwargs["deadline_monotonic"]))
+
+        def stopped():
+            reason = "CANCELLED" if callable(cancel) and cancel() else "TIMEOUT" if time.monotonic() >= end else None
+            if reason:
+                return dict(status=reason, entries=[], is_feasible=False, total_entries=0,
+                            runtime_seconds=time.perf_counter()-start_time,
+                            solver_diagnostics={"dispatch": dict(actual_executed_solver="HYBRID",
+                                                               fallback_reason=None, termination_status=reason)})
+
+        if interrupted := stopped():
+            return interrupted
         model = cp_model.CpModel()
 
         room_intervals: Dict[Any, List[cp_model.IntervalVar]] = defaultdict(list)
@@ -167,7 +175,19 @@ class HybridCPSATSolver:
         # Track decision structures for solution extraction
         task_meta_list: List[Dict[str, Any]] = []
         p08_domains = P08DomainDiagnostics()
+        if time_slots:
+            # Isolate classmethod coordinate helpers per solve, including
+            # concurrent calls with different calendar widths.
+            import copy
+            width = max((int(r.get("period") or 0) for r in time_slots
+                         if isinstance(r, dict)), default=0)
+            if width > 0 and width != self.PERIODS_PER_DAY:
+                self = copy.copy(self)
+                self.__class__ = type("CalendarHybrid", (type(self),), {
+                    "PERIODS_PER_DAY": width, "SLOT_COUNT": width * len(self.DAYS)})
         available_calendar_slots = self._available_calendar_slots(time_slots)
+        from app.services.solver_calendar_inputs import SOLVER_DAY_ORDER
+        operating = sorted({i // self.PERIODS_PER_DAY for i in available_calendar_slots}) if available_calendar_slots is not None else [self.DAYS.index(d) for d in SOLVER_DAY_ORDER]
 
         # Room lookup
         room_by_id = {r["id"]: r for r in rooms}
@@ -213,8 +233,11 @@ class HybridCPSATSolver:
             ConstraintRules.normalize_string(n)
             for n in (kwargs.get("leadership_faculty_names") or set())
         } | set(ConstraintRules.LEADERSHIP_FACULTY_NAMES)
+        from solver.legacy_compat import is_legacy_subject_aliases_enabled
+        _legacy_sub = is_legacy_subject_aliases_enabled()
         has_minors_scope = any(
-            ConstraintRules.check_minors_honors_slot_protection("MON", 1, ss.get("subject_code")) is False
+            (_legacy_sub and str(ss.get("subject_code") or "").upper().startswith("22MH"))
+            or ConstraintRules.check_minors_honors_slot_protection("MON", 1, ss.get("subject_code")) is False
             for ss in section_subjects
         )
         has_counselling_scope = any(
@@ -351,6 +374,13 @@ class HybridCPSATSolver:
                         r for r in rooms
                         if str(r.get("room_type") or "").strip().lower() not in excluded_non_classroom_types
                     ]
+                from backend.solver.repair_resources import physical_venue_allowed
+                before_venue_filter = type_eligible_rooms
+                if not is_self_directed:
+                    type_eligible_rooms = [r for r in type_eligible_rooms
+                        if r.get("is_available", True) and physical_venue_allowed(
+                            sub_type, r.get("room_type"), r.get("code") or str(r["id"]), sub_code,
+                            capacity=r.get("capacity"), enrollment=sec_capacity)]
                 compat_rooms = (
                     type_eligible_rooms if is_self_directed else [
                         r for r in type_eligible_rooms
@@ -365,12 +395,12 @@ class HybridCPSATSolver:
                     )
 
                 def _valid_starts_for_dur(t_dur: int) -> List[int]:
-                    day_starts = [0, 1, 2, 3, 4, 5, 6, 7] if t_dur == 1 else [0, 2, 3, 5, 6]
-                    v_days = [0, 1, 2, 3, 4] if is_lab else [0, 1, 2, 3, 4, 5]
+                    day_starts = range(self.PERIODS_PER_DAY) if t_dur == 1 else [0, 2, 3, 5, 6]
+                    v_days = [d for d in operating if not is_lab or self.DAYS[d] != "SAT"]
                     cand_starts = [
                         d * self.PERIODS_PER_DAY + p
                         for d in v_days for p in day_starts
-                        if (d * self.PERIODS_PER_DAY + p + t_dur) <= self.SLOT_COUNT
+                        if p + t_dur <= self.PERIODS_PER_DAY
                     ]
                     out_starts = []
                     for st in cand_starts:
@@ -383,26 +413,36 @@ class HybridCPSATSolver:
                         valid_coord = True
                         for c_day, c_p in coords:
                             if is_minors and not (c_day in ("WED", "THU") and c_p in (7, 8)):
-                                valid_coord = False; break
+                                valid_coord = False
+                                break
                             if not is_minors and has_minors_scope and c_day in ("WED", "THU") and c_p in (7, 8):
-                                valid_coord = False; break
+                                valid_coord = False
+                                break
                             if is_4th_year:
                                 if is_slel and c_p not in (1, 2):
-                                    valid_coord = False; break
+                                    valid_coord = False
+                                    break
                                 if not is_slel and c_p in (1, 2):
-                                    valid_coord = False; break
+                                    valid_coord = False
+                                    break
                             elif is_slel and c_p in (1, 2, 3, 4):
-                                valid_coord = False; break
+                                valid_coord = False
+                                break
                             if is_leadership_fac and c_p in (1, 2):
-                                valid_coord = False; break
+                                valid_coord = False
+                                break
                             if is_lib and c_p in (1, 2, 6, 7, 8):
-                                valid_coord = False; break
+                                valid_coord = False
+                                break
                             if is_counselling and not (c_day == "WED" and c_p == 5):
-                                valid_coord = False; break
+                                valid_coord = False
+                                break
                             if has_counselling_scope and not is_counselling and not is_lib and c_day == "WED" and c_p == 5:
-                                valid_coord = False; break
+                                valid_coord = False
+                                break
                             if any((fk, st + off) in blocked_fac_idx for fk in fac_keys for off in range(t_dur)):
-                                valid_coord = False; break
+                                valid_coord = False
+                                break
                         if valid_coord:
                             out_starts.append(st)
                     return out_starts
@@ -411,15 +451,28 @@ class HybridCPSATSolver:
                 num_tasks = len(task_durations)
 
                 # P08 counts the builder's candidate room/start pairs, not CP-SAT
-                # variables or propagation. The baseline is the actual 6x8 domain;
-                # a supplied calendar removes starts absent or blocked in that grid.
+                # variables or propagation. Preserve the reference grid for
+                # sparse availability masks, extending it for extra days/periods.
+                reference_days = sorted(set(operating).union(
+                    self.DAYS.index(day) for day in SOLVER_DAY_ORDER
+                ))
+                width = max(self.PERIODS_PER_DAY, HybridCPSATSolver.PERIODS_PER_DAY)
                 p08_key = p08_domains.begin_component(
-                    s_id, sub_id, sub_type, len(rooms), self.SLOT_COUNT, num_tasks
+                    s_id, sub_id, sub_type, len(rooms), len(reference_days) * width, num_tasks
                 )
+                for d in reference_days:
+                    for p in range(self.PERIODS_PER_DAY, width):
+                        p08_domains.exclude_slot(
+                            p08_key, "calendar_slot_unavailable",
+                            {"id": self.SLOT_COUNT + d * width + p, "day": self.DAYS[d], "period": p + 1},
+                            len(rooms) * num_tasks,
+                        )
                 valid_start_set = set(valid_global_starts)
-                _p08_day_starts = [0, 1, 2, 3, 4, 5, 6, 7] if duration == 1 else [0, 2, 3, 5, 6]
-                _p08_valid_days = [0, 1, 2, 3, 4] if is_lab else [0, 1, 2, 3, 4, 5]
+                _p08_day_starts = range(self.PERIODS_PER_DAY) if duration == 1 else [0, 2, 3, 5, 6]
+                _p08_valid_days = [d for d in operating if not is_lab or self.DAYS[d] != "SAT"]
                 for start in range(self.SLOT_COUNT):
+                    if start // self.PERIODS_PER_DAY not in reference_days:
+                        continue
                     if start in valid_start_set:
                         continue
                     day, period = self.slot_index_to_day_period(start)
@@ -441,8 +494,13 @@ class HybridCPSATSolver:
                 type_removed = [r for r in rooms if r not in type_eligible_rooms]
                 capacity_removed = (
                     [] if is_self_directed else
-                    [r for r in type_eligible_rooms if r not in compat_rooms]
+                    [r for r in before_venue_filter if r not in compat_rooms
+                     and r.get("is_available", True) and r.get("capacity") is not None
+                     and int(r["capacity"]) < sec_capacity]
                 )
+                # The shared venue predicate already checked capacity.
+                # Attribute each excluded room once without changing eligibility.
+                type_removed = [r for r in type_removed if r not in capacity_removed]
                 p08_domains.exclude_rooms(
                     p08_key, "activity_room_type_eligibility",
                     len(type_removed) * len(valid_global_starts) * num_tasks,
@@ -651,8 +709,8 @@ class HybridCPSATSolver:
                 period_var = model.new_int_var(0, self.PERIODS_PER_DAY - 1, f"{tsk['task_prefix']}_p_mod")
                 model.add_modulo_equality(period_var, s_var, self.PERIODS_PER_DAY)
                 is_p8 = model.new_bool_var(f"{tsk['task_prefix']}_is_p8")
-                model.add(period_var == 7).only_enforce_if(is_p8)
-                model.add(period_var != 7).only_enforce_if(is_p8.negated())
+                model.add(period_var == self.PERIODS_PER_DAY - 1).only_enforce_if(is_p8)
+                model.add(period_var != self.PERIODS_PER_DAY - 1).only_enforce_if(is_p8.negated())
                 obj_terms.append(is_p8 * 15)
 
                 # SC-09: Diurnal theory preference (prefer P3-P5 -> period_var in {2,3,4})
@@ -664,11 +722,13 @@ class HybridCPSATSolver:
 
             # SC-05 Room waste + SC-06 GPU preference + Spatial block penalty
             if not tsk.get("is_self_directed"):
-                sec_cap = int(tsk.get("section_capacity") or 60)
+                sec_cap_raw = tsk.get("section_capacity")
+                sec_cap = int(sec_cap_raw) if sec_cap_raw is not None else 0
                 for r_id, b_var in tsk["room_var_map"].items():
                     rm = room_by_id.get(r_id, {})
-                    r_cap = int(rm.get("capacity") or 60)
-                    waste = max(0, r_cap - sec_cap)
+                    r_cap_raw = rm.get("capacity")
+                    r_cap = int(r_cap_raw) if r_cap_raw is not None else 0
+                    waste = max(0, r_cap - sec_cap) if (r_cap > 0 and sec_cap > 0) else 0
                     if waste > 0:
                         obj_terms.append(b_var * min(20, waste // 5))
                     rc = str(rm.get("code") or rm.get("id") or "")
@@ -676,12 +736,15 @@ class HybridCPSATSolver:
                         is_gpu_rm = (
                             rm.get("gpu_capable") is True
                             or str(rm.get("room_type") or "").strip().lower() == "gpu_lab"
-                            or "AFTF" in rc.upper()
                         )
                         if not is_gpu_rm:
                             obj_terms.append(b_var * 35)
                     if spatial_matrix is not None:
-                        block_pen = 5 if "AF" in rc.upper() and not is_lab else 0
+                        is_specialized_rm = (
+                            rm.get("gpu_capable") is True
+                            or str(rm.get("room_type") or "").strip().lower() in ("gpu_lab", "computer_lab")
+                        )
+                        block_pen = 5 if is_specialized_rm and not is_lab else 0
                         if block_pen:
                             obj_terms.append(b_var * block_pen)
 
@@ -689,7 +752,7 @@ class HybridCPSATSolver:
             model.minimize(sum(obj_terms))
 
         # -------------------------------------------------------------------
-        # 4.5. Warm-Start Variable Hints (ML4CO §3.1 + CAP-OPT-12 canonicalization)
+        # 4.5. Warm-Start Variable Hints (ML4CO Â§3.1 + CAP-OPT-12 canonicalization)
         # -------------------------------------------------------------------
         if warm_start_hints:
             applied_hints = 0
@@ -763,7 +826,7 @@ class HybridCPSATSolver:
         # -------------------------------------------------------------------
         solver = cp_model.CpSolver()
         params = solver.parameters
-        params.max_time_in_seconds = float(self.timeout_seconds)
+        params.max_time_in_seconds = max(0.0, float(self.timeout_seconds) - (time.perf_counter() - start_time))
         import os
         params.num_search_workers = min(4, os.cpu_count() or 2)
         if self.num_search_workers is not None:
@@ -778,7 +841,12 @@ class HybridCPSATSolver:
         params.search_branching = cp_model.PORTFOLIO_SEARCH
         params.log_search_progress = False
 
+        if interrupted := stopped():
+            return interrupted
+        params.max_time_in_seconds = min(params.max_time_in_seconds, max(0.0, end-time.monotonic()))
         status = solver.solve(model)
+        if interrupted := stopped():
+            return interrupted
         runtime = round(max(0.0, time.perf_counter() - start_time), 3)
         status_name = solver.status_name(status)
         is_feasible = status in (cp_model.OPTIMAL, cp_model.FEASIBLE)
@@ -795,7 +863,7 @@ class HybridCPSATSolver:
                     assigned_room_code = "VIRTUAL_LIBRARY"
                 else:
                     assigned_room_id = None
-                    assigned_room_code = "601"
+                    assigned_room_code = None
                     for r_id, b_var in tsk["room_var_map"].items():
                         if solver.value(b_var) == 1:
                             assigned_room_id = r_id
@@ -813,6 +881,10 @@ class HybridCPSATSolver:
                         "subject_id": tsk["subject_id"],
                         "subject": tsk["subject_code"],
                         "subjectCode": tsk["subject_code"],
+                        "subject_code": tsk["subject_code"],
+                        "subject_type": tsk["subject_type"],
+                        "room_type": room_by_id.get(assigned_room_id, {}).get("room_type") or (
+                            "virtual_room" if assigned_room_id == "VIRTUAL_LIBRARY" else None),
                         "room_id": assigned_room_id,
                         "room": assigned_room_code,
                         "roomCode": assigned_room_code,
@@ -823,7 +895,7 @@ class HybridCPSATSolver:
                         "facultyNames": tsk["all_faculty"],
                         "type": tsk["subject_type"],
                         "subjectType": tsk["subject_type"],
-                        "student_count": tsk.get("section_capacity", 60),
+                        "student_count": tsk.get("section_capacity"),
                         "room_capacity": room_by_id.get(assigned_room_id, {}).get("capacity"),
                     })
 
@@ -832,16 +904,20 @@ class HybridCPSATSolver:
             from backend.solver.demand_ledger import CurriculumDemandLedger
         except ImportError:
             from solver.demand_ledger import CurriculumDemandLedger
-        try:
-            ledger = CurriculumDemandLedger.build_from_section_subjects(
-                sections=sections,
-                section_subjects=section_subjects,
-                institution_id=int(kwargs.get("institution_id") or 1),
-                inject_institutional_slots=bool(kwargs.get("inject_institutional_slots", len(sections) >= 30)),
-            )
-            demand_report = ledger.reconcile_solution(entries)
-        except Exception:
-            logger.exception("HybridCPSATSolver: failed to construct P08 demand evidence")
+        raw_inst_id = kwargs.get("institution_id")
+        if raw_inst_id is not None:
+            try:
+                ledger = CurriculumDemandLedger.build_from_section_subjects(
+                    sections=sections,
+                    section_subjects=section_subjects,
+                    institution_id=int(raw_inst_id),
+                    inject_institutional_slots=bool(kwargs.get("inject_institutional_slots", False)),
+                )
+                demand_report = ledger.reconcile_solution(entries)
+            except Exception:
+                logger.exception("HybridCPSATSolver: failed to construct P08 demand evidence")
+        else:
+            logger.warning("HybridCPSATSolver: skipping P08 demand evidence because institution_id was not supplied")
 
         telemetry = solver_status_diagnostics(solver, status, cp_model, runtime)
         input_snapshot = {

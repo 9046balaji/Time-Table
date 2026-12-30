@@ -13,6 +13,8 @@ import json
 import logging
 import os
 import threading
+import time
+from copy import deepcopy
 import zlib
 from collections import OrderedDict
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -33,7 +35,7 @@ class RedisBeamCache:
         self.ttl_seconds = max(30, int(ttl_seconds))
         self.max_local_items = max(16, int(max_local_items))
         self._lock = threading.Lock()
-        self._local_cache: OrderedDict[str, Dict[str, Any]] = OrderedDict()
+        self._local_cache: OrderedDict[str, Tuple[float, Dict[str, Any]]] = OrderedDict()
         self._redis = None
         self.backend_name = "memory"
 
@@ -132,14 +134,18 @@ class RedisBeamCache:
         with self._lock:
             hit = self._local_cache.get(key)
             if hit is not None:
+                expires, snapshot = hit
+                if time.monotonic() >= expires:
+                    self._local_cache.pop(key)
+                    return None
                 self._local_cache.move_to_end(key)
-                return dict(hit)
+                return deepcopy(snapshot)
         return None
 
     def set_stage_result(self, key: str, result: Dict[str, Any]) -> None:
         compact = {
             "status": result.get("status", "UNKNOWN"),
-            "entries": [dict(e) for e in (result.get("entries") or [])],
+            "entries": deepcopy([dict(e) for e in (result.get("entries") or [])]),
             "soft_violations": float(result.get("soft_violations", 0) or 0.0),
         }
         if self._redis is not None:
@@ -149,7 +155,7 @@ class RedisBeamCache:
             except Exception:
                 pass
         with self._lock:
-            self._local_cache[key] = compact
+            self._local_cache[key] = (time.monotonic() + self.ttl_seconds, compact)
             self._local_cache.move_to_end(key)
             while len(self._local_cache) > self.max_local_items:
                 self._local_cache.popitem(last=False)
