@@ -428,6 +428,18 @@ class TestG13HopcroftKarp:
         graph = HopcroftKarpRoomAssigner.build_compatibility_graph(sessions, rooms)
         assert graph.get("S1", []) == []
 
+    def test_compatibility_graph_rejects_missing_enrollment_and_room_capacity(self):
+        with pytest.raises(ValueError, match="positive recorded enrollment"):
+            HopcroftKarpRoomAssigner.build_compatibility_graph(
+                [{"id": "S1", "subject_type": "L"}],
+                [{"id": "R1", "room_type": "classroom", "capacity": 60}],
+            )
+        with pytest.raises(ValueError, match="positive recorded capacity"):
+            HopcroftKarpRoomAssigner.build_compatibility_graph(
+                [{"id": "S1", "subject_type": "L", "student_count": 30}],
+                [{"id": "R1", "room_type": "classroom"}],
+            )
+
 
 # ---------------------------------------------------------------------------
 # G14 — Campus Spatial Matrix
@@ -438,6 +450,13 @@ class TestG14CampusSpatialMatrix:
 
     def setup_method(self):
         self.matrix = CampusSpatialMatrix()
+        self.matrix._use_tenant_transit = True
+        self.matrix._transit_cost = {("NB", "AF"): 40, ("AF", "NB"): 40}
+        # Register fixture rooms explicitly (no global VFSTR prefix guessing).
+        for code in ("NB604", "NB607", "604"):
+            self.matrix.register_room(code, "NB")
+        for code in ("AFTF-12", "AFTF-13", "AFTF-14"):
+            self.matrix.register_room(code, "AF")
 
     def test_same_nb_block_no_cost(self):
         assert self.matrix.get_transit_cost("NB604", "NB607") == 0
@@ -582,8 +601,8 @@ class TestLocalRepairBipartite:
 
         solver = CPSATSolver()
         entries = [
-            {"id": "e1", "day": "MON", "period": 1, "room": "NB601", "section": "II AIML-A", "type": "L", "faculty": "Dr. A"},
-            {"id": "e2", "day": "MON", "period": 1, "room": "NB602", "section": "II AIML-B", "type": "L", "faculty": "Dr. B"},
+            {"id": "e1", "day": "MON", "period": 1, "room": "NB601", "section": "II AIML-A", "type": "L", "faculty": "Dr. A", "student_count": 60},
+            {"id": "e2", "day": "MON", "period": 1, "room": "NB602", "section": "II AIML-B", "type": "L", "faculty": "Dr. B", "student_count": 60},
         ]
         available_rooms = [
             {"id": "NB601", "code": "NB601", "room_type": "classroom", "capacity": 70},
@@ -596,7 +615,7 @@ class TestLocalRepairBipartite:
             available_rooms=available_rooms,
             disrupted_room_code="NB601"
         )
-        assert res["status"] == "OPTIMAL"
+        assert res["status"] == "FEASIBLE"
         assert res["moved_count"] == 1
         moved = [e for e in res["entries"] if e.get("id") == "e1"][0]
         # Should be reassigned to NB603

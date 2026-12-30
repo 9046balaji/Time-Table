@@ -46,7 +46,7 @@ def test_zero_clash_but_incomplete_demand_candidate_is_not_accepted():
     engine.select_destroy_operator = lambda **kwargs: DestroyOperatorType.ROOM_NEIGHBORHOOD_DESTROY
     engine.select_repair_operator = lambda: RepairOperatorType.GREEDY_BEST_FIT_INSERT
     engine.apply_destroy_operator = lambda *args: {"a", "b"}
-    engine.apply_repair_operator = lambda *args: [dict(initial[0], room="R2")]
+    engine.apply_repair_operator = lambda *args, **kwargs: [dict(initial[0], room="R2")]
 
     result = engine.optimize_schedule(initial, [], max_iterations=1, **_acceptance_inputs())
 
@@ -64,7 +64,7 @@ def test_acceptance_evaluator_failure_is_not_evaluated_and_keeps_baseline():
     engine.select_destroy_operator = lambda **kwargs: DestroyOperatorType.ROOM_NEIGHBORHOOD_DESTROY
     engine.select_repair_operator = lambda: RepairOperatorType.GREEDY_BEST_FIT_INSERT
     engine.apply_destroy_operator = lambda *args: {"a", "b"}
-    engine.apply_repair_operator = lambda *args: _schedule("R1", "R2")
+    engine.apply_repair_operator = lambda *args, **kwargs: _schedule("R1", "R2")
 
     result = engine.optimize_schedule(initial, [], max_iterations=1, **_acceptance_inputs())
 
@@ -80,7 +80,7 @@ def test_zero_clash_candidate_requires_and_passes_exact_demand_and_matrix():
     engine.select_destroy_operator = lambda **kwargs: DestroyOperatorType.ROOM_NEIGHBORHOOD_DESTROY
     engine.select_repair_operator = lambda: RepairOperatorType.GREEDY_BEST_FIT_INSERT
     engine.apply_destroy_operator = lambda *args: {"a", "b"}
-    engine.apply_repair_operator = lambda *args: candidate
+    engine.apply_repair_operator = lambda *args, **kwargs: candidate
 
     result = engine.optimize_schedule(initial, [], max_iterations=1, **_acceptance_inputs())
 

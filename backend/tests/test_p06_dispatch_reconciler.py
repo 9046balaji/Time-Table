@@ -137,7 +137,7 @@ async def test_dispatch_batch_recovers_publish_ack_loss_with_same_logical_job(mo
         assert limit == 5
         assert lease_seconds == 30
         attempt = next(claim_attempts)
-        return [{"institution_id": 7, "job_id": "stable-job-id", "dispatch_attempt": attempt}]
+        return [{"institution_id": 7, "job_id": "stable-job-id", "dispatch_attempts": attempt}]
 
     async def finish_dispatch(_connection, *, institution_id, job_id, attempt, error_code):
         finalized.append((institution_id, job_id, attempt, error_code))
@@ -248,7 +248,7 @@ class _FakeConnection:
     async def fetch(self, query, *args):
         self.calls.append(("fetch", query, args))
         if "claim_due_solve_dispatches" in query:
-            return [{"institution_id": 7, "job_id": "job-7", "dispatch_attempt": 1}]
+            return [{"institution_id": 7, "job_id": "job-7", "dispatch_attempts": 1}]
         if "finish_solve_dispatch" in query:
             return [{"finalized": True}]
         raise AssertionError("Unexpected reconciler SQL")

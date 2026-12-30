@@ -27,7 +27,7 @@ class _InMemorySolveJobSession:
     async def __aexit__(self, *args):
         return False
 
-    async def execute(self, _statement):
+    async def execute(self, statement):
         class _Result:
             def __init__(self, item):
                 self._item = item
@@ -40,6 +40,9 @@ class _InMemorySolveJobSession:
                     def all(self):
                         return self._items
                 return _Scalars([self._item] if self._item else [])
+        stmt_text = str(statement).lower()
+        if "institutions.is_active" in stmt_text:
+            return _Result(True)
         return _Result(self.job)
 
     def add(self, event):

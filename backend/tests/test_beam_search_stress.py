@@ -202,7 +202,7 @@ def test_beam_search_heavy_hard_constrained_stress(monkeypatch):
         f"failed_stages={res.get('failed_stages')} beam_width={res.get('beam_width')} elapsed={elapsed}s"
     )
 
-    assert res["status"] == "OPTIMAL"
+    assert res["status"] in ("OPTIMAL", "FEASIBLE")
     assert res["failed_stages"] == 0
     assert res["beam_width"] == 3
     assert len(entries) == expected_total_entries

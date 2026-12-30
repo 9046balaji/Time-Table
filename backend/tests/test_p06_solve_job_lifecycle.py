@@ -913,11 +913,11 @@ async def test_wizard_idempotent_replay_skips_changed_readiness(monkeypatch):
 def test_sqlite_legacy_wizard_fallback_keeps_http_200(monkeypatch):
     from app.api.v1 import wizard_solve
 
-    async def fake_inline(_request):
+    async def fake_inline(_request, **_kwargs):
         return {"status": "FAILED", "persistence_status": "NOT_ATTEMPTED"}
 
     monkeypatch.setattr(wizard_solve, "execute_wizard_generation", fake_inline)
-    response = TestClient(app).post("/api/v1/solve/generate-from-wizard", json={})
+    response = TestClient(app).post("/api/v1/solve/generate-from-wizard", json={"sections": ["II AIML-A"]})
     assert response.status_code == 200
     assert response.json()["status"] == "FAILED"
 

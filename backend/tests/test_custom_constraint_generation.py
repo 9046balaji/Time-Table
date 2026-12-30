@@ -22,7 +22,7 @@ async def test_saved_custom_rules_affect_generation(async_db_session, monkeypatc
     async def solve(*days):
         await ConstraintContextService.refresh_if_needed(async_db_session, force=True)
         return CPSATSolver(SolverConfig(timeout_seconds=5, use_hierarchical=False)).solve(
-            [{"id": 1, "name": "SEC-A"}],
+            [{"id": 1, "name": "SEC-A", "student_count": 60}],
             [{"section_id": 1, "subject_id": 101, "total_slots_needed": 1}],
             [{"id": 1, "code": "NB-601", "room_type": "classroom", "capacity": 60}],
             [

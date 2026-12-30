@@ -298,11 +298,18 @@ async def test_p06_worker_persists_approved_synthetic_candidate_and_redelivery_i
             "role": "HOD",
         })
         proposer_headers = {"Authorization": f"Bearer {proposer_token}"}
+        reviewer_token = create_access_token({
+            "sub": tenant["reviewer_email"],
+            "institution_id": tenant["tenant"],
+            "role": "HOD",
+        })
+        reviewer_headers = {"Authorization": f"Bearer {reviewer_token}"}
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://p06-worker-positive.test") as client:
             await _approve_synthetic_policy_bundle(
                 client,
                 tenant,
                 proposer_headers=proposer_headers,
+                reviewer_headers=reviewer_headers,
                 approver_headers=headers,
             )
             before_count = await version_count(int(tenant["tenant"]))

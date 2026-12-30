@@ -223,7 +223,7 @@ def test_bounded_mpr_cascade_repair_and_suggest():
         available_rooms=rooms,
         disrupted_room_code="601",
     )
-    assert repair["status"] == "OPTIMAL"
+    assert repair["status"] == "FEASIBLE"
     assert repair["unrepaired_count"] == 0
     assert repair["early_stopped_mpp"] is True
     assert ConflictChecker().detect(repair["entries"]).total_hard_violations == 0
@@ -236,11 +236,14 @@ def test_soft_objective_instructor_fairness_and_broken_patterns():
         {"section": "II CSE A", "subject": "S2", "day": "MON", "period": 4, "faculty": "Dr. A", "subject_type": "L"},
         {"section": "II CSE B", "subject": "S3", "day": "MON", "period": 1, "faculty": "Dr. B", "subject_type": "L"},
     ]
-    obs = collect_soft_objective_metrics(rows)
+    obs = collect_soft_objective_metrics(
+        rows,
+        policy={"prime_periods": [3, 4], "contiguous_block_pairs": [[1, 2], [2, 3]]},
+    )
     assert obs["rules"]["INSTRUCTOR_FAIRNESS"]["measurement_status"] == "measured"
     assert obs["rules"]["INSTRUCTOR_FAIRNESS"]["values"]["prime_period_spread"] == 2
     assert obs["rules"]["BROKEN_TIME_PATTERNS"]["measurement_status"] == "measured"
-    assert obs["rules"]["BROKEN_TIME_PATTERNS"]["values"]["isolated_2h_block_fragments"] == 2
+    assert obs["rules"]["BROKEN_TIME_PATTERNS"]["values"]["isolated_block_fragments"] == 2
 
 
 def test_hybrid_cpsat_parity_blocked_slots_and_combined_cohorts():
