@@ -220,3 +220,98 @@ def test_rejects_zero_demand_and_malformed_slot_identity():
     malformed[0] = {"section": "II AIML-A", "day": "SUN", "period": 1}
     with pytest.raises(ClassCoverageAcceptanceError, match="weekday"):
         accept_provisional_class_coverage(demand_report=_report(), entries=malformed)
+
+
+def test_accepts_duplicate_display_names_when_stable_section_ids_are_present():
+    section_details = []
+    for section_id in (101, 202):
+        section_details.append({
+            "section_id": section_id,
+            "section_name": "II CSE-A",
+            "normalized_required_periods": 1,
+            "valid_covered_periods": 1,
+            "missing_periods": 0,
+            "is_complete": True,
+            "items": [{
+                "subject_id": "DS-L", "subject_code": "DS", "activity_type": "L",
+                "normalized_required_periods": 1, "valid_covered_periods": 1,
+                "missing_periods": 0, "excess_periods": 0, "duplicate_periods": 0,
+            }],
+        })
+    report = _report(
+        total_normalized_demand=2,
+        total_valid_covered_periods=2,
+        total_candidate_assignment_periods=2,
+        section_details=section_details,
+    )
+    entries = [
+        {"section_id": 101, "section": "II CSE-A", "day": "MON", "period": 1},
+        {"section_record_id": 202, "section_name": "II CSE-A", "day": "MON", "period": 1},
+    ]
+
+    accepted = accept_provisional_class_coverage(
+        demand_report=report, entries=entries, expected_sections={101, 202},
+    )
+
+    assert accepted["accepted"] is True
+    assert accepted["sections"] == 2
+
+
+def test_rejects_name_only_candidate_when_report_label_is_ambiguous():
+    section_details = []
+    for section_id in (101, 202):
+        section_details.append({
+            "section_id": section_id,
+            "section_name": "II CSE-A",
+            "normalized_required_periods": 1,
+            "valid_covered_periods": 1,
+            "missing_periods": 0,
+            "is_complete": True,
+            "items": [{
+                "subject_id": "DS-L", "subject_code": "DS", "activity_type": "L",
+                "normalized_required_periods": 1, "valid_covered_periods": 1,
+                "missing_periods": 0, "excess_periods": 0, "duplicate_periods": 0,
+            }],
+        })
+    report = _report(
+        total_normalized_demand=2,
+        total_valid_covered_periods=2,
+        total_candidate_assignment_periods=2,
+        section_details=section_details,
+    )
+
+    with pytest.raises(ClassCoverageAcceptanceError, match="ambiguous"):
+        accept_provisional_class_coverage(
+            demand_report=report,
+            entries=[
+                {"section": "II CSE-A", "day": "MON", "period": 1},
+                {"section": "II CSE-A", "day": "TUE", "period": 1},
+            ],
+            expected_sections={101, 202},
+        )
+
+
+def test_stable_section_id_cannot_be_overridden_by_another_unique_name():
+    report = _report(section_details=[{
+        "section_id": 101,
+        "section_name": "II AIML-A",
+        "normalized_required_periods": 3,
+        "valid_covered_periods": 3,
+        "missing_periods": 0,
+        "is_complete": True,
+        "items": [{
+            "subject_id": "DS-L", "subject_code": "DS", "activity_type": "L",
+            "normalized_required_periods": 3, "valid_covered_periods": 3,
+            "missing_periods": 0, "excess_periods": 0, "duplicate_periods": 0,
+        }],
+    }])
+
+    with pytest.raises(ClassCoverageAcceptanceError, match="conflicts"):
+        accept_provisional_class_coverage(
+            demand_report=report,
+            entries=[
+                {"section_id": 101, "section": "II B", "day": "MON", "period": 1},
+                {"section_id": 101, "section": "II B", "day": "MON", "period": 2},
+                {"section_id": 101, "section": "II B", "day": "TUE", "period": 1},
+            ],
+        )

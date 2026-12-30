@@ -120,7 +120,7 @@ async def test_p03_authenticated_postgres_preview_is_tenant_scoped_and_read_only
                      "primary_name": f"II {prefix}-{index}-A", "members": json.dumps([f"II {prefix}-{index}-B"]),
                      "subject_code": f"S{prefix}{index}", "room": room_id, "room_code": f"R{prefix}{index}"})
                 user_ids = []
-                for num, role in ((1, "DEPT_COORDINATOR"), (2, "ADMIN"), (3, "FACULTY")):
+                for num, role in ((1, "DEPT_COORDINATOR"), (2, "ADMIN"), (3, "FACULTY"), (4, "ADMIN")):
                     email = f"{prefix}-{index}-{num}@synthetic.test"
                     uid = (await conn.execute(text("""INSERT INTO users
                         (institution_id,email,password_hash,role,is_active,created_at,updated_at)
@@ -183,7 +183,13 @@ async def test_p03_authenticated_postgres_preview_is_tenant_scoped_and_read_only
                 "academic_year_id": a["year"], "topic": "CREDITS",
                 "scope": {"section_ids": a["sections"], "components": ["L"]},
                 "rule_version": "p03-synthetic-v1", "effective_from": "2099-01-01", "effective_to": "2099-12-31",
-                "parameters": {"component_contact_periods": {canonical_key: 3, missing_faculty_key: 2}},
+                "parameters": {
+                    "unit": "weekly_periods",
+                    "coverage_scope": "all_selected_components",
+                    "component_count": 2,
+                    "component_manifest_sha256": "A" * 64,
+                    "source_ref": "synthetic://credits/p03-manifest-v1",
+                },
                 "source_authority": "Synthetic approval record; not ACSE authority", "reason": "Exercise P03 snapshot preflight",
             }
             proposed = await client.post("/api/v1/academic-policies", headers=auth(a["users"][0]), json=policy_body)
@@ -205,7 +211,7 @@ async def test_p03_authenticated_postgres_preview_is_tenant_scoped_and_read_only
             reviewed = await client.post(f"/api/v1/academic-policies/{policy_id}/decisions", headers=headers,
                 json={**action, "action": "REVIEWED"})
             assert reviewed.status_code == 200, reviewed.text
-            approved = await client.post(f"/api/v1/academic-policies/{policy_id}/decisions", headers=headers,
+            approved = await client.post(f"/api/v1/academic-policies/{policy_id}/decisions", headers=auth(a["users"][3]),
                 json={**action, "expected_sequence": 2, "action": "APPROVED"})
             assert approved.status_code == 200, approved.text
 

@@ -67,4 +67,5 @@ async def test_output_snapshot_detects_entry_and_faculty_link_changes(async_db_s
             snapshot=snapshot,
         )
     assert raised.value.status_code == 409
+    assert isinstance(raised.value.detail, dict)
     assert raised.value.detail["code"] == "TIMETABLE_OUTPUT_STALE"

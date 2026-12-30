@@ -199,6 +199,9 @@ async def test_provisional_class_coverage_uses_live_demand_without_policy_or_fac
         readback = await TimetableService.get_version_timetable(
             db, version_id=version.id, section_name="ALL", bypass_cache=True
         )
+        assert readback["academic_year_id"] == version.academic_year_id
+        assert readback["entries"]
+        assert all(entry["slot_shift_code"] and "slot_academic_year_id" in entry for entry in readback["entries"])
         assert readback["session_contract_status"] == "UNAVAILABLE_LEGACY"
         assert readback["class_placement_contract_status"] == "VERIFIED_ROOMLESS_CLASS_ONLY"
         assert readback["roomless_class_placement_snapshot"]["sha256"] == placement_snapshot["sha256"]

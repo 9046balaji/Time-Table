@@ -14,6 +14,10 @@ def test_faculty_subject_preference_schema_preserves_rank_and_rejects_invalid_li
     created = FacultyCreate.model_validate({
         "name": "Dr. Preference Test",
         "dept_id": None,
+        "designation": "Assistant Professor",
+        "relief_hours": 0,
+        "max_hours_per_week": 16,
+        "max_daily_classes": 5,
         "subject_preferences": [" cs301 ", "ma201"],
     })
     assert created.subject_preferences == ["CS301", "MA201"]
@@ -48,6 +52,10 @@ async def test_faculty_subject_preferences_persist_ranked_codes_and_reject_unkno
     faculty = await service.create_faculty(FacultyCreate(
         name="Dr. Preference Test",
         dept_id=None,
+        designation="Lecturer",
+        relief_hours=0,
+        max_hours_per_week=20,
+        max_daily_classes=6,
         subject_preferences=["ma201", "cs301"],
     ))
     assert faculty.subject_preferences == ["MA201", "CS301"]

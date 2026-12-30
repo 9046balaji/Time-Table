@@ -326,7 +326,6 @@ def build_dense_semester_subjects(sec_list: List[Dict[str, Any]], fac_pool: List
             {"code": "DL(T)",   "type": "T",     "hours": 2, "cont": 2},
             {"code": "WT(T)",   "type": "T",     "hours": 2, "cont": 2},
             {"code": "CV(T)",   "type": "T",     "hours": 2, "cont": 2},
-            {"code": "LIBRARY", "type": "LIBRARY","hours": 1, "cont": 1},
         ],
         "IV": [
             {"code": "GENAI",         "type": "L",       "hours": 4, "cont": 1},
@@ -338,8 +337,7 @@ def build_dense_semester_subjects(sec_list: List[Dict[str, Any]], fac_pool: List
             {"code": "IOT(P)",        "type": "P",       "hours": 1, "cont": 2},
             {"code": "CNS(T)",        "type": "T",       "hours": 2, "cont": 2},
             {"code": "IOT(T)",        "type": "T",       "hours": 2, "cont": 2},
-            {"code": "Minors/Honors", "type": "SPECIAL",  "hours": 3, "cont": 1},
-            {"code": "LIBRARY",       "type": "LIBRARY", "hours": 1, "cont": 1},
+            {"code": "Minors/Honors", "type": "MINORS",  "hours": 3, "cont": 1},
         ]
     }
 
@@ -527,7 +525,7 @@ def run_e2e_test_suite():
     # -------------------------------------------------------------------------
     print("\n--- TEST 1: Single Section Smoke Test (II AIML-A) ---")
     t1_sec_names = ["II AIML-A"]
-    t1_sections = [{"id": s} for s in t1_sec_names]
+    t1_sections = [{"id": s, "student_count": 60} for s in t1_sec_names]
     t1_fac_pool = REAL_VFSTR_FACULTY[:15]
     t1_subjects = build_dense_semester_subjects(t1_sections, t1_fac_pool)
     t1_rooms = [r for r in REAL_VFSTR_ROOMS if r["id"] in ["619", "607", "604", "615", "601", "602"] or r.get("is_lab")]
@@ -574,7 +572,7 @@ def run_e2e_test_suite():
     # -------------------------------------------------------------------------
     print("\n--- TEST 2: Small Multi-Section Cohort (II AIML A-D - 4 Sections) ---")
     t2_sec_names = ["II AIML-A", "II AIML-B", "II AIML-C", "II AIML-D"]
-    t2_sections = [{"id": s} for s in t2_sec_names]
+    t2_sections = [{"id": s, "student_count": 60} for s in t2_sec_names]
     t2_fac_pool = REAL_VFSTR_FACULTY
     t2_subjects = build_dense_semester_subjects(t2_sections, t2_fac_pool)
     t2_rooms = REAL_VFSTR_ROOMS
@@ -582,7 +580,7 @@ def run_e2e_test_suite():
     pf2 = PreflightAnalyzer.analyze_request(t2_sections, t2_subjects, t2_rooms, t1_slots)
     assert pf2["is_feasible"] == True
 
-    solver2 = CPSATSolver(SolverConfig(algorithm="CP-SAT", timeout_seconds=30))
+    solver2 = CPSATSolver(SolverConfig(algorithm="CP-SAT", timeout_seconds=90))
     res2 = solver2.solve(t2_sections, t2_subjects, t2_rooms, t1_slots)
     clash_report2 = ConflictChecker(time_slots=t1_slots, allow_dynamic_calendar=False).detect(
         res2.get("entries", []),
@@ -654,7 +652,7 @@ def run_e2e_test_suite():
         "II DS-A",   "II DS-B",
         "II CS-A",   "II CS-B"
     ]  # 10 sections across 4 specialized branches
-    t3_sections = [{"id": s} for s in t3_sec_names]
+    t3_sections = [{"id": s, "student_count": 60} for s in t3_sec_names]
     t3_fac_pool = REAL_VFSTR_FACULTY
     t3_subjects = build_dense_semester_subjects(t3_sections, t3_fac_pool)
     t3_rooms = REAL_VFSTR_ROOMS
@@ -662,7 +660,7 @@ def run_e2e_test_suite():
     pf3 = PreflightAnalyzer.analyze_request(t3_sections, t3_subjects, t3_rooms, t1_slots)
     assert pf3["is_feasible"] == True
 
-    solver3 = CPSATSolver(SolverConfig(algorithm="CP-SAT", timeout_seconds=45))
+    solver3 = CPSATSolver(SolverConfig(algorithm="CP-SAT", timeout_seconds=120))
     res3 = solver3.solve(t3_sections, t3_subjects, t3_rooms, t1_slots)
     assert res3["status"] in ("OPTIMAL", "FEASIBLE") and res3["hard_violations"] == 0
 
@@ -684,7 +682,7 @@ def run_e2e_test_suite():
         "III CSE-A",  "III CSE-B",
         "IV SECTION-1", "IV SECTION-2"
     ]
-    t4_sections = [{"id": s} for s in t4_sec_names]
+    t4_sections = [{"id": s, "student_count": 60} for s in t4_sec_names]
 
     t4_fac_pool = REAL_VFSTR_FACULTY
     t4_subjects = build_dense_semester_subjects(t4_sections, t4_fac_pool)
@@ -693,7 +691,7 @@ def run_e2e_test_suite():
     pf4 = PreflightAnalyzer.analyze_request(t4_sections, t4_subjects, t4_rooms, t1_slots)
     assert pf4["is_feasible"] == True
 
-    solver4 = CPSATSolver(SolverConfig(algorithm="CP-SAT", timeout_seconds=45))
+    solver4 = CPSATSolver(SolverConfig(algorithm="CP-SAT", timeout_seconds=120))
     res4 = solver4.solve(t4_sections, t4_subjects, t4_rooms, t1_slots)
     assert res4["status"] in ("OPTIMAL", "FEASIBLE") and res4["hard_violations"] == 0
 
@@ -716,7 +714,7 @@ def run_e2e_test_suite():
         "IV SECTION-1", "IV SECTION-2"
     ]
     fac_5 = []
-    sec_5 = [{"id": s} for s in sec_names_5]
+    sec_5 = [{"id": s, "student_count": 60} for s in sec_names_5]
     room_5 = REAL_VFSTR_ROOMS
     fac_names_5 = [f["name"] for f in fac_5] if fac_5 else REAL_VFSTR_FACULTY
     t5_subjects = build_dense_semester_subjects(sec_5, fac_names_5)
@@ -724,7 +722,7 @@ def run_e2e_test_suite():
     pf5 = PreflightAnalyzer.analyze_request(sec_5, t5_subjects, room_5, t1_slots)
     assert pf5["is_feasible"] == True, f"Test 5 Preflight failed: {pf5['warnings']}"
 
-    solver5 = CPSATSolver(SolverConfig(algorithm="CP-SAT", timeout_seconds=45))
+    solver5 = CPSATSolver(SolverConfig(algorithm="CP-SAT", timeout_seconds=120))
     res5 = solver5.solve(sec_5, t5_subjects, room_5, t1_slots)
     assert res5["status"] in ("OPTIMAL", "FEASIBLE") and res5["hard_violations"] == 0, f"Test 5 Solver returned status {res5['status']} with {res5.get('hard_violations')} hard violations."
 

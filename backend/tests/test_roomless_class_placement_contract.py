@@ -40,7 +40,23 @@ def test_roomless_snapshot_round_trips_persisted_class_identity():
     assert verified["placements"][0]["section_subject_id"] == 5
 
 
+@pytest.mark.parametrize("activity", [
+    "LIB", "LIBRARY", "SL_EL", "SL", "MINORS", "HONORS", "M_H", "COUNSELLING",
+    "MENTORING", "CRT", "OE", "OPEN_ELECTIVE", "IKS", "NPTEL", "MOOC", "IIC", "IDP",
+])
+def test_special_placement_preserves_activity_and_digest(activity):
+    snapshot = build_roomless_class_placement_snapshot([(_row(), _candidate(activity_type=activity))])
+    verified = verify_roomless_class_placement_snapshot(snapshot, [_read_row()])
+    assert verified["publishable"] is False
+    assert verified["placements"][0]["component_type"] == activity
+    snapshot["placements"][0]["component_type"] = "L"
+    with pytest.raises(ValueError):
+        verify_roomless_class_placement_snapshot(snapshot, [_read_row()])
+
+
 @pytest.mark.parametrize("candidate", [
+    _candidate(activity_type="", entry_type="L"),
+    _candidate(activity_type="INVALID"),
     _candidate(section_subject_record_id=None),
     _candidate(activity_type="UNKNOWN"),
 ])

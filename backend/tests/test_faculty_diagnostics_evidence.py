@@ -94,7 +94,8 @@ def test_unknown_target_times_never_count_as_eligible():
 
 @pytest.mark.parametrize("availability",[None,{}, {"MON":None}, {"MON":[True]}])
 def test_unknown_or_invalid_availability_is_unverified(availability):
-    p=profile(); p["availability"]=availability
+    p = profile()
+    p["availability"] = availability
     result=evaluate_candidate(p,2,placements(),set())
     assert result["status"]=="NOT_EVALUATED"
     assert "availability_unverified" in result["not_evaluated"]
@@ -167,7 +168,8 @@ def test_faculty_and_section_conflicts_report_actual_coordinates():
 
 
 def test_mixed_rejections_do_not_claim_all_candidates_exceed_weekly_cap():
-    c=context(); c["profiles"]={1:profile(assigned=16),2:profile(2,availability={"MON":[]})}
+    c = context()
+    c["profiles"] = {1: profile(assigned=16), 2: profile(2, availability={"MON": []})}
     c["competency"][2]={("22CS201","L")}
     result=component_diagnostic(source(),"L",c)
     assert result["primary_rejection_reason"]=="multiple_candidate_constraints"
@@ -175,7 +177,8 @@ def test_mixed_rejections_do_not_claim_all_candidates_exceed_weekly_cap():
 
 @pytest.mark.parametrize("code",["22TP303","22MH301","22CN001","22OE301","22MT101","IIC101","CC&CL"])
 def test_non_exception_courses_require_faculty_ownership_review(code):
-    c=context(); c["competency"]={}
+    c = context()
+    c["competency"] = {}
     d=component_diagnostic(source(subject_code=code),"L",c)
     assert d["category"]=="REQUIRES_FACULTY_OWNERSHIP_REVIEW"
     assert d["staffing_requirement"]=="TEACHER_REQUIRED_UNLESS_SEPARATELY_APPROVED_POLICY_SAYS_OTHERWISE"
@@ -185,7 +188,8 @@ def test_non_exception_courses_require_faculty_ownership_review(code):
 
 @pytest.mark.parametrize("code",["22LB001","22SL401"])
 def test_library_and_sl_missing_mappings_are_reported_as_separate_exceptions(code):
-    c=context(); c["competency"]={}
+    c = context()
+    c["competency"] = {}
     d=component_diagnostic(source(subject_code=code),"L",c)
     assert d["category"]=="CONFIGURED_EXCEPTION_NO_TEACHER_REQUIRED"
     assert d["primary_rejection_reason"]=="library_or_self_learning_exception"
@@ -193,7 +197,8 @@ def test_library_and_sl_missing_mappings_are_reported_as_separate_exceptions(cod
 
 
 def test_same_prefix_or_different_component_never_proves_eligibility():
-    c=context(); c["competency"]={1:{("22CS202","L"),("22CS201","P")}}
+    c = context()
+    c["competency"] = {1: {("22CS202", "L"), ("22CS201", "P")}}
     assert component_diagnostic(source(),"L",c)["eligible_candidates_count"]==0
 
 
@@ -212,19 +217,22 @@ def rebalance_context():
 
 
 def test_rebalance_requires_actual_recipient_course_and_role_evidence():
-    c=rebalance_context(); c["competency"][2]={("22CS201","P")}
+    c = rebalance_context()
+    c["competency"][2] = {("22CS201", "P")}
     r=propose_rebalances(c)
     assert r["over_cap_count"]==1
     assert r["recommended_moves"]==[]
 
 
 def test_rebalance_does_not_recommend_unknown_availability():
-    c=rebalance_context(); c["profiles"][2]["availability"]=None
+    c = rebalance_context()
+    c["profiles"][2]["availability"] = None
     assert propose_rebalances(c)["recommended_moves"]==[]
 
 
 def test_rebalance_does_not_recommend_without_target_version():
-    c=rebalance_context(); c["placements"]={}
+    c = rebalance_context()
+    c["placements"] = {}
     assert propose_rebalances(c)["recommended_moves"]==[]
 
 
@@ -241,7 +249,8 @@ def test_rebalancer_does_not_infer_over_cap_or_surplus_from_unconverted_periods(
 
 
 def test_rebalance_checks_existing_busy_periods():
-    c=rebalance_context(); c["faculty_busy"][2]={("MON",1)}
+    c = rebalance_context()
+    c["faculty_busy"][2] = {("MON", 1)}
     assert propose_rebalances(c)["recommended_moves"]==[]
 
 
@@ -316,14 +325,16 @@ async def test_verified_version_builds_fixed_targets_and_counts_co_instructor_de
 
 @pytest.mark.asyncio
 async def test_tampered_digest_never_yields_timing_evidence():
-    f,s,rows,snapshot=database_fixture(); snapshot["sha256"]="0"*64
+    f, s, rows, snapshot = database_fixture()
+    snapshot["sha256"] = "0" * 64
     with pytest.raises(ValueError,match="digest"):
         await load_diagnostic_context(fake_database(f,s,rows,snapshot),7,262)
 
 
 @pytest.mark.asyncio
 async def test_persisted_coordinate_mismatch_never_yields_timing_evidence():
-    f,s,rows,snapshot=database_fixture(); rows[0]["period"]=8
+    f, s, rows, snapshot = database_fixture()
+    rows[0]["period"] = 8
     with pytest.raises(ValueError,match="identity"):
         await load_diagnostic_context(fake_database(f,s,rows,snapshot),7,262)
 
@@ -338,3 +349,10 @@ async def test_api_rejects_unavailable_evidence_without_leaking_cross_tenant_det
         await get_faculty_shortage_diagnostics(version_id=262,db=object(),user={"institution_id":7})
     assert error.value.status_code==422
     assert "sensitive" not in error.value.detail
+
+@pytest.fixture(scope="module", autouse=True)
+def _vfstr_legacy_scope():
+    """Explicit test-only opt-in to legacy VFSTR registries (production stays fail-closed)."""
+    from tests._legacy_vfstr_opt_in import vfstr_legacy_test_opt_in
+    with vfstr_legacy_test_opt_in():
+        yield

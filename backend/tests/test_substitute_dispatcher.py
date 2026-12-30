@@ -30,14 +30,27 @@ async def test_find_candidate_substitutes(async_db_session):
     room = Room(code="SUB-TEST-601", capacity=60, room_type="classroom")
     subject = Subject(code="DS", full_name="Data Structures", slot_type="L")
     slot = TimeSlot(
-        day="MON", period=1,
-        start_time=datetime.time(8, 15), end_time=datetime.time(9, 5),
+        academic_year_id=1, shift_code="REGULAR", day="MON", period=1,
+        start_time=datetime.time(8, 15), end_time=datetime.time(9, 5), coordinate_span=1,
     )
     version = TimetableVersion(
         academic_year_id=1, version_label="SUB-TEST", is_current=True,
     )
     async_db_session.add_all([absent, substitute, section, room, subject, slot, version])
     await async_db_session.flush()
+    from app.services.wizard_generation_provenance import build_period_config_snapshot
+    version.period_config_snapshot = build_period_config_snapshot(
+        institution_id=1,
+        academic_year_id=1,
+        shift_code="REGULAR",
+        calendar_status="ACTIVE",
+        teaching_slots=[{
+            "id": slot.id, "day": "MON", "period": 1, "slot_name": "P1",
+            "start_time": "08:15", "end_time": "09:05", "duration_minutes": 50,
+            "coordinate_span": 1, "is_blocked": False,
+        }],
+        blocked_intervals=[],
+    )
     async_db_session.add_all([
         SectionSubject(
             section_id=section.id, subject_id=subject.id,

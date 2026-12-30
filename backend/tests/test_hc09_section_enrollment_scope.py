@@ -232,3 +232,57 @@ def test_hc09_matrix_uses_module_constraint_rules_without_local_import_shadowing
         },
     )
     assert matrix["rules"]["HC-09"]["status"] == "PASS"
+
+
+def test_hc09_rejection_identifies_protected_coordinate(monkeypatch):
+    monkeypatch.setattr(ConstraintRules, "get_minors_honors_config",
+                        classmethod(lambda cls: {"days": ["WED"], "periods": [7]}))
+    entry = dict(section="Example", section_id=1, day="WED", period=7,
+                 subject_code="CS101", subject_type="L", room="A", room_type="classroom")
+    result = ConflictChecker().detect([entry], check_extended_rules=True)
+    assert result.special_slot_clashes == 1
+    assert [(d.day, d.period) for d in result.details if d.clash_type == "HC-09"] == [("WED", 7)]
+    allowed = ConflictChecker().detect([dict(entry, period=6)], check_extended_rules=True)
+    assert not any(d.clash_type == "HC-09" for d in allowed.details)
+
+
+@pytest.mark.parametrize("cancelled", [True, False])
+def test_model_build_interruption_preserves_demand(cancelled):
+    import time
+
+    result = CPSATSolver(SolverConfig(use_hierarchical=False, timeout_seconds=5)).solve(
+        **_tiny_scope_problem(),
+        cancel_check=lambda: cancelled,
+        deadline_monotonic=time.monotonic() + (5 if cancelled else -1),
+    )
+    assert result["status"] == ("CANCELLED" if cancelled else "TIMEOUT")
+    assert result["solver_diagnostics"]["phase"] == "variable_construction"
+    assert not result["is_complete"] and not result["entries"]
+    assert result["unscheduled_demand"] == 2
+    assert not result["objective_contract_honored"]
+
+
+def test_parent_scope_requires_policy_even_for_ordinary_slice():
+    config = SolverConfig(global_minors_honors_scope=True, allow_dynamic_calendar=True)
+    with pytest.raises(ValueError, match="approved MINORS policy"):
+        CPSATSolver.solve_hierarchically(config=config, **_tiny_scope_problem())
+
+
+def test_independent_absolute_exclusions_are_explicit_and_scoped():
+    from backend.solver.independent_reference_validator import validate_schedule_independently
+
+    entries = [{"day": "WED", "period": 8}, {"day": "THU", "period": 7}]
+    report = validate_schedule_independently(entries, blocked_day_periods=[("wed", 8)])
+    assert report.violations["BLOCKED_DAY_PERIOD"] == [{"index": 0, "day": "WED", "period": 8}]
+    assert "BLOCKED_DAY_PERIOD" not in validate_schedule_independently(entries).violations
+    with pytest.raises(ValueError):
+        validate_schedule_independently(entries, blocked_day_periods=[("WED", True)])
+
+
+@pytest.mark.parametrize("other", [2, None, 0])
+def test_hybrid_demands_reject_inconsistent_scope(other):
+    data = _tiny_scope_problem()
+    data["sections"][0]["institution_id"] = 1
+    data["section_subjects"][0]["institution_id"] = other
+    with pytest.raises(ValueError, match="institution scope"):
+        CPSATSolver(SolverConfig(algorithm="HYBRID", use_hierarchical=False)).solve(**data)

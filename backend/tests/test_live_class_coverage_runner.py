@@ -8,6 +8,7 @@ import pytest
 
 script = Path(__file__).resolve().parents[1] / "scripts" / "run_live_44section_class_coverage.py"
 spec = importlib.util.spec_from_file_location("live_coverage_runner", script)
+assert spec is not None and spec.loader is not None
 runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 pytestmark = pytest.mark.no_db

@@ -16,9 +16,9 @@ def test_section_subject_demand_bounds_are_database_constraints():
     }
 
     expected = {
-        "ck_section_subject_lecture_slots_bounds": "lecture_slots_needed BETWEEN 0 AND 48 AND lecture_slots_needed = CAST(lecture_slots_needed AS INTEGER)",
-        "ck_section_subject_tutorial_slots_bounds": "tutorial_slots_needed BETWEEN 0 AND 48 AND tutorial_slots_needed = CAST(tutorial_slots_needed AS INTEGER)",
-        "ck_section_subject_lab_slots_bounds": "lab_slots_needed BETWEEN 0 AND 48 AND lab_slots_needed = CAST(lab_slots_needed AS INTEGER)",
+        "ck_section_subject_lecture_slots_bounds": "lecture_slots_needed BETWEEN 0 AND 168 AND lecture_slots_needed = CAST(lecture_slots_needed AS INTEGER)",
+        "ck_section_subject_tutorial_slots_bounds": "tutorial_slots_needed BETWEEN 0 AND 168 AND tutorial_slots_needed = CAST(tutorial_slots_needed AS INTEGER)",
+        "ck_section_subject_lab_slots_bounds": "lab_slots_needed BETWEEN 0 AND 168 AND lab_slots_needed = CAST(lab_slots_needed AS INTEGER)",
     }
     for name, expression in expected.items():
         assert checks[name] == expression
@@ -38,7 +38,7 @@ def test_sqlite_constraints_reject_fractional_persisted_demand(field):
     try:
         with engine.begin() as connection:
             connection.execute(CreateTable(SectionSubject.__table__))
-            values = {
+            values: dict[str, object] = {
                 "id": 1,
                 "created_at": "2026-12-02 00:00:00",
                 "updated_at": "2026-12-02 00:00:00",

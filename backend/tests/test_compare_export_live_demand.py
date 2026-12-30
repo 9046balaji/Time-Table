@@ -6,6 +6,7 @@ import pytest
 
 path = Path(__file__).resolve().parents[1] / "scripts" / "compare_export_live_demand.py"
 spec = importlib.util.spec_from_file_location("compare_export_live_demand", path)
+assert spec is not None and spec.loader is not None
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 

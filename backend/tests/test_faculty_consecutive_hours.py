@@ -160,7 +160,7 @@ class TestFacultyConsecutiveHoursRule:
         cfg = SolverConfig(timeout_seconds=5, use_hierarchical=False)
         solver = CPSATSolver(config=cfg)
 
-        sections = [{"id": "SEC1", "name": "II AIML-A"}]
+        sections = [{"id": "SEC1", "name": "II AIML-A", "student_count": 60}]
         # 4 single-slot lectures demanding same faculty on Monday
         section_subjects = [
             {"id": "SUB1", "subject_id": "SUB1", "section_id": "SEC1", "subject_code": "SUB1", "faculty_name": "Dr. Strict", "slots_needed": 1, "continuous_slots": 1},
@@ -193,8 +193,8 @@ class TestFacultyConsecutiveHoursRule:
         solver = CPSATSolver(config=cfg)
 
         sections = [
-            {"id": "SEC1", "name": "II AIML-A"},
-            {"id": "SEC2", "name": "II AIML-B"},
+            {"id": "SEC1", "name": "II AIML-A", "student_count": 60},
+            {"id": "SEC2", "name": "II AIML-B", "student_count": 60},
         ]
         # 2 slots in Sec 1 with "Dr. Strict", 2 slots in Sec 2 with "DR. STRICT"
         section_subjects = [
@@ -237,3 +237,32 @@ class TestFacultyConsecutiveHoursRule:
         ]
         report = checker.detect(slots_with_room_as_faculty, check_extended_rules=True)
         assert report.faculty_consecutive_clashes == 0
+
+    def test_dynamic_calendar_4p_lab_honored_while_default_stays_3(self):
+        slots_4h = [
+            {"day": "MON", "period": p, "section": "G1", "subject": "MOD0", "subject_type": "P",
+             "faculty": "Dr. LabFour", "room": "R1"}
+            for p in (1, 2, 3, 4)
+        ]
+        # Default / unconfigured tenant strictly enforces <= 3
+        rep_default = ConflictChecker().detect(slots_4h, check_extended_rules=True)
+        assert rep_default.faculty_consecutive_clashes == 1
+
+        # Dynamic-calendar tenant with explicit continuous_slots=4 practical allows Dr. LabFour
+        ts = [{"id": f"MON_{p}", "day": "MON", "period": p, "start_time": f"{7+p:02}:00",
+               "end_time": f"{8+p:02}:00", "shift_id": "EARLY", "is_blocked": False} for p in (1, 2, 3, 4)]
+        ctx = {
+            "section_subjects": [{"subject_type": "P", "continuous_slots": 4, "faculty_name": "Dr. LabFour"}],
+            "time_slots": ts,
+        }
+        rep_dyn = ConflictChecker(time_slots=ts, allow_dynamic_calendar=True).detect(
+            slots_4h, check_extended_rules=True, context=ctx
+        )
+        assert rep_dyn.faculty_consecutive_clashes == 0
+
+        # Lecture-only faculty without a configured 4p practical STILL enforces <= 3
+        lec_4h = [dict(r, subject="MOD1", subject_type="L", faculty="Dr. LecOnly") for r in slots_4h]
+        rep_lec = ConflictChecker(time_slots=ts, allow_dynamic_calendar=True).detect(
+            lec_4h, check_extended_rules=True, context=ctx
+        )
+        assert rep_lec.faculty_consecutive_clashes == 1

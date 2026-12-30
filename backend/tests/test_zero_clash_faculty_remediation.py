@@ -150,7 +150,8 @@ def test_repair_hierarchical_clashes_zero_clash_resolution():
             "time_slot_id": "MON_3",
             "faculty": "Ms. P Seetha Lakshmi",
             "facultyName": "Ms. P Seetha Lakshmi",
-            "type": "L"
+            "type": "L",
+            "student_count": 60
         },
         # Colliding entry at same MON P3
         {
@@ -166,14 +167,15 @@ def test_repair_hierarchical_clashes_zero_clash_resolution():
             "time_slot_id": "MON_3",
             "faculty": "Ms. P Seetha Lakshmi",
             "facultyName": "Ms. P Seetha Lakshmi",
-            "type": "L"
+            "type": "L",
+            "student_count": 60
         }
     ]
 
     rooms = [
-        {"id": "NB-601", "code": "NB-601", "room_type": "classroom"},
-        {"id": "NB-602", "code": "NB-602", "room_type": "classroom"},
-        {"id": "NB-603", "code": "NB-603", "room_type": "classroom"}
+        {"id": "NB-601", "code": "NB-601", "room_type": "classroom", "capacity": 60},
+        {"id": "NB-602", "code": "NB-602", "room_type": "classroom", "capacity": 60},
+        {"id": "NB-603", "code": "NB-603", "room_type": "classroom", "capacity": 60},
     ]
     time_slots = [
         {"id": "MON_3", "day": "MON", "period": 3},

@@ -19,7 +19,7 @@ async def test_csv_import_export_and_bulk_undo_round_trip_on_isolated_database(a
     app.dependency_overrides[get_db] = override_get_db
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-            csv_bytes = b"code,room_type,capacity,is_available\nTEST-WORKFLOW-01,classroom,42,true\n"
+            csv_bytes = b"code,room_type,capacity,block,is_available\nTEST-WORKFLOW-01,classroom,42,Test Wing,true\n"
 
             preview = await client.post(
                 "/api/v1/configure/import-csv/preview?entity_type=rooms",
@@ -53,9 +53,9 @@ async def test_csv_import_export_and_bulk_undo_round_trip_on_isolated_database(a
             assert room.is_available is True
 
             invalid_csv = (
-                b"code,room_type,capacity,is_available\n"
-                b"TEST-WORKFLOW-02,classroom,24,true\n"
-                b"TEST-WORKFLOW-03,classroom,5001,true\n"
+                b"code,room_type,capacity,block,is_available\n"
+                b"TEST-WORKFLOW-02,classroom,24,Test Wing,true\n"
+                b"TEST-WORKFLOW-03,classroom,5001,Test Wing,true\n"
             )
             invalid_preview = await client.post(
                 "/api/v1/configure/import-csv/preview?entity_type=rooms",

@@ -31,6 +31,12 @@ class _Rows:
     def all(self):
         return self._rows
 
+    def scalar(self):
+        return self._rows[0] if self._rows else None
+
+    def first(self):
+        return self._rows[0] if self._rows else None
+
 
 def _readiness_records():
     section = SimpleNamespace(
@@ -66,7 +72,7 @@ def _readiness_records():
         room_capacity_needed=150, designated_room_id=8, designated_room_code="R1",
     )
     return [
-        [section], [subject], [faculty, faculty_missing_cap], [room], [assignment, orphan], [cohort], [],
+        [section], [subject], [faculty, faculty_missing_cap], [room], [assignment, orphan], [cohort], [], [],
     ]
 
 
@@ -81,19 +87,20 @@ def _read_db(repetitions=1):
     return db
 
 
-def test_assignment_schema_rejects_practical_override_above_two_periods():
+def test_assignment_schema_rejects_practical_override_above_technical_ceiling():
     with pytest.raises(ValidationError, match="lab_consecutive_override"):
         SectionSubjectMapRequest(
             section_id=1, subject_id=2, lecture_slots_needed=0,
             tutorial_slots_needed=0, lab_slots_needed=2,
-            lab_consecutive_override=4,
+            lab_consecutive_override=13,
         )
-    accepted = SectionSubjectMapRequest(
-        section_id=1, subject_id=2, lecture_slots_needed=0,
-        tutorial_slots_needed=0, lab_slots_needed=2,
-        lab_consecutive_override=2,
-    )
-    assert accepted.lab_consecutive_override == 2
+    for valid_len in (3, 5, 6):
+        accepted = SectionSubjectMapRequest(
+            section_id=1, subject_id=2, lecture_slots_needed=0,
+            tutorial_slots_needed=0, lab_slots_needed=2,
+            lab_consecutive_override=valid_len,
+        )
+        assert accepted.lab_consecutive_override == valid_len
 
 
 def test_assignment_schema_documents_optional_revision_precondition():
@@ -103,20 +110,29 @@ def test_assignment_schema_documents_optional_revision_precondition():
     assert {item.get("format") for item in revision["anyOf"] if item.get("format")} == {"date-time"}
     assert "updating an assignment" in revision["description"]
     assert "expected_updated_at" not in request_schema.get("required", [])
+    assert {"lecture_slots_needed", "tutorial_slots_needed", "lab_slots_needed"}.issubset(request_schema["required"])
     payload = SectionSubjectMapRequest(
         section_id=1,
         subject_id=2,
+        lecture_slots_needed=3,
+        tutorial_slots_needed=0,
+        lab_slots_needed=0,
         expected_updated_at="2026-12-02T09:30:00Z",
     )
     assert "expected_updated_at" not in payload.model_dump()
-    assert SectionSubjectMapRequest(section_id=1, subject_id=2).expected_updated_at is None
+    assert payload.expected_updated_at is not None
+
+    with pytest.raises(ValidationError):
+        SectionSubjectMapRequest.model_validate({"section_id": 1, "subject_id": 2})
 
 
 def test_subject_create_and_update_schemas_reject_three_period_defaults():
+    # Technical representation ceiling is 12; values above 12 are rejected.
+    assert SubjectCreate(code="CS201", full_name="Database Systems", requires_consecutive=5).requires_consecutive == 5
     with pytest.raises(ValidationError, match="requires_consecutive"):
-        SubjectCreate(code="CS201", full_name="Database Systems", requires_consecutive=3)
+        SubjectCreate(code="CS201", full_name="Database Systems", requires_consecutive=13)
     with pytest.raises(ValidationError, match="requires_consecutive"):
-        SubjectUpdate(requires_consecutive=3)
+        SubjectUpdate(requires_consecutive=13)
 
 
 def test_subject_response_preserves_legacy_three_period_default():
@@ -134,7 +150,8 @@ def test_subject_response_preserves_legacy_three_period_default():
 
 @pytest.mark.asyncio
 async def test_subject_service_guards_direct_create_and_update_payloads():
-    service = ConfigureService(SimpleNamespace())
+    db = SimpleNamespace(info={"institution_id": 4}, execute=AsyncMock(return_value=_Rows([(2,)])))
+    service = ConfigureService(db)
     invalid = SimpleNamespace(requires_consecutive=3)
 
     with pytest.raises(ConflictException, match="must be 1 or 2"):
@@ -169,7 +186,11 @@ async def test_subject_csv_import_rejects_three_period_default():
     )
     service = ConfigureService(db)
     service._tenant_id = Mock(return_value=4)
-    content = "code,full_name,requires_consecutive\nCS201,Database Systems,3\n".encode("utf-8")
+    service._effective_max_lab_consecutive = AsyncMock(return_value=2)
+    content = (
+        "code,full_name,lecture_hours,tutorial_hours,lab_hours,slot_type,requires_consecutive\n"
+        "CS201,Database Systems,3,0,0,L,3\n"
+    ).encode("utf-8")
 
     objects, accepted_rows, total_rows, errors = await service._prepare_csv_import("subjects", content)
 
@@ -177,6 +198,104 @@ async def test_subject_csv_import_rejects_three_period_default():
     assert accepted_rows == []
     assert total_rows == 1
     assert "requires_consecutive" in errors[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entity_type,content,expected_error", [
+    (
+        "faculty",
+        b"name,designation,relief_hours,max_hours_per_week,max_daily_classes\nFaculty Example,,2,24,6\n",
+        "designation",
+    ),
+    (
+        "rooms",
+        b"code,room_type,capacity,block\nR101,classroom,,North Block\n",
+        "capacity",
+    ),
+    (
+        "subjects",
+        b"code,full_name,lecture_hours,tutorial_hours,lab_hours,slot_type\nCS201,Computing,,2,4,P\n",
+        "lecture_hours",
+    ),
+])
+async def test_csv_master_import_rejects_missing_operational_values(entity_type, content, expected_error):
+    db = SimpleNamespace(
+        info={"institution_id": 42},
+        execute=AsyncMock(return_value=_Rows([])),
+    )
+    service = ConfigureService(db)
+    service._tenant_id = Mock(return_value=42)
+
+    objects, accepted_rows, total_rows, errors = await service._prepare_csv_import(entity_type, content)
+
+    assert objects == []
+    assert accepted_rows == []
+    assert total_rows == 1
+    assert expected_error in errors[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entity_type,content,missing_header", [
+    ("faculty", b"name,relief_hours,max_hours_per_week,max_daily_classes\nFaculty,2,24,6\n", "designation"),
+    ("rooms", b"code,capacity,block\nR101,40,North Block\n", "room_type"),
+    (
+        "subjects",
+        b"code,full_name,tutorial_hours,lab_hours,slot_type\nCS201,Computing,1,2,P\n",
+        "lecture_hours",
+    ),
+])
+async def test_csv_master_import_requires_operational_headers(entity_type, content, missing_header):
+    db = SimpleNamespace(info={"institution_id": 42}, execute=AsyncMock())
+    service = ConfigureService(db)
+
+    objects, accepted_rows, total_rows, errors = await service._prepare_csv_import(entity_type, content)
+
+    assert objects == []
+    assert accepted_rows == []
+    assert total_rows == 0
+    assert missing_header in errors[0]
+    db.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entity_type,content,expected", [
+    (
+        "faculty",
+        b"name,designation,relief_hours,max_hours_per_week,max_daily_classes,dept_id,phone\n"
+        b"Prof Example,Senior Lecturer,2,24,6,,\n",
+        {"dept_id": None, "designation": "Senior Lecturer", "relief_hours": 2,
+         "phone": None, "max_hours_per_week": 24, "max_daily_classes": 6},
+    ),
+    (
+        "rooms",
+        b"code,room_type,capacity,block,dept_id,floor\nACT-01,activity_room,37,Innovation Hall,,\n",
+        {"dept_id": None, "room_type": "activity_room", "capacity": 37,
+         "block": "Innovation Hall", "floor": None},
+    ),
+    (
+        "subjects",
+        b"code,full_name,lecture_hours,tutorial_hours,lab_hours,slot_type,dept_id\n"
+        b"XC101,Flexible Systems,4,2,6,P,\n",
+        {"dept_id": None, "lecture_hours": 4, "tutorial_hours": 2,
+         "lab_hours": 6, "slot_type": "P"},
+    ),
+])
+async def test_csv_master_import_preserves_configured_values_and_nullable_department(entity_type, content, expected):
+    db = SimpleNamespace(
+        info={"institution_id": 42},
+        execute=AsyncMock(side_effect=[_Rows([]), _Rows([9, 3]), _Rows([]), _Rows([]), _Rows([])]),
+    )
+    service = ConfigureService(db)
+    service._tenant_id = Mock(return_value=42)
+
+    objects, accepted_rows, total_rows, errors = await service._prepare_csv_import(entity_type, content)
+
+    assert errors == []
+    assert accepted_rows == [2]
+    assert total_rows == 1
+    assert len(objects) == 1
+    assert objects[0].institution_id == 42
+    assert all(getattr(objects[0], field) == value for field, value in expected.items())
 
 
 @pytest.mark.asyncio
@@ -190,13 +309,16 @@ async def test_assignment_service_rechecks_override_before_database_access():
 
 @pytest.mark.asyncio
 async def test_clone_rejects_legacy_invalid_practical_override_without_writing():
-    invalid_row = SimpleNamespace(id=101, lab_consecutive_override=3)
+    invalid_row = SimpleNamespace(id=101, lab_consecutive_override=3, lab_slots_needed=3)
     db = SimpleNamespace(
+        info={"institution_id": 4},
         execute=AsyncMock(return_value=_Rows([invalid_row])),
         add_all=Mock(),
         commit=AsyncMock(),
     )
     service = ConfigureService(db)
+    service._tenant_id = Mock(return_value=4)
+    service._effective_max_lab_consecutive = AsyncMock(return_value=2)
     service.section_repo.get_by_id = AsyncMock(side_effect=[
         SimpleNamespace(id=1, branch_id=4, year_level=2),
         SimpleNamespace(id=2, branch_id=4, year_level=2),
@@ -223,6 +345,7 @@ async def test_assignment_csv_import_rejects_three_period_override():
     )
     service = ConfigureService(db)
     service._tenant_id = Mock(return_value=4)
+    service._effective_max_lab_consecutive = AsyncMock(return_value=2)
     content = (
         "section_id,subject_id,lecture_slots_needed,tutorial_slots_needed,lab_slots_needed,lab_consecutive_override\n"
         "1,20,0,0,3,3\n"
@@ -284,7 +407,7 @@ async def test_readiness_reports_invalid_override_cap_catalog_and_orphan_finding
     assert missing_instructor["decision_status"] == "UNRESOLVED_SOURCE_APPROVAL_REQUIRED"
 
     # Every data read is constrained to the authenticated institution.
-    assert len(db.execute.await_args_list) == 7
+    assert len(db.execute.await_args_list) == 8
     assert all("institution_id" in str(call.args[0]) for call in db.execute.await_args_list)
     db.commit.assert_not_awaited()
 
@@ -488,13 +611,13 @@ def _library_policy_rows(required_periods):
 
 
 @pytest.mark.asyncio
-async def test_readiness_uses_stored_ltp_quota_without_fabricating_over_quota_from_seed_cap():
+async def test_readiness_does_not_apply_a_global_weekly_quota_ceiling():
     records = _readiness_records()
     records[0][0].academic_year_id = 1
     db = SimpleNamespace(
         info={"institution_id": 4},
         execute=AsyncMock(side_effect=[_Rows(rows) for rows in records] + [_Rows(
-            _weekly_quota_policy_rows(12, seeded_placeholder=True)
+            _weekly_quota_policy_rows(64, seeded_placeholder=True)
             + _library_policy_rows(0)
         )]),
         commit=AsyncMock(), add=Mock(),
@@ -506,6 +629,7 @@ async def test_readiness_uses_stored_ltp_quota_without_fabricating_over_quota_fr
     assert source["current_values"]["provenance_status"] == "AUTOMATED_SEED_PLACEHOLDERS_REQUIRE_OWNER_VERIFICATION"
     assert source["reference_ids"]["sections"] == [1]
     assert not any(item["code"] == "OVER_QUOTA" for item in report["issues"])
+    assert not any(item["code"] == "INVALID_WEEKLY_QUOTA" for item in report["issues"])
     db.commit.assert_not_awaited()
 
 
@@ -751,22 +875,10 @@ async def test_readiness_requires_tenant_scope_before_any_data_read(monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_readiness_year4_sl_protection_requires_only_the_twelve_starting_periods():
+async def test_readiness_does_not_invent_global_year_specific_policy_locks():
     records = _readiness_records()
-    records[-1] = [
-        SimpleNamespace(
-            lock_type="SELF_LEARNING", day=day, period=period,
-            target_year_level=4, is_active=True,
-        )
-        for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT")
-        for period in (1, 2)
-    ] + [
-        SimpleNamespace(
-            lock_type="SELF_LEARNING", day="SAT", period=period,
-            target_year_level=4, is_active=True,
-        )
-        for period in (6, 7, 8)
-    ]
+    records[0][0].year_level = 9
+    records[-1] = []
     db = SimpleNamespace(
         info={"institution_id": 4},
         execute=AsyncMock(side_effect=[_Rows(rows) for rows in records]),
@@ -775,10 +887,7 @@ async def test_readiness_year4_sl_protection_requires_only_the_twelve_starting_p
 
     report = await master_data_readiness(db)
 
-    assert not any(
-        issue["code"] == "MISSING_PROTECTION" and issue["message"].startswith("Year 4 ")
-        for issue in report["issues"]
-    )
+    assert not any(issue["code"] == "MISSING_PROTECTION" for issue in report["issues"])
     db.commit.assert_not_awaited()
 
 
@@ -813,7 +922,7 @@ async def test_readiness_treats_library_assignment_demand_as_empty_time():
             lab_co_faculty_ids=[], lab_consecutive_override=None,
         ),
     ]
-    records = [[section], subjects, [], [], assignments, [], [], _weekly_quota_policy_rows(0, seeded_placeholder=False) + _library_policy_rows(0)]
+    records = [[section], subjects, [], [], assignments, [], [], [], _weekly_quota_policy_rows(0, seeded_placeholder=False) + _library_policy_rows(0)]
     db = SimpleNamespace(
         info={"institution_id": 4},
         execute=AsyncMock(side_effect=[_Rows(rows) for rows in records]),

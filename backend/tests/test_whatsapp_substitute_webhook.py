@@ -65,7 +65,7 @@ async def sample_timetable_data(async_db_session):
     sec = Section(name="II AIML A", label="A", branch_id=1, academic_year_id=1, year_level=2)
     rm = Room(code="601", capacity=60, room_type="classroom")
     subj = Subject(code="DS", full_name="Data Structures", slot_type="L")
-    slot = TimeSlot(day="MON", period=3, start_time=datetime.time(10, 10), end_time=datetime.time(11, 0))
+    slot = TimeSlot(academic_year_id=1, shift_code="REGULAR", day="MON", period=3, start_time=datetime.time(10, 10), end_time=datetime.time(11, 0))
     f1 = Faculty(name="Dr. S. Srikantha Reddy", designation="Professor", max_hours_per_week=12)
     f2 = Faculty(name="Dr. P. Kalpana", designation="Associate Professor", max_hours_per_week=14, phone="+19995550102")
     f3 = Faculty(name="Mr. K. V. Suresh", designation="Assistant Professor", max_hours_per_week=16, phone="+19995550103")
@@ -73,6 +73,24 @@ async def sample_timetable_data(async_db_session):
 
     async_db_session.add_all([sec, rm, subj, slot, f1, f2, f3, ver])
     await async_db_session.flush()
+    from app.services.wizard_generation_provenance import build_period_config_snapshot
+    ver.period_config_snapshot = build_period_config_snapshot(
+        institution_id=int(getattr(ver, "institution_id", None) or 1),
+        academic_year_id=int(ver.academic_year_id or 1),
+        shift_code="REGULAR",
+        calendar_status="ACTIVE",
+        teaching_slots=[
+            {
+                "id": slot.id,
+                "day": slot.day,
+                "period": slot.period,
+                "start_time": slot.start_time.strftime("%H:%M"),
+                "end_time": slot.end_time.strftime("%H:%M"),
+                "coordinate_span": 1,
+            }
+        ],
+        blocked_intervals=[],
+    )
 
     entry = TimetableEntry(
         timetable_version_id=ver.id,
@@ -869,7 +887,13 @@ async def test_waha_poll_vote_flow(async_db_session, setup_notification_adapter,
 async def test_durable_callback_rejects_tenant_tampering_wrong_sender_and_expiry(
     async_db_session, setup_notification_adapter, sample_timetable_data, synthetic_approved_policy_authority, monkeypatch
 ):
-    adapter = setup_notification_adapter
+    class _DeliveredAdapter(ConsoleNotificationAdapter):
+        async def send_substitute_request(self, *args, **kwargs):
+            res = await super().send_substitute_request(*args, **kwargs)
+            return {**res, "status": "DISPATCHED_WAHA", "message_id": "test-waha-msg-1"}
+
+    adapter = _DeliveredAdapter()
+    set_notification_gateway(adapter)
     entry = sample_timetable_data["entry"]
     absent = sample_timetable_data["f1"]
     substitute = sample_timetable_data["f2"]
@@ -929,7 +953,13 @@ async def test_durable_callback_rejects_tenant_tampering_wrong_sender_and_expiry
 async def test_durable_callback_source_snapshot_change_fails_closed(
     async_db_session, setup_notification_adapter, sample_timetable_data, synthetic_approved_policy_authority
 ):
-    adapter = setup_notification_adapter
+    class _DeliveredAdapter(ConsoleNotificationAdapter):
+        async def send_substitute_request(self, *args, **kwargs):
+            res = await super().send_substitute_request(*args, **kwargs)
+            return {**res, "status": "DISPATCHED_WAHA", "message_id": "test-waha-msg-2"}
+
+    adapter = _DeliveredAdapter()
+    set_notification_gateway(adapter)
     entry = sample_timetable_data["entry"]
     absent = sample_timetable_data["f1"]
     substitute = sample_timetable_data["f2"]

@@ -28,9 +28,9 @@ class _EmptySession:
         self.version_exists = version_exists
         self.statements = []
 
-    async def execute(self, _statement):
-        self.statements.append(str(_statement))
-        if "timetable_versions" in str(_statement).lower():
+    async def execute(self, statement):
+        self.statements.append(str(statement))
+        if "timetable_versions" in str(statement).lower():
             return _ScalarResult(
                 SimpleNamespace(
                     id=12,
@@ -59,6 +59,7 @@ async def test_section_calendar_shift_code_is_tenant_scoped_and_fails_closed_whe
     ) == "EVENING"
     assert "section_profiles.institution_id" in str(db.statement)
     assert "section_profiles.section_id" in str(db.statement)
+    assert db.statement is not None
     assert set(db.statement.compile().params.values()) == {7, 81}
 
     missing = _SectionProfileSession(None)
@@ -152,6 +153,8 @@ async def test_explanation_scopes_calendar_and_faculty_reads_to_tenant(monkeypat
             self.statements.append(str(statement))
             if "timetable_versions" in sql:
                 return _ScalarResult(version)
+            if "distinct" in sql and "time_slots.shift_code" in sql:
+                return _ScalarResult(values=["REGULAR"])
             if "timetable_entry_faculty" in sql:
                 return _ScalarResult(values=["Alice"])
             if "timetable_entries" in sql:

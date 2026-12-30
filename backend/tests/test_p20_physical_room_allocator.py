@@ -47,11 +47,11 @@ async def main():
 asyncio.run(main())
 """
     result = _run_container_python(code)
-    assert result["total_directives"] == 26
-    assert result["exact_pass_count"] == 14
+    assert result["total_directives"] == 32
+    assert result["exact_pass_count"] == 20
     assert result["aligned_by_curriculum_count"] == 0
     assert result["review_required_count"] > 0
-    assert len(result["findings"]) == 26
+    assert len(result["findings"]) == 32
 
     finding_map = {f["directive_code"]: f for f in result["findings"]}
     assert finding_map["COMB_01"]["status"] == "PASS"
