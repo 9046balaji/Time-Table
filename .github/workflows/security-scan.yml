@@ -12,7 +12,6 @@ concurrency:
 
 permissions:
   contents: read
-  security-events: write
 
 jobs:
   security:
@@ -22,12 +21,13 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
+          persist-credentials: false
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
           cache: "pip"
@@ -35,17 +35,19 @@ jobs:
       - name: Install Security Tools
         run: |
           python -m pip install --upgrade pip
-          pip install bandit pip-audit
+          pip install "bandit==1.9.4" "pip-audit==2.10.1"
 
       # 1. Secret Scanning
       - name: Scan for secrets
         run: |
           echo "Scanning filesystem for exposed credentials and secrets..."
-          curl -sSfL https://raw.githubusercontent.com/trufflesecurity/trufflehog/main/scripts/install.sh | sh -s -- -b "$RUNNER_TEMP" v3.99.8
-          "$RUNNER_TEMP/trufflehog" filesystem . --results=verified --fail --json > "$RUNNER_TEMP/trufflehog-report.json" || SCAN_EXIT=$?
-          cp "$RUNNER_TEMP/trufflehog-report.json" ./trufflehog-report.json
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/repo:ro" \
+            ghcr.io/trufflesecurity/trufflehog:3.99.8@sha256:674b2f187620a19df77f44cf9a7d77efcc581a5662accef2f2739cbb46ba4a3a \
+            filesystem /repo --results=verified --fail --fail-on-scan-errors --json \
+            > "$RUNNER_TEMP/trufflehog-report.json" || SCAN_EXIT=$?
           if [ "${SCAN_EXIT:-0}" -ne 0 ]; then
-            echo "::error title=Secret Scanning Failure::Verified secrets detected in repository!"
+            echo "::error title=Secret Scanning Failure::Secret scan found a verified credential or could not complete; raw results are retained only in the ephemeral runner temp directory."
             exit "$SCAN_EXIT"
           fi
 
@@ -53,32 +55,40 @@ jobs:
       - name: Static analysis with Bandit
         run: |
           echo "Running SAST security scan with Bandit..."
-          bandit -r backend/ -f json -o bandit-report.json || true
+          bandit -r backend/app backend/solver backend/parser backend/tasks -ll -f json -o bandit-report.json
 
-      # 3. Dependency Security Check
-      - name: Audit dependencies for known vulnerabilities
+      # 3. Dependency Security Check (Backend + Laya)
+      - name: Audit backend dependencies for known vulnerabilities
         run: |
           echo "Auditing dependencies in backend/requirements.txt with pip-audit..."
-          pip-audit -r backend/requirements.txt --format=json --output=pip-audit-report.json || true
+          pip-audit -r backend/requirements.txt --format=json --output=pip-audit-report.json
 
-      # 4. Check Security Scan Results & Enforce Zero-Trust Gate
-      - name: Evaluate Security Scan Results
+      - name: Audit Laya dependencies for known vulnerabilities
         run: |
-          echo "Evaluating security findings..."
-          if [ -f bandit-report.json ] && grep -q '"issue_severity": "HIGH"' bandit-report.json; then
-            echo "::error title=SAST Failure::High severity security issues found in Python code!"
-            exit 1
+          if [ -f requirements-laya.txt ]; then
+            echo "Auditing dependencies in requirements-laya.txt with pip-audit..."
+            pip-audit -r requirements-laya.txt --format=json --output=pip-audit-laya-report.json
           fi
-          echo "Security scan evaluation passed with zero high-severity findings."
 
-      # 5. Secure Artifact Upload
+      # 4. IaC / Dockerfile / Compose Misconfiguration Scan
+      - name: Scan Dockerfiles and Compose configs with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: 'config'
+          scan-ref: '.'
+          format: 'table'
+          exit-code: '0'
+          severity: 'CRITICAL,HIGH'
+
+      # Upload reports even when a scanner finds a problem.
       - name: Upload Security Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: security-scan-reports
           path: |
             bandit-report.json
             pip-audit-report.json
-            trufflehog-report.json
+            pip-audit-laya-report.json
+          if-no-files-found: ignore
           retention-days: 30

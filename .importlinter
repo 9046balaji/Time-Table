@@ -1,0 +1,15 @@
+[importlinter]
+root_package = app
+include_external_packages = True
+exclude_type_checking_imports = True
+
+[importlinter:contract:core_does_not_import_api]
+name = Core packages do not depend on API routes
+type = forbidden
+source_modules =
+    app.core.**
+    app.models.**
+    app.repositories.**
+    app.schemas.**
+    app.services.**
+forbidden_modules = app.api.**

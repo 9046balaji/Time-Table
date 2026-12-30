@@ -1,0 +1,19 @@
+{
+  "minLines": 5,
+  "minTokens": 60,
+  "reporters": ["console", "json"],
+  "output": ".quality/jscpd",
+  "reportName": "static-tools",
+  "ignore": [
+    "**/tests/**",
+    "**/__tests__/**",
+    "**/alembic/**",
+    "**/node_modules/**",
+    "**/.next/**",
+    "**/test-results/**",
+    "**/playwright-report/**",
+    "**/verification_artifacts/**",
+    "**/logs/**"
+  ],
+  "format": ["python", "typescript", "javascript"]
+}

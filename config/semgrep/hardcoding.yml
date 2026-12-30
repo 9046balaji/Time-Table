@@ -1,0 +1,29 @@
+rules:
+  - id: timetable-hardcoded-tenant-id-one
+    message: Tenant-owned identifiers must come from the authenticated/configured tenant scope, not a fixed first-row ID.
+    severity: ERROR
+    languages: [python, javascript, typescript]
+    patterns:
+      - pattern-either:
+          - pattern: $X.institution_id == 1
+          - pattern: $X.tenant_id == 1
+          - pattern: $X.branch_id == 1
+          - pattern: $X.department_id == 1
+          - pattern: $X.institution_id = 1
+          - pattern: $X.tenant_id = 1
+          - pattern: $X.branch_id = 1
+          - pattern: $X.department_id = 1
+  - id: timetable-hardcoded-example-section-as-runtime-fallback
+    message: Do not synthesize a College-A section identity when request or database scope is missing; reject or resolve a tenant-owned ID.
+    severity: ERROR
+    languages: [python]
+    pattern-either:
+      - pattern: $X or "II AIML-A"
+      - pattern: Field(default="II AIML-A")
+  - id: timetable-hardcoded-example-section-as-runtime-fallback-ts
+    message: Do not synthesize a College-A section identity when request or database scope is missing; reject or resolve a tenant-owned ID.
+    severity: ERROR
+    languages: [javascript, typescript]
+    pattern-either:
+      - pattern: $X || "II AIML-A"
+      - pattern: $X ?? "II AIML-A"
