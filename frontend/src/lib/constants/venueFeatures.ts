@@ -29,20 +29,20 @@ export interface DynamicVenueDisplay {
 /**
  * Returns human-readable label for room type from database room_type string.
  */
-export function formatRoomType(roomType?: string, gpuCapable?: boolean): string {
+function formatRoomType(roomType?: string, gpuCapable?: boolean): string {
   if (gpuCapable || roomType === 'gpu_lab') return 'GPU AI Lab';
   if (roomType === 'computer_lab') return 'Computer Lab';
   if (roomType === 'project_room') return 'Project Lab';
   if (roomType === 'classroom') return 'Classroom';
   if (roomType === 'seminar_hall') return 'Seminar Hall';
-  if (!roomType) return 'Classroom';
+  if (!roomType) return 'Unspecified';
   return roomType.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
 /**
  * Formats floor column from database (e.g. "6", "5", "AFTF", "2") into a display label.
  */
-export function formatFloor(floor?: string | number): string {
+function formatFloor(floor?: string | number): string {
   if (!floor && floor !== 0) return '';
   const fStr = String(floor).trim();
   if (!fStr) return '';
@@ -63,13 +63,14 @@ export function normalizeRoomCodeKey(input: any): string {
  * Derives dynamic presentation properties purely from the database Room entity.
  * ZERO hardcoded room dictionaries.
  */
-export function getDynamicVenueDisplay(room: Partial<Room> | any): DynamicVenueDisplay {
+function getDynamicVenueDisplay(room: Partial<Room> | any): DynamicVenueDisplay {
   const code = String(room?.code || room?.room_code || room?.name || room || '').trim();
-  const rawType = String(room?.room_type || room?.type || 'classroom').toLowerCase();
+  const rawType = String(room?.room_type || room?.type || '').toLowerCase();
   const isGpu = Boolean(room?.gpu_capable || rawType === 'gpu_lab');
   const floor = room?.floor !== undefined && room?.floor !== null ? String(room.floor) : '';
-  const block = String(room?.block || 'Academic Block').trim();
-  const capacity = Number(room?.capacity || 60);
+  const block = String(room?.block || '').trim() || 'Unspecified';
+  const rawCapacity = Number(room?.capacity);
+  const capacity = Number.isFinite(rawCapacity) && rawCapacity > 0 ? rawCapacity : 0;
   const isAvailable = room?.is_available !== false;
   const occupiedSlots = Number(room?.occupied_slots || 0);
   const utilizationPct = Number(room?.utilization_pct || 0);
@@ -86,9 +87,8 @@ export function getDynamicVenueDisplay(room: Partial<Room> | any): DynamicVenueD
   } else if (rawType === 'project_room') {
     features.push('Project Workstations');
     features.push('Collaborative Desks');
-  } else {
+  } else if (rawType === 'classroom') {
     features.push('Lecture Seating');
-    features.push('AV Presentation');
   }
 
   if (capacity > 0) {
@@ -100,13 +100,16 @@ export function getDynamicVenueDisplay(room: Partial<Room> | any): DynamicVenueD
   }
 
   // Derive dynamic description purely from database fields
+  const capLabel = capacity > 0 ? `${capacity} seats` : 'capacity unspecified';
   const description = isGpu
-    ? `High-Performance GPU AI Laboratory (${capacity} seats, ${block})`
+    ? `GPU Laboratory (${capLabel}, ${block})`
     : rawType === 'computer_lab'
-    ? `Practical Computer Laboratory (${capacity} workstations, ${block})`
+    ? `Computer Laboratory (${capLabel}, ${block})`
     : rawType === 'project_room'
-    ? `Collaborative Project Room (${capacity} seats, ${block})`
-    : `Academic Classroom Venue (${capacity} seats, ${block})`;
+    ? `Project Room (${capLabel}, ${block})`
+    : rawType === 'classroom'
+    ? `Classroom Venue (${capLabel}, ${block})`
+    : `Venue (${capLabel}, ${block})`;
 
   return {
     code,

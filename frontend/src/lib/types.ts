@@ -56,11 +56,18 @@ export interface Section extends MasterVersionedRecord {
   name: string;
   label?: string;
   branch_id?: number;
+  branch_code?: string | null;
+  branch_name?: string | null;
   year_level?: number | string; // integer from configure API, "2nd Year" string from sections API
   year?: number;                // integer from sections API (/api/v1/sections)
   academic_year_id?: number;
-  branch?: string;
+  branch?: string | null;      // compatibility alias for branch_code
   strength: number;
+  academic_year?: number | null;
+  academic_semester?: number | null;
+  academic_year_label?: string | null;
+  academic_year_is_current?: boolean;
+  shift_code?: string | null;
   whatsapp_chat_id?: string | null;
   is_active?: boolean;
   scheduled_slots?: number;
@@ -83,6 +90,7 @@ export interface Faculty extends MasterVersionedRecord {
   max_hours_per_week?: number;
   max_daily_classes?: number;
   is_external?: boolean;
+  is_lab_only?: boolean;
   max_hours?: number;
   hours?: number;
   hours_this_week?: number;
@@ -98,6 +106,12 @@ export interface Faculty extends MasterVersionedRecord {
   };
   aliases?: string[];
 }
+
+export type FacultyCreateRequest = Pick<Faculty, 'name' | 'designation'> & {
+  relief_hours: number;
+  max_hours_per_week: number;
+  max_daily_classes: number;
+} & Partial<Pick<Faculty, 'employee_id' | 'cadre' | 'admin_role' | 'dept_id' | 'phone' | 'email' | 'is_external' | 'subject_preferences' | 'availability'>>;
 
 export interface FacultyScheduleEntry {
   id?: number | string;
@@ -153,6 +167,7 @@ export interface SystemSettingsRollbackResponse {
 export interface Room extends MasterVersionedRecord {
   id: number;
   code: string;
+  dept_id?: number | null;
   room_type?: string;
   type?: string;
   capacity: number;
@@ -165,6 +180,11 @@ export interface Room extends MasterVersionedRecord {
   session_count?: number;
   utilization_pct?: number;
 }
+
+export type RoomCreateRequest = Pick<Room, 'code' | 'capacity'> & {
+  room_type: string;
+  block: string;
+} & Partial<Pick<Room, 'dept_id' | 'floor' | 'gpu_capable' | 'is_available' | 'aliases'>>;
 
 export interface RoomScheduleEntry {
   id?: number | string;
@@ -193,7 +213,7 @@ export interface Subject extends MasterVersionedRecord {
   slot_type: string;
   year_level?: string | number;
   branch?: string;
-  requires_consecutive?: number;
+  requires_consecutive?: number | null;
 }
 
 export interface SectionSubjectMapRequest extends MasterVersionedRecord {
@@ -528,6 +548,25 @@ export interface ApprovalMappingsCommitResult {
   proposal_summary?: ApprovalMappingsPreviewResult['proposal_summary'];
 }
 
+export interface GenericWorkbookEvidenceResult {
+  batch_id: number;
+  status: 'RECONCILED' | 'IMPORTED' | 'FAILED' | string;
+  institution_id: number;
+  source_fingerprint: string;
+  source_filename: string;
+  source_kind: 'GENERIC_WORKBOOK_PENDING_EVIDENCE' | string;
+  proposal_state: 'PENDING_REVIEW' | string;
+  operational_configuration_applied: false;
+  readback_complete: boolean;
+  field_diff_total: number;
+  idempotent: boolean;
+  proposed_column_mapping: Record<string, string>;
+  counts: Record<string, SourceImportDatasetReconciliation>;
+  total_source_rows: number;
+  total_readback_rows: number;
+  diagnostics: string[];
+}
+
 export interface ApprovalMappingsLatestBatchResult {
   batch_id: number;
   status: string;
@@ -630,8 +669,10 @@ export interface TimetableGenerationRequest {
   branch: string;
   year_level: string;
   sections: string[];
+  section_ids: number[];
   use_hierarchical?: boolean;
-  preferred_block: string;
+  solver_timeout_seconds?: number | null;
+  preferred_block?: string;
   max_daily_teaching_hours: number;
   max_classes_per_teacher_per_day?: number;
   enforce_ltp_bundling?: boolean;
@@ -843,6 +884,7 @@ export interface AcademicRegulationMaster {
   min_weekly_periods: number;
   max_weekly_periods: number;
   default_lab_block_size: number;
+  max_lab_block_size?: number | null;
   is_active: boolean;
 }
 
@@ -935,6 +977,15 @@ export interface CohortGroupInfo {
   key: string;
   label: string;
   sections_count: number;
+  sections: string[];
+  section_ids: number[];
+  branch_id: number;
+  branch_code: string;
+  branch_name: string;
+  academic_year_id: number;
+  academic_year: string;
+  year_level: number;
+  shift_code: string | null;
 }
 
 export interface WizardDefaultsResponse {
@@ -944,15 +995,17 @@ export interface WizardDefaultsResponse {
   curricula: Record<string, CourseAssignmentInput[]>;
   section_curricula?: Record<string, CourseAssignmentInput[]>;
   section_core_counts?: Record<string, number>;
+  section_curricula_by_id?: Record<string, CourseAssignmentInput[]>;
+  section_core_counts_by_id?: Record<string, number>;
 }
 
 export interface ContainerTelemetry {
   name: string;
   role: string;
   status: string;
-  cpu: number;
-  mem_mb: number;
-  uptime: string;
+  cpu?: number | null;
+  mem_mb?: number | null;
+  uptime?: string | null;
 }
 
 export interface LiveRoomTelemetry {
@@ -1022,11 +1075,6 @@ export interface TelemetrySnapshot {
     avg_room_humidity_pct: number;
     avg_noise_db: number;
     active_hvac_power_kw: number;
-    kalman_filter_state: {
-      q: number;
-      r: number;
-      status: string;
-    };
     ghost_alerts: GhostBookingAlert[];
     rooms_live: LiveRoomTelemetry[];
   };

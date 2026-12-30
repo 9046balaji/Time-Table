@@ -1,4 +1,12 @@
 import axios from 'axios';
+
+declare module 'axios' {
+  export interface AxiosRequestConfig {
+    metadata?: {
+      authSession?: number;
+    };
+  }
+}
 import type {
   AnalyticsAuditHistory,
   AnalyticsAuditRun,
@@ -9,7 +17,9 @@ import { AUTH_STATE_EVENT, clearAuthToken, getAuthToken } from './auth';
 import {
   Section,
   Faculty,
+  FacultyCreateRequest,
   Room,
+  RoomCreateRequest,
   Subject,
   SectionSubjectAssignment,
   SectionSubjectMapRequest,
@@ -44,6 +54,7 @@ import {
   ApprovalMappingsLatestBatchResult,
   ApprovalMappingReviewDecision,
   ApprovalMappingReviewPage,
+  GenericWorkbookEvidenceResult,
   TimetableGenerationRequest,
   WizardGenerationResponse,
   DragDropSwapRequest,
@@ -114,12 +125,27 @@ api.interceptors.request.use((config) => {
       config.headers.Authorization = `Bearer ${token}`;
     }
   }
+  config.metadata = {
+    ...config.metadata,
+    authSession: authSessionGeneration,
+  };
   return config;
 });
 
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const requestAuthSession = response.config?.metadata?.authSession;
+    if (requestAuthSession !== undefined && requestAuthSession !== authSessionGeneration) {
+      return Promise.reject(new StaleAuthSessionResponseError());
+    }
+    return response;
+  },
   (error: unknown) => {
+    const requestAuthSession = (error as { config?: { metadata?: { authSession?: number } } } | null | undefined)
+      ?.config?.metadata?.authSession;
+    if (requestAuthSession !== undefined && requestAuthSession !== authSessionGeneration) {
+      return Promise.reject(new StaleAuthSessionResponseError());
+    }
     if (axios.isAxiosError(error) && error.response?.status === 401 && getAuthToken()) {
       clearAuthToken();
     }
@@ -139,8 +165,9 @@ const cacheStore = new Map<string, CacheEntry<unknown>>();
 const pendingRequests = new Map<string, Promise<unknown>>();
 const DEFAULT_TTL_MS = 30000;
 let cacheGeneration = 0;
+let authSessionGeneration = 0;
 
-export function invalidateApiCache(prefix?: string): void {
+function invalidateApiCache(prefix?: string): void {
   cacheGeneration += 1;
   if (!prefix) {
     cacheStore.clear();
@@ -161,7 +188,17 @@ export function invalidateApiCache(prefix?: string): void {
 // the active institution session. Never reuse a prior session's response after
 // tenant switching, sign-in, or sign-out.
 if (typeof window !== 'undefined') {
-  window.addEventListener(AUTH_STATE_EVENT, () => invalidateApiCache());
+  window.addEventListener(AUTH_STATE_EVENT, () => {
+    authSessionGeneration += 1;
+    invalidateApiCache();
+  });
+}
+
+class StaleAuthSessionResponseError extends Error {
+  constructor() {
+    super('The authenticated institution changed while this request was loading. Refresh the data for the active institution.');
+    this.name = 'StaleAuthSessionResponseError';
+  }
 }
 
 async function cachedGet<T>(
@@ -206,8 +243,12 @@ async function cachedGet<T>(
   }
 
   const requestGeneration = cacheGeneration;
+  const requestAuthSession = authSessionGeneration;
   let promise: Promise<{ data: T }>;
   promise = api.get<T>(fullUrl).then((res) => {
+    if (requestAuthSession !== authSessionGeneration) {
+      throw new StaleAuthSessionResponseError();
+    }
     if (requestGeneration === cacheGeneration) {
       cacheStore.set(fullUrl, { data: res.data, timestamp: Date.now() });
     }
@@ -258,7 +299,7 @@ export const timetableApi = {
   getSubjects: () => cachedGet<Subject[]>('/api/v1/configure/subjects'),
   getWizardDefaults: () => cachedGet<WizardDefaultsResponse>('/api/v1/configure/wizard-defaults'),
   
-  createFaculty: (data: Partial<Faculty>) => {
+  createFaculty: (data: FacultyCreateRequest) => {
     invalidateApiCache('/api/v1/configure/faculty');
     return api.post<Faculty>('/api/v1/configure/faculty', data);
   },
@@ -271,7 +312,7 @@ export const timetableApi = {
     return api.delete(`/api/v1/configure/faculty/${id}`);
   },
 
-  createRoom: (data: Partial<Room>) => {
+  createRoom: (data: RoomCreateRequest) => {
     invalidateApiCache('/api/v1/configure/rooms');
     return api.post<Room>('/api/v1/configure/rooms', data);
   },
@@ -560,6 +601,10 @@ export const timetableApi = {
     invalidateApiCache('/api/v1/configure');
     return api.put(`/api/v1/configure/sections/${sectionId}/profile`, data);
   },
+  bulkUpsertSectionShifts: (data: { section_ids: number[]; shift_code: string }) => {
+    invalidateApiCache('/api/v1/configure');
+    return api.put('/api/v1/configure/sections/profiles/bulk', data);
+  },
   getSubjectProfiles: () => cachedGet<Record<string, unknown>[]>('/api/v1/configure/subjects/profiles'),
   getSubjectProfile: (subjectId: number) => cachedGet<Record<string, unknown>>(`/api/v1/configure/subjects/${subjectId}/profile`),
   upsertSubjectProfile: (subjectId: number, data: { subject_id: number; delivery_modality: string; required_equipment_tags: string[]; lab_batch_required?: boolean }) => {
@@ -593,14 +638,14 @@ export const timetableApi = {
   downloadCSVTemplate: (entityType: MasterImportEntity) => api.get<Blob>(`/api/v1/configure/import-csv/template?entity_type=${entityType}`, { responseType: 'blob' }),
   exportMasterData: () => api.get<Blob>('/api/v1/configure/export-data', { responseType: 'blob' }),
 
-  getVersions: () => api.get<TimetableVersionInfo[]>('/api/v1/timetable/versions'),
+  getVersions: () => cachedGet<TimetableVersionInfo[]>('/api/v1/timetable/versions', undefined, 15000),
   getVersionCalendar: (versionId: number | string) =>
-    api.get<{
+    cachedGet<{
       version_id: number;
       academic_year_id: number;
       status: 'VERIFIED' | 'UNAVAILABLE_LEGACY' | 'UNVERIFIED';
       snapshot: import('./historicalCalendar').PeriodCalendarSnapshot | null;
-    }>(`/api/v1/timetable/versions/${versionId}/calendar`),
+    }>(`/api/v1/timetable/versions/${versionId}/calendar`, undefined, 60000),
   publishVersion: (versionId: number | string) => {
     invalidateApiCache('/api/v1/timetable');
     invalidateApiCache('/api/v1/validate');
@@ -613,8 +658,10 @@ export const timetableApi = {
   },
   validate: (versionId?: number | string) => {
     const vid = resolveVid(versionId);
-    return cachedGet<ValidationReport>(`/api/v1/validate${vid ? `/${vid}` : ''}`, 10000);
+    return cachedGet<ValidationReport>(`/api/v1/validate${vid ? `/${vid}` : ''}`, undefined, 10000);
   },
+  getValidationReport: (versionId: number | string) =>
+    cachedGet<any>(`/api/v1/validate/report/${versionId}`, undefined, 10000),
   validateSlotMove: (req: DragDropSwapRequest) =>
     api.post<ValidationMoveResult>('/api/v1/timetable/validate-move', req),
   updateSlotAssignment: (entryId: string | number, newTimeSlotId: number, newRoomId?: number) => {
@@ -674,6 +721,85 @@ export const timetableApi = {
     return api.post<ExcelImportResult>('/api/v1/import/excel', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
+  },
+  commitGenericWorkbookEvidence: (
+    file: File,
+    expectedSha256: string,
+    proposedColumnMapping: Record<string, string>,
+  ) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('expected_sha256', expectedSha256);
+    formData.append('proposed_column_mapping', JSON.stringify(proposedColumnMapping));
+    const response = api.post<GenericWorkbookEvidenceResult>('/api/v1/import/excel/evidence/commit', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    invalidateApiCache('/api/v1/import/excel/evidence');
+    return response;
+  },
+  getLatestGenericWorkbookEvidence: () =>
+    api.get<GenericWorkbookEvidenceResult | null>('/api/v1/import/excel/evidence/latest'),
+  getGenericWorkbookEvidenceBatch: (batchId: number | string) =>
+    api.get<GenericWorkbookEvidenceResult>(`/api/v1/import/excel/evidence/batches/${batchId}`),
+  reviewGenericWorkbookMapping: (
+    batchId: number | string,
+    payload: {
+      target_entity: 'departments' | 'branches' | 'academic_years' | 'rooms' | 'faculty' | 'subjects' | 'sections' | 'section_subjects';
+      target_worksheet: string;
+      column_mapping: Record<string, string>;
+      approved: boolean;
+    },
+  ) =>
+    api.patch<GenericWorkbookEvidenceResult>(
+      `/api/v1/import/excel/evidence/batches/${batchId}/mapping`,
+      payload,
+    ),
+  applyGenericWorkbookBatch: (
+    batchId: number | string,
+    payload: {
+      expected_approval_digest: string;
+      expected_mapping_revision: number;
+    },
+  ) => {
+    invalidateApiCache();
+    return api.post<GenericWorkbookEvidenceResult>(
+      `/api/v1/import/excel/evidence/batches/${batchId}/apply`,
+      payload,
+    );
+  },
+  reviewGenericWorkbookMultiSheetMapping: (
+    batchId: number | string,
+    payload: {
+      sheets: Array<{
+        worksheet: string;
+        target_entity: 'departments' | 'branches' | 'academic_years' | 'rooms' | 'faculty' | 'subjects' | 'sections' | 'section_subjects';
+        column_mapping: Record<string, string>;
+      }>;
+      approved: boolean;
+    },
+  ) =>
+    api.patch<GenericWorkbookEvidenceResult>(
+      `/api/v1/import/excel/evidence/batches/${batchId}/multi-sheet-mapping`,
+      payload,
+    ),
+  applyGenericWorkbookMultiSheetBatch: (
+    batchId: number | string,
+    payload: {
+      sheets: Array<{
+        worksheet: string;
+        target_entity: 'departments' | 'branches' | 'academic_years' | 'rooms' | 'faculty' | 'subjects' | 'sections' | 'section_subjects';
+        column_mapping: Record<string, string>;
+      }>;
+      expected_approval_digest: string;
+      expected_mapping_revision: number;
+      expected_source_fingerprint?: string;
+    },
+  ) => {
+    invalidateApiCache();
+    return api.post<GenericWorkbookEvidenceResult>(
+      `/api/v1/import/excel/evidence/batches/${batchId}/apply-multi-sheet`,
+      payload,
+    );
   },
   commitCollegeBSourceImport: (
     file: File,
@@ -803,11 +929,18 @@ export const timetableApi = {
     const vid = resolveVid(versionId);
     return api.post(`/api/v1/export/excel${vid ? `?version_id=${vid}` : ''}`, {}, { responseType: 'blob' });
   },
-  getCohortGroups: () =>
-    cachedGet<CohortGroupInfo[]>('/api/v1/export/excel/cohorts', 60000),
+  getCohortGroups: (versionId: number | string) => {
+    // This endpoint cannot safely infer a version when the tenant has no
+    // uniquely active publication. Require the selected version explicitly.
+    const vid = String(versionId).trim();
+    if (!/^[1-9]\d*$/.test(vid)) {
+      return Promise.reject(new Error('Select a timetable version before loading cohorts.'));
+    }
+    return cachedGet<CohortGroupInfo[]>(`/api/v1/export/excel/cohorts?version_id=${vid}`, 60000);
+  },
   exportCohortExcel: (cohortKey: string, versionId?: number | string) => {
     const vid = resolveVid(versionId);
-    return api.post(`/api/v1/export/excel/cohort/${cohortKey}${vid ? `?version_id=${vid}` : ''}`, {}, { responseType: 'blob' });
+    return api.post(`/api/v1/export/excel/cohort/${encodeURIComponent(cohortKey)}${vid ? `?version_id=${vid}` : ''}`, {}, { responseType: 'blob' });
   },
   exportMinorsHonorsExcel: (versionId?: number | string) => {
     const vid = resolveVid(versionId);
@@ -866,7 +999,7 @@ export const timetableApi = {
 
   exportCohortPdf: (cohortKey: string, versionId?: number | string) => {
     const vid = resolveVid(versionId);
-    return api.get(`/api/v1/export/pdf/cohort/${cohortKey}`, { params: vid ? { version_id: vid } : undefined, responseType: 'blob' });
+    return api.get(`/api/v1/export/pdf/cohort/${encodeURIComponent(cohortKey)}`, { params: vid ? { version_id: vid } : undefined, responseType: 'blob' });
   },
 
   exportAllRoomsPdf: (versionId?: number | string) => {
@@ -914,7 +1047,7 @@ export const timetableApi = {
   },
   exportCohortIcal: (cohortKey: string, versionId?: number | string) => {
     const vid = resolveVid(versionId);
-    return api.get(`/api/v1/export/ical/cohort/${cohortKey}`, { params: vid ? { version_id: vid } : undefined, responseType: 'blob' });
+    return api.get(`/api/v1/export/ical/cohort/${encodeURIComponent(cohortKey)}`, { params: vid ? { version_id: vid } : undefined, responseType: 'blob' });
   },
   exportSectionIcal: (sectionIdentifier: string, versionId?: number | string) => {
     const vid = resolveVid(versionId);
@@ -925,7 +1058,7 @@ export const timetableApi = {
     return api.get(`/api/v1/export/ical/faculty/${facultyId}`, { params: vid ? { version_id: vid } : undefined, responseType: 'blob' });
   },
 
-  getTelemetryMetrics: () => api.get('/api/v1/telemetry/metrics'),
+  getTelemetryMetrics: () => cachedGet<any>('/api/v1/telemetry/metrics', undefined, 5000),
   getCutoverReadiness: () => api.get<CutoverReadinessReport>('/api/v1/telemetry/cutover-readiness'),
   getSettings: () => api.get('/api/v1/configure/settings'),
   updateSettings: (data: unknown, expectedRevision?: number) => api.post(
@@ -941,6 +1074,23 @@ export const timetableApi = {
   getDispatches: () => api.get('/api/v1/substitute/dispatches'),
   getFacultyICalFeedUrl: (id: string | number) => `${getApiBaseUrl()}/api/v1/calendar/faculty/${id}.ics`,
   getSectionICalFeedUrl: (name: string) => `${getApiBaseUrl()}/api/v1/calendar/section/${encodeURIComponent(name)}.ics`,
+  createSignedCalendarFeedToken: (payload: {
+    version_id: number;
+    scope_type: 'faculty' | 'section' | 'cohort' | 'master';
+    scope_id?: string;
+    ttl_seconds?: number;
+  }) => api.post<{
+    token: string;
+    jti: string;
+    expires_at: string;
+    version_id: number;
+    scope_type: string;
+    scope_id: string;
+    feed_path: string;
+  }>('/api/v1/calendar/feed-token', payload),
+  revokeSignedCalendarFeedToken: (token: string) =>
+    api.post<{ status: string; jti: string }>('/api/v1/calendar/feed-token/revoke', { token }),
+  getNotifications: () => api.get<Array<Record<string, unknown>>>('/api/v1/notifications'),
   getWhatsAppStatus: () => api.get('/api/v1/agent/whatsapp/status'),
   getWhatsAppQrUrl: () => `${getApiBaseUrl()}/api/v1/agent/whatsapp/qr`,
   restartWhatsAppSession: () => api.post('/api/v1/agent/whatsapp/restart'),
@@ -1127,6 +1277,22 @@ export interface AcademicPolicyTopicMetadata {
   solver_effective: boolean;
 }
 
+export interface AcademicPolicyReadiness {
+  institution_id: number;
+  academic_year_id: number;
+  scope: AcademicPolicyScope;
+  on_date: string;
+  approved_topics: Record<string, { version_id: number; revision: number; content_hash: string }>;
+  missing_topics: string[];
+  approval_records_complete: boolean;
+  compiler_ready: boolean;
+  compiler_error: string | null;
+  execution_coverage_status: string;
+  solver_effective: boolean;
+  publication_ready: boolean;
+  blocking_reasons: string[];
+}
+
 export const academicPolicyApi = {
   topics: () => api.get<AcademicPolicyTopicMetadata>('/api/v1/academic-policies/topics'),
   list: (academicYearId: number, includeHistory = false, currentOnly = false) =>
@@ -1137,6 +1303,10 @@ export const academicPolicyApi = {
     api.post<AcademicPolicyVersion>('/api/v1/academic-policies', payload),
   decide: (versionId: number, payload: AcademicPolicyDecisionPayload) =>
     api.post<AcademicPolicyVersion>(`/api/v1/academic-policies/${versionId}/decisions`, payload),
+  readiness: (academicYearId: number, scope: AcademicPolicyScope, onDate: string) =>
+    api.post<AcademicPolicyReadiness>('/api/v1/academic-policies/readiness', scope, {
+      params: { academic_year_id: academicYearId, on_date: onDate },
+    }),
 };
 
 

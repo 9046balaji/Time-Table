@@ -21,6 +21,7 @@ interface AppState {
   setSelectedFacultyId: (facultyId: string | null) => void;
   setSelectedRoomCode: (roomCode: string | null) => void;
   setSelectedSubjectCode: (subjectCode: string | null) => void;
+  clearTenantScopedSelectionState: () => void;
 }
 
 export const useAppStore = create<AppState>()(
@@ -90,6 +91,14 @@ export const useAppStore = create<AppState>()(
         }
         set({ selectedSubjectCode: subjectCode });
       },
+      clearTenantScopedSelectionState: () => set({
+        selectedSection: '',
+        selectedCohort: '',
+        selectedVersionId: 0,
+        selectedFacultyId: null,
+        selectedRoomCode: null,
+        selectedSubjectCode: null,
+      }),
     }),
     {
       name: 'vfstr_app_store',

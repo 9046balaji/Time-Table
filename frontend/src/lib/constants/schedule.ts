@@ -22,6 +22,8 @@ export interface DayDefinition {
 }
 
 /**
+ * LEGACY 6x8 DEFAULT FALLBACK (do not use for configured institutional grids).
+ * Prefer the active tenant calendar returned by `/api/v1/institutions/{id}/effective-config`.
  * 8 Teaching Periods + Morning Break (09:55-10:10) + Lunch Break (12:40-13:40)
  */
 export const PERIODS: readonly PeriodDefinition[] = [

@@ -37,7 +37,7 @@ export function useFocusTrap<T extends HTMLElement = HTMLDivElement>(
   optionsOrIsOpen: boolean | FocusTrapOptions,
   legacyOnClose?: () => void,
   legacyInitialFocusRef?: React.RefObject<HTMLElement | null>
-): React.RefObject<T> {
+): React.RefObject<T | null> {
   const options: FocusTrapOptions =
     typeof optionsOrIsOpen === 'boolean'
       ? {

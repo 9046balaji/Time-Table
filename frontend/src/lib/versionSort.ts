@@ -1,6 +1,7 @@
 export interface VersionLike {
   id: number;
   version_label?: string | null;
+  created_at_ist?: string | null;
   is_current?: boolean;
   is_active?: boolean;
   slots_count?: number;
@@ -31,7 +32,7 @@ export function formatVersionStatusTag(v: VersionLike): string {
  * Extract numeric version rank from a version_label (e.g. "V7", "V-14", "Version #89")
  * falling back to numeric `id` when no number is present in the label.
  */
-export function extractVersionNumber(v: VersionLike): number {
+function extractVersionNumber(v: VersionLike): number {
   const label = (v.version_label || '').trim();
   const match = label.match(/(?:^|\b|v|version\s*#?\s*-?)(\d+(?:\.\d+)?)/i);
   if (match && match[1]) {

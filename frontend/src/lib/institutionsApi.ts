@@ -1,6 +1,6 @@
 import axios from 'axios';
 import { getApiBaseUrl } from '@/lib/api';
-import { getAuthToken, setAuthToken } from '@/lib/auth';
+import { AUTH_STATE_EVENT, fetchCurrentUser, getAuthToken, setAuthToken } from '@/lib/auth';
 
 export const INSTITUTION_CHANGE_EVENT = 'vfstr-institution-change';
 export const ACTIVE_INSTITUTION_STORAGE_KEY = 'tt_active_institution';
@@ -41,7 +41,8 @@ export interface InstitutionSummary {
   working_days: string[];
   daily_periods: number;
   period_duration_minutes: number;
-  morning_start: string;
+  morning_start: string | null;
+  logo_url?: string | null;
   is_active: boolean;
 }
 
@@ -112,7 +113,7 @@ export interface InstitutionPresetCatalogItem {
   working_days: string[];
   daily_periods: number;
   period_duration_minutes: number;
-  morning_start: string;
+  morning_start: string | null;
   shift_codes: string[];
   breaks: BreakWindowPayload[];
 }
@@ -175,7 +176,8 @@ export interface InstitutionCreatePayload {
   working_days: string[];
   daily_periods: number;
   period_duration_minutes: number;
-  morning_start: string;
+  morning_start?: string | null;
+  evening_start?: string | null;
   breaks?: BreakWindowPayload[];
   per_day_period_caps?: Record<string, number>;
   /** Leave calendar and legacy time-slot rows empty until year/shift setup. */
@@ -192,6 +194,7 @@ export interface InstitutionUpdatePayload {
   country?: string;
   timezone?: string;
   academic_year_start_month?: number;
+  logo_url?: string | null;
 }
 
 export interface InstitutionBootstrapPayload {
@@ -211,30 +214,31 @@ export interface InstitutionBootstrapPayload {
     room_type: string;
     capacity: number;
     block: string;
-    gpu_capable?: boolean;
+    gpu_capable: boolean;
     equipment_tags?: string[];
-    allowed_shift_codes?: string[];
-    is_ada_accessible?: boolean;
+    allowed_shift_codes?: string[] | null;
+    is_ada_accessible: boolean;
   }>;
   faculty?: Array<{
     employee_id: string;
     name: string;
-    designation?: string;
-    max_hours_per_week?: number;
-    max_daily_classes?: number;
+    designation: string;
+    max_hours_per_week: number;
+    max_daily_classes: number;
+    is_lab_only?: boolean;
   }>;
   subjects?: Array<{
     code: string;
     full_name: string;
-    lecture_hours?: number;
-    tutorial_hours?: number;
-    lab_hours?: number;
-    is_lab?: boolean;
-    gpu_required?: boolean;
-    slot_type?: string;
-    delivery_modality?: string;
+    lecture_hours: number;
+    tutorial_hours: number;
+    lab_hours: number;
+    is_lab: boolean;
+    gpu_required: boolean;
+    slot_type: string;
+    delivery_modality: string;
     required_equipment_tags?: string[];
-    lab_batch_required?: boolean;
+    lab_batch_required: boolean;
     requires_consecutive?: number;
   }>;
   sections?: Array<{
@@ -242,7 +246,7 @@ export interface InstitutionBootstrapPayload {
     label: string;
     name: string;
     strength: number;
-    shift_code?: string;
+    shift_code: string;
     batches?: Array<{ batch_name: string; student_count: number }>;
   }>;
   elective_baskets?: Array<{
@@ -250,14 +254,14 @@ export interface InstitutionBootstrapPayload {
     name: string;
     year_level: number;
     slots_per_week: number;
-    subject_codes: string[];
+    subject_codes?: string[];
   }>;
   assignments?: Array<{
     section_name: string;
     subject_code: string;
-    lecture_slots?: number;
-    tutorial_slots?: number;
-    lab_slots?: number;
+    lecture_slots: number;
+    tutorial_slots: number;
+    lab_slots: number;
     lecture_faculty_emp_id?: string | null;
     tutorial_faculty_emp_id?: string | null;
     lab_faculty_emp_id?: string | null;
@@ -355,6 +359,22 @@ export interface InstitutionReadinessReport {
   master_data_issues?: MasterDataIssueItem[];
 }
 
+export interface AcademicRegulationPayload {
+  program_id?: number | null;
+  code: string;
+  name: string;
+  min_weekly_periods: number;
+  max_weekly_periods: number;
+  default_lab_block_size: number;
+  max_lab_block_size?: number | null;
+  is_active: boolean;
+}
+
+export interface AcademicRegulationItem extends AcademicRegulationPayload {
+  id: number;
+  updated_at?: string | null;
+}
+
 export interface ScheduleCertificateResponse {
   institution_id: number;
   institution_name: string;
@@ -415,20 +435,86 @@ instHttp.interceptors.request.use((config) => {
   return config;
 });
 
+const INST_LIST_TTL_MS = 15_000;
+let instListToken: string | null = null;
+let instListAt = 0;
+let instListCached: { data: InstitutionSummary[] } | null = null;
+let instListInflightToken: string | null = null;
+let instListInflight: Promise<{ data: InstitutionSummary[] }> | null = null;
+
+function invalidateInstitutionsListCache(): void {
+  instListToken = null;
+  instListAt = 0;
+  instListCached = null;
+  instListInflightToken = null;
+  instListInflight = null;
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener(AUTH_STATE_EVENT, () => {
+    invalidateInstitutionsListCache();
+  });
+}
+
 export const institutionsApi = {
+  currentSession: async () => {
+    const res = await fetchCurrentUser(getApiBaseUrl());
+    if (!res.ok || !res.data) {
+      const err = new Error('Not authenticated') as Error & { response?: { status: number } };
+      err.response = { status: res.status };
+      throw err;
+    }
+    return { data: res.data as unknown as { institution_id: number } };
+  },
   getPresets: () => instHttp.get<InstitutionPresetCatalogItem[]>('/api/v1/institutions/presets'),
-  list: () => instHttp.get<InstitutionSummary[]>('/api/v1/institutions'),
+  list: () => {
+    const token = getAuthToken();
+    if (!token) return instHttp.get<InstitutionSummary[]>('/api/v1/institutions');
+    const now = Date.now();
+    if (instListCached && instListToken === token && now - instListAt < INST_LIST_TTL_MS) {
+      return Promise.resolve(instListCached);
+    }
+    if (instListInflight && instListInflightToken === token) {
+      return instListInflight;
+    }
+    const reqToken = token;
+    const promise = instHttp.get<InstitutionSummary[]>('/api/v1/institutions')
+      .then((res) => {
+        if (getAuthToken() === reqToken && Array.isArray(res.data)) {
+          instListToken = reqToken;
+          instListAt = Date.now();
+          instListCached = res;
+        }
+        return res;
+      })
+      .finally(() => {
+        if (instListInflight === promise) {
+          instListInflight = null;
+          instListInflightToken = null;
+        }
+      });
+    instListInflightToken = reqToken;
+    instListInflight = promise;
+    return promise;
+  },
   get: (institutionId: number) => instHttp.get<InstitutionSummary>(`/api/v1/institutions/${institutionId}`),
   listAcademicYears: (institutionId: number) =>
     instHttp.get<InstitutionAcademicPeriod[]>(`/api/v1/institutions/${institutionId}/academic-years`),
-  create: (payload: InstitutionCreatePayload) =>
-    instHttp.post<{ institution: InstitutionSummary; timegrid: Record<string, any>; constraints_seeded: number; admin_user?: Record<string, any> | null }>(
+  create: async (payload: InstitutionCreatePayload) => {
+    const res = await instHttp.post<{ institution: InstitutionSummary; timegrid: Record<string, any>; constraints_seeded: number; admin_user?: Record<string, any> | null }>(
       '/api/v1/institutions',
       payload,
-    ),
-  update: (institutionId: number, payload: InstitutionUpdatePayload) =>
-    instHttp.put<InstitutionSummary>(`/api/v1/institutions/${institutionId}`, payload),
+    );
+    invalidateInstitutionsListCache();
+    return res;
+  },
+  update: async (institutionId: number, payload: InstitutionUpdatePayload) => {
+    const res = await instHttp.put<InstitutionSummary>(`/api/v1/institutions/${institutionId}`, payload);
+    invalidateInstitutionsListCache();
+    return res;
+  },
   switchSession: async (institutionId: number) => {
+    const previous = getAuthToken();
     const res = await instHttp.post<{
       access_token: string;
       token_type: string;
@@ -437,12 +523,13 @@ export const institutionsApi = {
       institution_id: number;
       institution: InstitutionSummary;
     }>(`/api/v1/institutions/${institutionId}/switch-session`);
-    if (res.data?.access_token) {
-      setAuthToken(res.data.access_token);
+    if (!previous || previous !== getAuthToken() || !res.data?.access_token ||
+        res.data.institution_id !== institutionId || res.data.institution?.id !== institutionId) {
+      throw new Error('Session changed or the server returned a different institution. Reload before switching.');
     }
-    if (res.data?.institution) {
-      setActiveInstitutionMeta(res.data.institution);
-    }
+    invalidateInstitutionsListCache();
+    setAuthToken(res.data.access_token);
+    setActiveInstitutionMeta(res.data.institution);
     return res;
   },
   createAdminUser: (institutionId: number, payload: { email: string; password: string; role?: string }) =>
@@ -512,4 +599,69 @@ export const institutionsApi = {
       affected_faculty: number;
       affected_rooms: number;
     }>(`/api/v1/constraints/${encodeURIComponent(code)}/impact`),
+  getSectionEffectiveConfig: (institutionId: number, sectionId: number) =>
+    instHttp.get<{
+      institution_id: number;
+      section_id: number;
+      section_name: string;
+      shift_code?: string | null;
+      practical_policy: {
+        configured: boolean;
+        default_block_size: number | null;
+        max_block_size: number | null;
+        technical_ceiling: number;
+        source: string;
+      };
+    }>(`/api/v1/institutions/${institutionId}/effective-config/section/${sectionId}`),
+  getRuleCatalog: () =>
+    instHttp.get<{
+      hard_constraints: Array<{ code: string; level: string; can_disable: boolean; meaning: string; historical_alias_note?: string | null }>;
+      soft_constraints: Array<{ code: string; level: string; can_disable: boolean; meaning: string; historical_alias_note?: string | null }>;
+      policy_topics: Array<{ topic: string; generalized_mechanism: string }>;
+    }>('/api/v1/constraints/catalog'),
+  getOnboardingDraft: (institutionId: number) =>
+    instHttp.get<{ institution_id: number; draft: Record<string, unknown> }>(`/api/v1/institutions/${institutionId}/onboarding-draft`),
+  saveOnboardingDraft: (institutionId: number, draft: Record<string, unknown>) =>
+    instHttp.put<{ institution_id: number; saved: boolean; draft: Record<string, unknown> }>(`/api/v1/institutions/${institutionId}/onboarding-draft`, draft),
+  exportConfigPackage: (institutionId: number) =>
+    instHttp.get<Record<string, unknown>>(`/api/v1/institutions/${institutionId}/config-package`),
+  dryRunConfigPackage: (institutionId: number, pkg: Record<string, unknown>) =>
+    instHttp.post<{
+      institution_id: number;
+      schema_version: string;
+      dry_run: boolean;
+      quotas_ignored_for_security: boolean;
+      would_create: Record<string, number>;
+      would_skip: Record<string, number>;
+    }>(`/api/v1/institutions/${institutionId}/config-package/dry-run`, pkg),
+  importConfigPackage: (institutionId: number, pkg: Record<string, unknown>) =>
+    instHttp.post<{
+      institution_id: number;
+      schema_version: string;
+      dry_run: boolean;
+      quotas_ignored_for_security: boolean;
+      created: Record<string, number>;
+      skipped: Record<string, number>;
+    }>(`/api/v1/institutions/${institutionId}/config-package/import`, pkg),
+  getEffectiveConfig: (institutionId: number) =>
+    instHttp.get<{
+      institution_id: number;
+      calendar: { working_days: string[]; daily_periods: number; timezone: string; max_continuous_non_blocked_runs: Record<string, number> };
+      solver_capabilities: { dynamic_calendar_supported: boolean; legacy_six_day_eight_period_compatible: boolean; technical_max_practical_block_size: number };
+      entity_counts: Record<string, number>;
+      onboarding_completeness: { checks: Record<string, { mandatory: boolean; ok: boolean; conflicting_scopes?: string[]; available_count?: number; blocked_count?: number; active_count?: number }>; missing_mandatory: string[]; onboarding_draft_present?: boolean; ready_for_generation: boolean };
+      activity_definitions?: Array<Record<string, unknown>>;
+    }>(`/api/v1/institutions/${institutionId}/effective-config`),
+  getCustomActivityDefinitions: (institutionId: number) =>
+    instHttp.get<{ institution_id: number; activities: Array<Record<string, unknown>> }>(`/api/v1/institutions/${institutionId}/activity-definitions`),
+  saveCustomActivityDefinitions: (institutionId: number, activities: Array<Record<string, unknown>>) =>
+    instHttp.put<{ institution_id: number; count: number; activities: Array<Record<string, unknown>> }>(`/api/v1/institutions/${institutionId}/activity-definitions`, activities),
+  listRegulations: () =>
+    instHttp.get<AcademicRegulationItem[]>('/api/v1/configure/regulations'),
+  createRegulation: (payload: AcademicRegulationPayload) =>
+    instHttp.post<AcademicRegulationItem>('/api/v1/configure/regulations', payload),
+  updateRegulation: (regulationId: number, payload: AcademicRegulationPayload) =>
+    instHttp.put<AcademicRegulationItem>(`/api/v1/configure/regulations/${regulationId}`, payload),
+  deleteRegulation: (regulationId: number) =>
+    instHttp.delete<void>(`/api/v1/configure/regulations/${regulationId}`),
 };
