@@ -147,7 +147,7 @@ class ReActTimetableAgent:
             trace.runtime_ms = (time.monotonic() - t_start) * 1000.0
             return trace
 
-        if scoped and acceptance_context.get("unavailable_rooms"):
+        if scoped and acceptance_context is not None and acceptance_context.get("unavailable_rooms"):
             from backend.solver.repair_pipeline import RepairInputs
             repair = RepairInputs(time_slots,required_demand,acceptance_context).outage(current_schedule,available_rooms)
             if repair is not None:

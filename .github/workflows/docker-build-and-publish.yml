@@ -1,4 +1,4 @@
-name: SmartClass Docker CI/CD & Push
+name: Timetable Docker Build, Security Scan & Publish
 
 on:
   push:
@@ -11,9 +11,9 @@ on:
       - 'time_table/**'
       - 'Dockerfile*'
       - '.dockerignore'
-      - 'requirements-laya.txt'
+      - 'requirements-laya*.txt'
       - 'docker-compose*.yml'
-      - '.github/workflows/smartclass-cicd.yml'
+      - '.github/workflows/docker-build-and-publish.yml'
   pull_request:
     branches: [main, master]
     paths:
@@ -24,12 +24,12 @@ on:
       - 'time_table/**'
       - 'Dockerfile*'
       - '.dockerignore'
-      - 'requirements-laya.txt'
+      - 'requirements-laya*.txt'
       - 'docker-compose*.yml'
-      - '.github/workflows/smartclass-cicd.yml'
+      - '.github/workflows/docker-build-and-publish.yml'
 
 concurrency:
-  group: docker-build-${{ github.ref }}
+  group: timetable-docker-publish-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -40,8 +40,8 @@ env:
   DOCKERHUB_PASS: ${{ secrets['DOCKERHUB_TOKEN'] }}
 
 jobs:
-  build-scan-and-push:
-    name: Build, Scan & Push (${{ matrix.component }})
+  build-scan-and-publish:
+    name: Build, Vulnerability Scan & Publish (${{ matrix.display_name }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -54,28 +54,32 @@ jobs:
       matrix:
         include:
           - component: backend
+            display_name: Backend API
             context: ./backend
             file: ./backend/Dockerfile
-            image_name: smartclass-timetable-backend
-            dockerhub_name: smartclass-backend
+            image_name: timetable-backend
+            dockerhub_name: timetable-backend
             build_args: ""
           - component: frontend
+            display_name: Frontend Web App
             context: ./frontend
             file: ./frontend/Dockerfile
-            image_name: smartclass-timetable-frontend
-            dockerhub_name: smartclass-frontend
+            image_name: timetable-frontend
+            dockerhub_name: timetable-frontend
             build_args: ""
           - component: laya-cpu
+            display_name: Laya AI Service (CPU)
             context: .
             file: ./Dockerfile.laya.optimized
-            image_name: smartclass-timetable-laya-cpu
-            dockerhub_name: smartclass-laya-cpu
+            image_name: timetable-laya-cpu
+            dockerhub_name: timetable-laya-cpu
             build_args: |
               PYTORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
-              TORCH_PACKAGE=torch==2.5.1+cpu
+              TORCH_PACKAGE=torch==2.16.0+cpu
+              REQUIREMENTS_FILE=requirements-laya-patched.txt
 
     steps:
-      - name: Checkout code
+      - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -83,7 +87,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
-      - name: Extract metadata for ${{ matrix.component }}
+      - name: Generate container image tags and labels (${{ matrix.display_name }})
         id: meta
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
@@ -95,7 +99,7 @@ jobs:
             type=sha,format=long,prefix=
 
       # 1. Build candidate image locally BEFORE any registry push
-      - name: Build local candidate image (${{ matrix.component }})
+      - name: Build local candidate image (${{ matrix.display_name }})
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: ${{ matrix.context }}
@@ -109,7 +113,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.component }}
 
       # 2. Blocking vulnerability scan on the actual locally built candidate
-      - name: Scan candidate image with Trivy (${{ matrix.component }})
+      - name: Scan candidate image for critical and high vulnerabilities (${{ matrix.display_name }})
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: "candidate-${{ matrix.component }}:${{ github.sha }}"
@@ -120,7 +124,7 @@ jobs:
           severity: 'CRITICAL,HIGH'
 
       # 3. Only push the EXACT scanned local candidate image AFTER security scan passes (non-PR only)
-      - name: Log in to GitHub Container Registry (GHCR)
+      - name: Sign in to GitHub Container Registry
         if: github.event_name != 'pull_request'
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
@@ -128,14 +132,14 @@ jobs:
           username: ${{ github.repository_owner }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Log in to Docker Hub
+      - name: Sign in to Docker Hub (when configured)
         if: github.event_name != 'pull_request' && env.DOCKERHUB_USER != '' && env.DOCKERHUB_PASS != ''
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           username: ${{ env.DOCKERHUB_USER }}
           password: ${{ env.DOCKERHUB_PASS }}
 
-      - name: Retag and push exact scanned image (${{ matrix.component }})
+      - name: Tag and publish scanned image (${{ matrix.display_name }})
         if: github.event_name != 'pull_request'
         env:
           CANDIDATE_TAG: candidate-${{ matrix.component }}:${{ github.sha }}

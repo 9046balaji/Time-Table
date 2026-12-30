@@ -88,7 +88,7 @@ def test_10_sections_focused_testing():
 
 
 if __name__ == "__main__":
-    test_v7_baseline_parsing()
+    test_v7_baseline_parsing(pytest.MonkeyPatch())
     test_10_sections_focused_testing()
 
 @pytest.fixture(scope="module", autouse=True)

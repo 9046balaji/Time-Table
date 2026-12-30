@@ -833,9 +833,11 @@ class TwoStageCPSATSolver:
                         break
                     if mh_applicable:
                         if c["is_minors"] and not (od in mh_days and op in mh_periods):
-                            skip = True; break
+                            skip = True
+                            break
                         if not c["is_minors"] and in_minors_sec and od in mh_days and op in mh_periods:
-                            skip = True; break
+                            skip = True
+                            break
                     # A released senior reservation still constrains actual
                     # SL activities in non-target blank-morning cohorts.
                     invalid_senior_sl = (
@@ -844,18 +846,24 @@ class TwoStageCPSATSolver:
                             od, op, c["subject_code"], section_name=c["section_name"])
                     )
                     if invalid_senior_sl or ((c["is_oe"] or c["is_lib"] or (c["is_sl"] and not sl_coords)) and op == 1):
-                        skip = True; break
+                        skip = True
+                        break
                     if has_leader and op in (1, 2):
-                        skip = True; break
+                        skip = True
+                        break
                     if c["is_lib"] and lib_days is not None and lib_periods is not None:
                         if od not in lib_days or op not in lib_periods:
-                            skip = True; break
+                            skip = True
+                            break
                     if c["is_sl"] and sl_coords is not None and (od, op) not in sl_coords:
-                        skip = True; break
+                        skip = True
+                        break
                     if c["is_couns"] and c_day is not None and c_per is not None and (od != c_day or op != c_per):
-                        skip = True; break
+                        skip = True
+                        break
                     if not c["is_self_d"] and any(_fac_blocked_at(fk, so) for fk in all_fac_keys):
-                        skip = True; break
+                        skip = True
+                        break
                 if skip:
                     continue
 

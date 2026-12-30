@@ -2062,6 +2062,8 @@ class ConfigureService:
                 from app.models.campus import SectionProfile
                 await self.db.flush()
                 for obj, shift_row in pending_profiles:
+                    if shift_row is None:
+                        continue
                     self.db.add(SectionProfile(
                         institution_id=obj.institution_id,
                         section_id=int(obj.id),

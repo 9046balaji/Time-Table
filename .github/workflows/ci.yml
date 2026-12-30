@@ -1,4 +1,4 @@
-name: CI
+name: Timetable Continuous Integration (Lint, Security & Tests)
 
 on:
   push:
@@ -7,36 +7,52 @@ on:
     branches: [main, master]
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: timetable-ci-${{ github.workflow }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  workflow-and-dockerfile-lint:
-    name: Workflow & Dockerfile Security Lint
+  lint-workflows-and-dockerfiles:
+    name: Lint GitHub Workflows & Dockerfiles
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Checkout code
+      - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
-      - name: Run actionlint (Pinned Digest)
+      - name: Validate workflow syntax with actionlint
         run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(.github/workflows/*.yml .github/workflows/*.yaml)
+          [ ${#files[@]} -gt 0 ] || { echo "No workflow files found"; exit 1; }
+          docker_args=()
+          for f in "${files[@]}"; do
+            docker_args+=("/wf/$(basename "$f")")
+          done
           docker run --rm -v "${{ github.workspace }}/.github/workflows:/wf:ro" \
             rhysd/actionlint@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9 \
-            /wf/ci.yml /wf/nightly-security.yml /wf/release-verify.yml
+            "${docker_args[@]}"
 
-      - name: Run Zizmor Actions Security Audit (Pinned Digest)
+      - name: Audit workflow security with Zizmor
         run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(.github/workflows/*.yml .github/workflows/*.yaml)
+          [ ${#files[@]} -gt 0 ] || { echo "No workflow files found"; exit 1; }
+          docker_args=()
+          for f in "${files[@]}"; do
+            docker_args+=("/wf/$(basename "$f")")
+          done
           docker run --rm -v "${{ github.workspace }}/.github/workflows:/wf:ro" \
             ghcr.io/zizmorcore/zizmor@sha256:2eec97e326025cebb147a380011ff40402866275cbb9e85968a471ca592c00a3 \
-            --offline /wf/ci.yml /wf/nightly-security.yml /wf/release-verify.yml
+            --offline "${docker_args[@]}"
 
-      - name: Run Hadolint on Dockerfiles (Pinned Digest)
+      - name: Lint backend and frontend Dockerfiles with Hadolint
         run: |
           docker run --rm -v "${{ github.workspace }}/backend/Dockerfile:/Dockerfile:ro" \
             hadolint/hadolint@sha256:3c206a451cec6d486367e758645269fd7d696c5ccb6ff59d8b03b0e45268a199 \
@@ -45,37 +61,37 @@ jobs:
             hadolint/hadolint@sha256:3c206a451cec6d486367e758645269fd7d696c5ccb6ff59d8b03b0e45268a199 \
             hadolint /Dockerfile
 
-  pr-secret-and-dep-review:
-    name: Secret Scan & Dependency Review
+  secret-scan-and-lockfile-audit:
+    name: Secret Scan & Python Lockfile Vulnerability Check
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Checkout code
+      - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
-      - name: Run Gitleaks on Source Trees (Pinned Digest)
+      - name: Scan backend and frontend source trees for secrets (Gitleaks)
         run: |
           docker run --rm -v "${{ github.workspace }}:/repo:ro" \
             zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
-            dir /repo/backend --no-banner
+            dir /repo/backend --config /repo/.gitleaks.toml --no-banner --redact
           docker run --rm -v "${{ github.workspace }}:/repo:ro" \
             zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
-            dir /repo/frontend/src --no-banner
+            dir /repo/frontend/src --config /repo/.gitleaks.toml --no-banner --redact
 
-      - name: Run OSV-Scanner on backend/uv.lock (Pinned Digest)
+      - name: Scan backend/uv.lock for known vulnerabilities (OSV-Scanner)
         run: |
           docker run --rm -v "${{ github.workspace }}:/src:ro" \
             ghcr.io/google/osv-scanner@sha256:d643fe87a1690564aad3675d994a2b602b03ac8284f54ee832b2222d0c0c2612 \
             scan --lockfile=/src/backend/uv.lock
 
-  lint-and-typecheck:
-    name: Backend Lint, Typecheck & Bandit
+  backend-code-quality:
+    name: Backend Lint, Type Check & Security Analysis
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Checkout code
+      - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -87,7 +103,7 @@ jobs:
           cache: "pip"
           cache-dependency-path: "backend/requirements.txt"
 
-      - name: Cache MyPy & Ruff
+      - name: Restore Mypy and Ruff caches
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
@@ -97,42 +113,51 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-lint-
 
-      - name: Install Linting, Typing & Security Tools
+      - name: Install Ruff, Mypy & Bandit
         run: |
           python -m pip install --upgrade pip
           pip install "ruff==0.6.9" "mypy==1.11.0" "bandit==1.8.3"
 
-      - name: Run Ruff Linter
+      - name: Check backend code style and bugs (Ruff)
         run: ruff check backend/ --config ruff.toml
 
-      - name: Run Mypy Typecheck
+      - name: Check backend static types (Mypy)
         run: mypy backend/ --config-file mypy.ini
 
-      - name: Run Bandit Medium/High Security Scan
+      - name: Check backend security issues (Bandit medium/high)
         run: bandit -r backend/app backend/solver backend/parser backend/tasks -ll -ii -q
 
-  hardcoding-portability:
-    name: Tenant hardcoding and portability guards
+  multi-tenant-portability-check:
+    name: Multi-Tenant Hardcoding & Portability Check
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "24"
+
       - name: Install frontend dependencies
         working-directory: ./frontend
         run: npm ci --prefer-offline --no-audit --legacy-peer-deps
-      - name: Install hardcoding scanner
+
+      - name: Install hardcoding scanner dependencies
         run: python -m pip install --disable-pip-version-check -r requirements-quality-hardcoding.txt
-      - name: Enforce tenant portability guards
+
+      - name: Enforce multi-tenant portability guards
         run: python scripts/quality.py hardcoding
-      - name: Upload candidate inventory
+
+      - name: Upload portability scan inventory
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -141,12 +166,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  frontend-check:
-    name: Frontend Typecheck, Lint, Audit & Tests
+  frontend-quality-and-tests:
+    name: Frontend Type Check, Lint, Dependency Audit & Unit Tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Checkout code
+      - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -158,55 +183,56 @@ jobs:
           cache: "npm"
           cache-dependency-path: "frontend/package-lock.json"
 
-      - name: Install Frontend Dependencies
+      - name: Install frontend dependencies
         working-directory: ./frontend
         run: npm ci --prefer-offline --no-audit --legacy-peer-deps
 
-      - name: Audit Production Frontend Dependencies (Blocking)
+      - name: Audit production frontend dependencies (blocking)
         working-directory: ./frontend
         run: npm audit --omit=dev --audit-level=high
 
-      - name: Audit All Frontend Dependencies (Advisory)
+      - name: Audit all frontend dependencies (advisory)
         working-directory: ./frontend
         continue-on-error: true
         run: npm audit --audit-level=high
 
-      - name: TypeScript Typecheck
+      - name: Check TypeScript types
         working-directory: ./frontend
         run: npm run type-check
 
-      - name: ESLint
+      - name: Run ESLint
         working-directory: ./frontend
         run: npm run lint
 
-      - name: Oxlint
+      - name: Run Oxlint
         working-directory: ./frontend
         run: npx --no-install oxlint src
 
-      - name: Knip Dead-Code Check (Advisory)
+      - name: Check unused files and exports with Knip (advisory)
         working-directory: ./frontend
         continue-on-error: true
         run: npx --no-install knip --config knip.json
 
-      - name: Run Frontend Unit Tests
+      - name: Run frontend unit tests
         working-directory: ./frontend
         run: npm test
 
-      - name: Upload Frontend Failure Artifacts
+      - name: Upload frontend build output on failure
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: frontend-failure-artifacts
           path: |
             frontend/.next/
+          if-no-files-found: ignore
           retention-days: 7
 
-  test:
-    name: Pytest Offline Suite & Coverage
+  backend-unit-tests:
+    name: Backend Unit Tests & Code Coverage (Offline)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - name: Checkout code
+      - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -218,10 +244,10 @@ jobs:
           cache: "pip"
           cache-dependency-path: "backend/requirements.txt"
 
-      - name: Check documented environment contract
+      - name: Verify documented environment variable contract
         run: python scripts/check_environment_contract.py
 
-      - name: Cache Pytest Cache
+      - name: Restore pytest cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: backend/.pytest_cache
@@ -229,27 +255,27 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pytest-
 
-      - name: Cache Python Virtual Environment
+      - name: Restore Python virtual environment cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         id: cache-venv
         with:
           path: .venv
           key: ${{ runner.os }}-py3.11-venv-${{ hashFiles('backend/requirements.txt', 'backend/uv.lock') }}
 
-      - name: Install Dependencies
+      - name: Install backend and test dependencies
         if: steps.cache-venv.outputs.cache-hit != 'true'
         run: |
           python -m venv .venv
           .venv/bin/pip install --upgrade pip
           .venv/bin/pip install --prefer-binary pytest-timeout -r backend/requirements.txt -r backend/requirements-dev.txt
 
-      - name: Activate Virtual Environment
+      - name: Activate Python virtual environment
         run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
 
-      - name: Verify Python Dependency Consistency (pip check)
+      - name: Check Python dependency consistency (pip check)
         run: pip check
 
-      - name: Run Pytest Test Suite
+      - name: Run offline pytest suite with coverage
         env:
           DATABASE_URL: "sqlite+aiosqlite:///:memory:"
           SECRET_KEY: "test-secret-key-change-in-production-32bytes"
@@ -260,7 +286,7 @@ jobs:
           mkdir -p backend/reports
           pytest backend/tests/ --local-only -v --tb=short -m "not slow" --timeout=120 --dist=worksteal --durations=10 --cov=backend/app --cov-report=term-missing:skip-covered --junitxml=backend/reports/pytest-results.xml
 
-      - name: Upload Pytest Failure Logs & Reports
+      - name: Upload pytest reports on failure
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -268,9 +294,10 @@ jobs:
           path: |
             backend/reports/
             backend/.pytest_cache/
+          if-no-files-found: ignore
           retention-days: 7
 
-      - name: Publish Test Summary
+      - name: Publish pytest summary to workflow report
         if: always()
         run: |
           python - <<'PYEOF'
@@ -293,7 +320,7 @@ jobs:
           passed = max(0, tests - failures - errors - skipped)
 
           with open(summary_file, "a", encoding="utf-8") as f:
-              f.write("\n### Automated Pytest Execution Summary\n\n")
+              f.write("\n### Backend Unit Test Summary\n\n")
               f.write("| Metric | Result |\n| :--- | :---: |\n")
               f.write(f"| Total | {tests} |\n")
               f.write(f"| Passed | {passed} |\n")
@@ -303,8 +330,8 @@ jobs:
               f.write(f"| Runtime (s) | {time_sec:.2f} |\n")
           PYEOF
 
-  postgres-redis-integration:
-    name: PostgreSQL 16 + Redis 7 Isolation & Recovery
+  database-and-redis-integration-tests:
+    name: Backend Integration Tests (PostgreSQL 16 & Redis 7)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -331,27 +358,29 @@ jobs:
           --health-timeout=5s
           --health-retries=5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - name: Set up Python 3.11
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
           cache: "pip"
           cache-dependency-path: "backend/requirements.txt"
 
-      - name: Install Dependencies
+      - name: Install backend and test dependencies
         run: |
           python -m pip install --upgrade pip
           pip install --prefer-binary -r backend/requirements.txt -r backend/requirements-dev.txt
           pip check
 
-      - name: Verify Single Alembic Head
+      - name: Verify single Alembic migration head
         working-directory: ./backend
         run: alembic heads
 
-      - name: Run Integration & Recovery Tests (PG16 + Redis7)
+      - name: Run PostgreSQL & Redis isolation and recovery tests
         env:
           DATABASE_URL: "postgresql+asyncpg://postgres:ci_ephemeral_pg_password@127.0.0.1:5432/timetable_ci"
           REDIS_URL: "redis://127.0.0.1:6379/0"

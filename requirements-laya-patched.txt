@@ -1,6 +1,6 @@
 # Track B security-patched Laya CPU candidate dependencies.
 # Targets PyTorch >= 2.10.0 (patches CVE-2025-32434 CRITICAL & CVE-2026-24747 HIGH)
-# and Transformers >= 5.10.0 (patches CVE-2026-4372, CVE-2026-5241, CVE-2026-9856).
+# and Transformers >= 5.25.0 (patches CVE-2026-4372, CVE-2026-5241, CVE-2026-9856, CVE-2026-145808).
 # Evaluated purely in isolated time_table-laya:cpu-patched-candidate (no live changes).
 fastapi>=0.115.0
 uvicorn>=0.34.0
@@ -9,5 +9,5 @@ pydantic>=2.10.0
 safetensors>=0.4.5
 huggingface_hub>=0.27.0
 numpy>=1.26.0
-transformers>=5.10.0
+transformers>=5.25.0
 laya==0.3.20

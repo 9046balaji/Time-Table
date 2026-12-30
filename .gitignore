@@ -89,6 +89,11 @@ scripts/*
 !scripts/tests/
 !scripts/tests/test_hardcoding_audit.py
 !scripts/tests/hardcoding-audit.test.cjs
+!scripts/check_environment_contract.py
+!scripts/check_openapi_compat.py
+!scripts/check_saas_completion.py
+!scripts/timetable_p00_register.py
+!scripts/generate_unified_release_evidence_report.py
 verification_artifacts
 # Node / Next.js
 frontend/node_modules/

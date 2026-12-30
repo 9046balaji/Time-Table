@@ -1132,7 +1132,7 @@ class GenericWorkbookEvidenceService:
                         await db.flush()
                         await _auto_bind_section_shift_profile(
                             db, institution_id, int(obj.id), int(ay.id),
-                            explicit_shift_code=str(_val(payload, "shift_code") or "").strip() or None,
+                            explicit_shift_code=str(_extract_val(payload, "shift_code") or "").strip() or None,
                         )
                         created_count += 1
                     elif existing.name == name and int(existing.strength) == strength:

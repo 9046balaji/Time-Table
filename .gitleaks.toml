@@ -1,0 +1,50 @@
+title = "Timetable Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Ignore local caches, build outputs, and test logs"
+paths = [
+  '''(^|/)\.ruff_cache(/|$)''',
+  '''(^|/)__pycache__(/|$)''',
+  '''(^|/)logs(/|$)''',
+  '''\.pyc$''',
+]
+
+[[allowlists]]
+description = "Non-secret schema/key constant in wizard_generation_provenance.py"
+condition = "AND"
+paths = ['''backend/app/services/wizard_generation_provenance\.py$''']
+regexTarget = "line"
+regexes = ['''GENERATION_PROVENANCE_KEY\s*=\s*"generation_provenance_v1"''']
+
+[[allowlists]]
+description = "Non-secret domain-pruning reason label in csat_solver.py"
+condition = "AND"
+paths = ['''backend/solver/csat_solver\.py$''']
+regexTarget = "line"
+regexes = ['''p08_domains\.exclude_slot\(p08_component_key,\s*"leadership_faculty_period_1_2_ban"''']
+
+[[allowlists]]
+description = "Synthetic non-secret fixtures in automated tests (idempotency keys, preset keys, redacted log samples, invalid JWTs)"
+condition = "AND"
+paths = [
+  '''backend/tests/test_devsecops_upload_and_redaction\.py$''',
+  '''backend/tests/test_institution_onboarding_e2e\.py$''',
+  '''backend/tests/test_p06_solve_job_lifecycle\.py$''',
+  '''backend/tests/test_p18_operational_recovery\.py$''',
+  '''backend/tests/test_phase3_dynamic_timegrid_and_hierarchy\.py$''',
+  '''backend/tests/test_phase0_security\.py$''',
+  '''backend/tests/test_pytest_environment_router\.py$''',
+  '''frontend/src/components/onboarding/__tests__/InstitutionOnboardingWizard\.test\.tsx$''',
+]
+regexTarget = "line"
+regexes = [
+  '''"token":"cal_tok_12345"''',
+  '''preset_key"?[:=]\s*"INTERNATIONAL_5X7_MWFX?"''',
+  '''key:\s*'INTERNATIONAL_5X7_MWF',''',
+  '''idempotency_key\s*==?\s*"(?:p06|p18)-[a-z0-9-]+"''',
+  '''tampered_token\s*=\s*"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.eyJzdWIiOiJhZG1pbiJ9\.invalidsignature"''',
+  '''"TIMETABLE_P08_RETAINED_OWNERSHIP_TOKEN":\s*"0123456789abcdef0123456789abcdef"''',
+]
