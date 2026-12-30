@@ -279,7 +279,7 @@ jobs:
         env:
           DATABASE_URL: "sqlite+aiosqlite:///:memory:"
           SECRET_KEY: "test-secret-key-change-in-production-32bytes"
-          WHATSAPP_GATEWAY_MODE: "waha"
+          WHATSAPP_GATEWAY_MODE: "console"
           WAHA_WEBHOOK_HMAC_KEY: "test-waha-webhook-secret"
           PYTHONUNBUFFERED: "1"
         run: |

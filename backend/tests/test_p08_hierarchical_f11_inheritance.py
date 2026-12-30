@@ -178,10 +178,13 @@ def test_validator_metrics_separate_overlap_pairs_from_physical_clashes(monkeypa
         physical_room_clashes=0,
         faculty_clashes=0,
         student_clashes=0,
+        candidate_coordinate_unevaluated_items=0,
+        custom_rule_unevaluated_items=0,
+        is_valid=True,
     )
     monkeypatch.setattr("backend.app.services.multi_agent_scheduler.ConflictChecker.detect", lambda self, slots: report)
 
-    vote = ValidatorAgent.cast_vote([])
+    vote = ValidatorAgent.cast_vote([{"section": "S1", "day": "MON", "period": 1}])
     assert vote.vote == "APPROVE"
     assert vote.metrics["room_overlap_pairs"] == 30
     assert vote.metrics["physical_room_clashes"] == 0

@@ -55,8 +55,7 @@ def test_logging_redacts_query_keys_and_goog_api_key_header():
 
 @pytest.mark.asyncio
 async def test_gemini_service_uses_header_not_url_query_key():
-    svc = GeminiSystem2Service()
-    svc.api_key = "TEST_FAKE_KEY_FOR_HEADER_CHECK"
+    svc = GeminiSystem2Service(api_key="TEST_FAKE_KEY_FOR_HEADER_CHECK")
     captured = {}
 
     class _FakeResp:

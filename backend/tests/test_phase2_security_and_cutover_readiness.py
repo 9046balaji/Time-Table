@@ -151,6 +151,8 @@ async def test_websocket_single_use_ticket_and_raw_query_token_rejected(async_db
 
 @pytest.mark.asyncio
 async def test_cutover_readiness_evaluates_go_and_no_go_states(async_db_session: AsyncSession, monkeypatch):
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "SECRET_KEY", "a" * 32 + "9f8e7d6c5b4a3210")
     monkeypatch.setattr("app.core.redis_cache.RedisCacheManager.get_client", classmethod(lambda cls: _FakeRedis()))
 
     go_report = await CutoverReadinessService.evaluate(
