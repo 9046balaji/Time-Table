@@ -1,0 +1,184 @@
+%% Auto-generated from backend.app.models.base.Base.metadata
+%% Full schema: 78 tables (77 tenant-scoped with institution_id), 342 foreign keys
+erDiagram
+    institutions {
+        string name
+        int id PK
+    }
+    campuses {
+        int institution_id FK
+        string code
+        string name
+        int id PK
+    }
+    departments {
+        int institution_id FK
+        string code
+        text name
+        int head_faculty_id FK
+        int id PK
+    }
+    programs {
+        int institution_id FK
+        int dept_id FK
+        string code
+        string name
+        int id PK
+    }
+    academic_years {
+        int institution_id FK
+        int id PK
+    }
+    branches {
+        int institution_id FK
+        int dept_id FK
+        string code
+        text name
+        int id PK
+    }
+    sections {
+        int institution_id FK
+        int branch_id FK
+        string name
+        int academic_year_id FK
+        int anchor_room_id FK
+        int id PK
+    }
+    subjects {
+        int institution_id FK
+        int dept_id FK
+        string code
+        int id PK
+    }
+    section_subjects {
+        int institution_id FK
+        int section_id FK
+        int subject_id FK
+        int lecture_faculty_id FK
+        int tutorial_faculty_id FK
+        int lab_lead_faculty_id FK
+        int id PK
+    }
+    faculty {
+        int institution_id FK
+        int dept_id FK
+        text name
+        string email
+        int id PK
+    }
+    rooms {
+        int institution_id FK
+        int dept_id FK
+        string code
+        int id PK
+    }
+    time_slots {
+        int institution_id FK
+        int academic_year_id FK
+        int shift_profile_id FK
+        string day
+        int period
+        int id PK
+    }
+    timetable_versions {
+        int institution_id FK
+        int academic_year_id FK
+        int solver_run_id FK
+        int id PK
+    }
+    timetable_entries {
+        int institution_id FK
+        int timetable_version_id FK
+        int section_id FK
+        int subject_id FK
+        int source_section_subject_id FK
+        int room_id FK
+        int time_slot_id FK
+        int id PK
+    }
+    timetable_entry_faculty {
+        int institution_id FK
+        int timetable_entry_id FK
+        int faculty_id FK
+        int id PK
+    }
+    users {
+        int institution_id FK
+        int dept_id FK
+        string email
+        string role
+        int id PK
+    }
+    solve_jobs {
+        string id PK
+        int institution_id FK
+        string status
+        int solver_run_id FK
+        int committed_version_id FK
+    }
+    solver_runs {
+        int institution_id FK
+        string status
+        int id PK
+    }
+    self_service_submissions {
+        int institution_id FK
+        string status
+        int id PK
+    }
+    substitute_offers {
+        int institution_id FK
+        int version_id FK
+        int timetable_entry_id FK
+        int session_id FK
+        int original_faculty_id FK
+        int candidate_faculty_id FK
+        int parent_offer_id FK
+        string status
+        int id PK
+    }
+    audit_logs {
+        int institution_id FK
+        int id PK
+    }
+    institutions ||--o{ campuses : "institution_id"
+    institutions ||--o{ departments : "institution_id"
+    faculty ||--o{ departments : "head_faculty_id"
+    faculty ||--o{ departments : "institution_id"
+    departments ||--o{ programs : "dept_id"
+    institutions ||--o{ academic_years : "institution_id"
+    departments ||--o{ branches : "dept_id"
+    branches ||--o{ sections : "branch_id"
+    academic_years ||--o{ sections : "academic_year_id"
+    rooms ||--o{ sections : "anchor_room_id"
+    departments ||--o{ subjects : "dept_id"
+    sections ||--o{ section_subjects : "section_id"
+    faculty ||--o{ section_subjects : "lecture_faculty_id"
+    faculty ||--o{ section_subjects : "lab_lead_faculty_id"
+    subjects ||--o{ section_subjects : "subject_id"
+    faculty ||--o{ section_subjects : "tutorial_faculty_id"
+    departments ||--o{ faculty : "dept_id"
+    departments ||--o{ rooms : "dept_id"
+    academic_years ||--o{ time_slots : "academic_year_id"
+    solver_runs ||--o{ timetable_versions : "solver_run_id"
+    academic_years ||--o{ timetable_versions : "academic_year_id"
+    academic_years ||--o{ timetable_versions : "institution_id"
+    solver_runs ||--o{ timetable_versions : "institution_id"
+    institutions ||--o{ timetable_versions : "institution_id"
+    rooms ||--o{ timetable_entries : "room_id"
+    section_subjects ||--o{ timetable_entries : "source_section_subject_id"
+    subjects ||--o{ timetable_entries : "subject_id"
+    sections ||--o{ timetable_entries : "section_id"
+    time_slots ||--o{ timetable_entries : "time_slot_id"
+    timetable_versions ||--o{ timetable_entries : "timetable_version_id"
+    timetable_entries ||--o{ timetable_entry_faculty : "timetable_entry_id"
+    faculty ||--o{ timetable_entry_faculty : "faculty_id"
+    departments ||--o{ users : "dept_id"
+    institutions ||--o{ users : "institution_id"
+    departments ||--o{ users : "institution_id"
+    timetable_versions ||--o{ solve_jobs : "committed_version_id"
+    solver_runs ||--o{ solve_jobs : "solver_run_id"
+    faculty ||--o{ substitute_offers : "candidate_faculty_id"
+    timetable_versions ||--o{ substitute_offers : "version_id"
+    timetable_entries ||--o{ substitute_offers : "timetable_entry_id"
+    faculty ||--o{ substitute_offers : "original_faculty_id"

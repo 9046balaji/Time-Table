@@ -1,0 +1,19 @@
+flowchart LR
+    UP["Workbook Upload (.xlsx)<br/>/api/v1/import/excel"] --> SEC["OOXML Security Guard<br/>workbook_security.py<br/>• validate_xlsx_bytes / file<br/>• _assert_safe_member_name<br/>• ZIP-bomb & encryption checks"]
+    SEC -->|pass| PARSE["Parser & Normalizer<br/>backend/parser/<br/>excel_parser.py · normalizer.py"]
+    SEC -->|reject| ERR["400 Bad Request<br/>RFC 7807 Error"]
+
+    PARSE --> LOCK["Self-Service Lock Check<br/>SelfServiceService.ensure_not_locked<br/>(for_update=True)"]
+    LOCK --> RECON["Source Reconciliation<br/>generic_workbook_evidence_service.py<br/>Accepted / Rejected / Persisted"]
+    RECON --> REV["Tenant-Scoped Draft Storage<br/>institution_source_revisions<br/>college_workbook_import_batches"]
+    REV --> AUDIT["Audit Log & Preflight<br/>p03_master_data_preflight.py<br/>(no silent overwrites)"]
+
+    classDef sec fill:#fef3c7,stroke:#d97706,color:#78350f
+    classDef err fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+    classDef core fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e
+    classDef safe fill:#dcfce7,stroke:#16a34a,color:#14532d
+
+    class SEC,LOCK sec
+    class ERR err
+    class UP,PARSE,RECON core
+    class REV,AUDIT safe

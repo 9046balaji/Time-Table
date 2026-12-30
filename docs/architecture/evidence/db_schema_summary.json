@@ -1,0 +1,1038 @@
+{
+  "source": "backend.app.models.base.Base.metadata",
+  "total_tables": 78,
+  "tenant_scoped_tables": 77,
+  "non_tenant_tables": [
+    "institutions"
+  ],
+  "total_foreign_keys": 342,
+  "core_erd_tables": [
+    "institutions",
+    "campuses",
+    "departments",
+    "programs",
+    "academic_years",
+    "branches",
+    "sections",
+    "subjects",
+    "section_subjects",
+    "faculty",
+    "rooms",
+    "time_slots",
+    "timetable_versions",
+    "timetable_entries",
+    "timetable_entry_faculty",
+    "users",
+    "solve_jobs",
+    "solver_runs",
+    "self_service_submissions",
+    "substitute_offers",
+    "audit_logs"
+  ],
+  "tables": {
+    "academic_policy_events": {
+      "columns": 14,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "academic_policy_versions.id",
+        "academic_policy_versions.institution_id",
+        "institutions.id"
+      ]
+    },
+    "academic_policy_versions": {
+      "columns": 20,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "academic_policy_versions.id",
+        "academic_policy_versions.institution_id",
+        "academic_years.id",
+        "academic_years.institution_id",
+        "institutions.id"
+      ]
+    },
+    "academic_regulations": {
+      "columns": 12,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id",
+        "programs.id",
+        "programs.institution_id"
+      ]
+    },
+    "academic_years": {
+      "columns": 10,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id"
+      ]
+    },
+    "agent_actions": {
+      "columns": 10,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "agent_sessions.id",
+        "agent_sessions.institution_id",
+        "institutions.id"
+      ]
+    },
+    "agent_decisions": {
+      "columns": 11,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "agent_sessions.id",
+        "agent_sessions.institution_id",
+        "institutions.id"
+      ]
+    },
+    "agent_events": {
+      "columns": 13,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "agent_sessions.id",
+        "agent_sessions.institution_id",
+        "institutions.id"
+      ]
+    },
+    "agent_runs": {
+      "columns": 10,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "agent_sessions.id",
+        "agent_sessions.institution_id",
+        "institutions.id"
+      ]
+    },
+    "agent_sessions": {
+      "columns": 17,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id"
+      ]
+    },
+    "agent_workflow_candidate_snapshots": {
+      "columns": 13,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "agent_sessions.id",
+        "agent_sessions.institution_id",
+        "institutions.id",
+        "timetable_versions.id",
+        "timetable_versions.institution_id"
+      ]
+    },
+    "agent_workflow_checkpoints": {
+      "columns": 17,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "agent_sessions.id",
+        "agent_sessions.institution_id",
+        "agent_workflow_candidate_snapshots.id",
+        "agent_workflow_candidate_snapshots.institution_id",
+        "institutions.id",
+        "timetable_versions.id",
+        "timetable_versions.institution_id"
+      ]
+    },
+    "agent_workflow_events": {
+      "columns": 20,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "agent_sessions.id",
+        "agent_sessions.institution_id",
+        "agent_workflow_candidate_snapshots.id",
+        "agent_workflow_candidate_snapshots.institution_id",
+        "agent_workflow_checkpoints.institution_id",
+        "agent_workflow_checkpoints.workflow_id",
+        "institutions.id",
+        "timetable_versions.id",
+        "timetable_versions.institution_id"
+      ]
+    },
+    "analytics_audit_runs": {
+      "columns": 17,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id",
+        "timetable_versions.id",
+        "timetable_versions.institution_id"
+      ]
+    },
+    "analytics_report_deliveries": {
+      "columns": 18,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "analytics_audit_runs.id",
+        "analytics_audit_runs.institution_id",
+        "analytics_report_schedules.id",
+        "analytics_report_schedules.institution_id",
+        "institutions.id",
+        "notification_dispatches.id",
+        "notification_dispatches.institution_id",
+        "timetable_versions.id",
+        "timetable_versions.institution_id"
+      ]
+    },
+    "analytics_report_schedules": {
+      "columns": 22,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id",
+        "timetable_versions.id",
+        "timetable_versions.institution_id"
+      ]
+    },
+    "approval_requests": {
+      "columns": 11,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "agent_sessions.id",
+        "agent_sessions.institution_id",
+        "institutions.id"
+      ]
+    },
+    "audit_logs": {
+      "columns": 11,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id"
+      ]
+    },
+    "block_transit_costs": {
+      "columns": 8,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id"
+      ]
+    },
+    "branches": {
+      "columns": 7,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "departments.id",
+        "departments.institution_id",
+        "institutions.id"
+      ]
+    },
+    "buildings": {
+      "columns": 9,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "campuses.id",
+        "campuses.institution_id",
+        "institutions.id"
+      ]
+    },
+    "calendar_event_series": {
+      "columns": 21,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "calendar_publication_approvals.id",
+        "calendar_publication_approvals.institution_id",
+        "institutions.id",
+        "timetable_versions.id",
+        "timetable_versions.institution_id"
+      ]
+    },
+    "calendar_exception_outbox": {
+      "columns": 13,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "calendar_occurrence_mutations.id",
+        "calendar_occurrence_mutations.institution_id",
+        "institutions.id"
+      ]
+    },
+    "calendar_occurrence_mutations": {
+      "columns": 26,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "calendar_event_series.id",
+        "calendar_event_series.institution_id",
+        "institutions.id"
+      ]
+    },
+    "calendar_publication_approvals": {
+      "columns": 10,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id",
+        "timetable_versions.id",
+        "timetable_versions.institution_id"
+      ]
+    },
+    "calendar_shifts": {
+      "columns": 13,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "academic_years.id",
+        "academic_years.institution_id",
+        "institutions.id"
+      ]
+    },
+    "campuses": {
+      "columns": 10,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id"
+      ]
+    },
+    "clash_reports": {
+      "columns": 14,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id",
+        "rooms.id",
+        "rooms.institution_id",
+        "sections.id",
+        "sections.institution_id",
+        "timetable_versions.id",
+        "timetable_versions.institution_id"
+      ]
+    },
+    "college_source_component_demand": {
+      "columns": 16,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "college_workbook_import_batches.id",
+        "college_workbook_import_batches.institution_id",
+        "college_workbook_import_records.id",
+        "college_workbook_import_records.institution_id",
+        "institutions.id",
+        "sections.id",
+        "sections.institution_id",
+        "subjects.id",
+        "subjects.institution_id"
+      ]
+    },
+    "college_source_observed_demand": {
+      "columns": 19,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "college_workbook_import_batches.id",
+        "college_workbook_import_batches.institution_id",
+        "college_workbook_import_records.id",
+        "college_workbook_import_records.institution_id",
+        "institutions.id",
+        "sections.id",
+        "sections.institution_id",
+        "subjects.id",
+        "subjects.institution_id"
+      ]
+    },
+    "college_workbook_import_batches": {
+      "columns": 11,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id"
+      ]
+    },
+    "college_workbook_import_records": {
+      "columns": 12,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "college_workbook_import_batches.id",
+        "college_workbook_import_batches.institution_id",
+        "institutions.id"
+      ]
+    },
+    "combined_cohorts": {
+      "columns": 14,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id",
+        "rooms.id",
+        "rooms.institution_id",
+        "sections.id",
+        "sections.institution_id"
+      ]
+    },
+    "constraint_definitions": {
+      "columns": 15,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id"
+      ]
+    },
+    "departments": {
+      "columns": 8,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "faculty.id",
+        "faculty.institution_id",
+        "institutions.id"
+      ]
+    },
+    "elective_basket_subjects": {
+      "columns": 6,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "elective_baskets.id",
+        "elective_baskets.institution_id",
+        "institutions.id",
+        "subjects.id",
+        "subjects.institution_id"
+      ]
+    },
+    "elective_baskets": {
+      "columns": 10,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "academic_years.id",
+        "academic_years.institution_id",
+        "institutions.id"
+      ]
+    },
+    "export_profile_sections": {
+      "columns": 6,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "export_profiles.id",
+        "export_profiles.institution_id",
+        "institutions.id",
+        "sections.id",
+        "sections.institution_id"
+      ]
+    },
+    "export_profiles": {
+      "columns": 9,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id"
+      ]
+    },
+    "faculty": {
+      "columns": 20,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "departments.id",
+        "departments.institution_id",
+        "institutions.id"
+      ]
+    },
+    "faculty_subject_competencies": {
+      "columns": 8,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "faculty.id",
+        "faculty.institution_id",
+        "institutions.id",
+        "subjects.id",
+        "subjects.institution_id"
+      ]
+    },
+    "institution_constraint_config": {
+      "columns": 8,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "constraint_definitions.code",
+        "constraint_definitions.institution_id",
+        "institutions.id"
+      ]
+    },
+    "institution_period_config": {
+      "columns": 16,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "academic_years.id",
+        "academic_years.institution_id",
+        "calendar_shifts.id",
+        "calendar_shifts.institution_id",
+        "institutions.id"
+      ]
+    },
+    "institution_source_revisions": {
+      "columns": 3,
+      "primary_key": [
+        "institution_id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": []
+    },
+    "institutional_mandatory_sessions": {
+      "columns": 12,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id"
+      ]
+    },
+    "institutional_slot_locks": {
+      "columns": 10,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id"
+      ]
+    },
+    "institutions": {
+      "columns": 17,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": false,
+      "foreign_keys": []
+    },
+    "multi_faculty_assignments": {
+      "columns": 8,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "faculty.id",
+        "faculty.institution_id",
+        "institutions.id",
+        "section_subjects.id",
+        "section_subjects.institution_id"
+      ]
+    },
+    "notification_dispatches": {
+      "columns": 14,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id",
+        "timetable_versions.id",
+        "timetable_versions.institution_id"
+      ]
+    },
+    "notification_recipients": {
+      "columns": 14,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id",
+        "notification_dispatches.id",
+        "notification_dispatches.institution_id"
+      ]
+    },
+    "programs": {
+      "columns": 10,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "departments.id",
+        "departments.institution_id",
+        "institutions.id"
+      ]
+    },
+    "resource_manager_assignments": {
+      "columns": 7,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id",
+        "rooms.id",
+        "rooms.institution_id"
+      ]
+    },
+    "room_profiles": {
+      "columns": 10,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "buildings.id",
+        "buildings.institution_id",
+        "campuses.id",
+        "campuses.institution_id",
+        "institutions.id",
+        "rooms.id",
+        "rooms.institution_id"
+      ]
+    },
+    "rooms": {
+      "columns": 13,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "departments.id",
+        "departments.institution_id",
+        "institutions.id"
+      ]
+    },
+    "section_batches": {
+      "columns": 7,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id",
+        "sections.id",
+        "sections.institution_id"
+      ]
+    },
+    "section_profiles": {
+      "columns": 10,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "academic_regulations.id",
+        "academic_regulations.institution_id",
+        "calendar_shifts.id",
+        "calendar_shifts.institution_id",
+        "campuses.id",
+        "campuses.institution_id",
+        "institutions.id",
+        "programs.id",
+        "programs.institution_id",
+        "sections.id",
+        "sections.institution_id"
+      ]
+    },
+    "section_subjects": {
+      "columns": 14,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "faculty.id",
+        "faculty.institution_id",
+        "institutions.id",
+        "sections.id",
+        "sections.institution_id",
+        "subjects.id",
+        "subjects.institution_id"
+      ]
+    },
+    "sections": {
+      "columns": 14,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "academic_years.id",
+        "academic_years.institution_id",
+        "branches.id",
+        "branches.institution_id",
+        "institutions.id",
+        "rooms.id",
+        "rooms.institution_id"
+      ]
+    },
+    "self_service_submissions": {
+      "columns": 19,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id"
+      ]
+    },
+    "solve_job_events": {
+      "columns": 8,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "solve_jobs.id",
+        "solve_jobs.institution_id"
+      ]
+    },
+    "solve_jobs": {
+      "columns": 31,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id",
+        "solver_runs.id",
+        "solver_runs.institution_id",
+        "timetable_versions.id",
+        "timetable_versions.institution_id"
+      ]
+    },
+    "solver_execution_telemetry": {
+      "columns": 15,
+      "primary_key": [
+        "institution_id",
+        "execution_id",
+        "attempt",
+        "path"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id"
+      ]
+    },
+    "solver_runs": {
+      "columns": 19,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id"
+      ]
+    },
+    "subject_profiles": {
+      "columns": 8,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id",
+        "subjects.id",
+        "subjects.institution_id"
+      ]
+    },
+    "subjects": {
+      "columns": 15,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "departments.id",
+        "departments.institution_id",
+        "institutions.id"
+      ]
+    },
+    "substitute_offer_outbox": {
+      "columns": 16,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id",
+        "substitute_offers.id",
+        "substitute_offers.institution_id"
+      ]
+    },
+    "substitute_offers": {
+      "columns": 30,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "agent_sessions.id",
+        "agent_sessions.institution_id",
+        "faculty.id",
+        "faculty.institution_id",
+        "institutions.id",
+        "substitute_offers.id",
+        "substitute_offers.institution_id",
+        "timetable_entries.id",
+        "timetable_versions.id",
+        "timetable_versions.institution_id"
+      ]
+    },
+    "system_setting_revisions": {
+      "columns": 13,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id"
+      ]
+    },
+    "system_settings": {
+      "columns": 6,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id"
+      ]
+    },
+    "time_slots": {
+      "columns": 14,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "academic_years.id",
+        "academic_years.institution_id",
+        "calendar_shifts.id",
+        "calendar_shifts.institution_id",
+        "institutions.id"
+      ]
+    },
+    "timetable_change_sets": {
+      "columns": 11,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id",
+        "notification_dispatches.id",
+        "notification_dispatches.institution_id",
+        "timetable_versions.id",
+        "timetable_versions.institution_id"
+      ]
+    },
+    "timetable_entries": {
+      "columns": 17,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id",
+        "rooms.id",
+        "rooms.institution_id",
+        "section_subjects.id",
+        "sections.id",
+        "sections.institution_id",
+        "subjects.id",
+        "subjects.institution_id",
+        "time_slots.id",
+        "time_slots.institution_id",
+        "timetable_versions.id",
+        "timetable_versions.institution_id"
+      ]
+    },
+    "timetable_entries_backup": {
+      "columns": 17,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id",
+        "rooms.id",
+        "rooms.institution_id",
+        "sections.id",
+        "sections.institution_id",
+        "subjects.id",
+        "subjects.institution_id",
+        "time_slots.id",
+        "time_slots.institution_id",
+        "timetable_versions_backup.id",
+        "timetable_versions_backup.institution_id"
+      ]
+    },
+    "timetable_entry_faculty": {
+      "columns": 7,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "faculty.id",
+        "faculty.institution_id",
+        "institutions.id",
+        "timetable_entries.id",
+        "timetable_entries.institution_id"
+      ]
+    },
+    "timetable_versions": {
+      "columns": 16,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "academic_years.id",
+        "academic_years.institution_id",
+        "institutions.id",
+        "solver_runs.id",
+        "solver_runs.institution_id"
+      ]
+    },
+    "timetable_versions_backup": {
+      "columns": 18,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "academic_years.id",
+        "academic_years.institution_id",
+        "institutions.id"
+      ]
+    },
+    "users": {
+      "columns": 13,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "departments.id",
+        "departments.institution_id",
+        "institutions.id"
+      ]
+    },
+    "venue_staff_assignments": {
+      "columns": 11,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id"
+      ]
+    },
+    "what_if_scenario_evidence": {
+      "columns": 11,
+      "primary_key": [
+        "id"
+      ],
+      "tenant_scoped": true,
+      "foreign_keys": [
+        "institutions.id",
+        "solve_jobs.id",
+        "solve_jobs.institution_id",
+        "timetable_versions.id",
+        "timetable_versions.institution_id"
+      ]
+    }
+  }
+}

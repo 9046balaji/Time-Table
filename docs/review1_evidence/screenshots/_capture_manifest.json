@@ -1,0 +1,45 @@
+{
+  "captured_at": "2026-12-27T16:15:19.868Z",
+  "base_url": "http://vfstr_nginx",
+  "viewport": "1440x900",
+  "screenshots": [
+    {
+      "name": "Dashboard Overview",
+      "file": "01_dashboard_overview.png",
+      "url": "http://vfstr_nginx/?version_id=261",
+      "bytes": 219676
+    },
+    {
+      "name": "Weekly Section Timetable",
+      "file": "02_section_weekly_timetable.png",
+      "url": "http://vfstr_nginx/schedule?section=I+BS%28DS%29&version_id=258&faculty_id=441",
+      "bytes": 243745
+    },
+    {
+      "name": "Scheduling Configuration & Generation Wizard",
+      "file": "05_generation_wizard.png",
+      "url": "http://vfstr_nginx/ai-scheduler?vid=258&version_id=258&academic_year=PERIOD%3A1",
+      "bytes": 236298
+    },
+    {
+      "name": "Rules & Constraints Validation Summary",
+      "file": "06_constraints_validation.png",
+      "url": "http://vfstr_nginx/constraints",
+      "bytes": 225946
+    },
+    {
+      "name": "Dynamic Repair & Incident Drills Studio",
+      "file": "07_dynamic_repair_studio.png",
+      "url": "http://vfstr_nginx/agent?tab=simulation&version_id=258",
+      "bytes": 262911
+    },
+    {
+      "name": "Analytics & Resource Utilization Observatory",
+      "file": "08_analytics_observatory.png",
+      "url": "http://vfstr_nginx/analytics?version_id=258",
+      "bytes": 397753
+    }
+  ],
+  "page_errors": [],
+  "http_4xx_5xx": []
+}

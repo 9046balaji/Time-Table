@@ -1,0 +1,96 @@
+@startuml
+title <size:24>System Context View: Smart Timetable Management Platform</size>\n<size:24>C4 Level 1 — System Context for Smart Timetable Management SaaS</size>
+
+set separator none
+left to right direction
+skinparam ranksep 20
+skinparam nodesep 5
+hide stereotype
+
+<style>
+  root {
+    BackgroundColor: #ffffff;
+    FontColor: #444444;
+  }
+  // Element,Person
+  .Element-RWxlbWVudCxQZXJzb24= {
+    BackgroundColor: #1e3a5f;
+    LineColor: #152842;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 22;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+    MaximumWidth: 450;
+  }
+  // Element,Software System
+  .Element-RWxlbWVudCxTb2Z0d2FyZSBTeXN0ZW0= {
+    BackgroundColor: #0f766e;
+    LineColor: #0a524d;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 22;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+    MaximumWidth: 450;
+  }
+  // Element,Software System,External
+  .Element-RWxlbWVudCxTb2Z0d2FyZSBTeXN0ZW0sRXh0ZXJuYWw= {
+    BackgroundColor: #475569;
+    LineColor: #313b49;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 22;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+    MaximumWidth: 450;
+  }
+  // Element,Software System,External,Optional
+  .Element-RWxlbWVudCxTb2Z0d2FyZSBTeXN0ZW0sRXh0ZXJuYWwsT3B0aW9uYWw= {
+    BackgroundColor: #475569;
+    LineColor: #313b49;
+    LineStyle: 10-10;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 22;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+    MaximumWidth: 450;
+  }
+  // Relationship
+  .Relationship-UmVsYXRpb25zaGlw {
+    LineThickness: 2;
+    LineStyle: 10-10;
+    LineColor: #444444;
+    FontColor: #444444;
+    FontSize: 24;
+    MaximumWidth: 200;
+  }
+</style>
+
+person "==Institution Admin\n<size:15>[Person]</size>\n\nManages institution onboarding, master data, academic policies, RBAC, and publication." <<Element-RWxlbWVudCxQZXJzb24=>> as InstitutionAdmin
+rectangle "==Smart Timetable Management Platform\n<size:15>[Software System]</size>\n\nConfigurable multi-institution SaaS timetable generation, validation, approval, publishing, and export platform." <<Element-RWxlbWVudCxTb2Z0d2FyZSBTeXN0ZW0=>> as SmartTimetableManagementPlatform
+person "==Dept Coordinator\n<size:15>[Person]</size>\n\nImports workbooks, configures assignments, triggers solves, and reviews clashes." <<Element-RWxlbWVudCxQZXJzb24=>> as DeptCoordinator
+person "==Faculty Member\n<size:15>[Person]</size>\n\nViews schedules, submits self-service availability, and responds to substitute offers." <<Element-RWxlbWVudCxQZXJzb24=>> as FacultyMember
+person "==Student\n<size:15>[Person]</size>\n\nViews published section timetables and subscribes to signed iCal feeds." <<Element-RWxlbWVudCxQZXJzb24=>> as Student
+person "==Resource Manager\n<size:15>[Person]</size>\n\nManages explicitly assigned physical rooms and lab equipment." <<Element-RWxlbWVudCxQZXJzb24=>> as ResourceManager
+rectangle "==WhatsApp Gateway (WAHA)\n<size:15>[Software System]</size>\n\nSelf-hosted NOWEB WhatsApp REST API gateway (docker-compose service: whatsapp_gateway) for substitute offers and webhook callbacks." <<Element-RWxlbWVudCxTb2Z0d2FyZSBTeXN0ZW0sRXh0ZXJuYWw=>> as WhatsAppGatewayWAHA
+rectangle "==Gemini / LLM API (Optional)\n<size:15>[Software System]</size>\n\nOptional System 2 reasoning via backend/app/services/gemini_service.py; disabled by default offline." <<Element-RWxlbWVudCxTb2Z0d2FyZSBTeXN0ZW0sRXh0ZXJuYWwsT3B0aW9uYWw=>> as GeminiLLMAPIOptional
+rectangle "==SmartClass IoT Telemetry\n<size:15>[Software System]</size>\n\nExternal classroom camera / sensor telemetry ingested via /api/v1/telemetry." <<Element-RWxlbWVudCxTb2Z0d2FyZSBTeXN0ZW0sRXh0ZXJuYWw=>> as SmartClassIoTTelemetry
+rectangle "==Calendar Clients\n<size:15>[Software System]</size>\n\nGoogle Calendar, Outlook, and Apple Calendar consuming HMAC-signed .ics feeds." <<Element-RWxlbWVudCxTb2Z0d2FyZSBTeXN0ZW0sRXh0ZXJuYWw=>> as CalendarClients
+
+InstitutionAdmin --> SmartTimetableManagementPlatform <<Relationship-UmVsYXRpb25zaGlw>> : "Configures institution, policies, users, publishes timetables\n<size:16>[HTTPS/HTTP]</size>"
+DeptCoordinator --> SmartTimetableManagementPlatform <<Relationship-UmVsYXRpb25zaGlw>> : "Imports data, runs solves, validates drafts\n<size:16>[HTTPS/HTTP]</size>"
+ResourceManager --> SmartTimetableManagementPlatform <<Relationship-UmVsYXRpb25zaGlw>> : "Updates assigned rooms\n<size:16>[HTTPS/HTTP]</size>"
+FacultyMember --> SmartTimetableManagementPlatform <<Relationship-UmVsYXRpb25zaGlw>> : "Views schedule, self-service, substitute offers\n<size:16>[HTTPS/HTTP]</size>"
+Student --> SmartTimetableManagementPlatform <<Relationship-UmVsYXRpb25zaGlw>> : "Views published timetable\n<size:16>[HTTPS/HTTP]</size>"
+CalendarClients --> SmartTimetableManagementPlatform <<Relationship-UmVsYXRpb25zaGlw>> : "Polls signed /api/v1/calendar/signed/{token}.ics\n<size:16>[HTTPS/HTTP]</size>"
+SmartClassIoTTelemetry --> SmartTimetableManagementPlatform <<Relationship-UmVsYXRpb25zaGlw>> : "Posts occupancy telemetry\n<size:16>[HTTPS/HTTP]</size>"
+SmartTimetableManagementPlatform --> WhatsAppGatewayWAHA <<Relationship-UmVsYXRpb25zaGlw>> : "Dispatches substitute WhatsApp messages\n<size:16>[HTTP :3000]</size>"
+WhatsAppGatewayWAHA --> SmartTimetableManagementPlatform <<Relationship-UmVsYXRpb25zaGlw>> : "Webhook callbacks (HMAC verified)\n<size:16>[POST /api/v1/agent/substitute/webhook]</size>"
+SmartTimetableManagementPlatform --> GeminiLLMAPIOptional <<Relationship-UmVsYXRpb25zaGlw>> : "Optional System 2 reasoning (when configured)\n<size:16>[HTTPS]</size>"
+
+@enduml

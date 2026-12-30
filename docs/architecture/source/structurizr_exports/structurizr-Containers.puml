@@ -1,0 +1,217 @@
+@startuml
+title <size:24>Container View: Smart Timetable Management Platform</size>\n<size:24>C4 Level 2 — Container Architecture (Docker Compose Services)</size>
+
+set separator none
+left to right direction
+skinparam ranksep 20
+skinparam nodesep 5
+hide stereotype
+
+<style>
+  root {
+    BackgroundColor: #ffffff;
+    FontColor: #444444;
+  }
+  // Element,Container,AI
+  .Element-RWxlbWVudCxDb250YWluZXIsQUk= {
+    BackgroundColor: #b45309;
+    LineColor: #7d3a06;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 22;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+    MaximumWidth: 450;
+  }
+  // Element,Container,Backend
+  .Element-RWxlbWVudCxDb250YWluZXIsQmFja2VuZA== {
+    BackgroundColor: #0f766e;
+    LineColor: #0a524d;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 22;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+    MaximumWidth: 450;
+  }
+  // Element,Container,Cache
+  .Element-RWxlbWVudCxDb250YWluZXIsQ2FjaGU= {
+    BackgroundColor: #b91c1c;
+    LineColor: #811313;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 22;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+    MaximumWidth: 450;
+  }
+  // Element,Container,Database
+  .Element-RWxlbWVudCxDb250YWluZXIsRGF0YWJhc2U= {
+    BackgroundColor: #1d4ed8;
+    LineColor: #143697;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 22;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+    MaximumWidth: 450;
+  }
+  // Element,Container,Gateway
+  .Element-RWxlbWVudCxDb250YWluZXIsR2F0ZXdheQ== {
+    BackgroundColor: #0369a1;
+    LineColor: #024970;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 22;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+    MaximumWidth: 450;
+  }
+  // Element,Container,WebApp
+  .Element-RWxlbWVudCxDb250YWluZXIsV2ViQXBw {
+    BackgroundColor: #2563eb;
+    LineColor: #1945a4;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 22;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+    MaximumWidth: 450;
+  }
+  // Element,Container,Worker
+  .Element-RWxlbWVudCxDb250YWluZXIsV29ya2Vy {
+    BackgroundColor: #4f46e5;
+    LineColor: #3731a0;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 22;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+    MaximumWidth: 450;
+  }
+  // Element,Container,Worker,Optional
+  .Element-RWxlbWVudCxDb250YWluZXIsV29ya2VyLE9wdGlvbmFs {
+    BackgroundColor: #4f46e5;
+    LineColor: #3731a0;
+    LineStyle: 10-10;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 22;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+    MaximumWidth: 450;
+  }
+  // Element,Person
+  .Element-RWxlbWVudCxQZXJzb24= {
+    BackgroundColor: #1e3a5f;
+    LineColor: #152842;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 22;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+    MaximumWidth: 450;
+  }
+  // Element,Software System,External
+  .Element-RWxlbWVudCxTb2Z0d2FyZSBTeXN0ZW0sRXh0ZXJuYWw= {
+    BackgroundColor: #475569;
+    LineColor: #313b49;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 22;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+    MaximumWidth: 450;
+  }
+  // Element,Software System,External,Optional
+  .Element-RWxlbWVudCxTb2Z0d2FyZSBTeXN0ZW0sRXh0ZXJuYWwsT3B0aW9uYWw= {
+    BackgroundColor: #475569;
+    LineColor: #313b49;
+    LineStyle: 10-10;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 22;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+    MaximumWidth: 450;
+  }
+  // Relationship
+  .Relationship-UmVsYXRpb25zaGlw {
+    LineThickness: 2;
+    LineStyle: 10-10;
+    LineColor: #444444;
+    FontColor: #444444;
+    FontSize: 24;
+    MaximumWidth: 200;
+  }
+  // Smart Timetable Management Platform
+  .Boundary-U21hcnQgVGltZXRhYmxlIE1hbmFnZW1lbnQgUGxhdGZvcm0= {
+    BackgroundColor: #ffffff;
+    LineColor: #0a524d;
+    LineStyle: 0;
+    LineThickness: 2;
+    FontColor: #ffffff;
+    FontSize: 22;
+    HorizontalAlignment: center;
+    Shadowing: 0;
+  }
+</style>
+
+person "==Institution Admin\n<size:15>[Person]</size>\n\nManages institution onboarding, master data, academic policies, RBAC, and publication." <<Element-RWxlbWVudCxQZXJzb24=>> as InstitutionAdmin
+person "==Dept Coordinator\n<size:15>[Person]</size>\n\nImports workbooks, configures assignments, triggers solves, and reviews clashes." <<Element-RWxlbWVudCxQZXJzb24=>> as DeptCoordinator
+person "==Faculty Member\n<size:15>[Person]</size>\n\nViews schedules, submits self-service availability, and responds to substitute offers." <<Element-RWxlbWVudCxQZXJzb24=>> as FacultyMember
+person "==Student\n<size:15>[Person]</size>\n\nViews published section timetables and subscribes to signed iCal feeds." <<Element-RWxlbWVudCxQZXJzb24=>> as Student
+person "==Resource Manager\n<size:15>[Person]</size>\n\nManages explicitly assigned physical rooms and lab equipment." <<Element-RWxlbWVudCxQZXJzb24=>> as ResourceManager
+rectangle "==WhatsApp Gateway (WAHA)\n<size:15>[Software System]</size>\n\nSelf-hosted NOWEB WhatsApp REST API gateway (docker-compose service: whatsapp_gateway) for substitute offers and webhook callbacks." <<Element-RWxlbWVudCxTb2Z0d2FyZSBTeXN0ZW0sRXh0ZXJuYWw=>> as WhatsAppGatewayWAHA
+rectangle "==Gemini / LLM API (Optional)\n<size:15>[Software System]</size>\n\nOptional System 2 reasoning via backend/app/services/gemini_service.py; disabled by default offline." <<Element-RWxlbWVudCxTb2Z0d2FyZSBTeXN0ZW0sRXh0ZXJuYWwsT3B0aW9uYWw=>> as GeminiLLMAPIOptional
+rectangle "==SmartClass IoT Telemetry\n<size:15>[Software System]</size>\n\nExternal classroom camera / sensor telemetry ingested via /api/v1/telemetry." <<Element-RWxlbWVudCxTb2Z0d2FyZSBTeXN0ZW0sRXh0ZXJuYWw=>> as SmartClassIoTTelemetry
+rectangle "==Calendar Clients\n<size:15>[Software System]</size>\n\nGoogle Calendar, Outlook, and Apple Calendar consuming HMAC-signed .ics feeds." <<Element-RWxlbWVudCxTb2Z0d2FyZSBTeXN0ZW0sRXh0ZXJuYWw=>> as CalendarClients
+
+rectangle "Smart Timetable Management Platform\n<size:15>[Software System]</size>" <<Boundary-U21hcnQgVGltZXRhYmxlIE1hbmFnZW1lbnQgUGxhdGZvcm0=>> {
+  rectangle "==Nginx Reverse Proxy\n<size:15>[Container: Nginx Alpine (nginx.conf)]</size>\n\nTLS termination template, rate limiting (api_limit/solver_limit), gzip, WebSocket upgrade, signed-token log redaction, security headers." <<Element-RWxlbWVudCxDb250YWluZXIsR2F0ZXdheQ==>> as SmartTimetableManagementPlatform.NginxReverseProxy
+  rectangle "==Web Application UI\n<size:15>[Container: Next.js 16.5.3, React 19.3.1, TypeScript 5.6, TanStack Query, Zustand]</size>\n\n15 App Router routes: /, /schedule, /configure, /ai-scheduler, /agent, /analytics, /academic-policies, /constraints, /export, /import, /onboarding, /self-service, /settings, /substitute, /telemetry." <<Element-RWxlbWVudCxDb250YWluZXIsV2ViQXBw>> as SmartTimetableManagementPlatform.WebApplicationUI
+  rectangle "==FastAPI ASGI Backend\n<size:15>[Container: Python 3.11, FastAPI 0.136.0, SQLAlchemy async]</size>\n\n29 API v1 router modules, Pydantic v2 validation, JWT auth & Redis 7 revocation, tenant context & PostgreSQL RLS, RFC 7807 errors, optional MCP v2 endpoint." <<Element-RWxlbWVudCxDb250YWluZXIsQmFja2VuZA==>> as SmartTimetableManagementPlatform.FastAPIASGIBackend
+  rectangle "==Celery Worker\n<size:15>[Container: Celery 5, Python 3.11]</size>\n\nAsync prefork task execution across celery, solver, and notifications queues (concurrency=2, acks_late=true)." <<Element-RWxlbWVudCxDb250YWluZXIsV29ya2Vy>> as SmartTimetableManagementPlatform.CeleryWorker
+  rectangle "==Celery Beat Scheduler\n<size:15>[Container: Celery Beat]</size>\n\nPeriodic cron scheduler polling analytics_reports.poll_due every 60 seconds." <<Element-RWxlbWVudCxDb250YWluZXIsV29ya2Vy>> as SmartTimetableManagementPlatform.CeleryBeatScheduler
+  rectangle "==Dispatch Reconciler (Profile-Gated)\n<size:15>[Container: Python Module]</size>\n\nOptional durable solve-dispatch reconciler under compose profile dispatch-reconciler; disabled by default." <<Element-RWxlbWVudCxDb250YWluZXIsV29ya2VyLE9wdGlvbmFs>> as SmartTimetableManagementPlatform.DispatchReconcilerProfileGated
+  rectangle "==Laya System 1 Engine (PROTECTED)\n<size:15>[Container: PyTorch, FastAPI, Port 8001/8002]</size>\n\nOn-premise ModernBERT-large 421M typed-decisions inference service (choice, score, noul). Protected containers: vfstr_laya_cpu (CPU default since e103cc4d) and vfstr_laya_gpu." <<Element-RWxlbWVudCxDb250YWluZXIsQUk=>> as SmartTimetableManagementPlatform.LayaSystem1EnginePROTECTED
+  database "==PgBouncer Connection Pooler\n<size:15>[Container: PgBouncer]</size>\n\nTransaction-mode pooling (MAX_CLIENT_CONN=5000, DEFAULT_POOL_SIZE=50, SCRAM-SHA-256)." <<Element-RWxlbWVudCxDb250YWluZXIsRGF0YWJhc2U=>> as SmartTimetableManagementPlatform.PgBouncerConnectionPooler
+  database "==PostgreSQL 16 Database\n<size:15>[Container: PostgreSQL 16 Alpine]</size>\n\nAuthoritative persistence: 42 SQLAlchemy model modules, 59 Alembic migrations, non-privileged timetable_app role, Row-Level Security." <<Element-RWxlbWVudCxDb250YWluZXIsRGF0YWJhc2U=>> as SmartTimetableManagementPlatform.PostgreSQL16Database
+  database "==Redis 7 Broker & Cache\n<size:15>[Container: Redis 7 Alpine]</size>\n\nCelery broker (DB 0), result backend (DB 1), pub/sub, caching, and rate-limit support." <<Element-RWxlbWVudCxDb250YWluZXIsQ2FjaGU=>> as SmartTimetableManagementPlatform.Redis7BrokerCache
+}
+
+InstitutionAdmin --> SmartTimetableManagementPlatform.NginxReverseProxy <<Relationship-UmVsYXRpb25zaGlw>> : "Configures institution, policies, users, publishes timetables\n<size:16>[HTTPS/HTTP]</size>"
+DeptCoordinator --> SmartTimetableManagementPlatform.NginxReverseProxy <<Relationship-UmVsYXRpb25zaGlw>> : "Imports data, runs solves, validates drafts\n<size:16>[HTTPS/HTTP]</size>"
+ResourceManager --> SmartTimetableManagementPlatform.NginxReverseProxy <<Relationship-UmVsYXRpb25zaGlw>> : "Updates assigned rooms\n<size:16>[HTTPS/HTTP]</size>"
+FacultyMember --> SmartTimetableManagementPlatform.NginxReverseProxy <<Relationship-UmVsYXRpb25zaGlw>> : "Views schedule, self-service, substitute offers\n<size:16>[HTTPS/HTTP]</size>"
+Student --> SmartTimetableManagementPlatform.NginxReverseProxy <<Relationship-UmVsYXRpb25zaGlw>> : "Views published timetable\n<size:16>[HTTPS/HTTP]</size>"
+CalendarClients --> SmartTimetableManagementPlatform.NginxReverseProxy <<Relationship-UmVsYXRpb25zaGlw>> : "Polls signed /api/v1/calendar/signed/{token}.ics\n<size:16>[HTTPS/HTTP]</size>"
+SmartClassIoTTelemetry --> SmartTimetableManagementPlatform.NginxReverseProxy <<Relationship-UmVsYXRpb25zaGlw>> : "Posts occupancy telemetry\n<size:16>[HTTPS/HTTP]</size>"
+SmartTimetableManagementPlatform.NginxReverseProxy --> SmartTimetableManagementPlatform.WebApplicationUI <<Relationship-UmVsYXRpb25zaGlw>> : "Routes / and /_next/static/\n<size:16>[HTTP :3000]</size>"
+SmartTimetableManagementPlatform.NginxReverseProxy --> SmartTimetableManagementPlatform.FastAPIASGIBackend <<Relationship-UmVsYXRpb25zaGlw>> : "Routes /api/, /api/v1/solve, /health, /ready, WebSockets\n<size:16>[HTTP/WS :8000]</size>"
+SmartTimetableManagementPlatform.WebApplicationUI --> SmartTimetableManagementPlatform.FastAPIASGIBackend <<Relationship-UmVsYXRpb25zaGlw>> : "Calls REST API & WebSockets via /api proxy\n<size:16>[JSON/WS]</size>"
+SmartTimetableManagementPlatform.FastAPIASGIBackend --> SmartTimetableManagementPlatform.PgBouncerConnectionPooler <<Relationship-UmVsYXRpb25zaGlw>> : "Async & sync SQL queries (timetable_app role)\n<size:16>[TCP :6432]</size>"
+SmartTimetableManagementPlatform.FastAPIASGIBackend --> SmartTimetableManagementPlatform.Redis7BrokerCache <<Relationship-UmVsYXRpb25zaGlw>> : "Queues jobs, reads cache, WebSocket pub/sub\n<size:16>[TCP :6379]</size>"
+SmartTimetableManagementPlatform.FastAPIASGIBackend --> SmartTimetableManagementPlatform.LayaSystem1EnginePROTECTED <<Relationship-UmVsYXRpb25zaGlw>> : "System 1 typed-decision inference\n<size:16>[HTTP :8001]</size>"
+SmartTimetableManagementPlatform.FastAPIASGIBackend --> WhatsAppGatewayWAHA <<Relationship-UmVsYXRpb25zaGlw>> : "Dispatches substitute WhatsApp messages\n<size:16>[HTTP :3000]</size>"
+WhatsAppGatewayWAHA --> SmartTimetableManagementPlatform.FastAPIASGIBackend <<Relationship-UmVsYXRpb25zaGlw>> : "Webhook callbacks (HMAC verified)\n<size:16>[POST /api/v1/agent/substitute/webhook]</size>"
+SmartTimetableManagementPlatform.FastAPIASGIBackend --> GeminiLLMAPIOptional <<Relationship-UmVsYXRpb25zaGlw>> : "Optional System 2 reasoning (when configured)\n<size:16>[HTTPS]</size>"
+SmartTimetableManagementPlatform.CeleryWorker --> SmartTimetableManagementPlatform.Redis7BrokerCache <<Relationship-UmVsYXRpb25zaGlw>> : "Consumes celery, solver, notifications queues\n<size:16>[TCP :6379]</size>"
+SmartTimetableManagementPlatform.CeleryWorker --> SmartTimetableManagementPlatform.PgBouncerConnectionPooler <<Relationship-UmVsYXRpb25zaGlw>> : "Persists solve results & outbox state\n<size:16>[TCP :6432]</size>"
+SmartTimetableManagementPlatform.CeleryWorker --> SmartTimetableManagementPlatform.LayaSystem1EnginePROTECTED <<Relationship-UmVsYXRpb25zaGlw>> : "Decision triage during async repair\n<size:16>[HTTP :8001]</size>"
+SmartTimetableManagementPlatform.CeleryWorker --> WhatsAppGatewayWAHA <<Relationship-UmVsYXRpb25zaGlw>> : "Sends queued substitute notifications\n<size:16>[HTTP :3000]</size>"
+SmartTimetableManagementPlatform.CeleryBeatScheduler --> SmartTimetableManagementPlatform.Redis7BrokerCache <<Relationship-UmVsYXRpb25zaGlw>> : "Schedules periodic report poll task\n<size:16>[TCP :6379]</size>"
+SmartTimetableManagementPlatform.DispatchReconcilerProfileGated --> SmartTimetableManagementPlatform.PostgreSQL16Database <<Relationship-UmVsYXRpb25zaGlw>> : "Polls durable outbox (dedicated role)\n<size:16>[TCP :5432]</size>"
+SmartTimetableManagementPlatform.DispatchReconcilerProfileGated --> SmartTimetableManagementPlatform.Redis7BrokerCache <<Relationship-UmVsYXRpb25zaGlw>> : "Re-enqueues stalled jobs\n<size:16>[TCP :6379]</size>"
+SmartTimetableManagementPlatform.PgBouncerConnectionPooler --> SmartTimetableManagementPlatform.PostgreSQL16Database <<Relationship-UmVsYXRpb25zaGlw>> : "Transaction-pooled SQL connections\n<size:16>[TCP :5432]</size>"
+
+@enduml

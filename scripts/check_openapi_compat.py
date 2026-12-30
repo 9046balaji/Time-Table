@@ -127,10 +127,22 @@ def _check_obj_compat(
                 breaking.append(f"{op_label} [{direction}.{pname}]: enum narrowed (removed {removed_vals})")
 
 
-def compare_specs(base_spec: dict[str, Any], curr_spec: dict[str, Any]) -> dict[str, Any]:
+def compare_specs(
+    base_spec: dict[str, Any],
+    curr_spec: dict[str, Any],
+    runtime_routes: set[tuple[str, str]] | None = None,
+) -> dict[str, Any]:
     base_ops = _extract_ops(base_spec)
     curr_ops = _extract_ops(curr_spec)
-    removed = sorted(f"{m} {p}" for m, p in (base_ops - curr_ops))
+    removed_all = sorted(base_ops - curr_ops)
+    removed_breaking_pairs: list[tuple[str, str]] = []
+    removed_hidden_live: list[str] = []
+    for m, p in removed_all:
+        if runtime_routes is not None and (m, p) in runtime_routes:
+            removed_hidden_live.append(f"{m} {p}")
+        else:
+            removed_breaking_pairs.append((m, p))
+    removed = [f"{m} {p}" for m, p in removed_breaking_pairs]
     added = sorted(f"{m} {p}" for m, p in (curr_ops - base_ops))
     breaking: list[str] = [f"Removed operation: {op}" for op in removed]
 
@@ -172,20 +184,41 @@ def compare_specs(base_spec: dict[str, Any], curr_spec: dict[str, Any]) -> dict[
         "baseline_count": len(base_ops),
         "current_count": len(curr_ops),
         "removed_breaking": removed,
+        "removed_from_schema_but_live": removed_hidden_live,
         "added_non_breaking": added,
         "breaking_changes": breaking,
         "compatible": len(breaking) == 0,
     }
 
 
+def _load_runtime_routes(path: Path) -> set[tuple[str, str]]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    routes: set[tuple[str, str]] = set()
+    if isinstance(data, list):
+        for item in data:
+            if isinstance(item, list) and len(item) == 2:
+                routes.add((str(item[0]).upper(), str(item[1])))
+            elif isinstance(item, dict) and item.get("method") and item.get("path"):
+                routes.add((str(item["method"]).upper(), str(item["path"])))
+    return routes
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = argv if argv is not None else sys.argv[1:]
+    args = list(argv if argv is not None else sys.argv[1:])
+    runtime_routes: set[tuple[str, str]] | None = None
+    if "--runtime-routes" in args:
+        idx = args.index("--runtime-routes")
+        if idx + 1 >= len(args):
+            print("Usage: python scripts/check_openapi_compat.py <baseline.json|csv> <current.json|csv> [--runtime-routes <routes.json>]")
+            return 2
+        runtime_routes = _load_runtime_routes(Path(args[idx + 1]))
+        del args[idx : idx + 2]
     if len(args) < 2:
-        print("Usage: python scripts/check_openapi_compat.py <baseline.json|csv> <current.json|csv>")
+        print("Usage: python scripts/check_openapi_compat.py <baseline.json|csv> <current.json|csv> [--runtime-routes <routes.json>]")
         return 2
     base_spec = _load_schema(Path(args[0]))
     curr_spec = _load_schema(Path(args[1]))
-    report = compare_specs(base_spec, curr_spec)
+    report = compare_specs(base_spec, curr_spec, runtime_routes=runtime_routes)
     print(json.dumps(report, indent=2))
     return 0 if report["compatible"] else 1
 

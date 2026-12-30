@@ -25,7 +25,7 @@ async def _validate_version_tenant_scope(db: AsyncSession, version_id: Optional[
 
 
 @router.get("", response_model=Dict[str, Any])
-@router.get("/", response_model=Dict[str, Any])
+@router.get("/", response_model=Dict[str, Any], include_in_schema=False)
 @router.get("/report", response_model=Dict[str, Any])
 async def validate_timetable_default(
     version_id: Optional[int] = Query(None, description="Timetable version ID to validate; defaults to latest active version if omitted"),

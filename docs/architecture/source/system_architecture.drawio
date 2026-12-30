@@ -1,0 +1,137 @@
+<mxfile host="app.diagrams.net" modified="2026-12-26T00:00:00.000Z" agent="architecture-as-code" version="24.7.17" type="device">
+  <diagram id="saas-system-arch" name="Overall SaaS Architecture">
+    <mxGraphModel dx="1420" dy="860" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1400" pageHeight="860" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="Smart Timetable Management SaaS — System Architecture (Verified from Source)" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=20;fontStyle=1;fontColor=#0f172a;" vertex="1" parent="1">
+          <mxGeometry x="40" y="20" width="960" height="36" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="Multi-Institution · Zero-Trust Data Plane · FastAPI + Next.js 16 + PostgreSQL 16 (RLS) + Redis 7 + Celery + OR-Tools + Laya GPU" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=12;fontColor=#475569;" vertex="1" parent="1">
+          <mxGeometry x="40" y="54" width="960" height="22" as="geometry" />
+        </mxCell>
+        <!-- Zones -->
+        <mxCell id="z-clients" value="Clients &amp; External Actors" style="swimlane;startSize=28;fillColor=#f8fafc;strokeColor=#94a3b8;fontStyle=1;fontColor=#1e293b;rounded=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="100" width="210" height="580" as="geometry" />
+        </mxCell>
+        <mxCell id="z-edge" value="Edge &amp; Web Tier" style="swimlane;startSize=28;fillColor=#eff6ff;strokeColor=#3b82f6;fontStyle=1;fontColor=#1e3a8a;rounded=1;" vertex="1" parent="1">
+          <mxGeometry x="290" y="100" width="230" height="580" as="geometry" />
+        </mxCell>
+        <mxCell id="z-app" value="Application &amp; Solver Tier" style="swimlane;startSize=28;fillColor=#f0fdfa;strokeColor=#0d9488;fontStyle=1;fontColor=#134e4a;rounded=1;" vertex="1" parent="1">
+          <mxGeometry x="560" y="100" width="380" height="580" as="geometry" />
+        </mxCell>
+        <mxCell id="z-data" value="Data Plane (Internal Only)" style="swimlane;startSize=28;fillColor=#eef2ff;strokeColor=#4f46e5;fontStyle=1;fontColor=#312e81;rounded=1;" vertex="1" parent="1">
+          <mxGeometry x="980" y="100" width="370" height="580" as="geometry" />
+        </mxCell>
+        <!-- Client nodes -->
+        <mxCell id="c-admin" value="Institution Admin &amp;&#xa;Dept Coordinator" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#1e3a5f;strokeColor=#0f172a;fontColor=#ffffff;fontStyle=1;" vertex="1" parent="z-clients">
+          <mxGeometry x="25" y="60" width="160" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="c-faculty" value="Faculty &amp; Resource&#xa;Managers" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#1e3a5f;strokeColor=#0f172a;fontColor=#ffffff;fontStyle=1;" vertex="1" parent="z-clients">
+          <mxGeometry x="25" y="160" width="160" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="c-student" value="Students &amp; Signed&#xa;Calendar (.ics) Clients" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#334155;strokeColor=#0f172a;fontColor=#ffffff;" vertex="1" parent="z-clients">
+          <mxGeometry x="25" y="260" width="160" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="c-iot" value="SmartClass IoT&#xa;Telemetry Sensors" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#475569;strokeColor=#1e293b;fontColor=#ffffff;" vertex="1" parent="z-clients">
+          <mxGeometry x="25" y="360" width="160" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="c-waha-ext" value="WAHA WhatsApp&#xa;Gateway (127.0.0.1:3000)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dcfce7;strokeColor=#16a34a;fontColor=#14532d;fontStyle=1;" vertex="1" parent="z-clients">
+          <mxGeometry x="25" y="460" width="160" height="65" as="geometry" />
+        </mxCell>
+        <!-- Edge nodes -->
+        <mxCell id="e-nginx" value="Nginx Reverse Proxy&#xa;vfstr_nginx (:80 / :8080)&#xa;Rate limits · Security headers&#xa;Signed token log redaction" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#0369a1;strokeColor=#0c4a6e;fontColor=#ffffff;fontStyle=1;" vertex="1" parent="z-edge">
+          <mxGeometry x="25" y="110" width="180" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="e-next" value="Next.js 16.5.3 Web UI&#xa;vfstr_frontend (:3000)&#xa;React 19 · 15 App Routes&#xa;TanStack Query · Zustand" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#2563eb;strokeColor=#1e40af;fontColor=#ffffff;fontStyle=1;" vertex="1" parent="z-edge">
+          <mxGeometry x="25" y="290" width="180" height="90" as="geometry" />
+        </mxCell>
+        <!-- App nodes -->
+        <mxCell id="a-fastapi" value="FastAPI ASGI Backend (vfstr_backend :8000)&#xa;29 API v1 Routers · Pydantic v2 · RFC 7807&#xa;JWT Auth + Redis 7 Revocation · Tenant RLS" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#0f766e;strokeColor=#115e59;fontColor=#ffffff;fontStyle=1;" vertex="1" parent="z-app">
+          <mxGeometry x="30" y="60" width="320" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="a-services" value="Domain Services (backend/app/services/)&#xa;Master Data · Policies · Self-Service Locks&#xa;Exports · Multi-Agent · Workbook Import" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ccfbf1;strokeColor=#0f766e;fontColor=#0f172a;" vertex="1" parent="z-app">
+          <mxGeometry x="30" y="170" width="320" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="a-solver" value="Solver Suite (backend/solver/)&#xa;OR-Tools CP-SAT · LNS Repair · GA · Benders&#xa;O(N) ConflictChecker · O(1) ScheduleIndexStore" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#d97706;fontColor=#78350f;fontStyle=1;" vertex="1" parent="z-app">
+          <mxGeometry x="30" y="275" width="320" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="a-celery" value="Celery Worker &amp; Beat&#xa;Queues: celery · solver · notifications&#xa;acks_late=true · Beat 60s poll" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e0e7ff;strokeColor=#4338ca;fontColor=#1e1b4b;fontStyle=1;" vertex="1" parent="z-app">
+          <mxGeometry x="30" y="380" width="320" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="a-laya" value="Laya System 1 (PROTECTED)&#xa;vfstr_laya_cpu (default) / vfstr_laya_gpu&#xa;ModernBERT 421M (choice, score, noul)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#b45309;strokeColor=#78350f;fontColor=#ffffff;fontStyle=1;" vertex="1" parent="z-app">
+          <mxGeometry x="30" y="480" width="320" height="75" as="geometry" />
+        </mxCell>
+        <!-- Data plane nodes -->
+        <mxCell id="d-pgb" value="PgBouncer Pooler&#xa;vfstr_pgbouncer (:6432)&#xa;Transaction Mode · SCRAM-SHA-256" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=14;fillColor=#dbeafe;strokeColor=#2563eb;fontColor=#1e3a8a;fontStyle=1;" vertex="1" parent="z-data">
+          <mxGeometry x="75" y="70" width="220" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="d-pg" value="PostgreSQL 16 Alpine&#xa;vfstr_postgres (:5432)&#xa;44 Model Files · 66 Migrations (78 RLS)&#xa;Row-Level Security (timetable_app)" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=14;fillColor=#1d4ed8;strokeColor=#1e3a8a;fontColor=#ffffff;fontStyle=1;" vertex="1" parent="z-data">
+          <mxGeometry x="75" y="210" width="220" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="d-redis" value="Redis 7 Alpine&#xa;vfstr_redis (:6379)&#xa;DB 0: Celery Broker / Cache&#xa;DB 1: Result Backend" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=14;fillColor=#b91c1c;strokeColor=#7f1d1d;fontColor=#ffffff;fontStyle=1;" vertex="1" parent="z-data">
+          <mxGeometry x="75" y="370" width="220" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="d-opt" value="Optional / Profile-Gated&#xa;• migrator (migration profile)&#xa;• dispatch_reconciler&#xa;• Gemini System 2 (disabled default)" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;fillColor=#f8fafc;strokeColor=#64748b;fontColor=#334155;align=left;spacingLeft=10;" vertex="1" parent="z-data">
+          <mxGeometry x="45" y="490" width="280" height="72" as="geometry" />
+        </mxCell>
+        <!-- Edges -->
+        <mxCell id="edge1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#334155;strokeWidth=2;" edge="1" parent="1" source="c-admin" target="e-nginx">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#334155;strokeWidth=2;" edge="1" parent="1" source="c-faculty" target="e-nginx">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#334155;strokeWidth=1.5;exitX=1;exitY=0.5;entryX=0;entryY=0.65;" edge="1" parent="1" source="c-student" target="e-nginx">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="270" y="390" />
+              <mxPoint x="270" y="268" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#475569;strokeWidth=1.5;exitX=1;exitY=0.5;entryX=0;entryY=0.82;" edge="1" parent="1" source="c-iot" target="e-nginx">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="276" y="490" />
+              <mxPoint x="276" y="284" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="edge5" value="/* routes" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#2563eb;strokeWidth=2;" edge="1" parent="1" source="e-nginx" target="e-next">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge6" value="/api + WS" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#0f766e;strokeWidth=2;" edge="1" parent="1" source="e-nginx" target="a-fastapi">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#0f766e;strokeWidth=1.5;" edge="1" parent="1" source="a-fastapi" target="a-services">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge8" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#d97706;strokeWidth=1.5;" edge="1" parent="1" source="a-services" target="a-solver">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge9" value="SQL :6432" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#2563eb;strokeWidth=2;" edge="1" parent="1" source="a-fastapi" target="d-pgb">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge10" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#1d4ed8;strokeWidth=2;" edge="1" parent="1" source="d-pgb" target="d-pg">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge11" value="broker" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#dc2626;strokeWidth=2;" edge="1" parent="1" source="a-celery" target="d-redis">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="edge12" value="System 1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#b45309;strokeWidth=1.5;dashed=1;exitX=1;exitY=0.5;entryX=1;entryY=0.5;" edge="1" parent="1" source="a-solver" target="a-laya">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="930" y="412" />
+              <mxPoint x="930" y="617" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <!-- Legend -->
+        <mxCell id="legend" value="Legend:  Solid lines = primary runtime flows  |  Dashed lines = advisory / optional / profile-gated  |  PROTECTED = vfstr_laya_cpu / vfstr_laya_gpu (do not rebuild/stop)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#cbd5e1;fontSize=11;fontColor=#334155;" vertex="1" parent="1">
+          <mxGeometry x="40" y="700" width="1310" height="36" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

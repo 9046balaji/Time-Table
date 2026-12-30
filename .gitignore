@@ -62,7 +62,10 @@ docs
 backend/.pytest-tmp-settings-audit
 backend/.pytest-tmp-env-contract
 data
-.github
+.github/*
+!.github/workflows/
+.github/workflows/*
+!.github/workflows/architecture-docs.yml
 files/
 log.txt
 time_table
@@ -78,6 +81,30 @@ docs/*
 !docs/CODE_QUALITY_IMPLEMENTATION_PLAN.md
 !docs/CODE_QUALITY_PROGRESS.md
 !docs/CODE_QUALITY_AUDIT_REPORT.md
+!docs/architecture/
+!docs/architecture/**
+docs/architecture/review1/
+docs/architecture/generated/pdf/
+docs/architecture/generated/svg/*
+!docs/architecture/generated/svg/classes_backend_solver.svg
+docs/architecture/source/structurizr_exports/*-key.puml
+!docs/site/
+!docs/site/**
+docs/site/docs/assets/
+!docs/zensical.toml
+docs/site_build/
+!docs/testing_environments.md
+!docs/FINAL_DATABASE_MIGRATION_RUNBOOK.md
+!docs/PRODUCTION_CONFIGURATION_CONTRACT.md
+!docs/review1_evidence/
+docs/review1_evidence/*
+!docs/review1_evidence/screenshots/
+docs/review1_evidence/screenshots/*
+!docs/review1_evidence/screenshots/_capture_manifest.json
+!docs/review1_evidence/screenshots/01_dashboard_overview.png
+!docs/review1_evidence/screenshots/02_section_weekly_timetable.png
+!docs/review1_evidence/screenshots/06_constraints_validation.png
+!docs/review1_evidence/screenshots/08_analytics_observatory.png
 !scripts/
 scripts/*
 !scripts/verify_metadata_authority.py
@@ -94,6 +121,13 @@ scripts/*
 !scripts/check_saas_completion.py
 !scripts/timetable_p00_register.py
 !scripts/generate_unified_release_evidence_report.py
+!scripts/verify_docs.py
+!scripts/extract_architecture.py
+!scripts/extract_db_erd.py
+!scripts/extract_frontend_deps.py
+!scripts/generate_diagrams.py
+!scripts/validate_diagrams.py
+!scripts/test_architecture_validation.py
 verification_artifacts
 # Node / Next.js
 frontend/node_modules/
@@ -139,6 +173,7 @@ verification_artifacts/phase7_benchmarks/*
 benchmarks/
 scratch_pt_v11_full
 backup
+architecture improvemets
 phase 0 to 1
 # WAHA WhatsApp Session Storage
 waha_sessions/
@@ -174,3 +209,8 @@ unwanted/
 *.xlsx
 .schemathesis/
 frontend/coverage/
+.doc-tools/
+*.bak
+.vite/
+junit_*.xml
+data/v7_*.json

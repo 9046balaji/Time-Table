@@ -70,7 +70,17 @@ def test_44_section_roomed_dynamic_calendar_is_optimal_without_phantom_demand() 
                 }
             )
 
-    res = CPSATSolver(config=SolverConfig(time_limit_seconds=60)).solve(
+    # Use real SolverConfig fields (time_limit_seconds was ignored by Pydantic)
+    # and deterministic single-worker two_stage solving (~2s vs ~80s / CI timeout
+    # across 44 sequential boolean stages under parallel xdist contention).
+    res = CPSATSolver(
+        config=SolverConfig(
+            solver_mode="two_stage",
+            timeout_seconds=60,
+            num_search_workers=1,
+            random_seed=42,
+        )
+    ).solve(
         sections=sections,
         section_subjects=section_subjects,
         rooms=rooms,

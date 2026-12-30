@@ -1,555 +1,370 @@
-<div align="center">
+# Smart Timetable Management SaaS
 
-# 🎓 VFSTR ACSE Automated Timetable Scheduler
+**Configurable, multi-institution academic timetabling with constraint programming, fail-closed tenant isolation, and independent hard-constraint validation.**
 
-> **Current verification status — 16 November 2026:** This README contains historical architecture and benchmark descriptions. File/class presence does not establish integration or institutional acceptance. Use [the phase roadmap](TIMETABLE_COMPLETE_PHASE_ROADMAP_2026-11-16.md), [the current capability register](docs/p00/TIMETABLE_P00_CAPABILITY_REGISTER_v1_2026-11-16.csv) and each phase's raw evidence for current status. Real academic approvals and a complete independently validated institutional timetable remain release gates.
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.136.0-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
+[![Next.js](https://img.shields.io/badge/Next.js-16.5.3-000000?style=flat-square&logo=nextdotjs&logoColor=white)](https://nextjs.org)
+[![React](https://img.shields.io/badge/React-19.3.1-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev)
+[![OR-Tools](https://img.shields.io/badge/OR--Tools-9.15.6755-4285F4?style=flat-square&logo=google&logoColor=white)](https://developers.google.com/optimization)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat-square&logo=postgresql&logoColor=white)](https://www.postgresql.org)
+[![Redis](https://img.shields.io/badge/Redis-7-DC382D?style=flat-square&logo=redis&logoColor=white)](https://redis.io)
+[![Celery](https://img.shields.io/badge/Celery-5.5.3-37814A?style=flat-square&logo=celery&logoColor=white)](https://docs.celeryq.dev)
+[![OpenAPI](https://img.shields.io/badge/OpenAPI-3.1.0-6BA539?style=flat-square&logo=openapiinitiative&logoColor=white)](docs/site/docs/apis.md)
 
+[![CI](https://github.com/9046balaji/Time-Table/actions/workflows/ci.yml/badge.svg)](https://github.com/9046balaji/Time-Table/actions/workflows/ci.yml)
+[![Security](https://github.com/9046balaji/Time-Table/actions/workflows/security-scan.yml/badge.svg)](https://github.com/9046balaji/Time-Table/actions/workflows/security-scan.yml)
+[![Docker Publish](https://github.com/9046balaji/Time-Table/actions/workflows/docker-build-and-publish.yml/badge.svg)](https://github.com/9046balaji/Time-Table/actions/workflows/docker-build-and-publish.yml)
 
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
-[![Next.js](https://img.shields.io/badge/Next.js-14.2-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)](https://nextjs.org)
-[![OR-Tools](https://img.shields.io/badge/Google%20OR--Tools-CP--SAT-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://developers.google.com/optimization)
-[![Laya Decision Model](https://img.shields.io/badge/Laya%20AI-Typed--Decisions%20421M-FF6F00?style=for-the-badge&logo=huggingface&logoColor=white)](https://huggingface.co/convaiinnovations/laya-typed-decisions)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org)
-[![Redis](https://img.shields.io/badge/Redis-7-DC382D?style=for-the-badge&logo=redis&logoColor=white)](https://redis.io)
-[![Celery](https://img.shields.io/badge/Celery-5.4-37814A?style=for-the-badge&logo=celery&logoColor=white)](https://docs.celeryq.dev)
-[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://www.docker.com)
+[Overview](#overview) ·
+[Capabilities](#capabilities--maturity-matrix) ·
+[Architecture](#system-architecture) ·
+[Scheduling Engine](#scheduling-engine--algorithms) ·
+[AI & Multi-Agent](#ai-ml--multi-agent-governance) ·
+[Security](#security--multi-tenant-isolation) ·
+[Benchmarks](#verified-benchmarks--evidence) ·
+[Quick Start](#quick-start) ·
+[Documentation](#documentation-map)
 
-[![Timetable CI](https://github.com/9046balaji/Time-Table/actions/workflows/ci.yml/badge.svg)](https://github.com/9046balaji/Time-Table/actions/workflows/ci.yml)
-[![Timetable Security](https://github.com/9046balaji/Time-Table/actions/workflows/security-scan.yml/badge.svg)](https://github.com/9046balaji/Time-Table/actions/workflows/security-scan.yml)
-[![Timetable Docker](https://github.com/9046balaji/Time-Table/actions/workflows/docker-build-and-publish.yml/badge.svg)](https://github.com/9046balaji/Time-Table/actions/workflows/docker-build-and-publish.yml)
-
-<p align="center">
-  <b>Built for Vignan's Foundation for Science, Technology & Research (VFSTR)</b><br>
-  <i>Department of Advanced Computer Science & Engineering (ACSE) · Vadlamudi, Guntur District, AP, India</i>
-</p>
-
-[The Problem in Depth](#-the-problem-in-depth) •
-[Mathematical & Algorithmic Methods](#-mathematical--algorithmic-methods) •
-[Autonomous Multi-Agent Architecture](#-autonomous-multi-agent-architecture) •
-[Laya System 1 Decision Engine](#-system-1-decision-engine-laya-typed-decisions-421m) •
-[Full Feature Index & Pages](#-full-feature-index--pages-in-depth) •
-[Institutional Rules & Constraints](#-institutional-rules--constraints-specification) •
-[System Architecture](#-system-architecture) •
-[Quick Start](#-quick-start--installation) •
-[API Reference](#-complete-api-reference)
-
-</div>
+> **Verification snapshot (`c0a63915`, 2026-12-30):** All versions, module counts, database metrics, and test outcomes below reflect current source code and executed evidence. Historical institutional baselines and benchmark runs are labeled separately. **Full production readiness and institutional acceptance remain release-gated** — file or class presence does not establish end-to-end certification.
 
 ---
 
-## 📌 The Problem in Depth
+## Overview
 
-Master Data implementation and current validation limits are documented in
-[the 2026-11-05 repair status](docs/master_data_fix_status_2026-11-05.md).
-Configuration edits are global master changes; selecting a timetable version
-changes metrics rather than isolating the edited records. Database-backed
-history, stale-edit checks, readiness and dependency review support these edits.
+Higher-education timetable scheduling is an NP-hard combinatorial optimization problem across student cohorts, faculty qualifications, physical rooms, lab continuity, calendar boundaries, and institutional regulations. Historically managed in multi-sheet Excel workbooks, manual revisions routinely produce hidden room collisions, cascading swap regressions, and un-auditable policy overrides.
 
-### Background & Scale of the ACSE Department
-Vignan's Foundation for Science, Technology & Research (VFSTR) operates one of the largest engineering faculties in Andhra Pradesh. The Department of Advanced Computer Science & Engineering (ACSE) comprises:
-* **44 Academic Sections** across 2nd, 3rd, and 4th years, spanning multiple specialized branches: Artificial Intelligence & Machine Learning (`AIML`), Computer Science (`CS`), Data Science (`DS`), Computer Science & Business Systems (`CSBS`), and Internet of Things (`IOT`).
-* **~2,360+ Full-Time Students** requiring synchronized lecture, tutorial, practical lab, and self-directed study sessions.
-* **~80 Faculty Members** with varying academic ranks (Professors, Associate Professors, Assistant Professors) governed by strict institutional teaching workload caps.
-* **39 Physical Venues** consisting of 24 traditional lecture halls, 12 standard computer laboratories, and 3 specialized high-capacity NVIDIA GPU labs (`AFTF-12`, `AFTF-13`, `AFTF-14`).
-* **48 Weekly Time Slots** per section: 6 instructional days (Monday through Saturday) with 8 distinct periods per day (P1 through P8), punctuated by mandatory morning breaks and lunch intervals.
+This platform replaces spreadsheet-only scheduling with a **multi-institution SaaS** system governed by strict operational priorities:
 
-### The Breakdown of Manual Scheduling
-Historically, departmental scheduling was conducted entirely through manual entry across multi-sheet Microsoft Excel workbooks. Due to the high combinatorial complexity ($39 \text{ rooms} \times 48 \text{ slots} \times 80 \text{ faculty} \times 44 \text{ sections} \approx 6.6 \times 10^6 \text{ possibilities}$), manual coordination collapsed under scale. 
+1. **Data safety and hard-constraint correctness** (never traded for speed or score)
+2. **Functional correctness and reliability** (authoritative DB state, deterministic validation)
+3. **Maintainability and reproducibility** (schema-driven configs, pinned toolchains, drift checks)
+4. **Performance and operator usability** (localized repair, async workers, responsive web UI)
 
-Between July 10 and July 15, 2026, the department went through **5 emergency revisions in 5 days**:
+### Design Principles
 
-| Version | Date Released | Total Slots | Primary Changes & Problems Caused | Room Clashes | Faculty Clashes |
-|---|---|---|---|:---:|:---:|
-| **V1** | 10-Jul-2026 | 894 | Initial manual schedule draft. Numerous unallocated lab hours. | 82 | 14 |
-| **V2** | 11-Jul-2026 | ~900 | Minor slot movements to mitigate teacher overlap. Cascaded clashes to other sections. | 71 | 9 |
-| **V3** | 13-Jul-2026 | 950 | Large-scale manual room reassignments to address lab constraints. | 64 | 4 |
-| **V4** | 14-Jul-2026 | 980 | Faculty teaching hours rebalanced. Broken break protections and lab continuity. | 59 | 2 |
-| **V5 (Baseline)** | 15-Jul-2026 | **1,000** | Added centralized `MINORHONORS` cohort sheet. **Current baseline workbook.** | **51** | **0** |
-
-### Why Manual Methods Failed
-1. **Hidden Room Clashing**: In Version 5, human coordinators successfully eliminated faculty clashes (0 clashes), but in doing so, accidentally scheduled two sections in the exact same room at the same time in **51 distinct slots**.
-2. **Cascading Ripple Effects**: Moving one 3-period lab block to resolve a venue conflict required adjusting 3 separate slots, which in turn forced instructor swaps across up to 4 other sections.
-3. **Rigid Cohort Lockouts**: University regulations mandate that `MINORS/HONORS` classes for 3rd-year students must happen simultaneously across all branches on **Wednesday P7–P8 and Thursday P7–P8**. Coordinating 18 sections into compatible venues for that shared time slot proved nearly impossible by hand.
-4. **4th Year Industrial Block Constraints**: 4th-year students participate in self-learning and experiential learning (`SL/EL`), requiring **P1–P2 (08:15–09:55) Monday through Saturday** and **Saturday afternoon (P6–P8)** to be reserved without traditional classroom lectures.
-5. **Multi-Period Lab Continuity**: Practical sessions must preserve their approved component demand and occupy at most two continuous periods under the current governing specification. Sessions must never cross the morning break (between P2 and P3) or lunch (between P5 and P6).
+- **Zero institution-specific hardcoding:** Working days, periods, shifts, durations, workloads, room classifications, and academic policies are configuration-driven per tenant. Missing or invalid configuration fails explicitly rather than falling back to another institution's defaults.
+- **Database as source of truth:** Imported `.xlsx` workbooks serve as source evidence, not live state. Approved academic policies govern scheduling; conflicts are reported explicitly rather than silently resolved.
+- **Authoritative deterministic validation:** CP-SAT constraints, PostgreSQL locks, and independent validation always override heuristics, AI predictions, or agent proposals.
 
 ---
 
-## 🔬 Mathematical & Algorithmic Methods
+## Capabilities & Maturity Matrix
 
-To guarantee 100% clash-free schedules, the platform replaces guesswork with rigorous mathematical optimization and algorithmic verification.
+To prevent conflating prototype modules with certified features, capabilities are categorized by implementation status:
 
-```
-┌──────────────────────────────────────────────────────────────────────────┐
-│                        Mathematical Solver Suite                         │
-├──────────────────────────┬───────────────────────┬───────────────────────┤
-│    Google OR-Tools       │  Single-Pass Hash     │  ScheduleIndexStore   │
-│    CP-SAT Formulation    │  ConflictChecker      │  O(1) Swap Validator  │
-├──────────────────────────┼───────────────────────┼───────────────────────┤
-│  • Integer Programming   │  • Multi-bucket index │  • Inverted temporal  │
-│  • Domain reduction      │  • Identity keying    │    hash map           │
-│  • Global constraints    │  • O(N) linear time   │  • Sub-5ms validation │
-│  • Penalty minimization  │  • Joint transparency │  • Drag-and-drop gate │
-└──────────────────────────┴───────────────────────┴───────────────────────┘
-```
-
-### 1. Google OR-Tools CP-SAT Formulation
-The core scheduling engine leverages **Google OR-Tools CP-SAT**, an industrial constraint programming solver utilizing satisfiability (SAT) techniques over finite integer domains.
-
-#### Decision Variables
-Let:
-* $\mathcal{S}$ be the set of sections ($\approx 44$).
-* $\mathcal{C}$ be the set of curriculum subjects / courses.
-* $\mathcal{R}$ be the set of physical and virtual rooms ($\approx 39$).
-* $\mathcal{T}$ be the set of weekly time slots ($6 \text{ days} \times 8 \text{ periods} = 48$).
-* $\mathcal{F}$ be the set of faculty members ($\approx 80$).
-
-We define the binary decision variable:
-$$x_{s, c, r, t} \in \{0, 1\}$$
-where $x_{s, c, r, t} = 1$ if section $s$ takes subject $c$ in room $r$ at time slot $t$, and $0$ otherwise.
-
-#### Hard Constraints as Mathematical Assertions
-* **Room Non-Overlapping (HC-01)**: For every physical room $r \in \mathcal{R}_{\text{physical}}$ and every time slot $t \in \mathcal{T}$:
-  $$\sum_{s \in \mathcal{S}} \sum_{c \in \mathcal{C}} x_{s, c, r, t} \le 1$$
-* **Faculty Non-Double-Booking (HC-02)**: Let $\mathcal{C}_f \subseteq \mathcal{C}$ be the subjects instructed by faculty $f \in \mathcal{F}$. For every time slot $t \in \mathcal{T}$:
-  $$\sum_{s \in \mathcal{S}} \sum_{c \in \mathcal{C}_f} \sum_{r \in \mathcal{R}} x_{s, c, r, t} \le 1$$
-* **Section Cohort Exclusivity (HC-03)**: For every section $s \in \mathcal{S}$ and time slot $t \in \mathcal{T}$:
-  $$\sum_{c \in \mathcal{C}} \sum_{r \in \mathcal{R}} x_{s, c, r, t} \le 1$$
-* **Curriculum Hours Satisfaction (HC-04)**: For every section $s \in \mathcal{S}$ and subject $c \in \mathcal{C}$ requiring $H_{s,c}$ weekly periods:
-  $$\sum_{r \in \mathcal{R}} \sum_{t \in \mathcal{T}} x_{s, c, r, t} = H_{s,c}$$
-* **Break / Lunch Inviolability (HC-07 & HC-08)**:
-  Practical sessions occupy at most two continuous periods under the current governing specification. Their actual occupied times must not cross the morning break ($09:55\text{--}10:10$) or lunch ($12:40\text{--}13:40$); checking a start-period label alone is not a general calendar-validity proof.
-
-#### Objective Function (Soft Constraint Optimization)
-The solver minimizes a weighted penalty function across all soft constraints:
-$$\min \sum_{k=1}^{10} w_k \cdot \text{Violation}_k$$
-where penalty weights $w_k$ prioritize faculty preferences ($w=50$), inter-building transit minimization ($w=30$), and GPU lab allocations for AI courses ($w=20$).
+| Domain | Capability | Status | Evidence / Entrypoint |
+| --- | --- | --- | --- |
+| **Multi-Tenancy** | Institution onboarding, tenant-scoped CRUD, PostgreSQL forced RLS (`78/80` tables, `82` policies) | **Implemented** (verified on isolated PG16) | `backend/app/core/database.py`, `backend/app/api/v1/institutions.py` |
+| **Auth & RBAC** | JWT auth, 8 institutional roles, Redis 7 session revocation (`issued_at_ms <= int(user_revoked_at)`), department scoping | **Implemented** | `backend/app/core/auth.py` |
+| **Master Data & Policies** | Faculty, rooms, subjects, sections, shifts, period grids, academic policy versions, preflight readiness | **Implemented** | `backend/app/api/v1/configure.py`, `backend/app/services/academic_policy_compiler.py` |
+| **Imports & Self-Service** | OOXML/ZIP-bomb guarded `.xlsx` import, row-locked self-service lifecycle (`ensure_not_locked(..., for_update=True)`) | **Implemented** | `backend/app/core/workbook_security.py`, `backend/app/services/self_service_service.py` |
+| **Scheduling & Repair** | Hierarchical CP-SAT generation, `O(N)` `ConflictChecker`, `O(1)` `ScheduleIndexStore`, localized LNS repair, durable job lifecycle | **Implemented** (full 44-sec candidate remains release-gated) | `backend/solver/csat_solver.py`, `backend/app/services/durable_solve_jobs.py` |
+| **Exports & Feeds** | Excel, PDF, iCalendar (`.ics`) exports, `HMAC`-signed calendar feeds, substitution dispatch | **Implemented** | `backend/app/api/v1/export.py`, `backend/app/api/v1/calendar.py` |
+| **Frontend Workspace** | 17 Next.js App Router pages (dashboard, schedule grid, AI wizard, constraints, configure, analytics, scenarios, onboarding, self-service, substitute, export, import, telemetry, settings) | **Implemented** (`88/88` Vitest files passing) | `frontend/src/app/` |
+| **Laya System 1 Engine** | `convaiinnovations/laya-typed-decisions` (ModernBERT-large, 421M) intent/risk/substitute triage with deterministic fallback | **Implemented (profile-gated; calibration required)** | `backend/app/services/laya_service.py` (`profiles: ["laya"]`) |
+| **Alternative Solvers & RL** | Genetic algorithm, beam search, Benders decomposition, adaptive LNS-RL, neural warm start | **Experimental / fallback-guarded** | `backend/solver/{genetic_algorithm,beam_search,benders_decomposer,adaptive_lns_rl,neural_warm_start}.py` |
+| **Multi-Agent & Disruption Sim** | Consensus types (`AgentVote`, `AgentCritique`), SHA-256 oscillation detection, disruption scenarios, exam scheduling | **Implemented (deterministic rules authoritative)** | `backend/app/services/{multi_agent_scheduler,mission_simulator,exam_scheduler_agent}.py` |
+| **WhatsApp Gateway** | WAHA webhook and substitute confirmation flow | **Profile-gated (`whatsapp`)** | `docker-compose.yml`, `backend/app/api/v1/substitute.py` |
+| **Production Cutover** | Live least-privilege DB credential migration, full institutional timetable acceptance & sign-off | **Planned / release-gated** | [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) |
 
 ---
 
-### 2. Single-Pass $O(N)$ ConflictChecker
-Located in `backend/solver/conflict_checker.py`, this standalone clash detector processes thousands of slots in **under 15 milliseconds** without requiring database connections or heavy ORM overhead.
-* **Multi-Bucket Spatial Indexing**: Partitions allocations into three hash buckets: `(day, period, room) \to \text{entries}`, `(day, period, faculty) \to \text{entries}`, and `(day, period, section) \to \text{entries}`.
-* **Fuzzy Identity Normalization**: Collapses variations in names (e.g., `"Dr. S. Srikantha Reddy"`, `"Dr.S.Srikantha Reddy"`, `"DR. S. SRIKANTHA REDDY"`, `"S. Srikantha Reddy"`) to an invariant hash key.
-* **Joint-Section Transparency**: Sections that legitimately share an auditorium or lecture venue (such as `CSBS` and `IOT` combined electives) are recognized as co-taught groups rather than flagged as false collisions.
-* **Virtual Room Exclusion**: Virtual markers (`LIBRARY`, `BREAK`, `LUNCH`, `SL/EL`, `ONLINE`, `MINORS/HONORS`) are excluded from physical venue occupancy checks.
+## System Architecture
+
+The platform separates edge routing, stateless ASGI request handling, asynchronous Celery job execution, optional isolated AI inference, and tenant-enforced PostgreSQL persistence.
+
+![System Architecture](docs/architecture/generated/png/system_architecture.png)
+
+### Repository Inventory (Verified at `c0a63915`)
+
+| Layer | Count | Source Path |
+| --- | ---: | --- |
+| Frontend App Router pages | 17 | `frontend/src/app/**/page.tsx` |
+| Frontend `src/lib` modules | 29 (20 edges, 0 cycles) | `docs/architecture/evidence/frontend_lib_dependencies.json` |
+| Backend API v1 router modules | 29 (excl. `__init__.py` & `router.py`) | `backend/app/api/v1/` |
+| Backend core / service / model modules | 24 / 124 / 44 | `backend/app/{core,services,models}/` |
+| Solver / task / parser modules | 51 / 8 / 6 | `backend/{solver,tasks,parser}/` |
+| Alembic migration files | 66 (single head: `20261229_solver_execution`) | `backend/alembic/versions/` |
+| Database tables (PG16 isolated catalog) | 80 total (78 forced RLS, 82 policies, 226 PG FKs) | `scripts/bootstrap_fresh_db.py` |
+| OpenAPI 3.1.0 paths / operations / tags | 413 / 552 / 33 | Offline export from `backend/main.py` |
+| Docker Compose services | 12 (`10` named containers + `2` profile-gated tasks) | `docker-compose.yml` |
+| GitHub Actions workflows | 5 | `.github/workflows/*.yml` |
+| Backend pytest files | 436 | `backend/tests/**/test_*.py` |
+
+### Technology Stack (Pinned Manifest Versions)
+
+| Layer | Stack & Verified Versions | Manifest |
+| --- | --- | --- |
+| **Backend API** | Python 3.11+, FastAPI `0.136.0`, Starlette `1.3.1`, Uvicorn `0.35.0`, Pydantic `2.12.5`, MCP `2.3.0`, SSE-Starlette `3.0.3` | `backend/requirements.txt` |
+| **Data & Migrations** | PostgreSQL 16 (forced RLS), PgBouncer, SQLAlchemy `2.0.35` (async), `asyncpg` `0.29.0`, Alembic `1.13.2` | `backend/requirements.txt` |
+| **Cache & Async Tasks** | Redis 7, Celery `5.5.3` (`redis<=5.2.1` for `kombu` compatibility) | `backend/requirements.txt` |
+| **Optimization & I/O** | Google OR-Tools `9.15.6755`, NumPy `>=1.26.0`, OpenPyXL `3.1.5`, ReportLab `>=4.0.0`, `psutil>=6.0.0` | `backend/requirements.txt` |
+| **Frontend UI** | Next.js `16.5.3`, React `19.3.1`, TypeScript `^5.6.2`, Tailwind CSS `^3.4.13`, Zustand `^4.5.5`, Axios `^1.23.0`, Recharts `^2.12.7`, Motion `^14.14.0` | `frontend/package.json` |
+| **Testing & Quality** | `pytest` `9.0.3`, `ruff` `0.6.9`, `mypy` `1.11.0`, `bandit` `1.9.4`, Vitest `4.1.12`, Playwright `^1.61.1`, ESLint `9.39.5`, `oxlint`, `knip` | `backend/requirements-dev.txt`, `requirements-quality.txt`, `frontend/package.json` |
+| **Docs & Diagrams** | Zensical `0.1.8`, `pdoc` `16.0.0`, `griffe` `2.5.0`, Redocly CLI `2.99.0`, Spectral `6.17.1`, `markdownlint-cli2` `0.25.0`, `cspell` `10.7.0`, `lychee` `0.24.2`, Vale `3.33.2`, Structurizr (digest-pinned), Draw.io `33.0.9`, Mermaid CLI `12.2.0`, D2 `v0.12.0`, PlantUML `1.2026.10`, Graphviz `16.1.3` | `config/docs/`, `docs/zensical.toml` |
 
 ---
 
-### 3. ScheduleIndexStore: $O(1)$ Incremental Validator
-Located in `backend/solver/incremental_validator.py`, this engine powers the real-time interactive timetable UI.
-* When a coordinator drags and drops a class cell from **Tuesday P2** to **Thursday P4**, running a full CP-SAT model is impractical.
-* `ScheduleIndexStore` builds an in-memory inverted hash map:
-  $$\text{Index}: (\text{Day}, \text{Period}) \times (\text{EntityID}) \to \text{SlotAllocation}$$
-* Swap feasibility is evaluated in $O(1)$ time by querying whether the destination venue, teacher, or student section is occupied. Responses return in **$< 5\text{ms}$**, allowing immediate visual green/red feedback in the web browser.
+## Scheduling Engine & Algorithms
+
+The scheduling core lives under `backend/solver/` (51 modules) and treats hard-constraint satisfaction and truthful status reporting as non-negotiable invariants.
+
+![Solver Architecture](docs/architecture/generated/png/solver_architecture.png)
+
+- **Hierarchical CP-SAT (`backend/solver/csat_solver.py`):** Formulates timetabling with Google OR-Tools CP-SAT using configured calendar coordinates, exact teaching demand, continuity rules, room compatibility, and soft-penalty objectives.
+- **Status truthfulness (`_certify_cp_status`):** Reports `OPTIMAL` **only** when `status == "OPTIMAL"`, both `objective` and `bound` are finite, and `objective == bound`. Gap-tolerance terminations are downgraded to `FEASIBLE` (`WITHIN_GAP_TOLERANCE`).
+- **Conflict checking (`backend/solver/conflict_checker.py`):** Independent validator evaluating physical-room, faculty, and section clashes using actual overlapping clock intervals and normalized resource identities.
+- **Incremental UI validation (`backend/solver/incremental_validator.py`):** In-memory inverted index (`ScheduleIndexStore`) providing low-latency move/swap feasibility checks for interactive editing.
+- **Targeted repair & alternatives:** Localized LNS repair (`lns_repair_solver.py`), hybrid CP-SAT orchestration (`hybrid_cpsat_solver.py`), genetic algorithm (`genetic_algorithm.py`), beam search (`beam_search.py`), and Benders decomposition (`benders_decomposer.py`).
+- **Deterministic snapshotting:** `_canonical_snapshot_value()` sorts keys and canonicalizes inputs; `_write_hierarchical_solver_input_snapshot()` stays disabled unless both an explicit path and a synthetic fixture classification are set (prevents accidental export of personal data).
 
 ---
 
-### 4. Evolutionary Genetic Algorithm (GA)
-Located in `backend/solver/genetic_algorithm.py`:
-* **Chromosome Representation**: An integer array mapping each required class session to an assigned `(Room, Day, Period)` tuple.
-* **Fitness Evaluation**: Evaluates chromosomes against all 13 hard constraints and 10 soft constraints using high-speed vectorized checks.
-* **Genetic Operators**:
-  - *Tournament Selection*: Selects parent candidates with a tournament size of 5.
-  - *Two-Point Crossover*: Recombines schedules while preserving lab continuity blocks.
-  - *Adaptive Mutation Rate*: Starts at $5\%$ and automatically scales up if population diversity drops.
-  - *Elitism*: Preserves the top 10 fittest chromosomes untouched across generations.
+## AI, ML & Multi-Agent Governance
+
+All AI/ML components operate strictly behind deterministic constraint gates and preserve zero-downtime rule-based fallbacks.
+
+![AI/ML & Multi-Agent Governance](docs/architecture/generated/png/ai_ml_integration.png)
+
+- **Laya System 1 (`backend/app/services/laya_service.py`):** Wraps local `convaiinnovations/laya-typed-decisions` (ModernBERT-large, 421M parameters, `models/laya-typed-decisions/model.safetensors`, ~842 MB) behind `RemoteLayaRouter` (`follow_redirects=False`, scheme-validated URLs, `LAYA_REQUEST_TIMEOUT_S` default `5.0s`) and `LayaDecisionEngine` (`classify_intent`, `evaluate_repair_risk`, `select_best_substitute`).
+  - **Runtime profile:** Commit `e103cc4d` switched the default Compose service to CPU (`vfstr_laya_cpu`, gated under `profiles: ["laya"]`). Both `vfstr_laya_gpu` and `vfstr_laya_cpu` are protected services.
+  - **Calibration caveat:** Out-of-the-box `ECE = 0.213` (Brier `0.062`); probability thresholds require local labeled calibration before production gating. Keep `USE_TF=0` before importing `transformers`/`laya`.
+- **RL & warm-start modules (experimental):** `adaptive_lns_rl.py` and `neural_warm_start.py` are isolated behind deterministic baselines and cannot bypass validation.
+- **Multi-agent consensus (`backend/app/services/multi_agent_scheduler.py`):** Uses typed `AgentCritique` (`HARD_VETO` / `SOFT_PENALTY`), `AgentVote`, and SHA-256 `hash_schedule_state()` fingerprints to detect A–B repair oscillation loops.
+- **Campus disruption & exam agents:** `mission_simulator.py` and `exam_scheduler_agent.py` support emergency outage/absence simulations and exam timetabling workflows.
 
 ---
 
-## 🤖 Autonomous Multi-Agent Architecture
+## Security & Multi-Tenant Isolation
 
-Beyond raw constraint solving, the platform features a multi-agent cooperative architecture located in `backend/app/services/multi_agent_scheduler.py` and `backend/app/services/exam_scheduler_agent.py`.
+![Security, Trust Boundaries & RLS](docs/architecture/generated/png/security_trust_boundaries.png)
 
-```
-                        ┌──────────────────────────────┐
-                        │   Schedule Change Proposal   │
-                        └──────────────┬───────────────┘
-                                       │
-            ┌──────────────────────────┼──────────────────────────┐
-            │                          │                          │
-            ▼                          ▼                          ▼
-┌───────────────────────┐  ┌───────────────────────┐  ┌───────────────────────┐
-│ SectionCurriculum     │  │ FacultyWorkload       │  │ RoomCompatibility     │
-│ Agent                 │  │ Agent                 │  │ Agent                 │
-│ • Weekly Quotas       │  │ • Max Rank Hours      │  │ • Room Type Matching  │
-│ • Library/IIC Rules   │  │ • Fatigue Limits      │  │ • Capacity Checks     │
-│ • Cohort Lockouts     │  │ • Daily 5h Max        │  │ • GPU Lab Priority    │
-└───────────┬───────────┘  └───────────┬───────────┘  └───────────┬───────────┘
-            │                          │                          │
-            └──────────────────────────┼──────────────────────────┘
-                                       │
-                                       ▼
-                        ┌──────────────────────────────┐
-                        │ HardConstraintAgent          │
-                        │ • HC-01..HC-03 & Break Check │
-                        │ • ABSOLUTE VETO POWER        │
-                        └──────────────┬───────────────┘
-                                       │
-                                       ▼
-                        ┌──────────────────────────────┐
-                        │   3-Role Consensus Engine    │
-                        │   ≥ 75% Approval + 0 Vetoes  │
-                        └──────────────┬───────────────┘
-                                       │
-                   ┌───────────────────┴───────────────────┐
-                   ▼                                       ▼
-           [ COMMIT / PUBLISH ]                 [ MULTI-CYCLE REPAIR ]
-           Safe to Persist to DB                Re-route via Substitute/Room
-```
+- **Authentication & RBAC (`backend/app/core/auth.py`):** Enforces `OAuth2PasswordBearer(auto_error=True)` across 8 `VALID_INSTITUTIONAL_ROLES`: `SUPER_ADMIN`, `ADMIN`, `INSTITUTION_ADMIN`, `RESOURCE_MANAGER`, `DEPT_COORDINATOR`, `HOD`, `FACULTY`, `STUDENT`. `ensure_department_scope()` fails closed (`403`) on missing/mismatched `dept_id`; `RESOURCE_MANAGER` writes require explicit assignment (`require_explicit_assignment_for_rm=True`).
+- **Redis 7 session revocation:** Stores SHA-256 digests under `auth:session-revocation:v1:{token,user}:<digest>`. Fails closed with `503` when Redis is unavailable, and enforces `issued_at_ms <= int(user_revoked_at)` so same-millisecond tokens are rejected.
+- **PostgreSQL forced RLS (`backend/app/core/database.py`):** Binds transaction-local `app.current_institution_id` via `set_config(..., true)`. Verified on an isolated PG16 instance bootstrapped via `scripts/bootstrap_fresh_db.py`: **80** public tables, **78** with `ENABLE` + `FORCE ROW LEVEL SECURITY`, **82** `pg_policies`, only `alembic_version` and `institutions` non-forced. Under non-privileged `timetable_app` (`NOSUPERUSER NOBYPASSRLS`), unset GUC returned `0` rows, tenant `901` saw only `DA:901`, tenant `902` saw only `DB:902`, and cross-tenant `INSERT` was rejected by RLS.
+- **Workbook upload defense (`backend/app/core/workbook_security.py`):** `validate_xlsx_bytes` / `validate_xlsx_file` guard all import/parser entrypoints against malformed OOXML, traversal, encryption, and ZIP-bomb payloads.
+- **Self-service & edit locking:** Bulk/import update paths enforce `SelfServiceService.ensure_not_locked(..., for_update=True)` and lock parent `Faculty`/`Room` rows before transitioning submissions.
+- **Compensating control (`CVE-2026-137940`):** `backend/app/core/security_mitigations.py` disables `PIL.ImageMath.{eval,unsafe_eval,lambda_eval}` idempotently across entrypoints until an upstream patched Pillow release is published.
 
-### The 4 Specialized Audit Agents
-
-#### 1. `SectionCurriculumAgent`
-* **Focus**: Educational fidelity and syllabus adherence.
-* **Rules**: Ensures 2nd-year sections receive exactly 36 teaching hours, 1 Library hour, and 1 IIC hour. Verifies that 3rd-year sections receive 45 hours and 4th-year sections receive 39 hours.
-* **Veto Power**: Enforces a **Hard Veto** if a proposed timetable causes a section quota deviation $\ge 5$ hours.
-
-#### 2. `FacultyWorkloadAgent`
-* **Focus**: Human factors, instructor fatigue, and institutional compliance.
-* **Rules**: Restricts weekly teaching hours based on academic designation:
-  - *Professor*: Max 12 hours/week.
-  - *Associate Professor*: Max 14 hours/week.
-  - *Assistant Professor*: Max 16 hours/week.
-* Enforces the **5-hour daily teaching cap** and flags consecutive teaching blocks $> 3$ hours as high-fatigue risks.
-
-#### 3. `RoomCompatibilityAgent`
-* **Focus**: Physical campus infrastructure and technological requirements.
-* **Rules**: Ensures that practical lab courses (`(P)`, `LAB`) are never placed in standard classrooms. Verifies student headcount against room capacity.
-* **GPU Lab Priority**: Prioritizes GPU laboratories (`AFTF-12`, `AFTF-13`, `AFTF-14`) specifically for Deep Learning (`DL`), Computer Vision (`CV`), and MLOps (`MLOP`).
-
-#### 4. `HardConstraintAgent`
-* **Focus**: Zero-tolerance integrity gating.
-* **Rules**: Evaluates every proposed timetable mutation against HC-01 (room overlap), HC-02 (teacher overlap), HC-03 (section overlap), and HC-07 (break violations).
-* **VETO Power**: Holds **absolute veto authority**. If any hard collision is detected, the timetable cannot be published under any circumstances.
+![Core Multi-Tenant Database ERD](docs/architecture/generated/png/database_erd_core.png)
 
 ---
 
-### Consensus Approval Protocol & Multi-Cycle Repair Loop
-* Every timetable generated by the solver or modified by an administrator must pass through the **Consensus Protocol**.
-* The 4 agents cast formal typed votes (`APPROVE` or `REJECT`) accompanied by critique objects detailing rule IDs, severity ratings, and affected slots.
-* **Publication Threshold**: A timetable is only committed if it receives at least a **$75\%$ supermajority ($3/4$ votes)** and **zero hard vetoes**.
-* If rejected, the system enters an **Autonomous Multi-Cycle Repair Loop**, iteratively applying localized repair heuristics to reroute conflicting rooms or substitute faculty until consensus is reached.
+## DevOps, DevSecOps & Observability
+
+### Docker Compose Topology (`docker-compose.yml`)
+
+| Container | Role | Profile |
+| --- | --- | --- |
+| `vfstr_postgres` | PostgreSQL 16 authoritative database (forced RLS) | default |
+| `vfstr_pgbouncer` | Connection pooler | default |
+| `vfstr_redis` | Redis 7 broker, cache, and session revocation store | default |
+| `vfstr_backend` | FastAPI ASGI backend with startup schema parity probe | default |
+| `vfstr_celery_worker` | Asynchronous scheduling, repair, and export workers | default |
+| `vfstr_celery_beat` | Periodic background task scheduler | default |
+| `vfstr_frontend` | Next.js `16.5.3` web server (`ARG BACKEND_INTERNAL_URL` build-time) | default |
+| `vfstr_nginx` | Reverse proxy and WebSocket gateway | default |
+| `vfstr_laya_cpu` | Laya CPU inference service (**protected**) | `laya` |
+| `vfstr_whatsapp_gateway` | WAHA WhatsApp gateway | `whatsapp` |
+
+Additional profile-gated Compose tasks run under `profiles: ["migration"]` and `profiles: ["dispatch-reconciler"]`. Never rebuild, stop, or recreate `vfstr_laya_gpu` or `vfstr_laya_cpu` without explicit authorization.
+
+### CI/CD & Security Scanners (`.github/workflows/`)
+
+Five tracked workflows automate quality, security, builds, and documentation (actions pinned by commit SHA or immutable digest):
+
+- **`ci.yml`** — `actionlint`, `zizmor --offline`, `hadolint`, `gitleaks`, lockfile audits, `ruff==0.6.9`, `mypy==1.11.0`, `bandit==1.9.4`, sharded offline `pytest`, PG/Redis crash-recovery tests.
+- **`security-scan.yml`** — `trufflehog:3.99.8`, `bandit==1.9.4`, `pip-audit==2.10.1` (blocking on `backend/requirements.txt` with documented `CVE-2026-137940` exception and on `requirements-laya-patched.txt`).
+- **`architecture-docs.yml`** — Runs `verify_docs.py` (first, before extraction), `test_verify_docs.py`, `validate_diagrams.py`, `test_architecture_validation.py`, Zensical build, `markdownlint-cli2`, `cspell`, and pinned Structurizr `validate`/`inspect`.
+- **`docker-build-and-publish.yml`** — Builds, scans, and publishes container images with SBOM/attestations.
+- **`ghcr-cleanup.yml`** — Cleans up old GHCR image tags.
+
+### Health & Observability Endpoints
+
+- `GET /health` & `GET /api/v1/health` — Process liveness
+- `GET /ready` — PostgreSQL, Redis, and startup schema-parity readiness
+- `GET /ready/jobs` — Background worker/job readiness
+- `/telemetry` — Frontend telemetry view
 
 ---
 
-### Campus Disruption Simulator
-Located in `backend/app/services/mission_simulator.py`, this module allows administrators to stress-test timetable resilience against real-world emergencies:
-1. `room_failure`: An academic hall or computer lab suffers an emergency power outage or equipment failure. The agent automatically evacuates all scheduled classes and relocates them to vacant venues.
-2. `gpu_lab_failure`: An outage occurs in `AFTF-12/13/14`. The agent prioritizes high-credit AI/ML courses while temporarily rerouting standard programming labs to regular computer labs.
-3. `faculty_absence`: An instructor calls in sick on short notice. The agent triggers the **Substitute Instructor Dispatcher** to identify qualified, non-clashing colleagues with low fatigue scores.
-4. `capacity_surge`: Student enrollment in an elective surges beyond room capacity. The agent swaps the class into a larger lecture hall.
-5. `priority_reroute`: Department leadership requires an urgent cohort assembly, locking specific periods.
+## Verified Benchmarks & Evidence
+
+### Solver Benchmark Matrix (`docs/review1_evidence/BASELINE_COMPARISON.csv`)
+
+| Method | Dataset | Coverage | Status | Elapsed | Hard Violations | Soft Penalty | Notes |
+| --- | --- | ---: | --- | ---: | ---: | ---: | --- |
+| Manual V7 Workbook | 44 sec (1,620 exp.) | 100.0% | `MANUAL_HISTORICAL` | N/A | `24*` (`20` room, `4` lab) | N/A | Historical Excel baseline |
+| Flat CP-SAT (60s) | 44 sec (1,620 exp.) | 0.0% | `UNKNOWN` | `67.384s` | `1,620` | `0` | Timeout without incumbent |
+| Hierarchical CP-SAT (90s) | 44 sec (1,620 exp.) | **91.73%** | `PARTIAL` | `88.243s` | `134` unassigned (`0` clashes) | `16,565` | `77.8%` morning lectures |
+| Flat CP-SAT (45s) | II-AIML (12 sec, 492) | 100.0% | `FEASIBLE` | `53.002s` | `0` | `8,640` | `65.3%` morning lectures |
+| **Hierarchical CP-SAT (45s)** | **II-AIML (12 sec, 492)** | **100.0%** | **`FEASIBLE`** | **`29.483s`** | **`0`** | **`2,460`** | **44.4% faster, 71.5% lower penalty, `99.1%` morning** |
+| Naive Global Re-Solve (30s) | MON LAB 2 Outage (12 sec) | 0.0% | `UNKNOWN` | `37.648s` | `492` | `0` | Failed to recover within cap |
+| **Localized LNS Repair (15s)** | **MON LAB 2 Outage (12 sec)** | **100.0%** | **`OPTIMAL`** | **`0.0095s`** | **`0`** | **`2,145`** | **`0.48%` disruption, `0.0%` optimality gap** |
+
+### Latest Executed Verification Summary (`c0a63915`, 2026-12-30)
+
+| Suite | Result | Notes |
+| --- | --- | --- |
+| Backend focused `pytest` (`test_devsecops_upload_and_redaction.py`, `test_phase0_security.py`, `test_phase3_dynamic_timegrid_and_hierarchy.py`) | **67 / 67 PASSED** | Offline `--local-only --basetemp` |
+| Frontend `tsc --noEmit` & `eslint --quiet src/lib/api.ts` | **PASS (`EXIT=0`)** | After canonical shift-route update |
+| Frontend full `vitest run` | **88 / 88 files, 466 / 466 tests PASSED** | `56.75s` |
+| Isolated PG16 bootstrap & RLS proof | **PASS** | `80` tables, `78` forced RLS, `82` policies, cross-tenant `INSERT` rejected |
+| OpenAPI Redocly `2.99.0` / Spectral `6.17.1` | **`0` err (`8` warn) / `0` err (`1` warn)** | Down from `27` err / `79` warn & `2` err / `869` warn |
+| OpenAPI compatibility (`--runtime-routes`) | **`compatible: true`** | `0` breaking removals; `4` retained live aliases |
+| HTTP `TestClient` legacy route checks | **8 / 8 PASS** | `200` health; `401` fail-closed (never `404`) |
+| `scripts/verify_docs.py` & `test_verify_docs.py` | **PASS / 9 of 9 PASS** | Counts, links, versions, parity, secret & local-path scans |
+| `scripts/validate_diagrams.py` & `test_architecture_validation.py` | **PASS / 7 of 7 PASS** | All 6 diagram engines verified |
+| Zensical / `markdownlint-cli2` / `cspell` / `lychee` | **PASS (`0` issues / `0` errors)** | `15` HTML pages (`0.54s`), `124` links (`97 OK`) |
 
 ---
 
-### Autonomous Examination Timetabling Agent
-Located in `backend/app/services/exam_scheduler_agent.py`, this engine automates mid-term and end-semester examination timetabling:
-* **EC-01 (Single Exam Cap)**: No student cohort may sit for more than one exam on any single calendar day.
-* **EC-02 (Session Splits)**: Strict segregation between Morning ($09:30\text{--}12:30$) and Afternoon ($14:00\text{--}17:00$) sessions.
-* **EC-03 (Anti-Cheating Seating Space)**: Enforces an automatic **$50\%$ room capacity factor** (e.g., a 60-seat hall accommodates a maximum of 30 examinees) to ensure alternate-seat distancing.
-* **EC-04 (Invigilation Balancing)**: Distributes exam supervision duties evenly across all available departmental faculty.
-* **EC-05 (Conflict of Interest Guard)**: Strictly prohibits faculty members from invigilating exams for courses they teach.
+## Application Screenshots
+
+Captured from the running stack on `2026-12-27` (`1440×900`, `page_errors: []`, `http_4xx_5xx: []` per `docs/review1_evidence/screenshots/_capture_manifest.json`).
+
+| Dashboard Overview | Weekly Section Timetable |
+| :---: | :---: |
+| ![Dashboard Overview](docs/review1_evidence/screenshots/01_dashboard_overview.png) | ![Weekly Section Timetable](docs/review1_evidence/screenshots/02_section_weekly_timetable.png) |
+| **Constraints & Validation Summary** | **Analytics Observatory** |
+| ![Constraints Validation](docs/review1_evidence/screenshots/06_constraints_validation.png) | ![Analytics Observatory](docs/review1_evidence/screenshots/08_analytics_observatory.png) |
 
 ---
 
-### ⚡ System 1 Decision Engine: Laya Typed-Decisions (421M ModernBERT)
-
-To eliminate latency bottlenecks and token-waste from traditional generative LLMs, the platform integrates **Convai Innovations' Laya Typed-Decisions** ([`convaiinnovations/laya-typed-decisions`](https://huggingface.co/convaiinnovations/laya-typed-decisions)), stored locally in `models/laya-typed-decisions/`.
-
-* **Architecture**: ModernBERT-large backbone (421M parameters) with an instruction-calibrated decision head, operating on a 1,024-token context window.
-* **Inference Speed**: **~32.8 ms p50** single-forward-pass on a Tesla T4 GPU (vs. 1,500–3,000 ms for autoregressive LLMs). CPU fallback ~180 ms.
-* **Benchmark Performance**: **76.6% decision accuracy** (beating TypeSafe Jev 1.13 at 72.7% and base un-tuned Laya at 36.2%), with 5× better Brier calibration (0.062) and low score MAE (0.242). Note: production `noul` probability thresholds must be temperature-calibrated on VFSTR-specific examples (ECE = 0.213 out-of-box).
-* **Three Decision Primitives**:
-  - **`choice`**: Instant classification of administrative intent (`REPAIR_ROOM_FAILURE`, `DISPATCH_SUBSTITUTE`, `AUDIT_SCHEDULE`, `GENERATE_EXAM`) and candidate substitute ranking.
-  - **`score`**: Continuous schedule disruption and faculty fatigue ordinal scoring.
-  - **`noul`**: Calibrated boolean probability gating (`requires_dean_signature`, `is_viable_substitute`).
-* **Local Weights & Offline Privacy**: Pre-downloaded on-premise in `models/laya-typed-decisions/` (`model.safetensors`, 842 MB) with zero third-party cloud data egress and a zero-downtime deterministic rule fallback.
-
-#### The 3-Tier Neuro-Symbolic Triad
-
-| Tier | Technology | Primary Role in Timetable Scheduler | Latency |
-|---|---|---|:---:|
-| **Tier 1: Symbolic Muscle & Hard Invariants** | **Google OR-Tools CP-SAT + PostgreSQL Locks** | Enforces zero room clashes (HC-01), zero faculty double-booking (HC-02), and transactional row locks. | 50ms – 5,000ms |
-| **Tier 2: System 1 Reflexes & Decision Engine** | **Laya Typed-Decisions (`models/laya-typed-decisions`)** | Intent classification, repair risk scoring, substitute triage, and Dean sign-off gating. | **~33ms** |
-| **Tier 3: System 2 Cognitive Reasoning** | **Generative LLMs (Gemini / Claude)** | Natural conversation with the Academic Dean, policy interpretation, and accreditation audit report generation. | 1,200ms – 3,000ms |
-
----
-
-## 🖥️ Full Feature Index & Pages (In Depth)
-
-```
-┌──────────────────────────────────────────────────────────────────────────┐
-│                         Full-Stack Web Interface                         │
-├──────────────────┬──────────────────┬──────────────────┬─────────────────┤
-│  Dashboard (/)   │ Schedule Viewer  │ Agent Console    │ Setup Wizard    │
-│  • KPI Metrics   │ (/schedule)      │ (/agent)         │ (/ai-scheduler) │
-│  • Clash Alerts  │ • 6x8 Grid       │ • Disruption Sim │ • 3-Step Flow   │
-│  • Version Cards │ • Drag & Drop    │ • Consensus UI   │ • Seed Caching  │
-├──────────────────┼──────────────────┼──────────────────┼─────────────────┤
-│ Master Configure │ Export Hub       │ Telemetry Hub    │ System Settings │
-│ (/configure)     │ (/export)        │ (/telemetry)     │ (/settings)     │
-│ • 5 CRUD Tabs    │ • Excel, PDF, ZIP│ • IoT Cameras    │ • System Health │
-│ • Workload Bars  │ • iCal & Displays│ • Kalman Filters │ • DB Monitors   │
-└──────────────────┴──────────────────┴──────────────────┴─────────────────┘
-```
-
-### 1. Dashboard (`/`)
-* **Real-Time KPIs**: Live counters for total academic sections, active faculty members, venues, and weekly scheduled teaching slots.
-* **Clash Summary Card**: Prominent color-coded health card displaying active hard violations (highlighting the 51 baseline clashes in Version 5).
-* **Version Evolution Timeline**: Interactive horizontal timeline displaying Version 1 through Version 5, tracking the historical reduction in timetable errors.
-* **Building Block Analytics**: Visual bar charts and heatmaps illustrating venue occupancy rates across campus blocks (Block-VI, U-Block, A-Block).
-
-### 2. Timetable Grid & Schedule Workspace (`/schedule`)
-* **Interactive 6×8 Matrix**: View Monday through Saturday schedules across 8 periods with clearly delineated break and lunch rows.
-* **Anatomy of a Slot Cell**: Each grid cell displays the course code, venue code, assigned faculty name, and a color badge indicating slot type (Lecture: Blue, Lab: Purple, Tutorial: Green, Library: Amber, Conflict: Red).
-* **Drag-and-Drop Move Validation**: Coordinators can drag classes across periods; the `ScheduleIndexStore` validates the move in $< 5\text{ms}$ and warns of any room or instructor collisions before saving.
-* **Continuous Multi-Period Lab Merging**: The grid can display multi-period sessions. Display capability does not authorize a session exceeding the current two-continuous-period lab limit.
-* **Perspective Switching**: Toggle views instantly between **Section Schedule**, **Faculty Schedule**, **Venue Availability**, and **Cohort Overview**.
-
-### 3. Master Data Configuration Panel (`/configure`)
-Five comprehensive management tabs backed by `ConfigureService`:
-1. **Faculty Tab**: Searchable roster with real-time weekly workload progress bars (Current Hours / Maximum Rank Cap) and CSV bulk import.
-2. **Rooms Tab**: Venue database categorizing physical classrooms, computer labs, GPU labs, and project rooms with seating capacities.
-3. **Subjects Tab**: Curriculum registry tracking course titles, subject codes, L/T/P credit breakdowns, and laboratory venue requirements.
-4. **Sections Tab**: Academic sections organized by year level (2nd, 3rd, 4th Year) and branch (`AIML`, `CS`, `DS`, `CSBS`, `IOT`).
-5. **Assignments Tab**: Section-subject mapping matrix assigning lead lecturers, tutorial assistants, and laboratory co-instructors.
-
-### 4. Guided AI Scheduler Wizard (`/ai-scheduler`)
-* Multi-step guided creation flow allowing academic coordinators to configure and generate a completely new semester timetable from scratch.
-* In-memory seed caching automatically suggests faculty assignments and room allocations based on departmental historical preferences.
-* Real-time solver preview renders the generated CP-SAT schedule directly in the browser upon completion.
-
-### 5. Multi-Format Enterprise Export Hub (`/export`)
-* **Institutional Excel (.xlsx)**: Generates workbooks mirroring official VFSTR formatting, complete with separate worksheet tabs for each section, cell styling, faculty legends, and merged lab cells.
-* **Printable A4 PDFs**: Generates high-resolution, printable PDF timetables formatted specifically for student notice boards.
-* **Department Consolidated Booklet**: Compiles all 44+ section timetables into a single, indexed PDF document for the Head of Department.
-* **Streaming ZIP Bundle**: Bundles individual PDFs for all sections into an on-the-fly downloadable `.zip` archive.
-* **iCalendar (.ics) Feeds**: Standard calendar files enabling faculty to subscribe to their weekly timetable in Google Calendar or Outlook.
-* **SmartClassroom Digital Sync**: Direct POST integration transmitting schedule metadata to electronic lecterns and classroom display panels.
-
-### 6. Autonomous Agent Console (`/agent`)
-* Live WebSocket connection tracking autonomous agent reasoning and multi-agent consensus voting.
-* Mission simulator interface to trigger emergency room shutdowns or instructor absences and observe real-time rerouting.
-* Substitute instructor finder recommending available colleagues with matching subject competencies and low fatigue scores.
-
-### 7. Telemetry & Hardware Hub (`/telemetry`)
-* Real-time SmartClass IoT venue telemetry with 1D Discrete Kalman Filter ($Q=0.1, R=5.0$) edge occupancy estimation.
-* Live venue load monitors identifying ghost bookings and under-utilized classrooms.
-
-### 8. System Settings & DevOps Telemetry (`/settings`)
-* Real-time host telemetry reporting CPU utilization, memory consumption, active thread counts, and container uptimes.
-* PostgreSQL database diagnostics monitoring active connection pool limits, WAL checkpoint statuses, and transaction health.
-
----
-
-## 📜 Institutional Rules & Constraints Specification
-
-### 1. Weekly Schedule & Period Timings
-Instruction runs across a 6-day academic week (Monday through Saturday):
-
-| Period | Time Window | Duration | Description |
-|---|:---:|:---:|---|
-| **P1** | 08:15 – 09:05 | 50 mins | Morning Period 1 |
-| **P2** | 09:05 – 09:55 | 50 mins | Morning Period 2 |
-| **BREAK** | **09:55 – 10:10** | **15 mins** | **Mandatory Morning Tea Break (Inviolable)** |
-| **P3** | 10:10 – 11:00 | 50 mins | Mid-Morning Period 3 |
-| **P4** | 11:00 – 11:50 | 50 mins | Mid-Morning Period 4 |
-| **P5** | 11:50 – 12:40 | 50 mins | Mid-Morning Period 5 |
-| **LUNCH** | **12:40 – 13:40** | **60 mins** | **Departmental Lunch Interval (Inviolable)** |
-| **P6** | 13:40 – 14:30 | 50 mins | Afternoon Period 6 |
-| **P7** | 14:30 – 15:20 | 50 mins | Afternoon Period 7 |
-| **P8** | 15:20 – 16:05 | 45 mins | Afternoon Period 8 |
-
----
-
-### 2. Historical Constraint Catalogue
-
-The table below preserves an older constraint taxonomy and is not the current HC-01..15 acceptance matrix. Its numbering and policy interpretations differ from `AGENTS.md` and unresolved institutional decisions. Consult the current policy decision register and phase P05 trace before treating a rule as approved or implemented. Publication must reject violations and unknown/unapproved mandatory rules; this is not a claim that all historical rules have already been exercised on a complete institutional candidate.
-
-| ID | Constraint Name | Mathematical / Operational Rule | Relaxation Policy |
-|---|---|---|---|
-| **HC-01** | Room Conflict | No physical room may be assigned to $> 1$ class in the same slot. | **NEVER RELAX** |
-| **HC-02** | Faculty Conflict | No faculty member may teach $> 1$ section in the same slot. | **NEVER RELAX** |
-| **HC-03** | Section Conflict | No student section may have $> 1$ course in the same slot. | **NEVER RELAX** |
-| **HC-04** | Subject Quota | Total weekly hours for lectures, tutorials, and labs must match syllabus. | **NEVER RELAX** |
-| **HC-05** | Venue Capacity | Student strength must not exceed room seating capacity. | Last Resort Only |
-| **HC-06** | Venue Type Match | Lab courses must be placed in computer/GPU labs, never lecture halls. | Last Resort Only |
-| **HC-07** | Break Guard | Teaching sessions cannot be scheduled during Break (09:55) or Lunch (12:40). | **NEVER RELAX** |
-| **HC-08** | Lab Consecutiveness | Labs occupy at most two continuous periods without crossing a break/lunch. | No implicit three-period allowance |
-| **HC-09** | Faculty Daily Cap | Faculty teaching hours cannot exceed 5 hours on any single day. | Soft warning threshold |
-| **HC-10** | Continuous Limit | Faculty cannot teach $> 3$ consecutive hours without a 50-minute break. | Soft warning threshold |
-| **HC-11** | Rank Workload Cap | Professor: $\le 12$h · Assoc. Professor: $\le 14$h · Asst. Professor: $\le 16$h. | Strict ceiling |
-| **HC-12** | Self-Directed Slots| 2nd Year: 1 Library + 1 IIC hour. 3rd and 4th Year: 0 Library hours. | Strict quota |
-| **HC-13** | Protected Blocks | Minors/Honors locked to WED/THU P7–P8; 4th Year SL/EL locked to MON–SAT P1–P2. | **NEVER RELAX** |
-
----
-
-### 3. Soft Constraints (SC) — Optimized Penalty Weights
-Soft constraints represent institutional preferences and pedagogical quality metrics:
-
-| ID | Constraint Name | Default Penalty | Optimization Objective |
-|---|---|:---:|---|
-| **SC-01** | Teaching Slot Preference | 50 | Align senior faculty with preferred morning or afternoon slots. |
-| **SC-02** | Inter-Building Transit | 30 | Minimize faculty travel between distant building blocks (Block-VI vs. U-Block). |
-| **SC-03** | Curriculum Distribution | 10 | Spread core theory subjects evenly across Monday through Saturday. |
-| **SC-04** | Gap Elimination | 5 | Avoid isolated 1-hour gaps in student section schedules. |
-| **SC-05** | GPU Lab Allocation | 20 | Ensure AI, Deep Learning, and Vision classes receive GPU labs (`AFTF-12/13/14`). |
-| **SC-06** | Workload Balance | 5 | Balance daily class distributions to prevent mid-week student fatigue. |
-| **SC-07** | Joint Section Placement | 100 | Place co-taught elective sections in high-capacity shared seminar halls. |
-| **SC-08** | Room Stability | 15 | Minimize room switching for a student section throughout the same day. |
-
----
-
-## 🏗️ System Architecture
-
-> **Source-verified Architecture-as-Code (2026-12-26):** Interactive C4 models, Draw.io, D2, Mermaid, PlantUML, and Python deployment diagrams extracted directly from current source code live in [`docs/architecture/README.md`](docs/architecture/README.md).
-
-The application implements a strict zero-trust, decoupled layered architecture:
-
-```
-[ Frontend Client ]
-        │
-        ▼ (Port 80)
-[ Nginx Reverse Proxy ]
-  ├── Rate Limiting (600 req/min general, 120 req/min solver)
-  ├── Gzip Level 6 Compression
-  ├── WebSocket Upgrade Gateway
-  └── Static Asset Caching
-        │
-        ▼ (Internal Port 8000)
-[ FastAPI ASGI Application ]
-  ├── API v1 Router (17 specialized route modules)
-  ├── Pydantic v2 Validation
-  ├── JWT Auth & RFC 7807 Error Formatting
-  └── Service Layer (23 decoupled business logic modules)
-        │
-        ├──► [ Google OR-Tools CP-SAT Solver ]
-        ├──► [ Laya Typed-Decisions System 1 Engine (models/laya-typed-decisions) ]
-        ├──► [ Evolutionary Genetic Algorithm ]
-        ├──► [ Multi-Agent Consensus & Simulator ]
-        │
-        ▼
-[ Data & Worker Layer ]
-  ├── PostgreSQL 16 (Relational models, asyncpg connection pooling)
-  ├── Redis 7 (In-memory broker, session cache, pub/sub)
-  └── Celery Workers (Prefork async background task processing)
-```
-
----
-
-## 🚀 Quick Start & Installation
+## Quick Start
 
 ### Prerequisites
-* **Docker & Docker Compose** (Recommended): Docker Engine $\ge 24.0$, Docker Compose $\ge 2.20$.
-* **Or Local Toolchains**:
-  - Python $\ge 3.11$
-  - Node.js $\ge 20$ LTS & npm $\ge 10$
-  - PostgreSQL $\ge 16$
-  - Redis $\ge 7$
-* **AI Model Weights**: `convaiinnovations/laya-typed-decisions` (421M, ~800MB) stored in `models/laya-typed-decisions/`. Run `python download_laya_model.py` to fetch or verify local weights.
 
----
+- **Recommended (Docker):** Docker Engine `>= 24.0`, Docker Compose `>= 2.20`
+- **Local host tooling (optional):** Python `3.11+` (Conda `heart` env on Windows), Node.js `22+` / npm `10+`, `uv` (for isolated docs env)
+- **Optional Laya weights:** Run `python download_laya_model.py` to populate `models/laya-typed-decisions/` (~842 MB)
 
-### Method A: One-Command Docker Setup (Recommended)
+### 1. Run with Docker Compose (Recommended)
 
 ```bash
-# 1. Clone the repository
-git clone https://github.com/9046balaji/Time-Table.git
-cd Time-Table
-
-# 2. Configure environment variables
 cp .env.example .env
+# Populate required secrets in .env (never commit .env or use fallback literals)
 
-# 3. Launch the containerized stack
 docker compose up -d
-
-# 4. Initialize database and verify baseline data
-docker exec -it vfstr_backend python -m app.services.seed_service
+curl -sf http://localhost/health
 ```
 
-Once running, access the web services:
-* **Web Application UI**: `http://localhost`
-* **Interactive API Documentation (Swagger)**: `http://localhost/docs`
-* **Alternative API Documentation (ReDoc)**: `http://localhost/redoc`
+Key URLs (via `vfstr_nginx`):
 
----
+- Web UI: `http://localhost`
+- OpenAPI Swagger UI: `http://localhost/docs`
+- OpenAPI ReDoc: `http://localhost/redoc`
 
-### Method B: Manual Local Development
+### 2. Initialize an Empty PostgreSQL Database
 
-#### 1. Backend Setup
-```bash
-cd backend
-python -m venv venv
-
-# Windows
-venv\Scripts\activate
-# Linux / macOS
-source venv/bin/activate
-
-pip install -r requirements.txt
-
-# Start backend development server
-uvicorn main:app --reload --host 0.0.0.0 --port 8000
-```
-
-#### 2. Celery Worker (Separate Terminal)
-```bash
-cd backend
-# Windows
-celery -A tasks.celery_app worker --loglevel=info --pool=solo
-# Linux / macOS
-celery -A tasks.celery_app worker --loglevel=info --concurrency=2
-```
-
-#### 3. Frontend Setup
-```bash
-cd frontend
-npm install
-npm run dev
-# Accessible at http://localhost:3000
-```
-
-## 🧪 Test Suite & Verification
-
-Run the suite from the host checkout in Conda `heart`. The automatic router selects the backend, host, disposable PostgreSQL and live-service lanes and verifies exact collected-versus-executed case coverage. Both runner scripts in `scripts/` are required. See [testing environments](docs/testing_environments.md) for prerequisites and evidence output.
+Raw `alembic upgrade head` fails on a completely empty database because early migrations precede the frozen baseline. Use `scripts/bootstrap_fresh_db.py` (refuses non-empty databases and requires a `>= 32`-char ASCII alphanumeric `TIMETABLE_APP_PASSWORD`):
 
 ```bash
-# From the repository root with Docker running
-conda run --no-capture-output -n heart python -m pytest backend/tests/ -v --tb=short
-
-# Frontend static verification (from frontend/)
-npm run type-check
+DATABASE_URL="postgresql+asyncpg://<admin_url>" \
+TIMETABLE_APP_PASSWORD="<32+_char_random_alphanumeric>" \
+python scripts/bootstrap_fresh_db.py
 ```
 
-### Quality & Performance Metrics
-* **Saved automated result**: The 16 November routed-test artifact records **1,352 passed, 0 failed, 0 errors, 0 skipped**. This is a dated result, not a fixed current collection count. New phases require fresh applicable checks.
-* **Endpoint evidence**: Earlier endpoint-count and HTTP-200 summaries are historical; an HTTP success code does not prove authorization, exact persistence or timetable correctness.
-* **Institutional acceptance**: A complete approved-input 44-section candidate, all applicable independent hard-rule checks and authorized database publication/readback are separate gates. A green unit suite does not establish those outcomes.
-* **Retired missing fixture**: The unavailable V5/fourth-year workbook test prerequisites were retired by the user's decision. Historical 51-room-clash/zero-faculty-clash descriptions remain historical context, not a newly executed baseline or a reason to recreate missing workbooks.
-
-### Continuous Code Quality
-
-The repository quality runner records each check and exits nonzero for failures or unavailable tools. It uses an offline SQLite test URL for pytest and never starts Docker or points tests at a live database.
+### 3. Run Targeted Tests & Quality Checks
 
 ```powershell
+# Backend (focused offline tests — activate your Python 3.11+ environment first)
+pytest backend/tests/test_phase0_security.py --local-only -q --tb=short
+
+# Frontend (type-check, lint, unit tests)
+cd frontend && npx tsc --noEmit && npm run lint && npx vitest run
+
+# Repository quality runner profiles (backend|frontend|security|tests|build|advanced-static|hardcoding|all|fix)
 python scripts/quality.py backend
-python scripts/quality.py frontend
-python scripts/quality.py security
-python scripts/quality.py tests
-python scripts/quality.py build
-python scripts/quality.py all
-python scripts/quality.py fix --files backend/app/path/to_file.py
-python -m pip install -r requirements-quality.txt
-pre-commit install
 ```
 
-PowerShell users can run `.\scripts\quality.ps1 all`. Results are written under `.quality/`. The detailed rollout, baseline limitations and current findings are in [the quality implementation plan](docs/CODE_QUALITY_IMPLEMENTATION_PLAN.md), [progress log](docs/CODE_QUALITY_PROGRESS.md) and [audit report](docs/CODE_QUALITY_AUDIT_REPORT.md). A green static check is not a production readiness approval.
+### 4. Build & Verify Documentation (Clean Checkout)
+
+```bash
+# Isolated Python docs env (Python 3.12 + uv)
+uv venv --python 3.12 .doc-tools/py-docs/.venv
+uv pip install --python .doc-tools/py-docs/.venv/Scripts/python.exe -r config/docs/requirements-docs.lock.txt  # Linux/macOS: .venv/bin/python
+npm ci --prefix config/docs --no-audit --no-fund
+
+python scripts/verify_docs.py
+python scripts/tests/test_verify_docs.py
+.doc-tools/py-docs/.venv/Scripts/zensical.exe build --clean -f docs/zensical.toml  # Linux/macOS: .venv/bin/zensical
+config/docs/node_modules/.bin/markdownlint-cli2 --config config/docs/.markdownlint-cli2.jsonc "docs/site/docs/*.md" README.md
+config/docs/node_modules/.bin/cspell --no-progress --config config/docs/cspell.json "docs/site/docs/*.md" README.md
+```
 
 ---
 
-## 👥 Institutional Leadership & Contributors
+## Repository Structure
 
-* **Institution**: Vignan's Foundation for Science, Technology & Research (VFSTR)
-* **Department**: Department of Advanced Computer Science & Engineering (ACSE)
-* **Location**: Vadlamudi, Guntur District, Andhra Pradesh, India — 522213
+```text
+Time_Table/
+├── backend/
+│   ├── alembic/versions/        # 66 migrations (head: 20261229_solver_execution)
+│   ├── app/
+│   │   ├── api/v1/              # 29 mounted route modules + router.py
+│   │   ├── core/                # Auth, RBAC, RLS context, workbook_security, mitigations
+│   │   ├── models/              # 44 SQLAlchemy ORM modules (78 PG tenant tables)
+│   │   ├── schemas/             # Pydantic v2 request/response schemas
+│   │   └── services/            # 124 business-logic, policy, agent, and Laya services
+│   ├── parser/                  # 6 Excel import/export modules
+│   ├── solver/                  # 51 CP-SAT, LNS, GA, conflict, and validation modules
+│   ├── tasks/                   # 8 Celery worker and beat modules
+│   └── tests/                   # 436 pytest modules across offline & isolated lanes
+├── frontend/src/
+│   ├── app/                     # 17 Next.js 16.5.3 App Router pages
+│   ├── components/              # Shared UI components
+│   └── lib/                     # 29 typed API/state/helper modules (0 cycles)
+├── config/docs/                 # Tracked doc linters, dictionaries, and lockfiles
+├── docs/
+│   ├── zensical.toml            # Diátaxis + arc42 + C4 documentation site config
+│   ├── site/docs/               # 14 source-grounded engineering docs + assets/
+│   ├── architecture/            # Structurizr DSL, Draw.io, Mermaid, D2, PlantUML, DOT, ERD
+│   └── review1_evidence/        # Benchmarks, screenshots, and audit evidence
+├── scripts/                     # Bootstrap, architecture, OpenAPI, drift, quality scripts
+├── .github/workflows/           # 5 SHA-pinned CI/CD, security, and docs workflows
+├── docker-compose.yml           # Local/self-hosted multi-service topology
+├── docker-compose.prod.yml      # Production Compose manifest (explicit secrets required)
+└── RELEASE_CHECKLIST.md         # Pre-freeze, SBOM/Trivy, clone, and sign-off gates
+```
+
+---
+
+## Documentation Map
+
+| Guide | Audience | Link |
+| --- | --- | --- |
+| **Engineering Docs Portal (Diátaxis + arc42 + C4)** | All contributors | [`docs/site/docs/index.md`](docs/site/docs/index.md) |
+| **Architecture-as-Code & C4 Models** | Architects & reviewers | [`docs/architecture/README.md`](docs/architecture/README.md) |
+| **Testing Environments & Lanes** | Developers & QA | [`docs/testing_environments.md`](docs/testing_environments.md) |
+| **Database Migration Runbook** | SRE / DBAs | [`docs/FINAL_DATABASE_MIGRATION_RUNBOOK.md`](docs/FINAL_DATABASE_MIGRATION_RUNBOOK.md) |
+| **Production Configuration Contract** | Operators & DevSecOps | [`docs/PRODUCTION_CONFIGURATION_CONTRACT.md`](docs/PRODUCTION_CONFIGURATION_CONTRACT.md) |
+| **Release Checklist** | Release managers | [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) |
+| **Product Scope & Principles** *(local/untracked)* | Product & stakeholders | `PRODUCT.md` |
+| **Code Quality Reports** *(local/untracked)* | Maintainers | `docs/CODE_QUALITY_IMPLEMENTATION_PLAN.md` · `docs/CODE_QUALITY_PROGRESS.md` · `docs/CODE_QUALITY_AUDIT_REPORT.md` |
+
+---
+
+## Known Limitations & Release Gates
+
+- **Full-scale 44-section candidate:** The 90-second Hierarchical CP-SAT snapshot benchmark returned `PARTIAL` (`1,486/1,620` periods, `91.73%`). Full approved-input scheduling and independent hard-rule certification remain release gates.
+- **Live least-privilege DB cutover:** Production credentials must not use `SUPERUSER`/`BYPASSRLS`; migration to `timetable_app` and removal of any Compose fallback literals are tracked in `RELEASE_CHECKLIST.md`.
+- **Laya probability calibration:** Local temperature calibration on institution-labeled examples is required before relying on `noul` probability thresholds in production.
+- **No repository `LICENSE` file:** Licensing terms are not declared in this repository (Redocly `info-license` warning intentionally remains open).
+- **Upstream dev-only advisories:** `config/docs/` carries 4 low transitive math-rendering advisories via `markdownlint-cli2@0.25.0` (latest upstream); zero high/moderate/critical findings and zero runtime exposure.
+- **OpenAPI metadata exceptions:** `info-contact` (no published email) and `no-ambiguous-paths` (`/solve/{run_id}/status` vs `/solve/jobs/{job_id}`, valid static-before-param FastAPI route order).
+
+---
+
+## Contributing & Governance
+
+- Keep pull requests narrowly scoped and follow Conventional Commits when committing.
+- Never hardcode institution-specific rules, codes, timezones, or policies in production code.
+- Never weaken `ConflictChecker`, RBAC, forced RLS, session revocation, or upload security guards.
+- Before submitting documentation or API changes, run `python scripts/verify_docs.py`, `python scripts/tests/test_verify_docs.py`, and `python scripts/check_openapi_compat.py` as applicable.
+
+## Academic & Standards References
+
+- **Google OR-Tools CP-SAT:** Perron, L. & Furnon, V. — *OR-Tools*, Google AI (`ortools==9.15.6755`).
+- **Laya Typed-Decisions:** Convai Innovations — [`convaiinnovations/laya-typed-decisions`](https://huggingface.co/convaiinnovations/laya-typed-decisions) (ModernBERT-large, 421M).
+- **Documentation & Architecture Standards:** [Diátaxis](https://diataxis.fr), [arc42](https://arc42.org), [C4 Model](https://c4model.com), [Standard Readme](https://github.com/RichardLitt/standard-readme), and [RFC 9457 / 7807 Problem Details](https://www.rfc-editor.org/rfc/rfc9457).

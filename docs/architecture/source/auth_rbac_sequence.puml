@@ -1,0 +1,52 @@
+@startuml auth_rbac_sequence
+!theme plain
+skinparam shadowing false
+skinparam backgroundColor #ffffff
+skinparam SequenceMessageAlign center
+
+title Authentication, Revocation Boundary, RBAC & Tenant RLS Sequence
+
+actor User
+participant "Nginx Gateway\n(nginx.conf)" as Nginx
+participant "Auth API\n(/api/v1/auth)" as AuthAPI
+participant "Protected Router\n(router.py)" as Router
+participant "auth.py\nget_current_user / require_roles" as Auth
+participant "database.py\nestablish_tenant_context" as Tenant
+database "Redis 7\n(Revocation Store)" as Redis
+database "PostgreSQL 16\n(timetable_app + RLS)" as PG
+
+== Login Flow ==
+User -> Nginx : POST /api/v1/auth/login
+Nginx -> AuthAPI : Proxy (rate-limited)
+AuthAPI -> PG : Verify credentials & institution membership
+PG --> AuthAPI : User record + role + institution_id
+AuthAPI --> User : Signed JWT (with iat_ms, sub, role, institution_id)
+
+== Authenticated Request Flow ==
+User -> Nginx : API Request + Bearer JWT
+Nginx -> Router : Forward (security headers applied)
+Router -> Auth : Validate JWT signature & expiry
+Auth -> Redis : GET user_revoked_at key\n(auth.py lines 81, 421)
+Redis --> Auth : user_revoked_at (or nil)
+alt issued_at_ms <= int(user_revoked_at)
+  Auth --> User : 401 Unauthorized (fail closed)
+else Token valid
+  Auth -> Router : Authenticated Principal
+  Router -> Tenant : establish_tenant_context()
+  Tenant -> Tenant : Derive institution_id from JWT\n(never trust client header alone)
+  alt Missing tenant context
+    Tenant --> User : 403 / 401 Fail Closed
+  else Valid tenant context
+    Tenant -> PG : SELECT set_config('app.current_institution_id', :tenant_id, true)
+    Router -> Auth : require_roles([ALLOWED_ROLES])
+    alt Insufficient role or missing RM explicit assignment
+      Auth --> User : 403 Forbidden
+    else Authorized
+      Router -> PG : Execute tenant-scoped query (RLS enforced)
+      PG --> Router : Only rows matching current_institution_id
+      Router --> User : 200 OK (RFC 7807 on errors)
+    end
+  end
+end
+
+@enduml

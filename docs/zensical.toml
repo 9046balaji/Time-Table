@@ -1,0 +1,31 @@
+[project]
+site_name = "Time_Table Engineering Docs"
+site_description = "Source-grounded documentation for the configurable multi-institution SaaS timetable platform (Diataxis + arc42 + C4, rev c0a63915)"
+docs_dir = "site/docs"
+site_dir = "site_build"
+use_directory_urls = false
+
+nav = [
+  { "Overview" = "index.md" },
+  { "Tutorials & Onboarding" = [
+    { "Developer Quickstart" = "developer-guide.md" },
+  ]},
+  { "How-to Guides" = [
+    { "User & Coordinator Workflows" = "user-guide.md" },
+    { "Deployment Guide" = "deployment.md" },
+    { "Operational Runbooks" = "runbooks.md" },
+  ]},
+  { "Reference" = [
+    { "APIs & OpenAPI" = "apis.md" },
+    { "Database & RLS Schema" = "database.md" },
+    { "DevSecOps & CI/CD" = "devsecops.md" },
+    { "Architecture Diagrams (C4)" = "architecture-diagrams.md" },
+  ]},
+  { "Architecture & Explanation (arc42)" = [
+    { "Backend Service" = "backend.md" },
+    { "Frontend Application" = "frontend.md" },
+    { "Scheduling Engine" = "scheduling-engine.md" },
+    { "AI/ML & Multi-Agent Governance" = "ai-ml.md" },
+    { "Security & Trust Boundaries" = "security.md" },
+  ]},
+]

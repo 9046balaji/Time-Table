@@ -173,7 +173,7 @@ async def _table_has_tenant_column(db: AsyncSession, table_name: str) -> bool:
 
 
 @router.get("", response_model=Dict[str, Any])
-@router.get("/", response_model=Dict[str, Any])
+@router.get("/", response_model=Dict[str, Any], include_in_schema=False)
 async def get_timetable_root(
     version_id: Optional[int] = Query(None, description="Specific timetable version ID; defaults to latest active version if omitted"),
     section_name: Optional[str] = Query(None),

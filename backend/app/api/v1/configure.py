@@ -926,7 +926,13 @@ async def update_shift(
     return await service.update_shift(shift_id, payload)
 
 
-@router.delete("/shifts/{shift_code}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/shifts/code/{shift_code}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/shifts/{shift_code}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    include_in_schema=False,
+    deprecated=True,
+)
 async def delete_shift(
     shift_code: str,
     academic_year_id: Optional[int] = Query(None, gt=0),
