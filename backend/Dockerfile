@@ -17,7 +17,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 COPY --from=ghcr.io/astral-sh/uv:0.6.14@sha256:3362a526af7eca2fcd8604e6a07e873fb6e4286d8837cb753503558ce1213664 /uv /bin/uv
 
 # Install locked, reproducible production-only dependencies (excludes dev & security groups)
-# from pyproject.toml + uv.lock. Model inference dependencies live in laya_gpu.
+# from pyproject.toml + uv.lock. Model inference dependencies live in laya_cpu.
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv
 COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \

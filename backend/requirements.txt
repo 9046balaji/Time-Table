@@ -40,6 +40,6 @@ psutil>=6.0.0
 # Install via: uv sync --group agent-graphs
 # langgraph>=0.2.0
 
-# Inference dependencies live in the separate laya_gpu image. Optional solver
+# Inference dependencies live in the separate laya_cpu image. Optional solver
 # accelerators can be installed from requirements-solver-ml.txt.
 # Testing, linting, and typing tools live in backend/requirements-dev.txt.

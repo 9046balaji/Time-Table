@@ -540,7 +540,7 @@ async def get_telemetry_metrics(
             {"name": "redis", "status": "running" if redis_status == "HEALTHY" else "disconnected", "uptime": None},
             {"name": "celery_worker", "status": celery_status["status"], "uptime": None},
             {"name": "pgbouncer", "status": "unknown", "uptime": None},
-            {"name": "laya_gpu", "status": "unknown", "uptime": None},
+            {"name": "laya_cpu", "status": "unknown", "uptime": None},
             {"name": "nginx", "status": "unknown", "uptime": None},
             {"name": "whatsapp_gateway", "status": "unknown", "uptime": None},
         ],

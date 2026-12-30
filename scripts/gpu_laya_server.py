@@ -23,8 +23,8 @@ async def lifespan(app: FastAPI):
     yield
 
 app = FastAPI(
-    title="VFSTR Laya GPU Inference Microservice",
-    description="High-throughput GPU inference server for ModernBERT-large 421M Laya System 1 Model",
+    title="Timetable Laya Inference Microservice",
+    description="Inference server for ModernBERT-large 421M Laya System 1 Model (CPU default, CUDA optional)",
     version="1.0.0",
     lifespan=lifespan
 )
@@ -67,11 +67,19 @@ class LayaEngine:
     def load_model(self):
         import laya
         
-        target_device = "cuda" if torch is not None and torch.cuda.is_available() else "cpu"
+        requested_device = os.getenv("LAYA_DEVICE", "auto").strip().lower()
+        if requested_device == "cpu":
+            target_device = "cpu"
+        elif requested_device == "cuda":
+            target_device = "cuda" if torch is not None and torch.cuda.is_available() else "cpu"
+        else:
+            target_device = "cuda" if torch is not None and torch.cuda.is_available() else "cpu"
         self.device = target_device
         if target_device == "cuda":
             assert torch is not None
             self.gpu_name = torch.cuda.get_device_name(0)
+        else:
+            self.gpu_name = "None"
         
         # Locate local weights
         candidates = [
@@ -83,7 +91,7 @@ class LayaEngine:
         local_weights = next((c for c in candidates if os.path.exists(os.path.join(c, "model.safetensors"))), None)
         model_source = local_weights if local_weights else "convaiinnovations/laya-typed-decisions"
         
-        print(f"[Laya GPU Server] Loading model from '{model_source}' onto [{target_device}: {self.gpu_name}]...")
+        print(f"[Laya Server] Loading model from '{model_source}' onto [{target_device}: {self.gpu_name}]...")
         t0 = time.perf_counter()
         self.calibration_warnings = []
         with warnings.catch_warnings(record=True) as caught:
@@ -95,20 +103,20 @@ class LayaEngine:
                     self.calibration_warnings.append(msg)
                     print(f"[Laya Server][CALIBRATION WARNING] {msg}")
         self.load_time_s = time.perf_counter() - t0
-        print(f"[Laya GPU Server] Loaded successfully in {self.load_time_s:.2f}s!")
+        print(f"[Laya Server] Loaded successfully in {self.load_time_s:.2f}s!")
         
-        # Warmup if CUDA
-        if target_device == "cuda" and torch is not None:
-            warmup_q = {
-                "action": {
-                    "type": "choice",
-                    "instructions": "Warmup",
-                    "criteria": {"PING": "Ping test"}
-                }
+        # Warm up once on active device so first live request avoids lazy initialization spikes.
+        warmup_q = {
+            "action": {
+                "type": "choice",
+                "instructions": "Warmup",
+                "criteria": {"PING": "Ping test"}
             }
-            self.router.predict("Warmup prompt", warmup_q)
+        }
+        self.router.predict("Warmup prompt", warmup_q)
+        if target_device == "cuda" and torch is not None:
             torch.cuda.synchronize()
-            print("[Laya GPU Server] CUDA warm-up complete.")
+        print(f"[Laya Server] Warm-up complete on {target_device}.")
 
 engine = LayaEngine()
 
@@ -116,7 +124,7 @@ engine = LayaEngine()
 def health_check():
     vram_alloc = 0.0
     vram_res = 0.0
-    if torch is not None and torch.cuda.is_available():
+    if engine.device == "cuda" and torch is not None and torch.cuda.is_available():
         vram_alloc = round(torch.cuda.memory_allocated(0) / (1024 * 1024), 1)
         vram_res = round(torch.cuda.memory_reserved(0) / (1024 * 1024), 1)
 
@@ -147,7 +155,7 @@ def health_check():
 
 @app.get("/ready")
 def readiness_check():
-    """Readiness probe: returns 503 until Laya model loading and CUDA warm-up complete."""
+    """Readiness probe: returns 503 until Laya model loading and warm-up complete."""
     if engine.router is None:
         raise HTTPException(status_code=503, detail="Laya model not loaded yet")
     return {
@@ -196,7 +204,7 @@ class GNNWarmStartRequest(BaseModel):
 @app.post("/gnn/warm_start")
 def gnn_warm_start(req: GNNWarmStartRequest):
     if torch is None:
-        raise HTTPException(status_code=503, detail="PyTorch unavailable in Laya GPU server")
+        raise HTTPException(status_code=503, detail="PyTorch unavailable in Laya server")
     t0 = time.perf_counter()
     try:
         from backend.solver.neural_warm_start import HeterogeneousGNNWarmStarter
@@ -236,5 +244,5 @@ def gnn_warm_start(req: GNNWarmStartRequest):
 if __name__ == "__main__":
     port = int(os.getenv("PORT", "8001"))
     host = os.getenv("HOST", "0.0.0.0")
-    print(f"[Laya GPU Server] Starting FastAPI server on http://{host}:{port}")
+    print(f"[Laya Server] Starting FastAPI server on http://{host}:{port}")
     uvicorn.run(app, host=host, port=port, log_level="info")

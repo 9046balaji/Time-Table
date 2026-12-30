@@ -30,11 +30,20 @@ logger = logging.getLogger(__name__)
 
 class RemoteLayaRouter:
     """Proxies Laya inference requests to a dedicated inference microservice via httpx."""
-    def __init__(self, service_url: str):
+    def __init__(self, service_url: str, timeout_s: Optional[float] = None):
         self.service_url = service_url.rstrip("/")
-        self.device = "cuda"
-        self.gpu_name = "GPU"
+        self.device = "cpu"
+        self.gpu_name = "None"
         self.context_window = 1024
+        if timeout_s is not None and timeout_s > 0:
+            self.timeout_s = float(timeout_s)
+        else:
+            raw_timeout = os.getenv("LAYA_REQUEST_TIMEOUT_S", "5.0").strip()
+            try:
+                parsed_timeout = float(raw_timeout)
+                self.timeout_s = parsed_timeout if parsed_timeout > 0 else 5.0
+            except ValueError:
+                self.timeout_s = 5.0
 
     def predict(self, text: str, questions: Dict[str, Any]) -> Dict[str, Any]:
         from urllib.parse import urlparse
@@ -44,7 +53,7 @@ class RemoteLayaRouter:
         if parsed_url.scheme not in ("http", "https") or not parsed_url.netloc:
             raise ValueError(f"Unsupported Laya service URL scheme: {parsed_url.scheme!r}")
         try:
-            with httpx.Client(timeout=1.5, follow_redirects=False) as client:
+            with httpx.Client(timeout=self.timeout_s, follow_redirects=False) as client:
                 resp = client.post(
                     parsed_url.geturl(),
                     json={"text": text, "questions": questions},
@@ -53,7 +62,7 @@ class RemoteLayaRouter:
                 return resp.json()
         except (httpx.HTTPError, ValueError) as net_err:
             logger.warning("[RemoteLayaRouter] Microservice error (%s): %s", self.service_url, net_err)
-            raise ConnectionError(f"Remote Laya GPU microservice error: {net_err}") from net_err
+            raise ConnectionError(f"Remote Laya microservice error: {net_err}") from net_err
 
 
 class LayaDecisionEngine:
@@ -108,10 +117,10 @@ class LayaDecisionEngine:
         Initializes the System 1 Decision Router.
 
         Selection strategy (via DECISION_ENGINE_BACKEND / LAYA_BACKEND env var):
-          1. "laya_gpu": Connects to dedicated high-throughput PyTorch GPU microservice.
+          1. "laya_cpu" / "laya_gpu" / "cpu" / "gpu": Connects to dedicated Laya microservice.
           2. "laya_local": Loads local safetensors via `laya.load(...)`.
           3. "auto" (default):
-             - Probes dedicated GPU microservice (http://laya_gpu:8001) first.
+             - Probes dedicated Laya microservice (LAYA_SERVICE_URL / http://laya_cpu:8001) first.
              - Attempts local safetensors in models/laya-typed-decisions.
              - Falls back gracefully to deterministic rule engine if none available.
         """
@@ -125,16 +134,21 @@ class LayaDecisionEngine:
         ).strip().lower()
 
         # -------------------------------------------------------------
-        # 1. Remote GPU inference microservice (vfstr_laya_gpu)
+        # 1. Remote Laya inference microservice (CPU default, GPU compatible)
         # -------------------------------------------------------------
-        if backend_preference in ("laya_gpu", "gpu", "auto"):
+        if backend_preference in ("laya_cpu", "cpu", "laya_gpu", "gpu", "auto"):
             service_url = os.getenv("LAYA_SERVICE_URL")
             probe_candidates = [
                 service_url,
+                "http://laya_cpu:8001",
+                "http://vfstr_laya_cpu:8001",
+                "http://timetable_laya_cpu:8001",
+                "http://127.0.0.1:8003",
                 "http://127.0.0.1:8002",
                 "http://127.0.0.1:8001",
                 "http://laya_gpu:8001",
                 "http://vfstr_laya_gpu:8001",
+                "http://host.docker.internal:8003",
                 "http://host.docker.internal:8002",
                 "http://host.docker.internal:8001",
             ]
@@ -152,19 +166,19 @@ class LayaDecisionEngine:
                     parsed_health = urlparse(f"{url.rstrip('/')}/health")
                     if parsed_health.scheme not in ("http", "https") or not parsed_health.netloc:
                         continue
-                    probe_timeout = 1.5 if url == service_url else 0.25
+                    probe_timeout = 2.0 if url == service_url else 0.35
                     with httpx.Client(timeout=probe_timeout, follow_redirects=False) as client:
                         resp = client.get(parsed_health.geturl())
                         resp.raise_for_status()
                         health = resp.json()
                     if health.get("status") == "healthy" and health.get("ready"):
                         router = RemoteLayaRouter(url)
-                        router.device = health.get("device", "cuda")
-                        router.gpu_name = health.get("gpu_name", "GPU")
+                        router.device = health.get("device", "cpu")
+                        router.gpu_name = health.get("gpu_name", "None")
                         self._router = router
                         load_ms = round(max(0.0, time.perf_counter() - start_time) * 1000)
                         logger.info(
-                            "Laya System 1 connected to GPU microservice at %s [%s: %s] in %dms.",
+                            "Laya System 1 connected to microservice at %s [%s: %s] in %dms.",
                             url, router.device, router.gpu_name, load_ms
                         )
                         return

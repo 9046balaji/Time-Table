@@ -82,25 +82,29 @@ services:
       postgres:
         condition: service_healthy
 
-  laya_gpu:
+  laya_cpu:
     build:
       context: .
-      dockerfile: Dockerfile.laya
-    image: time_table-laya:latest
-    container_name: vfstr_laya_gpu
+      dockerfile: Dockerfile.laya.optimized
+      args:
+        PYTORCH_INDEX_URL: https://download.pytorch.org/whl/cpu
+        TORCH_PACKAGE: torch==2.16.0+cpu
+        REQUIREMENTS_FILE: requirements-laya-patched.txt
+    image: timetable-laya-cpu:latest
+    container_name: vfstr_laya_cpu
     profiles: ["laya"]
     restart: always
     logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
     expose:
       - "8001"
     ports:
-      - "8002:8001"
+      - "8003:8001"
     volumes:
       - ./models:/app/models:ro
-      - ./scripts:/app/scripts:ro
-      - ./backend/solver:/app/backend/solver:ro
     environment:
-      - CUDA_VISIBLE_DEVICES=0
+      - LAYA_DEVICE=cpu
       - PORT=8001
       - HOST=0.0.0.0
       - PYTHONPATH=/app
@@ -109,7 +113,7 @@ services:
       interval: 30s
       timeout: 5s
       retries: 5
-      start_period: 60s
+      start_period: 120s
 
   backend:
     build:
@@ -152,11 +156,12 @@ services:
       - CELERY_RESULT_BACKEND=redis://redis:6379/1
       - SECRET_KEY=${SECRET_KEY:?Set SECRET_KEY in .env}
       - MCP_ALLOWED_HOSTS=${MCP_ALLOWED_HOSTS:-localhost,localhost:8000,127.0.0.1,127.0.0.1:8000,timetable.vignan.ac.in}
-      - LAYA_DEVICE=${LAYA_DEVICE:-cuda}
-      - LAYA_SERVICE_URL=${LAYA_SERVICE_URL:-http://laya_gpu:8001}
+      - LAYA_DEVICE=${LAYA_DEVICE:-cpu}
+      - LAYA_SERVICE_URL=${LAYA_SERVICE_URL:-http://laya_cpu:8001}
+      - LAYA_REQUEST_TIMEOUT_S=${LAYA_REQUEST_TIMEOUT_S:-5.0}
       - GNN_REMOTE_WARM_START_ENABLED=${GNN_REMOTE_WARM_START_ENABLED:-false}
       - GNN_REMOTE_CHECKPOINT_PATH=${GNN_REMOTE_CHECKPOINT_PATH:-}
-      - DECISION_ENGINE_BACKEND=${DECISION_ENGINE_BACKEND:-laya_gpu}
+      - DECISION_ENGINE_BACKEND=${DECISION_ENGINE_BACKEND:-laya_cpu}
       - WAHA_BASE_URL=${WAHA_BASE_URL:-http://whatsapp_gateway:3000}
       - WHATSAPP_GATEWAY_MODE=${WHATSAPP_GATEWAY_MODE:-waha}
       - WAHA_API_KEY=${WAHA_API_KEY:?Set WAHA_API_KEY in .env}
@@ -240,11 +245,12 @@ services:
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/1
       - SECRET_KEY=${SECRET_KEY:?Set SECRET_KEY in .env}
-      - LAYA_DEVICE=${LAYA_DEVICE:-cuda}
-      - LAYA_SERVICE_URL=${LAYA_SERVICE_URL:-http://laya_gpu:8001}
+      - LAYA_DEVICE=${LAYA_DEVICE:-cpu}
+      - LAYA_SERVICE_URL=${LAYA_SERVICE_URL:-http://laya_cpu:8001}
+      - LAYA_REQUEST_TIMEOUT_S=${LAYA_REQUEST_TIMEOUT_S:-5.0}
       - GNN_REMOTE_WARM_START_ENABLED=${GNN_REMOTE_WARM_START_ENABLED:-false}
       - GNN_REMOTE_CHECKPOINT_PATH=${GNN_REMOTE_CHECKPOINT_PATH:-}
-      - DECISION_ENGINE_BACKEND=${DECISION_ENGINE_BACKEND:-laya_gpu}
+      - DECISION_ENGINE_BACKEND=${DECISION_ENGINE_BACKEND:-laya_cpu}
       - WAHA_BASE_URL=${WAHA_BASE_URL:-http://whatsapp_gateway:3000}
       - WHATSAPP_GATEWAY_MODE=${WHATSAPP_GATEWAY_MODE:-waha}
       - WAHA_API_KEY=${WAHA_API_KEY_PLAIN:?Set WAHA_API_KEY_PLAIN in .env}

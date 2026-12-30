@@ -181,7 +181,7 @@ class TelemetryService:
              "cpu": None, "mem_mb": None, "uptime": None},
             {"name": "pgbouncer", "role": "PgBouncer Connection Pooler", "status": "unknown",
              "cpu": None, "mem_mb": None, "uptime": None},
-            {"name": "laya_gpu", "role": "Laya ModernBERT System 1", "status": "unknown",
+            {"name": "laya_cpu", "role": "Laya ModernBERT System 1", "status": "unknown",
              "cpu": None, "mem_mb": None, "uptime": None},
             {"name": "nginx", "role": "Reverse Proxy & Ingress Gateway", "status": "unknown",
              "cpu": None, "mem_mb": None, "uptime": None},

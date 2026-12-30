@@ -90,9 +90,10 @@ services:
       TIMETABLE_EXPORT_MAX_FILES_PER_TENANT: "50"
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY through the deployment secret store}
       LAYA_DEVICE: ${LAYA_DEVICE:-cpu}
-      # Production Compose does not include a laya_gpu service. Require an
+      # Production Compose does not include a laya_cpu service. Require an
       # explicitly reachable external endpoint instead of a dead service name.
       LAYA_SERVICE_URL: ${LAYA_SERVICE_URL:-}
+      LAYA_REQUEST_TIMEOUT_S: ${LAYA_REQUEST_TIMEOUT_S:-5.0}
       DECISION_ENGINE_BACKEND: ${DECISION_ENGINE_BACKEND:-auto}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?Set production ALLOWED_ORIGINS as a JSON array}
       TRUSTED_HOSTS: ${TRUSTED_HOSTS:?Set production TRUSTED_HOSTS to exact comma-separated hostnames}
@@ -168,6 +169,7 @@ services:
       LAYA_DEVICE: ${LAYA_DEVICE:-cpu}
       # Keep API and worker inference routing identical.
       LAYA_SERVICE_URL: ${LAYA_SERVICE_URL:-}
+      LAYA_REQUEST_TIMEOUT_S: ${LAYA_REQUEST_TIMEOUT_S:-5.0}
       DECISION_ENGINE_BACKEND: ${DECISION_ENGINE_BACKEND:-auto}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash}

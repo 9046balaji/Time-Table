@@ -15,7 +15,7 @@ from sqlalchemy.engine import make_url
 
 _FORBIDDEN_HOSTS = {
     "postgres", "vfstr_postgres", "pgbouncer", "vfstr_pgbouncer",
-    "redis", "vfstr_redis", "laya_gpu", "vfstr_laya_gpu",
+    "redis", "vfstr_redis", "laya_cpu", "vfstr_laya_cpu", "laya_gpu", "vfstr_laya_gpu",
 }
 _FORBIDDEN_POSTGRES_PORTS = {5432, 6432, 15433}
 _FORBIDDEN_REDIS_PORTS = {6379, 16379}

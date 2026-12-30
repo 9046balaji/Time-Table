@@ -650,7 +650,7 @@ class HeterogeneousGNNWarmStarter:
         time_slots: Optional[List[Dict[str, Any]]] = None,
         confidence_threshold: float = 0.08,
     ) -> Optional[List[Dict[str, Any]]]:
-        """Offload GNN warm-start inference to vfstr_laya_gpu when local PyTorch is absent."""
+        """Offload GNN warm-start inference to the Laya microservice when local PyTorch is absent."""
         import os
         from urllib.parse import urlparse
         import httpx
@@ -681,5 +681,5 @@ class HeterogeneousGNNWarmStarter:
                         self.policy_status = data["policy_status"]
                     return data["hints"]
         except Exception as exc:
-            logger.debug("Remote Laya GPU GNN warm-start unavailable (%s)", exc)
+            logger.debug("Remote Laya GNN warm-start unavailable (%s)", exc)
         return None
