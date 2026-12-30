@@ -12,6 +12,10 @@ from app.services.timetable_service import TimetableService
 
 @pytest.mark.asyncio
 async def test_phase9_data_integrity_health_and_rate_limiting():
+    await ensure_database()
+    async with AsyncSessionLocal() as db:
+        from wizard_persistence_support import seed_published_timetable
+        await seed_published_timetable(db, version_id=1, room_code="604")
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # Test GET /api/v1/agent/health/data-integrity
         h_res = await client.get("/api/v1/agent/health/data-integrity")

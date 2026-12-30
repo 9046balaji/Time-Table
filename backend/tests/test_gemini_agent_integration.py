@@ -100,8 +100,35 @@ async def test_gemini_system2_live_connection():
 
 
 @pytest.mark.asyncio
-async def test_gemini_reason_disruption_room_clash():
-    """Verify Gemini cognitive parse of a timetable room double-booking incident."""
+async def test_gemini_reason_disruption_room_clash(monkeypatch):
+    """Verify Gemini cognitive parse of a timetable room double-booking incident (mocked offline transport)."""
+    import httpx
+    import json
+    import app.services.gemini_service as gemini_service_module
+
+    monkeypatch.setattr(gemini_system2, "api_key", "test-only-mocked-provider-key")
+    monkeypatch.setattr(gemini_system2, "_is_available", True)
+
+    mock_payload = json.dumps({
+        "root_cause": "Room NB-604 is double-booked by II-AIML-A and II-AIML-B at MON Period 3",
+        "action_type": "RELOCATE_ROOM",
+        "constraint_codes": ["HC-01"],
+        "confidence": 0.92,
+    })
+
+    def response_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={
+            "candidates": [{"content": {"parts": [{"text": mock_payload}]}}],
+            "usageMetadata": {"totalTokenCount": 42, "promptTokenCount": 20, "candidatesTokenCount": 22},
+        })
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        gemini_service_module.httpx,
+        "AsyncClient",
+        lambda *, timeout: original_client(transport=httpx.MockTransport(response_handler), timeout=timeout),
+    )
+
     command = "Emergency in NB-604: Both II-AIML-A and II-AIML-B are scheduled at Monday Period 3"
     reasoning = await gemini_system2.reason_disruption(command)
 

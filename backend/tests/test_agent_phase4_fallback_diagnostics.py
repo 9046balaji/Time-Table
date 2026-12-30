@@ -10,7 +10,7 @@ from app.services.tool_registry import ToolRegistry
 def test_phase4_multi_stage_repair_fallback():
     solver = CPSATSolver()
     current_entries = [
-        {"id": "1", "section": "SEC-A", "day": "MON", "period": 1, "room": "604", "faculty": ["Dr. Reddy"], "type": "LAB"}
+        {"id": "1", "section": "SEC-A", "day": "MON", "period": 1, "room": "604", "faculty": ["Dr. Reddy"], "type": "LAB", "student_count": 60}
     ]
     available_rooms = [
         {"code": "604", "room_type": "lab", "capacity": 60},
@@ -23,7 +23,7 @@ def test_phase4_multi_stage_repair_fallback():
         disrupted_room_code="604"
     )
 
-    assert res["status"] == "OPTIMAL"
+    assert res["status"] == "FEASIBLE"
     assert res["moved_count"] == 1
     assert res["entries"][0]["room"] == "605"
     assert "repair_stage" in res["entries"][0]

@@ -12,6 +12,10 @@ from app.services.tool_registry import ToolRegistry
 
 @pytest.mark.asyncio
 async def test_phase7_nlp_command_and_notifications():
+    await ensure_database()
+    async with AsyncSessionLocal() as db:
+        from wizard_persistence_support import seed_published_timetable
+        await seed_published_timetable(db, version_id=1, room_code="604")
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # Create session
         res = await client.post(
@@ -28,7 +32,8 @@ async def test_phase7_nlp_command_and_notifications():
         )
         assert nlp_res.status_code == 200
         data = nlp_res.json()
-        assert data["scenario"] == "room_failure"
+        # Room 604 is configured with gpu_capable=True in seed data, so NLP routes to gpu_lab_failure.
+        assert data["scenario"] == "gpu_lab_failure"
         assert data["target"] == "604"
 
         # Test send_notification tool

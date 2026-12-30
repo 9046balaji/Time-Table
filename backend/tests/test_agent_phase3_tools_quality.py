@@ -7,6 +7,8 @@ from app.services.tool_registry import ToolRegistry
 async def test_phase3_tool_registry_availability_quality_cost():
     await ensure_database()
     async with AsyncSessionLocal() as db:
+        from wizard_persistence_support import seed_published_timetable
+        await seed_published_timetable(db, version_id=1)
         # Test availability queries
         avail_rooms = await ToolRegistry.get_room_availability(db, day="MON", period=1)
         assert isinstance(avail_rooms, list)

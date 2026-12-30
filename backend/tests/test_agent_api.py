@@ -1,7 +1,7 @@
 from datetime import time
 import pytest
 from httpx import AsyncClient, ASGITransport
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from main import app
 from app.core.database import async_session_factory
 from app.models.academic_year import AcademicYear
@@ -48,16 +48,35 @@ async def _seed_source_timetable_version() -> int:
         fac = Faculty(institution_id=1, dept_id=dept.id, name="Dr. Test Faculty", employee_id="T-001", designation="Professor")
         sec_a = Section(institution_id=1, branch_id=branch.id, academic_year_id=year.id, year_level=3, label="A", name="III AIML-A", strength=60, is_active=True)
         sec_b = Section(institution_id=1, branch_id=branch.id, academic_year_id=year.id, year_level=3, label="B", name="III AIML-B", strength=60, is_active=True)
-        slot_1 = TimeSlot(institution_id=1, day="MON", period=1, slot_label="P1", start_time=time(8, 15), end_time=time(9, 5), is_blocked=False)
-        slot_2 = TimeSlot(institution_id=1, day="TUE", period=1, slot_label="P1", start_time=time(8, 15), end_time=time(9, 5), is_blocked=False)
+        slot_1 = TimeSlot(institution_id=1, academic_year_id=year.id, shift_code="REGULAR", day="MON", period=1, slot_label="P1", start_time=time(8, 15), end_time=time(9, 5), coordinate_span=1, is_blocked=False)
+        slot_2 = TimeSlot(institution_id=1, academic_year_id=year.id, shift_code="REGULAR", day="TUE", period=1, slot_label="P1", start_time=time(8, 15), end_time=time(9, 5), coordinate_span=1, is_blocked=False)
         db.add_all([subj, fac, sec_a, sec_b, slot_1, slot_2])
         await db.flush()
+        from app.services.wizard_generation_provenance import build_period_config_snapshot
+        period_snap = build_period_config_snapshot(
+            institution_id=1,
+            academic_year_id=year.id,
+            shift_code="REGULAR",
+            calendar_status="ACTIVE",
+            teaching_slots=[
+                {"id": slot_1.id, "day": "MON", "period": 1, "slot_name": "P1", "start_time": "08:15", "end_time": "09:05", "duration_minutes": 50, "coordinate_span": 1, "is_blocked": False},
+                {"id": slot_2.id, "day": "TUE", "period": 1, "slot_name": "P1", "start_time": "08:15", "end_time": "09:05", "duration_minutes": 50, "coordinate_span": 1, "is_blocked": False},
+            ],
+            blocked_intervals=[],
+        )
+        # Isolate from leftover is_current=True versions left by other tests in shared xdist worker DB.
+        await db.execute(
+            update(TimetableVersion)
+            .where(TimetableVersion.institution_id == 1, TimetableVersion.is_current == True)
+            .values(is_current=False)
+        )
         version = TimetableVersion(
             institution_id=1,
             academic_year_id=year.id,
             version_label="TEST-SOURCE",
             is_current=True,
             source="MANUAL",
+            period_config_snapshot=period_snap,
         )
         db.add(version)
         await db.flush()
@@ -71,6 +90,12 @@ async def _seed_source_timetable_version() -> int:
 
 @pytest.mark.asyncio
 async def test_create_agent_session_and_room_failure_event(monkeypatch):
+    # Same tenant/version IDs recur in unrelated per-test SQLite databases.
+    # Give this database its own cache, including expiration metadata.
+    from app.core.redis_cache import RedisCacheManager
+    monkeypatch.setattr(RedisCacheManager, "_in_memory_cache", {})
+    monkeypatch.setattr(RedisCacheManager, "_in_memory_expires", {})
+    monkeypatch.setattr(RedisCacheManager, "get_client", staticmethod(lambda: None))
     source_version_id = await _seed_source_timetable_version()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         session_response = await client.post(

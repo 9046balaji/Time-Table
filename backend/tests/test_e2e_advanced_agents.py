@@ -51,6 +51,10 @@ async def test_e2e_advanced_agents_api(monkeypatch):
         }]
 
         # 3. Pareto evaluation API
+        from app.core.database import AsyncSessionLocal
+        from wizard_persistence_support import seed_published_timetable
+        async with AsyncSessionLocal() as db:
+            await seed_published_timetable(db, version_id=5)
         pareto_res = await client.post(
             "/api/v1/agent/pareto/evaluate",
             json={"version_id": 5}
@@ -67,9 +71,9 @@ async def test_e2e_advanced_agents_api(monkeypatch):
         )
         assert hier_res.status_code == 200
         hier_data = hier_res.json()
-        assert hier_data["status"] == "EMPTY"
-        assert hier_data["total_slots"] == 0
-        assert hier_data["is_feasible"] is None
+        assert hier_data["status"] == "COMPLETED"
+        assert hier_data["total_slots"] == 1
+        assert hier_data["is_feasible"] is True
 
         # 7. iCalendar Exports
         sec_ical = await client.get("/api/v1/export/ical/section/II_AIML_A")

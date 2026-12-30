@@ -130,7 +130,11 @@ def test_enhanced_temporal_flow_agent():
         {"section": "III CSBS", "subject": "ML", "day": "MON", "period": 6},  # Period 6 post-lunch
         {"section": "III CSBS", "subject": "ENGLISH", "day": "MON", "period": 7}
     ]
-    report = agent.audit_pedagogical_flow(entries)
+    report = agent.audit_pedagogical_flow(
+        entries,
+        heavy_theory_courses={"ML"},
+        post_lunch_period=6,
+    )
     assert any(v["rule"] == "POST_LUNCH_COGNITIVE_SLUMP" for v in report["violations"])
     assert report["soft_penalties"] >= 20
 
@@ -310,7 +314,9 @@ async def test_mcp_timetable_server():
 # ============================================================================
 
 @pytest.mark.asyncio
-async def test_ephemeral_branch_engine(async_db_session):
+async def test_ephemeral_branch_engine(async_db_session, monkeypatch):
+    monkeypatch.setenv("EPHEMERAL_BRANCH_DISABLE_REDIS", "true")
+    monkeypatch.setenv("TIMETABLE_HMAC_SALT", "v6-test-branch-hmac-salt-0123456789")
     EphemeralBranchEngine.clear_branches()
 
     # Create branch
@@ -325,7 +331,7 @@ async def test_ephemeral_branch_engine(async_db_session):
     # Seed an isolated clean entry into the branch directly for test
     branch = EphemeralBranchEngine.get_branch(b_id)
     assert branch is not None
-    branch["entries"] = [{
+    EphemeralBranchEngine._branches[b_id]["entries"] = [{
         "id": 1001,
         "day": "MON",
         "period": 1,
@@ -340,29 +346,34 @@ async def test_ephemeral_branch_engine(async_db_session):
         mutations={"room": "604"}
     )
     assert mut_res["status"] == "MUTATED"
-    assert branch["entries"][0]["room"] == "604"
+    assert EphemeralBranchEngine.get_branch(b_id)["entries"][0]["room"] == "604"
 
     # Promote clean branch to master
     commit_res = await EphemeralBranchEngine.commit_branch_to_master(
         db=async_db_session,
         branch_id=b_id
     )
-    assert commit_res["status"] == "PROMOTED_TO_MASTER"
+    assert commit_res["status"] == "VALIDATED_EPHEMERAL_READY_FOR_COMMIT"
+    assert commit_res["persisted_to_db"] is False
     assert commit_res["cryptographic_proof_hmac"]
 
-    # Verify hard clash rejection
-    branch["entries"].append({
-        "id": 1002,
-        "day": "MON",
-        "period": 1,
-        "room": "604",
-        "section": "II B"  # Room clash with 1001
-    })
-    branch["status"] = "ACTIVE"
+    # Verify hard clash rejection on a fresh branch
+    clash_res = await EphemeralBranchEngine.create_ephemeral_branch(
+        db=async_db_session,
+        master_version_id=5,
+        branch_name="agent_clash_604",
+    )
+    b_clash_id = clash_res["branch_id"]
+    b_clash = EphemeralBranchEngine.get_branch(b_clash_id)
+    assert b_clash is not None
+    EphemeralBranchEngine._branches[b_clash_id]["entries"] = [
+        {"id": 1001, "day": "MON", "period": 1, "room": "604", "section": "II A"},
+        {"id": 1002, "day": "MON", "period": 1, "room": "604", "section": "II B"},  # Room clash with 1001
+    ]
     with pytest.raises(ValueError, match="hard violation"):
         await EphemeralBranchEngine.commit_branch_to_master(
             db=async_db_session,
-            branch_id=b_id
+            branch_id=b_clash_id,
         )
 
 
@@ -377,7 +388,9 @@ async def test_enhanced_agent_service_workflow():
         user_intent="Relocate 3rd Year AI lab from 601 to 604"
     )
     assert result["session_id"] == "sess_test_101"
-    assert result["consensus_status"] == "APPROVED"
+    assert result["consensus_status"] == "NOT_EVALUATED"
+    assert result["audit_results"] == {"passed": False, "status": "NO_CANDIDATE", "audited_by": []}
+    assert result["publication_authorized"] is False
     assert "parsed_action" in result
 
 

@@ -10,6 +10,10 @@ from main import app
 
 @pytest.mark.asyncio
 async def test_phase5_mission_simulator_multicycle_scenarios(monkeypatch):
+    from app.core.database import AsyncSessionLocal
+    from wizard_persistence_support import seed_published_timetable
+    async with AsyncSessionLocal() as db:
+        await seed_published_timetable(db, version_id=1, section_name="IV AIML-A", room_code="AFTF-12", extra_room_code="604", year_level=4, room_type="gpu_lab")
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # Create session
         res = await client.post(

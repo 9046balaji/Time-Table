@@ -186,24 +186,37 @@ def test_excessive_subject_preparation_diversity():
     assert "exceeding recommended 3-course preparation limit" in prep_crits[0].message
 
 
-def test_campus_transit_stampede_detection():
+def test_campus_transit_stampede_detection(monkeypatch):
     """Verify that consecutive inter-block transitions without buffer trigger stampede warning."""
+    from solver.campus_spatial_matrix import get_campus_spatial_matrix
+    from solver.legacy_compat import legacy_policy_scope
     slots = [
         {"day": "MON", "period": 2, "room": "NB601", "section": "II CSE-A", "subject": "MATHS"},
         {"day": "MON", "period": 3, "room": "AFTF-12", "section": "II CSE-A", "subject": "DL LAB"},  # Consecutive sprint!
     ]
-    critiques = VenueBlockAgent.audit(slots)
-    stampede_crits = [c for c in critiques if c.rule_id == "RULE_ENH_CAMPUS_TRANSIT_STAMPEDE"]
-    assert len(stampede_crits) >= 1
-    assert "Campus transit stampede" in stampede_crits[0].message
+    with legacy_policy_scope({"enable_legacy_vfstr_room_aliases": True}):
+        from solver import campus_spatial_matrix
+        from app.services.constraint_context_service import ConstraintContextService
 
-    # Moving across lunch (P4 -> P6) should not trigger stampede
-    lunch_buffered_slots = [
-        {"day": "MON", "period": 4, "room": "NB601", "section": "II CSE-A", "subject": "MATHS"},
-        {"day": "MON", "period": 6, "room": "AFTF-12", "section": "II CSE-A", "subject": "DL LAB"},
-    ]
-    lunch_crits = [c for c in VenueBlockAgent.audit(lunch_buffered_slots) if c.rule_id == "RULE_ENH_CAMPUS_TRANSIT_STAMPEDE"]
-    assert len(lunch_crits) == 0
+        # Configure the two actual blocks for this synthetic timetable. An
+        # unrelated institution's cached matrix cannot define this fixture.
+        monkeypatch.setattr(campus_spatial_matrix, "_spatial_matrix", None)
+        monkeypatch.setattr(ConstraintContextService, "get_room_to_block",
+                            staticmethod(lambda: {"NB601": "NB", "AFTF-12": "AF"}))
+        matrix = get_campus_spatial_matrix()
+        assert matrix.get_block("NB601") != matrix.get_block("AFTF-12")
+        critiques = VenueBlockAgent.audit(slots)
+        stampede_crits = [c for c in critiques if c.rule_id == "RULE_ENH_CAMPUS_TRANSIT_STAMPEDE"]
+        assert len(stampede_crits) >= 1
+        assert "Campus transit stampede" in stampede_crits[0].message
+
+        # Moving across lunch (P4 -> P6) should not trigger stampede
+        lunch_buffered_slots = [
+            {"day": "MON", "period": 4, "room": "NB601", "section": "II CSE-A", "subject": "MATHS"},
+            {"day": "MON", "period": 6, "room": "AFTF-12", "section": "II CSE-A", "subject": "DL LAB"},
+        ]
+        lunch_crits = [c for c in VenueBlockAgent.audit(lunch_buffered_slots) if c.rule_id == "RULE_ENH_CAMPUS_TRANSIT_STAMPEDE"]
+        assert len(lunch_crits) == 0
 
 
 def test_post_lunch_cognitive_slump_audit():

@@ -111,7 +111,7 @@ async def _seed_source_timetable_version() -> int:
 
 @pytest.mark.asyncio
 async def test_phase2_dynamic_consensus_and_approval_endpoints(monkeypatch):
-    await _seed_source_timetable_version()
+    version_id = await _seed_source_timetable_version()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         # Create session
         res = await client.post(
@@ -124,14 +124,14 @@ async def test_phase2_dynamic_consensus_and_approval_endpoints(monkeypatch):
         # Trigger room failure
         rf_res = await client.post(
             "/api/v1/agent/simulate/room_failure",
-            json={"session_id": session_id, "target_code": "604", "affected_sections": ["II AIML-A"]},
+            json={"session_id": session_id, "target_code": "604", "affected_sections": ["II AIML-A"], "version_id": version_id},
         )
         assert rf_res.status_code == 200
 
         # Request repair suggestion
         sug_res = await client.post(
             f"/api/v1/agent/sessions/{session_id}/repair-suggestion",
-            json={"room_code": "604", "affected_sections": ["II AIML-A"], "risk_level": "high"},
+            json={"room_code": "604", "affected_sections": ["II AIML-A"], "risk_level": "high", "version_id": version_id},
         )
         assert sug_res.status_code == 200
         sug_data = sug_res.json()

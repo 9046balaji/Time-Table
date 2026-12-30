@@ -71,7 +71,8 @@ def test_mus_synthesizer_capacity_and_lunch_guard():
 
     # Unified report
     report = MUSSynthesizer.synthesize_mus_report([clash_cap, clash_lunch])
-    assert report["status"] == "UNSAT_CORE_DIAGNOSED"
+    assert report["status"] == "CONFLICT_EXPLANATION_SYNTHESIZED"
+    assert report.get("is_minimal_unsat_core") is False
     assert report["total_conflicts"] == 2
     assert report["critical_count"] == 1
     assert len(report["recommended_actions"]) >= 2
@@ -185,7 +186,19 @@ def test_a2a_dual_shadow_price_auction():
     assert auction_result["total_participants"] == 2
 
 
-def test_campus_digital_twin_occupancy_and_ghost_reclamation():
+def test_campus_digital_twin_occupancy_and_ghost_reclamation(monkeypatch):
+    from app.services.campus_digital_twin_service import CampusNode
+
+    monkeypatch.setattr(
+        CampusDigitalTwinService,
+        "CAMPUS_NODES",
+        {
+            "601": CampusNode(room_code="601", block="NB", floor=6, capacity=60),
+            "602": CampusNode(room_code="602", block="NB", floor=6, capacity=60),
+            "604": CampusNode(room_code="604", block="NB", floor=6, capacity=60),
+            "AFTF-12": CampusNode(room_code="AFTF-12", block="AF", floor=3, capacity=40, is_lab=True),
+        },
+    )
     # 1. Distance Calculation
     d_same = CampusDigitalTwinService.get_spatial_distance("601", "601")
     assert d_same == 0.0
@@ -218,7 +231,8 @@ async def test_tool_registry_sota_methods(async_db_session):
         session_id=1,
         clashes=[{"type": "ROOM_CLASH", "day": "MON", "period": 1, "room": "601", "sec1": "A", "sec2": "B"}]
     )
-    assert mus_res["status"] == "UNSAT_CORE_DIAGNOSED"
+    assert mus_res["status"] == "CONFLICT_EXPLANATION_SYNTHESIZED"
+    assert mus_res.get("is_minimal_unsat_core") is False
 
     # 2. Adaptive LNS
     lns_res = await ToolRegistry.select_adaptive_lns_operator(

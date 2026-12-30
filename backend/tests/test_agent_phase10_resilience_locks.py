@@ -11,7 +11,11 @@ def test_phase10_ga_validation_gate():
     # Test GA Optimizer zero-hard-violation ConflictChecker validation gate (Risk D)
     ga = GeneticAlgorithmOptimizer(population_size=10, generations=5)
     initial_entries = [
-        {"section": "SEC-A", "subject": "DS", "room": "601", "day": "MON", "period": 1, "faculty": ["Dr. Reddy"]}
+        {
+            "section": "SEC-A", "subject": "DS", "subject_type": "L",
+            "room": "NB601", "room_type": "CLASSROOM", "room_capacity": 40,
+            "student_count": 20, "day": "MON", "period": 1, "faculty": ["Dr. Reddy"],
+        }
     ]
     res = ga.optimize(initial_entries)
 

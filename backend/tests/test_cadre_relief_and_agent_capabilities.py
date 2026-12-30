@@ -90,6 +90,7 @@ class TestFacultyCadresAndReliefHours:
             "admin_role": "CAP Lead",
             "relief_hours": 4,
             "max_hours_per_week": 14,
+            "max_daily_classes": 6,
         }
         f_create = FacultyCreate(**create_payload)
         assert f_create.cadre == "ACADEMIC_LEAD"

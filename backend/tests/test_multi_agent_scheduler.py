@@ -127,18 +127,21 @@ async def test_faculty_workload_agent_fatigue():
 
 
 @pytest.mark.asyncio
-async def test_venue_block_agent_and_gpu_priority():
+async def test_venue_block_agent_and_gpu_priority(monkeypatch):
     # Test Lab placed in non-lab classroom 607
     bad_room_slots = [
-        {"section": "II AIML A", "day": "MON", "period": 1, "subject": "SFCDS(P)", "type": "P", "room": "607"}
+        {"section": "II AIML A", "day": "MON", "period": 1, "subject": "SFCDS(P)", "type": "P", "room": "607", "room_type": "classroom"}
     ]
     critiques = VenueBlockAgent.audit(bad_room_slots)
     room_type_veto = [c for c in critiques if c.rule_id == "HC-06_ROOM_TYPE"]
     assert len(room_type_veto) > 0
 
-    # Test GPU subject DL in standard classroom vs GPU lab
+    # Test GPU subject in standard classroom vs DB-backed GPU lab set
+    import app.services.multi_agent_scheduler as mas
+    monkeypatch.setattr(mas.ConstraintRules, "get_gpu_lab_rooms", classmethod(lambda cls: {"GPU-LAB-1"}))
+    monkeypatch.setattr(mas.ConstraintRules, "get_lab_rooms", classmethod(lambda cls: {"604", "GPU-LAB-1"}))
     gpu_slots = [
-        {"section": "III AIML A", "day": "WED", "period": 1, "subject": "DL(P)", "type": "P", "room": "604"}
+        {"section": "III AIML A", "day": "WED", "period": 1, "subject": "DL(P)", "type": "P", "room": "604", "gpu_required": True}
     ]
     critiques_gpu = VenueBlockAgent.audit(gpu_slots)
     gpu_notice = [c for c in critiques_gpu if c.rule_id == "SC-06_GPU_PRIORITY"]
@@ -169,8 +172,10 @@ async def test_student_welfare_agent_cognitive_fatigue():
 
 
 @pytest.mark.asyncio
-async def test_lab_tech_infra_agent_maintenance():
+async def test_lab_tech_infra_agent_maintenance(monkeypatch):
     from app.services.multi_agent_scheduler import LabTechInfraAgent
+    import app.services.multi_agent_scheduler as mas
+    monkeypatch.setattr(mas.ConstraintRules, "get_gpu_lab_rooms", classmethod(lambda cls: {"AFTF-12"}))
     sat_aftf_slots = [
         {"section": "III AIML A", "day": "SAT", "period": 7, "subject": "DL(P)", "room": "AFTF-12"}
     ]

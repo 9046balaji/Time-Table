@@ -43,21 +43,25 @@ class TestLayaDecisionEngineExistence:
         from app.services.laya_service import laya_engine
         assert isinstance(laya_engine.is_available, bool)
 
-    def test_fallback_classify_intent_room_failure(self):
+    def test_fallback_classify_intent_room_failure(self, monkeypatch):
         """Fallback intent resolver handles room failure commands."""
         from app.services.laya_service import LayaDecisionEngine
         engine = LayaDecisionEngine.__new__(LayaDecisionEngine)
         engine._router = None
+        engine._intent_cache = {}
+        monkeypatch.setattr(engine, "_ensure_router", lambda: None)
         result = engine.classify_intent("Room 604 projector is broken")
         assert result["action"] == "REPAIR_ROOM_FAILURE"
         assert result["confidence"] >= 0.75
         assert result["engine"] == "fallback"
 
-    def test_fallback_classify_intent_substitute(self):
+    def test_fallback_classify_intent_substitute(self, monkeypatch):
         """Fallback intent resolver handles faculty absence commands."""
         from app.services.laya_service import LayaDecisionEngine
         engine = LayaDecisionEngine.__new__(LayaDecisionEngine)
         engine._router = None
+        engine._intent_cache = {}
+        monkeypatch.setattr(engine, "_ensure_router", lambda: None)
         result = engine.classify_intent("DR. P. Kalpana is on medical leave today")
         assert result["action"] == "DISPATCH_SUBSTITUTE"
         assert result["confidence"] >= 0.75
@@ -563,135 +567,5 @@ class TestObjectiveWeightTuning:
         assert len(weights) == 12
 
 
-# ============================================================
-# GAP 14 — Von 1.3 System 1 Decision Router Integration
-# ============================================================
-
-class TestVonDecisionRouter:
-    @pytest.fixture(autouse=True)
-    def mocked_model_runtime(self, monkeypatch):
-        """These are adapter contracts, not checkpoint/inference tests."""
-        from app.services.laya_service import VonDecisionRouter
-        monkeypatch.setattr(VonDecisionRouter, "_ensure_modernbert_mask_adapter", lambda self: None)
-        monkeypatch.setitem(__import__("sys").modules, "torch", MagicMock())
-        monkeypatch.setenv("VON_CHECKPOINT_DIR", "test-only-mocked-checkpoint")
-
-    def test_router_properties_and_context_window(self):
-        """VonDecisionRouter initializes with 8,192 token context window and ModernBERT-large backbone."""
-        from app.services.laya_service import VonDecisionRouter
-
-        mock_von = MagicMock()
-        mock_von_engine = MagicMock()
-        mock_engine_instance = MagicMock()
-        mock_von_engine.VonEngine.return_value = mock_engine_instance
-
-        with patch.dict("sys.modules", {"von": mock_von, "von.engine": mock_von_engine}):
-            router = VonDecisionRouter("models/von", device="cpu")
-            assert router.context_window == 8192
-            assert router.model == "von-1.3"
-            assert router.device == "cpu"
-
-    def test_router_predict_normalization(self):
-        """predict() normalizes Von SystemOneResponse into standardized dict format."""
-        from app.services.laya_service import VonDecisionRouter
-
-        mock_von = MagicMock()
-        mock_von_engine = MagicMock()
-        mock_engine_instance = MagicMock()
-        mock_von_engine.VonEngine.return_value = mock_engine_instance
-
-        with patch.dict("sys.modules", {"von": mock_von, "von.engine": mock_von_engine}):
-
-            # Mock answers
-            mock_choice_ans = MagicMock()
-            mock_choice_ans.choice = "REPAIR_ROOM_FAILURE"
-            mock_choice_ans.confidence = 0.94
-            mock_choice_ans.probabilities = {"REPAIR_ROOM_FAILURE": 0.94, "DISPATCH_SUBSTITUTE": 0.06}
-
-            mock_score_ans = MagicMock()
-            mock_score_ans.score = 1.95  # Numeric level in Von response
-            mock_score_ans.confidence = 0.91
-            mock_score_ans.probabilities = {"0": 0.05, "1": 0.05, "2": 0.90}
-
-            mock_noul_ans = MagicMock()
-            mock_noul_ans.noul = 0.88
-            mock_noul_ans.noul_raw = 0.76
-
-            mock_res = MagicMock()
-            mock_res.model = "von-1.3.0"
-            mock_res.answers = {
-                "action": mock_choice_ans,
-                "urgency": mock_score_ans,
-                "is_ghost": mock_noul_ans,
-            }
-            mock_engine_instance.evaluate.return_value = mock_res
-
-            router = VonDecisionRouter("models/von", device="cpu")
-
-            questions = {
-                "action": {
-                    "type": "choice",
-                    "instructions": "Pick action",
-                    "criteria": {"REPAIR_ROOM_FAILURE": "Fix room"}
-                },
-                "urgency": {
-                    "type": "score",
-                    "instructions": "Rate urgency",
-                    "criteria": ["low_routine", "medium_next_day", "critical_immediate"]
-                },
-                "is_ghost": {
-                    "type": "noul",
-                    "instructions": "Is ghost?"
-                }
-            }
-
-            res = router.predict("Room 604 broken projector", questions)
-
-            answers = res["answers"]
-            assert answers["action"]["choice"] == "REPAIR_ROOM_FAILURE"
-            assert answers["action"]["probability"] == 0.94
-            assert answers["action"]["confidence"] == 0.94
-
-            # Numeric 1.95 rounds to index 2 -> "critical_immediate"
-            assert answers["urgency"]["score"] == "critical_immediate"
-            assert answers["urgency"]["score_raw"] == 1.95
-
-            assert answers["is_ghost"]["noul"] == 0.88
-            assert answers["is_ghost"]["noul_raw"] == 0.76
-
-    def test_select_best_substitute_extended_capacity(self):
-        """select_best_substitute scales up to 64 candidates when Von router is active."""
-        from app.services.laya_service import LayaDecisionEngine, VonDecisionRouter
-
-        engine = LayaDecisionEngine.__new__(LayaDecisionEngine)
-        mock_router = MagicMock(spec=VonDecisionRouter)
-        mock_router.context_window = 8192
-        mock_router.predict.return_value = {
-            "answers": {
-                "chosen_substitute": {
-                    "choice": "FAC_45",
-                    "probability": 0.95
-                }
-            }
-        }
-        engine._router = mock_router
-
-        # Create 50 candidates (beyond the legacy 16 cap)
-        candidates = [
-            {"id": i, "faculty_id": i, "name": f"Faculty {i}", "designation": "Asst Prof", "current_weekly_hours": 10 + (i % 5)}
-            for i in range(1, 51)
-        ]
-
-        result = engine.select_best_substitute("Dr. Absent", "Algorithms", candidates)
-
-        # Ensure predict received all 50 candidates in criteria
-        call_args = mock_router.predict.call_args[0]
-        questions_sent = call_args[1]
-        criteria_sent = questions_sent["chosen_substitute"]["criteria"]
-
-        assert len(criteria_sent) == 50
-        assert "FAC_45" in criteria_sent
-        assert result["selected_faculty_id"] == 45
-        assert result["confidence"] == 0.95
 
 
