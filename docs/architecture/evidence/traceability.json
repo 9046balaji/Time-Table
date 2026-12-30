@@ -106,10 +106,10 @@
       "status": "implemented",
       "evidence": [
         "docker-compose.yml",
-        "models/laya-typed-decisions",
+        "Dockerfile.laya",
         "backend/app/services/laya_service.py"
       ],
-      "note": "Protected container vfstr_laya_gpu; local weights present on disk."
+      "note": "Protected services vfstr_laya_gpu and vfstr_laya_cpu; local weights under models/laya-typed-decisions are gitignored and not committed."
     },
     {
       "id": "timetable.pgbouncer",

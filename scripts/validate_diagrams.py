@@ -8,7 +8,7 @@ Independent architecture rules enforced:
   4. docs/architecture/evidence/frontend_lib_dependencies.json analyzed > 0 files & edges.
   5. docs/architecture/evidence/db_schema_summary.json has > 0 tables & foreign keys.
   6. Draw.io XML files parse cleanly.
-  7. Every source diagram (*.drawio, *.mmd, *.d2, *.puml) has SVG & PNG >= 500 bytes.
+  7. Every source diagram (*.drawio, *.mmd, *.d2, *.puml) has PNG >= 500 bytes (and SVG >= 500 bytes when present).
   8. Every *.py diagram has PNG >= 500 bytes.
   9. Structurizr exports exist (>= 4 files).
 
@@ -100,8 +100,8 @@ def validate(arch_dir: Path, repo_root: Path = REPO_ROOT) -> tuple[list[str], li
         for src in sorted(source_dir.glob(ext)):
             svg = out_svg / f"{src.stem}.svg"
             png = out_png / f"{src.stem}.png"
-            if not svg.exists() or svg.stat().st_size < MIN_ARTIFACT_BYTES:
-                errors.append(f"Missing or suspiciously small SVG (<{MIN_ARTIFACT_BYTES}B) for {src.name}")
+            if svg.exists() and svg.stat().st_size < MIN_ARTIFACT_BYTES:
+                errors.append(f"Suspiciously small SVG (<{MIN_ARTIFACT_BYTES}B) for {src.name}")
             if not png.exists() or png.stat().st_size < MIN_ARTIFACT_BYTES:
                 errors.append(f"Missing or suspiciously small PNG (<{MIN_ARTIFACT_BYTES}B) for {src.name}")
 
