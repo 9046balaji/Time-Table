@@ -3,6 +3,7 @@ name: Timetable Docker
 on:
   push:
     branches: [main, master]
+    tags: ['v*']
     paths:
       - 'backend/**'
       - 'frontend/**'
@@ -27,6 +28,13 @@ on:
       - 'requirements-laya*.txt'
       - 'docker-compose*.yml'
       - '.github/workflows/docker-build-and-publish.yml'
+  workflow_dispatch:
+    inputs:
+      enable_multiarch:
+        description: "Publish linux/amd64,linux/arm64 multi-arch manifests for backend and frontend"
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: timetable-docker-publish-${{ github.ref }}
@@ -43,11 +51,12 @@ jobs:
   build-scan-and-publish:
     name: Build & Scan (${{ matrix.display_name }})
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
       id-token: write
+      attestations: write
       security-events: write
     strategy:
       fail-fast: false
@@ -59,6 +68,7 @@ jobs:
             file: ./backend/Dockerfile
             image_name: timetable-backend
             dockerhub_name: timetable-backend
+            multiarch_supported: true
             build_args: ""
           - component: frontend
             display_name: Frontend Web App
@@ -66,6 +76,7 @@ jobs:
             file: ./frontend/Dockerfile
             image_name: timetable-frontend
             dockerhub_name: timetable-frontend
+            multiarch_supported: true
             build_args: ""
           - component: laya-cpu
             display_name: Laya CPU
@@ -73,6 +84,7 @@ jobs:
             file: ./Dockerfile.laya.optimized
             image_name: timetable-laya-cpu
             dockerhub_name: timetable-laya-cpu
+            multiarch_supported: false
             build_args: |
               PYTORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
               TORCH_PACKAGE=torch==2.16.0+cpu
@@ -84,8 +96,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up QEMU for multi-architecture builds
+        if: matrix.multiarch_supported && (github.ref_type == 'tag' || inputs.enable_multiarch == true)
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        with:
+          cache-binary: false
 
       - name: Generate container image tags and labels (${{ matrix.display_name }})
         id: meta
@@ -95,15 +113,18 @@ jobs:
             ghcr.io/${{ github.repository_owner }}/${{ matrix.image_name }}
             ${{ env.DOCKERHUB_USER != '' && env.DOCKERHUB_PASS != '' && format('{0}/{1}', env.DOCKERHUB_USER, matrix.dockerhub_name) || '' }}
           tags: |
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' }}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.ref_type == 'tag' }}
             type=sha,format=long,prefix=
 
-      # 1. Build candidate image locally BEFORE any registry push
+      # 1. Build local linux/amd64 candidate BEFORE any registry push
       - name: Build local candidate image (${{ matrix.display_name }})
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
+          platforms: linux/amd64
           build-args: ${{ matrix.build_args }}
           push: false
           load: true
@@ -112,7 +133,25 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.component }}
           cache-to: type=gha,mode=max,scope=${{ matrix.component }}
 
-      # 2. Blocking vulnerability scan on the actual locally built candidate
+      # 2. Generate CycloneDX SBOM from the scanned candidate image
+      - name: Generate CycloneDX SBOM (${{ matrix.display_name }})
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: "candidate-${{ matrix.component }}:${{ github.sha }}"
+          format: 'cyclonedx'
+          output: "sbom-${{ matrix.component }}.cdx.json"
+          exit-code: '0'
+
+      - name: Upload CycloneDX SBOM artifact (${{ matrix.display_name }})
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sbom-${{ matrix.component }}
+          path: "sbom-${{ matrix.component }}.cdx.json"
+          if-no-files-found: ignore
+          retention-days: 90
+
+      # 3. Blocking vulnerability scan on the actual locally built candidate
       - name: Scan candidate image for critical and high vulnerabilities (${{ matrix.display_name }})
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -123,7 +162,7 @@ jobs:
           vuln-type: 'os,library'
           severity: 'CRITICAL,HIGH'
 
-      # 3. Only push the EXACT scanned local candidate image AFTER security scan passes (non-PR only)
+      # 4. Authenticate and publish only AFTER the Trivy scan passes (non-PR only)
       - name: Sign in to GitHub Container Registry
         if: github.event_name != 'pull_request'
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
@@ -140,14 +179,46 @@ jobs:
           password: ${{ env.DOCKERHUB_PASS }}
 
       - name: Tag and publish scanned image (${{ matrix.display_name }})
-        if: github.event_name != 'pull_request'
+        id: publish_single
+        if: github.event_name != 'pull_request' && !(matrix.multiarch_supported && (github.ref_type == 'tag' || inputs.enable_multiarch == true))
         env:
           CANDIDATE_TAG: candidate-${{ matrix.component }}:${{ github.sha }}
           TARGET_TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           set -euo pipefail
+          GHCR_DIGEST=""
           while IFS= read -r target_tag; do
             [ -z "$target_tag" ] && continue
             docker tag "$CANDIDATE_TAG" "$target_tag"
             docker push "$target_tag"
+            if [[ "$target_tag" == ghcr.io/* && -z "$GHCR_DIGEST" ]]; then
+              GHCR_DIGEST="$(docker inspect --format='{{index .RepoDigests 0}}' "$target_tag" | awk -F@ '{print $2}')"
+            fi
           done <<< "$TARGET_TAGS"
+          echo "digest=${GHCR_DIGEST}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish multi-arch image (${{ matrix.display_name }})
+        id: publish_multiarch
+        if: github.event_name != 'pull_request' && matrix.multiarch_supported && (github.ref_type == 'tag' || inputs.enable_multiarch == true)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/amd64,linux/arm64
+          build-args: ${{ matrix.build_args }}
+          push: true
+          sbom: true
+          provenance: mode=max
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+
+      # 5. Attach SLSA build provenance attestation to the published GHCR image
+      - name: Attest build provenance for GHCR image (${{ matrix.display_name }})
+        if: github.event_name != 'pull_request' && (steps.publish_single.outputs.digest != '' || steps.publish_multiarch.outputs.digest != '')
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/${{ matrix.image_name }}
+          subject-digest: ${{ steps.publish_multiarch.outputs.digest || steps.publish_single.outputs.digest }}
+          push-to-registry: true

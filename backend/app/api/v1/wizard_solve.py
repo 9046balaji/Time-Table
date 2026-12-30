@@ -3794,18 +3794,22 @@ async def execute_wizard_generation(
                     select(Room).where(Room.institution_id == active_inst_id)
                 )).scalars().all()
             validation_capacities: Dict[str, Optional[int]] = {}
+            validation_room_types: Dict[str, Optional[str]] = {}
             capacity_room_ids: Dict[str, int] = {}
             for capacity_room in capacity_rows:
                 r_id = int(getattr(capacity_room, "id"))
                 r_cap = getattr(capacity_room, "capacity", None)
                 parsed_cap = int(r_cap) if r_cap is not None else None
+                parsed_rt = str(getattr(capacity_room, "room_type", "") or "").strip().lower() or None
                 for alias in [capacity_room.code] + list(capacity_room.aliases or []):
                     room_key = ConstraintRules.canonical_room_code(alias)
                     if room_key in capacity_room_ids and capacity_room_ids[room_key] != r_id:
                         validation_capacities[room_key] = None
+                        validation_room_types[room_key] = None
                     else:
                         capacity_room_ids[room_key] = r_id
                         validation_capacities[room_key] = parsed_cap
+                        validation_room_types[room_key] = parsed_rt
             new_candidate_slots: List[Dict[str, Any]] = []
             for e in entries_list:
                 raw_section_id = e.get("section_record_id") or e.get("section_id")
@@ -3864,6 +3868,7 @@ async def execute_wizard_generation(
                     "day": day,
                     "period": period,
                     "room": room_code,
+                    "room_type": validation_room_types.get(ConstraintRules.canonical_room_code(room_code)) or e.get("room_type"),
                     "subject": sub_code,
                     "faculty": fac_name_str,
                     "lead_faculty": fac_names[0] if fac_names else "",
@@ -3919,6 +3924,7 @@ async def execute_wizard_generation(
                             "day": oe.time_slot.day if oe.time_slot else "MON",
                             "period": oe.time_slot.period if oe.time_slot else 1,
                             "room": oe.room.code if oe.room else oe.raw_room_text or "",
+                            "room_type": oe.room.room_type if oe.room else None,
                             "subject": oe.raw_subject_text or "",
                             "faculty": oe_fac,
                             "subject_type": oe.entry_type or "L",

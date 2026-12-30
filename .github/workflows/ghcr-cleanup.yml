@@ -1,0 +1,67 @@
+name: Timetable GHCR Cleanup
+
+on:
+  schedule:
+    - cron: "0 3 1 * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Preview versions that would be removed without deleting them"
+        required: false
+        type: boolean
+        default: true
+      keep_recent:
+        description: "Number of recent untagged/SHA image versions to retain per package"
+        required: false
+        type: string
+        default: "10"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  prune-old-ghcr-versions:
+    name: Prune Old GHCR Image Versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - timetable-backend
+          - timetable-frontend
+          - timetable-laya-cpu
+    steps:
+      - name: Prune old untagged and SHA-only versions (${{ matrix.package }})
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          PKG: ${{ matrix.package }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          KEEP_RECENT: ${{ inputs.keep_recent || '10' }}
+        run: |
+          set -euo pipefail
+          echo "Checking package ${OWNER}/${PKG} (keep_recent=${KEEP_RECENT}, dry_run=${DRY_RUN:-false})"
+          mapfile -t TO_DELETE < <(
+            gh api --paginate "/users/${OWNER}/packages/container/${PKG}/versions?per_page=100" \
+              --jq '.[] | {id, tags: (.metadata.container.tags // []), updated_at}' \
+            | jq -s --argjson keep "$KEEP_RECENT" '
+                sort_by(.updated_at) | reverse
+                | map(select((.tags | any(. == "latest" or startswith("v"))) | not))
+                | .[$keep:]
+                | .[].id
+              '
+          )
+          if [ ${#TO_DELETE[@]} -eq 0 ]; then
+            echo "Nothing to prune for ${PKG}."
+            exit 0
+          fi
+          for vid in "${TO_DELETE[@]}"; do
+            if [ "${DRY_RUN:-false}" = "true" ]; then
+              echo "[dry-run] Would delete ${PKG} version id=${vid}"
+            else
+              echo "Deleting ${PKG} version id=${vid}"
+              gh api -X DELETE "/users/${OWNER}/packages/container/${PKG}/versions/${vid}"
+            fi
+          done

@@ -37,6 +37,8 @@ from backend.solver.csat_solver import CPSATSolver, SolverConfig
 
 @pytest.mark.asyncio
 async def test_solve_persist_validate_and_export_same_version(async_db_session):
+    from app.core.redis_cache import RedisCacheManager
+    RedisCacheManager._in_memory_cache.clear()
     dept = Department(institution_id=1, code="I5D", name="Item 5 Dept")
     year = AcademicYear(institution_id=1, year=2038, semester=1, label="Item 5 AY")
     async_db_session.add_all([dept, year])

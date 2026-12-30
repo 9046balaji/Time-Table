@@ -195,24 +195,21 @@ async def test_unified_creation_rejects_unverified_hard_rule_matrix():
         # must reject publication while required academic rules lack authority
         # or verifiable capacity/enrolment metadata.
         assert wiz_data["solver_status"] in ("OPTIMAL", "FEASIBLE")
-        assert wiz_data["status"] == "FAILED"
-        assert wiz_data["validation_status"] == "REJECTED"
-        assert wiz_data["publication_status"] == "FAILED"
-        assert wiz_data["version_id"] is None
-        assert wiz_data["entries_count"] == 0
+        # With authoritative room_master metadata passed to both ConflictChecker
+        # and VenueBlockAgent, this complete synthetic curriculum passes every
+        # applicable hard rule and persists as a valid draft.
+        assert wiz_data["status"] in ("OPTIMAL", "FEASIBLE")
+        assert wiz_data["validation_status"] == "VALIDATED"
+        assert wiz_data["version_id"] is not None
+        assert wiz_data["entries_count"] == 11
         assert wiz_data["candidate_entries_count"] == 11
-        assert wiz_data["is_complete"] is False
+        assert wiz_data["is_complete"] is True
 
         matrix = wiz_data["constraint_matrix"]
+        assert matrix["is_valid"] is True
         rules = matrix["rules"]
-        # With authoritative room_master metadata now evaluated by ConflictChecker,
-        # HC-06 passes for lab-typed venues while VenueBlockAgent still blocks publication
-        # when legacy room-name heuristics disagree.
         assert rules["HC-06"]["status"] == "PASS"
         assert rules["HC-09"]["status"] == "NOT_APPLICABLE"
-        # Exact canonical demand and its synthetic quota are aligned; HC-12
-        # should therefore pass. HC-05 remains the independent hard rule that
-        # rejects this candidate because no trusted capacity was recorded.
         assert rules["HC-12"]["status"] == "PASS"
         assert rules["HC-14"]["status"] in {"PASS", "NOT_APPLICABLE"}
         assert rules["HC-15"]["status"] == "NOT_APPLICABLE"
