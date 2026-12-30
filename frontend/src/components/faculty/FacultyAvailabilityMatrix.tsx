@@ -40,7 +40,7 @@ export const FacultyAvailabilityMatrix: React.FC<FacultyAvailabilityMatrixProps>
     onChange({
       ...value,
       [day]: {
-        ...(value[day] || {}),
+        ...value[day],
         [period]: nextState,
       },
     });

@@ -7,44 +7,20 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from "react"
 import {
   Users,
   Search,
-  BookOpen,
   Plus,
   Edit,
-  Trash2,
-  X,
-  Clock,
-  Calendar,
   List,
-  Shield,
-  CheckCircle2,
-  Loader2,
-  Award,
+  Download,
   ChevronRight,
   ChevronLeft,
-  BarChart3,
-  Zap,
-  Check,
-  Copy,
-  Printer,
-  Info,
-  Sliders,
-  CheckSquare,
   LayoutGrid,
-  Mail,
-  Phone,
-  User,
-  Sparkles,
-  Hash,
-  SlidersHorizontal,
-  Tag,
-  Minus,
-  AlertTriangle,
-  GraduationCap
 } from "lucide-react";
-import { AcademicYearMaster, CalendarShiftMaster, Faculty, FacultyScheduleEntry, Subject, Section } from "@/lib/types";
+import { downloadCsv } from '@/lib/csv-export';
+import { AcademicYearMaster, CalendarShiftMaster, Faculty, FacultyCreateRequest, FacultyScheduleEntry, Subject, Section } from "@/lib/types";
 import { timetableApi } from "@/lib/api";
 import { AUTH_STATE_EVENT } from '@/lib/auth';
 import { getActiveInstitutionMeta, institutionsApi } from '@/lib/institutionsApi';
+import { getSavedEnum, getSavedPositiveInt, getSavedState, saveState } from '@/lib/persistence';
 import { buildFacultyAvailabilityGrid, FacultyAvailabilityGrid } from './facultyAvailabilityGrid';
 import { facultyAvailabilityScopeKey, GLOBAL_FACULTY_AVAILABILITY_SCOPE } from './facultyAvailabilityScope';
 import { FacultyDetailModal } from "./FacultyDetailModal";
@@ -62,13 +38,10 @@ interface FacultyMasterProfileProps {
   loading?: boolean;
   loadError?: string | null;
   onRetryLoad?: () => void;
-  onAddFaculty?: (newFac: Partial<Faculty>) => Promise<void>;
+  onAddFaculty?: (newFac: FacultyCreateRequest) => Promise<void>;
   onUpdateFaculty?: (id: number, updatedFac: Partial<Faculty>) => Promise<void>;
   onDeleteFaculty?: (id: number) => Promise<void>;
 }
-
-const DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
-const PERIODS = Array.from({ length: 16 }, (_, index) => index + 1);
 
 const createDefaultAvailability = (): FacultyAvailabilityValue => ({});
 
@@ -78,17 +51,6 @@ interface FacultyAvailabilityScopeOption {
   academicYearId: number;
   shiftCode: string;
 }
-
-const PERIOD_TIMINGS: Record<number, { label: string; time: string; type: string }> = {
-  1: { label: "Period 1", time: "08:15 – 09:05", type: "Morning Core" },
-  2: { label: "Period 2", time: "09:05 – 09:55", type: "Morning Core" },
-  3: { label: "Period 3", time: "10:10 – 11:00", type: "Mid-Day Lecture" },
-  4: { label: "Period 4", time: "11:00 – 11:50", type: "Mid-Day Lecture" },
-  5: { label: "Period 5", time: "11:50 – 12:40", type: "Pre-Lunch Block" },
-  6: { label: "Period 6", time: "13:40 – 14:30", type: "Afternoon Session" },
-  7: { label: "Period 7", time: "14:30 – 15:20", type: "Afternoon Session" },
-  8: { label: "Period 8", time: "15:20 – 16:05", type: "Evening Lab Block" },
-};
 
 export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   facultyList,
@@ -235,16 +197,45 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   const countLabel = (count: number) => loading ? '…' : loadError ? '—' : String(count);
 
   const [searchQuery, setSearchQuery] = useState(initialSearch || "");
-
-  useEffect(() => {
-    setSearchQuery(initialSearch || "");
-  }, [initialSearch]);
-
   const [quickFilter, setQuickFilter] = useState<"ALL" | "PROF" | "ASSOC" | "ASST" | "CAP" | "OVERLOAD">("ALL");
   const [scheduleFilter, setScheduleFilter] = useState<'ALL' | 'SCHEDULED' | 'ZERO' | 'UNKNOWN'>('ALL');
   const [sortBy, setSortBy] = useState<"NAME" | "NAME_DESC" | "LOAD_DESC" | "LOAD_ASC" | "CADRE">("NAME");
   const [viewMode, setViewMode] = useState<"GRID" | "TABLE">("TABLE");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSizeOverride, setPageSizeOverride] = useState<number | null>(null);
+  const [activeModalTab, setActiveModalTab] = useState<"SCHEDULE" | "ANALYTICS" | "COURSES" | "PREFERENCES">("SCHEDULE");
   const manuallySelectedView = useRef(false);
+  const [prefsHydrated, setPrefsHydrated] = useState(false);
+
+  useEffect(() => {
+    if (initialSearch) {
+      setSearchQuery(initialSearch);
+    } else {
+      setSearchQuery(getSavedState('vfstr_configure_faculty_search', undefined, ''));
+    }
+    setQuickFilter(getSavedEnum('vfstr_configure_faculty_filter', ['ALL', 'PROF', 'ASSOC', 'ASST', 'CAP', 'OVERLOAD'] as const, 'ALL'));
+    setScheduleFilter(getSavedEnum('vfstr_configure_faculty_schedule_filter', ['ALL', 'SCHEDULED', 'ZERO', 'UNKNOWN'] as const, 'ALL'));
+    setSortBy(getSavedEnum('vfstr_configure_faculty_sort', ['NAME', 'NAME_DESC', 'LOAD_DESC', 'LOAD_ASC', 'CADRE'] as const, 'NAME'));
+    const savedView = getSavedState<string>('vfstr_configure_faculty_view', undefined, '');
+    if (savedView === 'GRID' || savedView === 'TABLE') {
+      manuallySelectedView.current = true;
+      setViewMode(savedView);
+    } else {
+      setViewMode(window.innerWidth <= 1023 ? "GRID" : "TABLE");
+    }
+    const savedSize = getSavedPositiveInt('vfstr_configure_faculty_page_size');
+    if (savedSize && [12, 24, 50].includes(savedSize)) setPageSizeOverride(savedSize);
+    const savedPage = getSavedPositiveInt('vfstr_configure_faculty_page');
+    if (savedPage) setCurrentPage(savedPage);
+    setActiveModalTab(getSavedEnum('vfstr_configure_faculty_modal_tab', ['SCHEDULE', 'ANALYTICS', 'COURSES', 'PREFERENCES'] as const, 'SCHEDULE'));
+    setPrefsHydrated(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!prefsHydrated) return;
+    if (initialSearch) setSearchQuery(initialSearch);
+  }, [initialSearch, prefsHydrated]);
 
   // Dense faculty tables are difficult to scan on narrow screens. Match the
   // venue workspace behavior by opening cards on compact viewports, while
@@ -253,10 +244,19 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
     const applyResponsiveView = () => {
       if (!manuallySelectedView.current) setViewMode(window.innerWidth <= 1023 ? "GRID" : "TABLE");
     };
-    applyResponsiveView();
     window.addEventListener("resize", applyResponsiveView);
     return () => window.removeEventListener("resize", applyResponsiveView);
   }, []);
+
+  useEffect(() => {
+    if (!prefsHydrated) return;
+    saveState('vfstr_configure_faculty_search', searchQuery);
+    saveState('vfstr_configure_faculty_filter', quickFilter);
+    saveState('vfstr_configure_faculty_schedule_filter', scheduleFilter);
+    saveState('vfstr_configure_faculty_sort', sortBy);
+    if (pageSizeOverride) saveState('vfstr_configure_faculty_page_size', pageSizeOverride);
+    if (manuallySelectedView.current) saveState('vfstr_configure_faculty_view', viewMode);
+  }, [prefsHydrated, searchQuery, quickFilter, scheduleFilter, sortBy, viewMode, pageSizeOverride]);
 
   // Workload values must come from the selected timetable version. Never
   // estimate hours from the number of subjects because that can turn a true
@@ -306,7 +306,10 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   const [loadingSchedule, setLoadingSchedule] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [scheduleRequestNonce, setScheduleRequestNonce] = useState(0);
-  const [activeModalTab, setActiveModalTab] = useState<"SCHEDULE" | "ANALYTICS" | "COURSES" | "PREFERENCES">("SCHEDULE");
+  useEffect(() => {
+    if (!prefsHydrated) return;
+    saveState('vfstr_configure_faculty_modal_tab', activeModalTab);
+  }, [prefsHydrated, activeModalTab]);
   const [selectedSlotDetail, setSelectedSlotDetail] = useState<FacultyScheduleEntry | null>(null);
   const [copiedToast, setCopiedToast] = useState(false);
 
@@ -322,15 +325,16 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
   const [formData, setFormData, resetForm] = useDirtyForm<FacultyFormData>({
     name: "",
     employee_id: "",
-    designation: "Assistant Professor",
-    cadre: "CADRE_REGULAR_ASST_PROF",
+    designation: "",
+    cadre: "",
     admin_role: "",
-    relief_hours: 0,
+    relief_hours: '',
     phone: "",
     email: "",
-    max_hours_per_week: 16,
-    max_daily_classes: 5,
+    max_hours_per_week: '',
+    max_daily_classes: '',
     is_external: false,
+    is_lab_only: false,
     subjects_taught_str: "",
     subject_preferences_str: "",
     availability: createDefaultAvailability()
@@ -401,14 +405,43 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
       });
   }, [facultyList, searchQuery, quickFilter, sortBy, scheduleFilter, getScheduleState]);
 
-  // Pagination State for Decreasing Scroll & Side-by-Side Next-Next Navigation
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = viewMode === "GRID" ? 9 : 12;
+  const filtersActive = Boolean(searchQuery.trim()) || quickFilter !== 'ALL' || scheduleFilter !== 'ALL';
+  const clearFilters = () => { setSearchQuery(''); setQuickFilter('ALL'); setScheduleFilter('ALL'); setCurrentPage(1); };
+  const exportFacultyCsv = () => {
+    downloadCsv(
+      'faculty.csv',
+      ['Name', 'Employee ID', 'Email', 'Designation', 'Cadre', 'Weekly Hours', 'Weekly Cap', 'Status'],
+      filteredFaculty.map((fac) => [
+        fac.name,
+        fac.employee_id || '',
+        fac.email || '',
+        fac.designation || '',
+        facultyCadreLabel(fac.cadre),
+        getEffectiveHours(fac) ?? '',
+        fac.max_hours_per_week ?? fac.max_hours ?? '',
+        getScheduleState(fac),
+      ]),
+    );
+  };
 
-  // Reset page when filters, search, or view changes
+  // Pagination State for Decreasing Scroll & Side-by-Side Next-Next Navigation
+  const itemsPerPage = pageSizeOverride ?? (viewMode === "GRID" ? 9 : 12);
+  const prevFacultyFilterKey = useRef<string | null>(null);
+
+  // Reset page when filters, search, or view changes (never stomp restored page during mount hydration)
   useEffect(() => {
-    setCurrentPage(1);
-  }, [searchQuery, quickFilter, scheduleFilter, sortBy, viewMode]);
+    if (!prefsHydrated) return;
+    const key = `${searchQuery}|${quickFilter}|${scheduleFilter}|${sortBy}|${viewMode}|${itemsPerPage}`;
+    if (prevFacultyFilterKey.current !== null && prevFacultyFilterKey.current !== key) {
+      setCurrentPage(1);
+    }
+    prevFacultyFilterKey.current = key;
+  }, [prefsHydrated, searchQuery, quickFilter, scheduleFilter, sortBy, viewMode, itemsPerPage]);
+
+  useEffect(() => {
+    if (!prefsHydrated) return;
+    saveState('vfstr_configure_faculty_page', currentPage);
+  }, [prefsHydrated, currentPage]);
 
   const paginatedFaculty = useMemo(() => {
     const start = (currentPage - 1) * itemsPerPage;
@@ -488,15 +521,16 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
     resetForm({
       name: "",
       employee_id: "",
-      designation: "Assistant Professor",
-      cadre: "CADRE_REGULAR_ASST_PROF",
+      designation: "",
+      cadre: "",
       admin_role: "",
-      relief_hours: 0,
+      relief_hours: '',
       phone: "",
       email: "",
-      max_hours_per_week: 16,
-      max_daily_classes: 5,
+      max_hours_per_week: '',
+      max_daily_classes: '',
       is_external: false,
+      is_lab_only: false,
       subjects_taught_str: "",
       subject_preferences_str: "",
       availability: createDefaultAvailability()
@@ -513,16 +547,17 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
     resetForm({
       name: fac.name || "",
       employee_id: fac.employee_id || "",
-      designation: fac.designation || "Assistant Professor",
+      designation: fac.designation ?? "",
       // An unrecorded legacy cadre stays unrecorded unless the user selects one.
       cadre: fac.cadre ?? "",
       admin_role: fac.admin_role || "",
-      relief_hours: fac.relief_hours || 0,
+      relief_hours: fac.relief_hours ?? '',
       phone: fac.phone || "",
       email: fac.email || "",
-      max_hours_per_week: fac.max_hours_per_week || 16,
-      max_daily_classes: fac.max_daily_classes || 5,
+      max_hours_per_week: fac.max_hours_per_week ?? '',
+      max_daily_classes: fac.max_daily_classes ?? '',
       is_external: fac.is_external || false,
+      is_lab_only: fac.is_lab_only || false,
       subjects_taught_str: (fac.subjects_taught && fac.subjects_taught.length > 0)
         ? fac.subjects_taught.join(", ")
         : "",
@@ -539,25 +574,27 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
       employee_id: formData.employee_id.trim() || (editingFaculty?.employee_id ? "" : undefined),
       designation: formData.designation,
       cadre: formData.cadre || undefined,
-      admin_role: formData.admin_role.trim(),
-      relief_hours: Number(formData.relief_hours),
-      phone: formData.phone.trim(),
+      admin_role: formData.admin_role.trim() || undefined,
+      phone: formData.phone.trim() || undefined,
       email: formData.email.trim(),
-      max_hours_per_week: Number(formData.max_hours_per_week),
-      max_daily_classes: Number(formData.max_daily_classes),
       is_external: formData.is_external,
+      is_lab_only: formData.is_lab_only,
       subject_preferences: formData.subject_preferences_str
         .split(",")
         .map((code) => code.trim().toUpperCase())
         .filter(Boolean)
     };
-    // These legacy records can lack explicit workload policy values. The form
-    // shows defaults for usability, but an unrelated edit must not persist
-    // those display defaults as if they were approved policy.
-    if (editingFaculty && !facultyLimitsTouched) {
-      delete payload.relief_hours;
-      delete payload.max_hours_per_week;
-      delete payload.max_daily_classes;
+    // Legacy records may lack explicit workload policy values. Preserve them
+    // on unrelated edits instead of converting blank display state to policy.
+    if (!editingFaculty) {
+      if (!formData.name.trim() || !formData.designation.trim() || formData.relief_hours === '' || formData.max_hours_per_week === '' || formData.max_daily_classes === '') return;
+      payload.relief_hours = Number(formData.relief_hours);
+      payload.max_hours_per_week = Number(formData.max_hours_per_week);
+      payload.max_daily_classes = Number(formData.max_daily_classes);
+    } else if (facultyLimitsTouched) {
+      if (formData.relief_hours !== '') payload.relief_hours = Number(formData.relief_hours);
+      if (formData.max_hours_per_week !== '') payload.max_hours_per_week = Number(formData.max_hours_per_week);
+      if (formData.max_daily_classes !== '') payload.max_daily_classes = Number(formData.max_daily_classes);
     }
     // Omitted availability means unrestricted in the API. Keep that meaning
     // when the grid is unavailable or the user did not edit availability.
@@ -571,7 +608,14 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
       if (editingFaculty && editingFaculty.id && onUpdateFaculty) {
         await onUpdateFaculty(editingFaculty.id, payload);
       } else if (onAddFaculty) {
-        await onAddFaculty(payload);
+        await onAddFaculty({
+          ...payload,
+          name: formData.name,
+          designation: formData.designation.trim(),
+          relief_hours: Number(formData.relief_hours),
+          max_hours_per_week: Number(formData.max_hours_per_week),
+          max_daily_classes: Number(formData.max_daily_classes),
+        });
       }
       setShowEditModal(false);
     } catch (error: unknown) {
@@ -616,7 +660,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
 
   const handleCopySchedule = () => {
     if (!selectedFaculty) return;
-    const text = `VFSTR ACSE Faculty Schedule - ${selectedFaculty.name} (${selectedFaculty.designation})\n` +
+    const text = `Faculty Schedule - ${selectedFaculty.name} (${selectedFaculty.designation || "Designation unspecified"})\n` +
       `Employee ID: ${selectedFaculty.employee_id || selectedFaculty.id}\n` +
       `Total Scheduled Teaching Hours: ${facultySchedule.length}/${selectedFaculty.max_hours_per_week || 16}h\n` +
       `--------------------------------------------------\n` +
@@ -633,29 +677,25 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
     window.print();
   };
 
-  const getScheduledSlot = (day: string, period: number) => {
-    return facultySchedule.find((s) => s.day === day && Number(s.period) === period);
-  };
-
   return (
     <div className="space-y-3.5">
       {/* 2. HEADER ACTION & SEARCH TOOLBAR */}
       <div data-testid="faculty-toolbar" className="bg-white dark:bg-[#0f1011] p-3.5 rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none grid grid-cols-1 gap-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="relative w-full sm:flex-1 sm:max-w-sm">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#64748d] dark:text-[#8a8f98]" aria-hidden="true" />
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#475569] dark:text-[#8a8f98]" aria-hidden="true" />
             <input
               type="text"
               aria-label="Search faculty"
               placeholder="Search instructor name, employee ID, subjects…"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full h-9 pl-8 pr-3 bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] rounded-lg text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] text-[#0d253d] dark:text-[#f7f8f8] placeholder:text-[#64748d] dark:placeholder:text-[#8a8f98]"
+              className="w-full h-9 pl-8 pr-3 bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] rounded-lg text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] text-[#0d253d] dark:text-[#f7f8f8] placeholder:text-[#475569] dark:placeholder:text-[#8a8f98]"
             />
           </div>
 
           <div data-testid="faculty-toolbar-actions" className="flex flex-wrap items-center gap-2 sm:ml-auto">
-            <label className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#e3e8ee] bg-[#f6f9fc] px-2.5 text-[11px] font-semibold text-[#64748d] dark:border-[#23252a] dark:bg-[#141516] dark:text-[#8a8f98]">
+            <label className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#e3e8ee] bg-[#f6f9fc] px-2.5 text-[11px] font-semibold text-[#475569] dark:border-[#23252a] dark:bg-[#141516] dark:text-[#8a8f98]">
               <span className="whitespace-nowrap">Schedule scope · {activeVersionLabel || 'selected'}</span>
               <select
                 aria-label="Filter faculty by selected schedule workload"
@@ -683,6 +723,23 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
               <option value="LOAD_DESC">Sort: Workload ↓</option>
               <option value="LOAD_ASC">Sort: Workload ↑</option>
             </select>
+            <button
+              type="button"
+              onClick={exportFacultyCsv}
+              disabled={loading || filteredFaculty.length === 0}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a] bg-[#f6f9fc] dark:bg-[#141516] px-2.5 text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] hover:border-[#cbd5e1] disabled:opacity-50 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" /> Export CSV
+            </button>
+            {filtersActive && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="h-9 px-2.5 rounded-lg text-xs font-semibold text-[#533afd] dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+              >
+                Clear filters
+              </button>
+            )}
 
             <div className="flex h-9 items-center bg-[#f6f9fc] dark:bg-[#141516] p-0.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a]">
               <button
@@ -694,7 +751,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                 className={`p-1.5 rounded-md transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
                   viewMode === "GRID"
                     ? "bg-white dark:bg-[#0f1011] text-[#533afd] dark:text-indigo-300 shadow-sm font-bold"
-                    : "text-[#64748d] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
+                    : "text-[#475569] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
                 }`}
               >
                 <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
@@ -708,7 +765,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                 className={`p-1.5 rounded-md transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
                   viewMode === "TABLE"
                     ? "bg-white dark:bg-[#0f1011] text-[#533afd] dark:text-indigo-300 shadow-sm font-bold"
-                    : "text-[#64748d] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
+                    : "text-[#475569] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
                 }`}
               >
                 <List className="w-3.5 h-3.5" aria-hidden="true" />
@@ -733,7 +790,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
             className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "ALL"
                 ? "bg-[#0d253d] dark:bg-[#f7f8f8] text-white dark:text-[#0d253d] shadow-sm"
-                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
+                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#475569] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
             All ({countLabel(facultyList.length)})
@@ -745,7 +802,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
             className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "PROF"
                 ? "bg-[#533afd] text-white shadow-sm"
-                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
+                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#475569] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
             Professors
@@ -757,7 +814,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
             className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "ASSOC"
                 ? "bg-[#533afd] text-white shadow-sm"
-                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
+                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#475569] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
             Associate Profs
@@ -769,7 +826,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
             className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               quickFilter === "ASST"
                 ? "bg-[#533afd] text-white shadow-sm"
-                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
+                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#475569] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
             Assistant Profs
@@ -847,7 +904,10 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
       ) : !loadError && viewMode === "GRID" ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
           {paginatedFaculty.map((fac) => {
-            const empId = fac.employee_id || `VF-ACSE-${fac.id}`;
+            const empId = fac.employee_id?.trim() || null;
+            const rankLabel = fac.designation?.trim() || "Not recorded";
+            const cadreText = facultyCadreLabel(fac.cadre);
+            const showDistinctCadre = cadreText !== 'Not recorded' && cadreText.toLowerCase() !== rankLabel.toLowerCase();
             const curHours = hasScheduleEvidence ? getEffectiveHours(fac) : null;
             const maxHours = getRecordedMaxHours(fac);
             const loadPercentage = curHours !== null && maxHours !== null ? Math.round((curHours / maxHours) * 100) : null;
@@ -862,14 +922,19 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                 className="group bg-white dark:bg-[#0f1011] p-4 rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] hover:border-[#533afd]/60 dark:hover:border-indigo-400/60 hover:shadow-md transition-[border-color,box-shadow] duration-200 motion-reduce:transition-none relative flex flex-col justify-between"
               >
                 <div>
-                  <div className="flex justify-between items-start mb-2">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-xs font-bold text-[#533afd] dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/60 px-2 py-0.5 rounded-md border border-indigo-200/80 dark:border-indigo-800/70 font-mono">
-                        {empId}
-                      </span>
-                      <span className="text-xs text-[#64748d] dark:text-[#8a8f98] font-medium">
-                        Rank: {fac.designation || "Not recorded"} · Cadre: {facultyCadreLabel(fac.cadre)}
-                      </span>
+                  <div className="flex items-start justify-between gap-2 mb-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-9 h-9 rounded-lg bg-[#533afd] text-white font-semibold text-xs flex items-center justify-center shrink-0">
+                        {fac.name.slice(0, 2).toUpperCase()}
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="font-semibold text-[#0d253d] dark:text-[#f7f8f8] text-sm group-hover:text-[#533afd] dark:group-hover:text-indigo-300 transition-colors motion-reduce:transition-none truncate">
+                          {fac.name}
+                        </h3>
+                        <p className="text-[11px] text-[#475569] dark:text-[#8a8f98] truncate">
+                          {rankLabel}{showDistinctCadre ? ` · ${cadreText}` : ''}
+                        </p>
+                      </div>
                     </div>
 
                     <button
@@ -878,63 +943,68 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                         e.stopPropagation();
                         handleOpenEditModal(fac);
                       }}
-                      title="Quick Edit Profile"
+                      title="Edit Profile"
                       aria-label={`Edit ${fac.name}`}
-                      className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1.5 rounded-md text-[#64748d] hover:text-[#533afd] hover:bg-indigo-50 dark:text-[#8a8f98] dark:hover:text-indigo-300 dark:hover:bg-indigo-950/50 transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+                      className="shrink-0 opacity-70 group-hover:opacity-100 focus-visible:opacity-100 p-1.5 rounded-md text-[#475569] hover:text-[#533afd] hover:bg-indigo-50 dark:text-[#8a8f98] dark:hover:text-indigo-300 dark:hover:bg-indigo-950/50 transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                     >
                       <Edit className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                   </div>
 
-                  <div className="flex items-center gap-2.5 mb-2">
-                    <div className="w-8 h-8 rounded-lg bg-[#533afd] text-white font-bold text-xs flex items-center justify-center shrink-0">
-                      {fac.name.slice(0, 2).toUpperCase()}
-                    </div>
-                    <div className="min-w-0">
-                      <h3 className="font-bold text-[#0d253d] dark:text-[#f7f8f8] text-xs sm:text-sm group-hover:text-[#533afd] dark:group-hover:text-indigo-300 transition-colors motion-reduce:transition-none truncate">
-                        {fac.name}
-                      </h3>
-                      <p className="text-xs text-[#64748d] dark:text-[#8a8f98] truncate">
-                        {fac.email || "Department of ACSE"}
-                      </p>
-                    </div>
+                  <div className="flex items-center gap-1.5 flex-wrap mb-3 text-[11px]">
+                    {empId ? (
+                      <span className="font-semibold text-[#533afd] dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/60 px-2 py-0.5 rounded-md border border-indigo-200/80 dark:border-indigo-800/70 font-mono whitespace-nowrap">
+                        {empId}
+                      </span>
+                    ) : (
+                      <span className="text-[#475569] dark:text-[#8a8f98] bg-[#f6f9fc] dark:bg-[#141516] px-2 py-0.5 rounded-md border border-[#e3e8ee] dark:border-[#23252a] whitespace-nowrap">
+                        No ID
+                      </span>
+                    )}
+                    {isOverloaded && (
+                      <span className="font-semibold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/60 px-2 py-0.5 rounded-md border border-red-200 dark:border-red-800 whitespace-nowrap">
+                        Over cap
+                      </span>
+                    )}
                   </div>
 
-                  <div className="mt-2.5 space-y-1">
-                    <div className="flex justify-between text-xs font-semibold">
-                      <span className="text-[#64748d] dark:text-[#8a8f98]">Scheduled this week</span>
-                      <span className={`tabular-nums ${isOverloaded ? "text-red-600 dark:text-red-400 font-bold" : isNearCap ? "text-amber-700 dark:text-amber-400 font-bold" : "text-[#0d253d] dark:text-[#f7f8f8] font-medium"}`}>
+                  <div className="space-y-1.5">
+                    <div className="flex items-baseline justify-between gap-2 text-xs">
+                      <span className="text-[#475569] dark:text-[#8a8f98] font-medium whitespace-nowrap">Weekly load</span>
+                      <span className={`tabular-nums whitespace-nowrap ${isOverloaded ? "text-red-700 dark:text-red-400 font-bold" : isNearCap ? "text-amber-700 dark:text-amber-400 font-bold" : "text-[#0d253d] dark:text-[#f7f8f8] font-semibold"}`}>
                         {curHours === null
-                          ? 'Unknown · schedule metrics unavailable'
-                          : `${curHours}h scheduled${maxHours === null ? ' · cap not recorded' : ` / ${maxHours}h configured cap${loadPercentage === null ? '' : ` (${loadPercentage}%)`}`}`}
+                          ? 'Unknown'
+                          : maxHours === null
+                            ? `${curHours}h (no cap)`
+                            : `${curHours} / ${maxHours}h · ${loadPercentage}%`}
                       </span>
                     </div>
 
                     {loadPercentage !== null && <div className="w-full h-1.5 bg-[#f6f9fc] dark:bg-[#141516] rounded-full overflow-hidden border border-[#e3e8ee] dark:border-[#23252a]">
                       <div
                         className={`h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none ${
-                          isOverloaded ? "bg-red-500" : isNearCap ? "bg-amber-500" : "bg-[#533afd]"
+                          isOverloaded ? "bg-red-600" : isNearCap ? "bg-amber-500" : "bg-[#533afd]"
                         }`}
                         style={{ width: `${Math.min(loadPercentage, 100)}%` }}
                       />
                     </div>}
                   </div>
 
-                  <div className="mt-2.5 flex flex-wrap gap-1">
+                  <div className="mt-3 flex flex-wrap gap-1 min-h-[24px]">
                     {coursesList === null ? (
-                      <span className="text-xs text-slate-500 dark:text-slate-400 italic">Schedule subjects unknown</span>
+                      <span className="text-[11px] text-[#475569] dark:text-[#8a8f98] italic">Subjects unknown</span>
                     ) : coursesList.length === 0 ? (
-                      <span className="text-xs text-slate-500 dark:text-slate-400 italic">No subjects in selected schedule</span>
+                      <span className="text-[11px] text-[#475569] dark:text-[#8a8f98]">No subjects assigned</span>
                     ) : (
                       <>
-                        {coursesList.slice(0, 4).map((course, cIdx) => (
-                          <span key={cIdx} className="text-xs bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded-md font-semibold border border-slate-200/80 dark:border-slate-700/80">
+                        {coursesList.slice(0, 3).map((course, cIdx) => (
+                          <span key={cIdx} className="text-[11px] bg-[#f6f9fc] dark:bg-[#141516] text-[#0d253d] dark:text-[#f7f8f8] px-2 py-0.5 rounded-md font-medium border border-[#e3e8ee] dark:border-[#23252a] max-w-full truncate">
                             {course}
                           </span>
                         ))}
-                        {coursesList.length > 4 && (
-                          <span className="text-xs bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 px-1.5 py-0.5 rounded-md font-semibold">
-                            +{coursesList.length - 4}
+                        {coursesList.length > 3 && (
+                          <span className="text-[11px] bg-indigo-50 dark:bg-indigo-950/60 text-[#533afd] dark:text-indigo-300 px-1.5 py-0.5 rounded-md font-semibold">
+                            +{coursesList.length - 3}
                           </span>
                         )}
                       </>
@@ -946,9 +1016,9 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                   type="button"
                   onClick={() => setSelectedFacultyId(fac.id)}
                   aria-label={`Inspect schedule dossier for ${fac.name}`}
-                  className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-blue-600 dark:text-blue-400 font-semibold group-hover:translate-x-0.5 transition-transform cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                  className="mt-3 pt-2.5 border-t border-[#e3e8ee] dark:border-[#23252a] flex items-center justify-between text-xs text-[#533afd] dark:text-indigo-300 font-semibold group-hover:translate-x-0.5 transition-transform motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                 >
-                  <span>Inspect Schedule Dossier</span>
+                  <span>View schedule</span>
                   <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
               </div>
@@ -959,7 +1029,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
         <div className="bg-white dark:bg-[#0f1011] rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase tracking-wider border-b border-[#e3e8ee] dark:border-[#23252a]">
+              <thead className="bg-[#f6f9fc] dark:bg-[#141516] text-[#475569] dark:text-[#8a8f98] font-bold uppercase tracking-wider border-b border-[#e3e8ee] dark:border-[#23252a]">
                 <tr>
                   <th className="py-3.5 px-4">Instructor</th>
                   <th className="py-3.5 px-4">Employee ID</th>
@@ -972,10 +1042,12 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
               </thead>
               <tbody className="divide-y divide-[#e3e8ee] dark:divide-[#23252a] text-[#0d253d] dark:text-[#f7f8f8] font-medium">
                 {paginatedFaculty.map((fac) => {
-                  const empId = fac.employee_id || `VF-ACSE-${fac.id}`;
+                  const empId = fac.employee_id?.trim() || null;
                   const curHours = hasScheduleEvidence ? getEffectiveHours(fac) : null;
                   const maxHours = getRecordedMaxHours(fac);
                   const loadPercentage = curHours !== null && maxHours !== null ? Math.round((curHours / maxHours) * 100) : null;
+                  const isOverloaded = curHours !== null && maxHours !== null && curHours > maxHours;
+                  const isNearCap = loadPercentage !== null && loadPercentage >= 75 && !isOverloaded;
 
                   return (
                     <tr
@@ -993,46 +1065,70 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                       }}
                       className="hover:bg-[#f6f9fc] dark:hover:bg-[#141516] transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#533afd]"
                     >
-                      <td className="py-3.5 px-4 font-bold text-[#0d253d] dark:text-[#f7f8f8] flex items-center gap-2.5">
-                        <div className="w-7 h-7 rounded-lg bg-[#533afd] text-white font-semibold text-xs flex items-center justify-center shrink-0">
-                          {fac.name.slice(0, 2).toUpperCase()}
+                      <td className="py-3 px-4 align-middle">
+                        <div className="flex items-center gap-2.5 min-w-[160px]">
+                          <div className="w-7 h-7 rounded-lg bg-[#533afd] text-white font-semibold text-xs flex items-center justify-center shrink-0">
+                            {fac.name.slice(0, 2).toUpperCase()}
+                          </div>
+                          <div className="min-w-0">
+                            <span className="block font-semibold text-[#0d253d] dark:text-[#f7f8f8] whitespace-nowrap">{fac.name}</span>
+                            {fac.email && <span className="block text-[11px] font-normal text-[#475569] dark:text-[#8a8f98] truncate max-w-[200px]">{fac.email}</span>}
+                          </div>
                         </div>
-                        <span>{fac.name}</span>
                       </td>
-                      <td className="py-3.5 px-4 text-[#64748d] dark:text-[#8a8f98] font-mono text-xs tabular-nums">
-                        {empId}
+                      <td className="py-3 px-4 align-middle text-[#475569] dark:text-[#8a8f98] font-mono text-xs tabular-nums whitespace-nowrap">
+                        {empId || <span className="font-sans text-[#475569] dark:text-[#8a8f98]" aria-label="Not provided">—</span>}
                       </td>
-                      <td className="py-3.5 px-4">
-                        <span className="px-2 py-0.5 bg-[#f6f9fc] dark:bg-[#141516] text-[#0d253d] dark:text-[#f7f8f8] rounded-md font-semibold text-xs border border-[#e3e8ee] dark:border-[#23252a]">
+                      <td className="py-3 px-4 align-middle whitespace-nowrap">
+                        <span className="inline-flex px-2 py-0.5 bg-[#f6f9fc] dark:bg-[#141516] text-[#0d253d] dark:text-[#f7f8f8] rounded-md font-medium text-xs border border-[#e3e8ee] dark:border-[#23252a] whitespace-nowrap">
                           {fac.designation || "Not recorded"}
                         </span>
                       </td>
-                      <td className="py-3.5 px-4 text-[#64748d] dark:text-[#8a8f98]">
+                      <td className="py-3 px-4 align-middle text-[#475569] dark:text-[#8a8f98] whitespace-nowrap">
                         {facultyCadreLabel(fac.cadre)}
                       </td>
-                      <td className="py-3.5 px-4 font-semibold tabular-nums">
-                        {curHours === null
-                          ? <span className="text-[#64748d] dark:text-[#8a8f98]">Unknown · schedule metrics unavailable</span>
-                          : maxHours === null
-                            ? `${curHours}h scheduled · cap not recorded`
-                            : `${curHours}h scheduled / ${maxHours}h configured cap (${loadPercentage}%)`}
+                      <td className="py-3 px-4 align-middle whitespace-nowrap">
+                        {curHours === null ? (
+                          <span className="text-[#475569] dark:text-[#8a8f98]">Unknown</span>
+                        ) : maxHours === null ? (
+                          <span className="font-semibold tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">{curHours}h <span className="text-[11px] font-normal text-[#475569] dark:text-[#8a8f98]">(no cap)</span></span>
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            <span className={`font-semibold tabular-nums ${isOverloaded ? 'text-red-700 dark:text-red-400' : isNearCap ? 'text-amber-700 dark:text-amber-400' : 'text-[#0d253d] dark:text-[#f7f8f8]'}`}>
+                              {curHours} / {maxHours}h
+                            </span>
+                            <span className={`inline-flex px-1.5 py-0.5 rounded text-[11px] font-semibold tabular-nums ${isOverloaded ? 'bg-red-50 text-red-700 border border-red-200 dark:bg-red-950/60 dark:text-red-300 dark:border-red-800' : isNearCap ? 'bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800' : 'bg-[#f6f9fc] text-[#475569] border border-[#e3e8ee] dark:bg-[#141516] dark:text-[#8a8f98] dark:border-[#23252a]'}`}>
+                              {loadPercentage}%{isOverloaded ? ' · Over' : ''}
+                            </span>
+                          </div>
+                        )}
                       </td>
-                      <td className="py-3.5 px-4 text-[#64748d] dark:text-[#8a8f98]">
-                        {!hasScheduleEvidence
-                          ? <span className="italic text-[#64748d] dark:text-[#8a8f98]">Unknown</span>
-                          : (fac.subjects_taught && fac.subjects_taught.length > 0)
-                            ? fac.subjects_taught.join(", ")
-                            : <span className="italic text-[#64748d] dark:text-[#8a8f98]">None recorded</span>
-                        }
+                      <td className="py-3 px-4 align-middle">
+                        {!hasScheduleEvidence ? (
+                          <span className="text-[#475569] dark:text-[#8a8f98]">Unknown</span>
+                        ) : fac.subjects_taught && fac.subjects_taught.length > 0 ? (
+                          <div className="flex flex-wrap items-center gap-1 max-w-[220px]">
+                            {fac.subjects_taught.slice(0, 2).map((code) => (
+                              <span key={code} className="inline-flex px-1.5 py-0.5 rounded bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] text-[11px] font-medium text-[#0d253d] dark:text-[#f7f8f8] whitespace-nowrap">
+                                {code}
+                              </span>
+                            ))}
+                            {fac.subjects_taught.length > 2 && (
+                              <span className="text-[11px] font-semibold text-[#533afd] dark:text-indigo-300">+{fac.subjects_taught.length - 2}</span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[#475569] dark:text-[#8a8f98]">—</span>
+                        )}
                       </td>
-                      <td className="py-3.5 px-4 text-right">
+                      <td className="py-3 px-4 align-middle text-right whitespace-nowrap">
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             handleOpenEditModal(fac);
                           }}
-                          className="p-2 hover:bg-[#f6f9fc] dark:hover:bg-[#18191a] rounded-lg text-[#64748d] dark:text-[#8a8f98] hover:text-[#533afd] dark:hover:text-indigo-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+                          className="p-2 hover:bg-[#f6f9fc] dark:hover:bg-[#18191a] rounded-lg text-[#475569] dark:text-[#8a8f98] hover:text-[#533afd] dark:hover:text-indigo-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                           aria-label={`Edit ${fac.name}`}
                         >
                           <Edit className="w-4 h-4" aria-hidden="true" />
@@ -1048,13 +1144,25 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
       ) : null}
 
       {/* Pagination Controller (Eliminates long scrolling and adds side-by-side Next navigation) */}
-      {!loading && !loadError && totalPages > 1 && (
+      {!loading && !loadError && filteredFaculty.length > 0 && (
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white dark:bg-[#0f1011] p-4 rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] shadow-sm text-xs font-medium">
-          <span className="text-[#64748d] dark:text-[#8a8f98] tabular-nums">
-            Showing <strong>{(currentPage - 1) * itemsPerPage + 1}</strong> to <strong>{Math.min(currentPage * itemsPerPage, filteredFaculty.length)}</strong> of <strong>{filteredFaculty.length}</strong> active faculty members
-          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-[#475569] dark:text-[#8a8f98] tabular-nums">
+              Showing <strong>{(currentPage - 1) * itemsPerPage + 1}</strong> to <strong>{Math.min(currentPage * itemsPerPage, filteredFaculty.length)}</strong> of <strong>{filteredFaculty.length}</strong> active faculty members
+            </span>
+            <select
+              aria-label="Faculty per page"
+              value={pageSizeOverride ?? (viewMode === "GRID" ? 9 : 12)}
+              onChange={(e) => setPageSizeOverride(Number(e.target.value))}
+              className="h-8 px-2 rounded-lg bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] cursor-pointer"
+            >
+              <option value={12}>12 / page</option>
+              <option value={24}>24 / page</option>
+              <option value={50}>50 / page</option>
+            </select>
+          </div>
 
-          <div className="flex items-center gap-1.5">
+          {totalPages > 1 && <div className="flex items-center gap-1.5">
             <button
               type="button"
               disabled={currentPage === 1}
@@ -1074,7 +1182,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                   return (
                     <React.Fragment key={page}>
                       {prev && page - prev > 1 && (
-                        <span className="px-1 text-[#64748d] dark:text-[#8a8f98]">…</span>
+                        <span className="px-1 text-[#475569] dark:text-[#8a8f98]">…</span>
                       )}
                       <button
                         type="button"
@@ -1082,7 +1190,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
                         className={`w-8 h-8 rounded-xl font-bold text-xs tabular-nums transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
                           currentPage === page
                             ? "bg-[#533afd] text-white shadow-sm"
-                            : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
+                            : "bg-[#f6f9fc] dark:bg-[#141516] text-[#475569] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
                         }`}
                       >
                         {page}
@@ -1101,7 +1209,7 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
               <span>Next</span>
               <ChevronRight className="w-4 h-4" aria-hidden="true" />
             </button>
-          </div>
+          </div>}
         </div>
       )}
 
@@ -1126,6 +1234,17 @@ export const FacultyMasterProfile: React.FC<FacultyMasterProfileProps> = ({
         activeVersionLabel={activeVersionLabel}
         scheduleError={scheduleError}
         onRetrySchedule={() => setScheduleRequestNonce((value) => value + 1)}
+        calendarDays={(() => {
+          const grid = availabilityPeriodsByDay || globalAvailabilityGrid;
+          return grid ? Object.keys(grid).filter((d) => (grid[d] || []).length > 0) : [];
+        })()}
+        calendarPeriods={(() => {
+          const grid = availabilityPeriodsByDay || globalAvailabilityGrid;
+          if (!grid) return [];
+          const periods = new Set<number>();
+          Object.values(grid).forEach((arr) => (arr || []).forEach((p) => { if (Number.isFinite(p) && p > 0) periods.add(p); }));
+          return Array.from(periods).sort((a, b) => a - b);
+        })()}
       />
 
 

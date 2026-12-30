@@ -27,6 +27,7 @@ const subject = {
 
 afterEach(() => vi.restoreAllMocks());
 beforeEach(() => {
+  vi.clearAllMocks();
   vi.spyOn(timetableApi, 'getSubjects').mockResolvedValue({ data: [subject] } as never);
   vi.mocked(facultyCompetencyApi.list).mockResolvedValue({
     faculty_id: 12,
@@ -65,6 +66,7 @@ describe('FacultyCompetencyEditor', () => {
     render(<FacultyCompetencyEditor facultyId={12} />);
     const tutorial = await screen.findByLabelText('CS440 Tutorial competency');
     fireEvent.change(tutorial, { target: { value: '' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save competency ratings' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Save competency ratings' }));
 
     await waitFor(() => expect(facultyCompetencyApi.remove).toHaveBeenCalledWith(12, 44, 'T'));

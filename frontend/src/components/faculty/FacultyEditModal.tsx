@@ -10,7 +10,6 @@ import {
   Phone,
   SlidersHorizontal,
   X,
-  Check,
   Trash2,
   Sparkles,
   Loader2,
@@ -29,12 +28,13 @@ export interface FacultyFormData {
   designation: string;
   cadre: string;
   admin_role: string;
-  relief_hours: number;
+  relief_hours: number | '';
   phone: string;
   email: string;
-  max_hours_per_week: number;
-  max_daily_classes: number;
+  max_hours_per_week: number | '';
+  max_daily_classes: number | '';
   is_external: boolean;
+  is_lab_only: boolean;
   subjects_taught_str: string;
   subject_preferences_str: string;
   availability: FacultyAvailabilityValue;
@@ -72,20 +72,32 @@ const CADRE_OPTIONS = [
   ['CADRE_PROF_DIRECTOR', 'Professor / Director'],
   ['CADRE_PROF_DEAN', 'Professor / Dean'],
   ['CADRE_PROF', 'Professor'],
+  ['CADRE_PROFESSOR', 'Professor'],
   ['CADRE_ASSOC_PROF', 'Associate Professor'],
+  ['CADRE_ASSOC_PROFESSOR', 'Associate Professor'],
+  ['CADRE_ASST_PROF', 'Assistant Professor'],
   ['CADRE_REGULAR_ASST_PROF', 'Assistant Professor'],
+  ['CADRE_SR_ASST_PROF', 'Senior Assistant Professor'],
   ['CADRE_SENIOR_ASST_PROF', 'Senior Assistant Professor'],
   ['CADRE_ACADEMIC_LEAD', 'Academic Lead'],
   ['CADRE_TEACHING_ASSOCIATE', 'Teaching Associate'],
+  ['CADRE_TEACHING_ASSOC', 'Teaching Associate'],
   ['CADRE_TEACHING_ASSISTANT', 'Teaching Assistant'],
+  ['CADRE_LECTURER', 'Lecturer'],
   ['CADRE_CONTRACT', 'Contract Faculty'],
   ['CADRE_EXTERNAL', 'External / Visiting Faculty'],
 ] as const;
 
 export function facultyCadreLabel(cadre?: string | null): string {
   if (!cadre) return 'Not recorded';
-  const option = CADRE_OPTIONS.find(([value]) => value === cadre);
-  return option?.[1] ?? `Other cadre (${cadre})`;
+  const normalized = cadre.trim().toUpperCase();
+  const option = CADRE_OPTIONS.find(([value]) => value === normalized);
+  if (option) return option[1];
+  return normalized
+    .replace(/^CADRE_/, '')
+    .replace(/_/g, ' ')
+    .toLowerCase()
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
 export function FacultyEditModal({
@@ -134,16 +146,6 @@ export function FacultyEditModal({
   const displayedDays = Object.entries(gridForDisplay)
     .sort(([left], [right]) => DAYS.indexOf(left) - DAYS.indexOf(right));
 
-  const handleSelectDesignation = (desig: 'Professor' | 'Associate Professor' | 'Assistant Professor') => {
-    const capHours = desig === 'Professor' ? 12 : desig === 'Associate Professor' ? 14 : 16;
-    onFacultyLimitsChange?.();
-    setFormData((prev) => ({
-      ...prev,
-      designation: desig,
-      max_hours_per_week: capHours,
-    }));
-  };
-
   return (
     <div
       onClick={closeWhenIdle}
@@ -179,12 +181,12 @@ export function FacultyEditModal({
                 )}
               </div>
               <h3 id="faculty-edit-title" className="text-xl sm:text-2xl font-semibold text-slate-900 dark:text-white tracking-tight">
-                {editingFaculty ? 'Edit Faculty Dossier' : 'Register New Instructor'}
+                {editingFaculty ? 'Edit Faculty Profile' : 'Register New Instructor'}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {editingFaculty
                   ? `Updating credentials, rank, and teaching quotas for ${formData.name || 'faculty member'}`
-                  : 'Add an instructor to the Department of ACSE timetable engine'}
+                  : 'Add an instructor to the active institution timetable'}
               </p>
             </div>
           </div>
@@ -235,7 +237,7 @@ export function FacultyEditModal({
                   <input
                     type="text"
                     maxLength={30}
-                    placeholder="e.g. VF-ACSE-105"
+                    placeholder="e.g. FAC-105"
                     value={formData.employee_id}
                     onChange={(e) => setFormData({ ...formData, employee_id: e.target.value })}
                     className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-mono font-bold text-slate-900 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] transition-colors motion-reduce:transition-none"
@@ -247,35 +249,42 @@ export function FacultyEditModal({
             <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
               <div className="space-y-1.5 sm:col-span-2">
                 <label htmlFor="faculty-cadre" className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                  Institutional Cadre
+                  Institutional Cadre <span className="text-slate-500 dark:text-slate-400">(optional)</span>
                 </label>
-                <select
+                <input
                   id="faculty-cadre"
+                  list="faculty-cadre-options"
+                  type="text"
+                  maxLength={60}
+                  placeholder="Optional institutional cadre code"
                   value={formData.cadre}
                   onChange={(e) => setFormData({ ...formData, cadre: e.target.value })}
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-bold text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:border-slate-700 dark:bg-slate-800/90 dark:text-white"
-                >
-                  {!formData.cadre && <option value="">Not recorded (leave unchanged)</option>}
-                  {formData.cadre && !CADRE_OPTIONS.some(([value]) => value === formData.cadre) && (
-                    <option value={formData.cadre}>{facultyCadreLabel(formData.cadre)} (leave unchanged)</option>
-                  )}
+                />
+                <datalist id="faculty-cadre-options">
                   {CADRE_OPTIONS.map(([value, label]) => (
-                    <option key={value} value={value}>{label}</option>
+                    <option key={value} value={value} label={label} />
                   ))}
-                </select>
+                </datalist>
+                {formData.cadre?.trim() && (
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                    Displays as: <span className="font-semibold text-slate-800 dark:text-slate-200">{facultyCadreLabel(formData.cadre)}</span>
+                  </p>
+                )}
               </div>
 
               <div className="space-y-1.5">
                 <label htmlFor="faculty-relief-hours" className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                  Admin Relief
+                  Admin Relief Hours {!editingFaculty && <span className="text-red-600">*</span>}
                 </label>
                 <input
                   id="faculty-relief-hours"
                   type="number"
                   min={0}
                   max={20}
+                  required={!editingFaculty}
                   value={formData.relief_hours}
-                  onChange={(e) => { onFacultyLimitsChange?.(); setFormData({ ...formData, relief_hours: Number(e.target.value) }); }}
+                  onChange={(e) => { onFacultyLimitsChange?.(); setFormData({ ...formData, relief_hours: e.target.value === '' ? '' : Number(e.target.value) }); }}
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-bold text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:border-slate-700 dark:bg-slate-800/90 dark:text-white"
                 />
               </div>
@@ -299,48 +308,40 @@ export function FacultyEditModal({
               </p>
             </div>
 
-            {/* Interactive Designation Selection Cards */}
-            <div className="space-y-2">
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                Academic Rank &amp; Benchmark Quota
+            <div className="space-y-1.5">
+              <label htmlFor="faculty-designation" className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                Institution-defined Designation <span className="text-red-600">*</span>
               </label>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                {[
-                  { title: 'Professor' as const, hours: 12, desc: '12h Cap • Research Window Protected' },
-                  { title: 'Associate Professor' as const, hours: 14, desc: '14h Cap • Core Lecture/Lab Load' },
-                  { title: 'Assistant Professor' as const, hours: 16, desc: '16h Cap • Full Academic Teaching' },
-                ].map((item) => {
-                  const isSelected = formData.designation === item.title;
-                  return (
-                    <button
-                      key={item.title}
-                      type="button"
-                      aria-pressed={isSelected}
-                      onClick={() => handleSelectDesignation(item.title)}
-                      className={`p-3.5 rounded-2xl border text-left transition-colors cursor-pointer flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                        isSelected
-                          ? 'bg-blue-50/90 dark:bg-blue-950/60 border-blue-600 dark:border-blue-500 ring-2 ring-blue-500/20 shadow-sm'
-                          : 'bg-slate-50/70 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between w-full">
-                        <span className="font-semibold text-xs text-slate-900 dark:text-white">{item.title}</span>
-                        <div
-                          className={`w-4 h-4 rounded-full flex items-center justify-center ${
-                            isSelected ? 'bg-blue-600 text-white' : 'border border-slate-300 dark:border-slate-600'
-                          }`}
-                        >
-                          {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                        </div>
-                      </div>
-                      <span className="text-xs text-slate-500 dark:text-slate-400 mt-2 font-medium">
-                        {item.desc}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              <input
+                id="faculty-designation"
+                type="text"
+                required
+                maxLength={50}
+                placeholder="Enter the official rank or teaching designation"
+                value={formData.designation}
+                onChange={(event) => setFormData({ ...formData, designation: event.target.value })}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-bold text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:border-slate-700 dark:bg-slate-800/90 dark:text-white"
+              />
             </div>
+
+            <label
+              htmlFor="faculty-is-lab-only"
+              className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-100 cursor-pointer"
+            >
+              <input
+                id="faculty-is-lab-only"
+                type="checkbox"
+                checked={formData.is_lab_only}
+                onChange={(e) => setFormData({ ...formData, is_lab_only: e.target.checked })}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-[#533afd]"
+              />
+              <span>
+                Laboratory-only faculty
+                <span className="block font-normal text-slate-500 dark:text-slate-400">
+                  Restricts this instructor to practical/laboratory sessions during scheduling and validation.
+                </span>
+              </span>
+            </label>
           </div>
 
           {/* SECTION 2: OFFICIAL CONTACT DETAILS */}
@@ -360,7 +361,7 @@ export function FacultyEditModal({
                   <input
                     type="email"
                     maxLength={100}
-                    placeholder="e.g. faculty@vignan.ac.in"
+                    placeholder="e.g. faculty@university.edu"
                     value={formData.email}
                     onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                     className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-900 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] transition-colors motion-reduce:transition-none"
@@ -395,65 +396,35 @@ export function FacultyEditModal({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-200 dark:border-slate-700">
-              {/* Max Weekly Hours Slider */}
               <div className="space-y-2">
-                <div className="flex justify-between items-center text-xs">
-                  <span className="font-bold text-slate-700 dark:text-slate-300">Max Weekly Hours</span>
-                  <span className="font-semibold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/80 px-2.5 py-0.5 rounded-lg border border-blue-200 dark:border-blue-800">
-                    {formData.max_hours_per_week} Hours / Week
-                  </span>
-                </div>
-
+                <label htmlFor="faculty-max-weekly-hours" className="font-bold text-xs text-slate-700 dark:text-slate-300">Approved weekly teaching limit {!editingFaculty && <span className="text-red-600">*</span>}</label>
                 <input
-                  type="range"
-                  min={6}
-                  max={30}
+                  id="faculty-max-weekly-hours"
+                  type="number"
+                  min={1}
+                  max={60}
                   step={1}
+                  required={!editingFaculty}
                   value={formData.max_hours_per_week}
-                  onChange={(e) => { onFacultyLimitsChange?.(); setFormData({ ...formData, max_hours_per_week: Number(e.target.value) }); }}
-                  className="w-full h-2 bg-slate-200 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-blue-600"
+                  onChange={(e) => { onFacultyLimitsChange?.(); setFormData({ ...formData, max_hours_per_week: e.target.value === '' ? '' : Number(e.target.value) }); }}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
-
-                <div className="flex justify-between text-xs text-slate-500 dark:text-slate-400 font-semibold">
-                  <span>Min: 6h</span>
-                  <span>
-                    Norm:{' '}
-                    {formData.designation === 'Professor'
-                      ? '12h'
-                      : formData.designation === 'Associate Professor'
-                      ? '14h'
-                      : '16h'}
-                  </span>
-                  <span>Max: 30h</span>
-                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Enter the approved value for this faculty profile.</p>
               </div>
 
-              {/* Max Daily Classes Stepper */}
               <div className="space-y-2">
-                <div className="flex justify-between items-center text-xs">
-                  <span className="font-bold text-slate-700 dark:text-slate-300">Max Daily Classes</span>
-                  <span className="font-semibold text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-950/80 px-2.5 py-0.5 rounded-lg border border-purple-200 dark:border-purple-800">
-                    Max {formData.max_daily_classes} Periods / Day
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-1.5 pt-1">
-                  {[1, 2, 3, 4, 5, 6, 7, 8].map((num) => (
-                    <button
-                      key={num}
-                      type="button"
-                      onClick={() => { onFacultyLimitsChange?.(); setFormData({ ...formData, max_daily_classes: num }); }}
-                      className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-colors motion-reduce:transition-none cursor-pointer ${
-                        formData.max_daily_classes === num
-                          ? 'bg-purple-600 text-white shadow-sm'
-                          : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
-                      }`}
-                    >
-                      {num}
-                    </button>
-                  ))}
-                </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">Standard VFSTR policy: 4 to 5 periods per day</p>
+                <label htmlFor="faculty-max-daily-classes" className="font-bold text-xs text-slate-700 dark:text-slate-300">Approved daily teaching limit {!editingFaculty && <span className="text-red-600">*</span>}</label>
+                <select
+                  id="faculty-max-daily-classes"
+                  required={!editingFaculty}
+                  value={formData.max_daily_classes}
+                  onChange={(e) => { onFacultyLimitsChange?.(); setFormData({ ...formData, max_daily_classes: e.target.value === '' ? '' : Number(e.target.value) }); }}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                >
+                  <option value="">Choose a daily limit</option>
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map((value) => <option key={value} value={value}>{value} periods per day</option>)}
+                </select>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Use the institution-approved daily maximum.</p>
               </div>
             </div>
           </div>

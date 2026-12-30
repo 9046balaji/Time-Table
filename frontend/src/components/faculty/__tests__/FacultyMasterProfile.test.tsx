@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FacultyMasterProfile } from '../FacultyMasterProfile';
 import { timetableApi } from '@/lib/api';
+import { facultyCompetencyApi } from '@/lib/facultyCompetencyApi';
 
 afterEach(() => vi.restoreAllMocks());
 beforeEach(() => {
@@ -11,6 +12,8 @@ beforeEach(() => {
   vi.spyOn(timetableApi, 'getConfiguredTimeSlots').mockResolvedValue({ data: [] } as never);
   vi.spyOn(timetableApi, 'getAcademicYears').mockResolvedValue({ data: [] } as never);
   vi.spyOn(timetableApi, 'getCalendarShifts').mockResolvedValue({ data: [] } as never);
+  vi.spyOn(timetableApi, 'getSubjects').mockResolvedValue({ data: [] } as never);
+  vi.spyOn(facultyCompetencyApi, 'list').mockResolvedValue({ data: [] } as never);
 });
 
 async function renderFacultyProfile(element: React.ReactElement) {
@@ -178,7 +181,7 @@ describe('FacultyMasterProfile list density', () => {
     ]} onUpdateFaculty={onUpdateFaculty} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit Legacy Instructor' }));
-    expect(await screen.findByLabelText('Institutional Cadre')).toHaveValue('');
+    expect(await screen.findByLabelText(/^Institutional Cadre/)).toHaveValue('');
     fireEvent.click(screen.getByRole('button', { name: 'Save Faculty Dossier' }));
 
     await waitFor(() => expect(onUpdateFaculty).toHaveBeenCalledWith(16, expect.objectContaining({ cadre: undefined, employee_id: undefined })));
@@ -221,7 +224,7 @@ describe('FacultyMasterProfile list density', () => {
     ]} onUpdateFaculty={onUpdateFaculty} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit Legacy Limit Instructor' }));
-    fireEvent.change(screen.getByLabelText('Admin Relief'), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText('Admin Relief Hours'), { target: { value: '3' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Faculty Dossier' }));
 
     await waitFor(() => expect(onUpdateFaculty).toHaveBeenCalled());
@@ -234,10 +237,24 @@ describe('FacultyMasterProfile list density', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Add Instructor/ }));
     fireEvent.change(screen.getByPlaceholderText('e.g. Dr. K. Venkata Reddy'), { target: { value: 'New Instructor' } });
+    expect(screen.getByLabelText(/Institution-defined Designation/)).toHaveValue('');
+    expect(screen.getByLabelText(/Admin Relief Hours/)).toHaveValue(null);
+    expect(screen.getByLabelText(/Approved weekly teaching limit/)).toHaveValue(null);
+    expect(screen.getByLabelText(/Approved daily teaching limit/)).toHaveValue('');
+    fireEvent.change(screen.getByLabelText(/Institution-defined Designation/), { target: { value: 'Lecturer' } });
+    fireEvent.change(screen.getByLabelText(/Admin Relief Hours/), { target: { value: '0' } });
+    fireEvent.change(screen.getByLabelText(/Approved weekly teaching limit/), { target: { value: '22' } });
+    fireEvent.change(screen.getByLabelText(/Approved daily teaching limit/), { target: { value: '6' } });
     fireEvent.click(screen.getByRole('button', { name: 'Register Instructor' }));
 
     await waitFor(() => expect(onAddFaculty).toHaveBeenCalled());
     expect(onAddFaculty.mock.calls[0][0]).not.toHaveProperty('availability');
+    expect(onAddFaculty.mock.calls[0][0]).toEqual(expect.objectContaining({
+      designation: 'Lecturer',
+      relief_hours: 0,
+      max_hours_per_week: 22,
+      max_daily_classes: 6,
+    }));
   });
 
   it('keeps the tablet toolbar in a wrapping layout without removing filters or actions', async () => {
@@ -294,9 +311,10 @@ describe('FacultyMasterProfile list density', () => {
       { id: 2, name: 'Capped Instructor', designation: 'Assistant Professor', current_weekly_hours: 35, max_hours_per_week: 16 },
     ]} />);
 
-    expect(screen.getByRole('row', { name: /Uncapped Instructor/ })).toHaveTextContent('35h scheduled · cap not recorded');
+    expect(screen.getByRole('row', { name: /Uncapped Instructor/ })).toHaveTextContent('35h (no cap)');
     expect(screen.getByRole('row', { name: /Uncapped Instructor/ })).not.toHaveTextContent('/ 16h');
-    expect(screen.getByRole('row', { name: /Capped Instructor/ })).toHaveTextContent('35h scheduled / 16h configured cap (219%)');
+    expect(screen.getByRole('row', { name: /Capped Instructor/ })).toHaveTextContent('35 / 16h');
+    expect(screen.getByRole('row', { name: /Capped Instructor/ })).toHaveTextContent('219%');
 
     fireEvent.click(screen.getByRole('button', { name: 'Overloaded' }));
     expect(screen.getByRole('row', { name: /Capped Instructor/ })).toBeInTheDocument();

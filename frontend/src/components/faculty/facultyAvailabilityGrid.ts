@@ -19,7 +19,7 @@ export function setFacultyAvailabilityState(
   const nextDay: Record<string, FacultyAvailabilityState> = Array.isArray(current)
     ? Object.fromEntries(Array.from({ length: 16 }, (_, index) => index + 1)
       .filter((candidate) => !current.includes(candidate)).map((candidate) => [String(candidate), 'UNAVAILABLE' as const]))
-    : { ...(current ?? {}) };
+    : { ...current };
   if (state === 'AVAILABLE') delete nextDay[String(period)];
   else nextDay[String(period)] = state;
   const next = { ...policy };

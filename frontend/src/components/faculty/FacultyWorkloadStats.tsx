@@ -18,7 +18,7 @@ export function FacultyWorkloadStats({ kpiStats }: FacultyWorkloadStatsProps) {
     <div className="grid grid-cols-1 min-[480px]:grid-cols-2 md:grid-cols-4 gap-3.5">
       <div className="rounded-2xl border border-[#e3e8ee] bg-white p-4 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:border-[#23252a] dark:bg-[#0f1011] dark:shadow-none">
         <div className="flex items-center justify-between">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748d] dark:text-[#8a8f98]">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#475569] dark:text-[#8a8f98]">
             Faculty Headcount
           </span>
           <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#e3e8ee] bg-[#f6f9fc] text-[#533afd] dark:border-[#23252a] dark:bg-[#141516] dark:text-indigo-400">
@@ -27,16 +27,16 @@ export function FacultyWorkloadStats({ kpiStats }: FacultyWorkloadStatsProps) {
         </div>
         <div className="mt-2 flex items-baseline gap-2">
           <span className="text-2xl font-bold tracking-tight tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">{kpiStats.total}</span>
-          <span className="text-xs font-medium text-[#64748d] dark:text-[#8a8f98]">instructors</span>
+          <span className="text-xs font-medium text-[#475569] dark:text-[#8a8f98]">instructors</span>
         </div>
-        <p className="mt-1 text-[11px] text-[#64748d] dark:text-[#8a8f98] tabular-nums">
+        <p className="mt-1 text-[11px] text-[#475569] dark:text-[#8a8f98] tabular-nums">
           {kpiStats.profs} Profs · {kpiStats.assoc} Assoc · {kpiStats.asst} Asst
         </p>
       </div>
 
       <div className="rounded-2xl border border-[#e3e8ee] bg-white p-4 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:border-[#23252a] dark:bg-[#0f1011] dark:shadow-none">
         <div className="flex items-center justify-between">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748d] dark:text-[#8a8f98]">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#475569] dark:text-[#8a8f98]">
             Avg Teaching Load
           </span>
           <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#e3e8ee] bg-[#f6f9fc] text-blue-600 dark:border-[#23252a] dark:bg-[#141516] dark:text-blue-400">
@@ -45,14 +45,14 @@ export function FacultyWorkloadStats({ kpiStats }: FacultyWorkloadStatsProps) {
         </div>
         <div className="mt-2 flex items-baseline gap-2">
           <span className="text-2xl font-bold tracking-tight tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">{kpiStats.avgLoad}</span>
-          <span className="text-xs font-medium text-[#64748d] dark:text-[#8a8f98]">hrs / faculty</span>
+          <span className="text-xs font-medium text-[#475569] dark:text-[#8a8f98]">hrs / faculty</span>
         </div>
-        <p className="mt-1 text-[11px] text-[#64748d] dark:text-[#8a8f98]">Calculated from the selected timetable version</p>
+        <p className="mt-1 text-[11px] text-[#475569] dark:text-[#8a8f98]">Calculated from the selected timetable version</p>
       </div>
 
       <div className="rounded-2xl border border-[#e3e8ee] bg-white p-4 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:border-[#23252a] dark:bg-[#0f1011] dark:shadow-none">
         <div className="flex items-center justify-between">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748d] dark:text-[#8a8f98]">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#475569] dark:text-[#8a8f98]">
             Workload Caps
           </span>
           <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#e3e8ee] bg-[#f6f9fc] text-amber-600 dark:border-[#23252a] dark:bg-[#141516] dark:text-amber-400">
@@ -62,12 +62,12 @@ export function FacultyWorkloadStats({ kpiStats }: FacultyWorkloadStatsProps) {
         <div className="mt-2 flex items-baseline gap-2">
           <span className="text-lg font-bold tracking-tight text-[#0d253d] dark:text-[#f7f8f8]">Per-record cap</span>
         </div>
-        <p className="mt-1 text-[11px] text-[#64748d] dark:text-[#8a8f98]">Measured against each instructor’s saved cap &amp; relief</p>
+        <p className="mt-1 text-[11px] text-[#475569] dark:text-[#8a8f98]">Measured against each instructor’s saved cap &amp; relief</p>
       </div>
 
       <div className="rounded-2xl border border-[#e3e8ee] bg-white p-4 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:border-[#23252a] dark:bg-[#0f1011] dark:shadow-none">
         <div className="flex items-center justify-between">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-[#64748d] dark:text-[#8a8f98]">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#475569] dark:text-[#8a8f98]">
             Solver HC-02 Shield
           </span>
           <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#e3e8ee] bg-[#f6f9fc] text-emerald-600 dark:border-[#23252a] dark:bg-[#141516] dark:text-emerald-400">
@@ -77,7 +77,7 @@ export function FacultyWorkloadStats({ kpiStats }: FacultyWorkloadStatsProps) {
         <div className="mt-2 flex items-baseline gap-2">
           <span className="text-lg font-bold tracking-tight text-[#0d253d] dark:text-[#f7f8f8]">Not evaluated</span>
         </div>
-        <p className="mt-1 text-[11px] text-[#64748d] dark:text-[#8a8f98]">Run a version-scoped compliance audit</p>
+        <p className="mt-1 text-[11px] text-[#475569] dark:text-[#8a8f98]">Run a version-scoped compliance audit</p>
       </div>
     </div>
   );

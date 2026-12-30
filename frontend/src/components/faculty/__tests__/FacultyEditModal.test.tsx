@@ -38,9 +38,9 @@ describe('FacultyEditModal', () => {
       />,
     );
 
-    expect(screen.getByLabelText('Institutional Cadre')).toHaveValue('CADRE_REGULAR_ASST_PROF');
+    expect(screen.getByLabelText(/^Institutional Cadre/)).toHaveValue('CADRE_REGULAR_ASST_PROF');
     expect(screen.getByRole('button', { name: 'Close modal' })).toHaveClass('focus-visible:ring-2', 'motion-reduce:transition-none');
-    expect(screen.getByLabelText('Admin Relief')).toHaveValue(0);
+    expect(screen.getByLabelText(/^Admin Relief Hours/)).toHaveValue(0);
     expect(screen.getByLabelText('MON period 1: available')).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByLabelText('SUN period 16: available')).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByLabelText('Ranked subject preferences')).toHaveValue('CS301, MA201');
