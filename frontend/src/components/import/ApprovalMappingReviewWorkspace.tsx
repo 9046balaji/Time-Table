@@ -181,7 +181,7 @@ export function ApprovalMappingReviewWorkspace({ batchId }: { batchId: number })
             Decisions are saved with reviewer and timestamp against the source row. They do not create or change active timetable configuration.
           </p>
         </div>
-          <div className="text-right text-[10px] tabular-nums text-[#64748d] dark:text-[#9299a6]">
+          <div className="text-right text-[10px] tabular-nums text-[#475569] dark:text-[#9299a6]">
             <p>Batch {batchId} · {page?.total ?? '…'} rows in this view</p>
             {page?.decision_summary && <p className="mt-0.5">Pending {page.decision_summary.pending} · Approved {page.decision_summary.approved} · Rejected {page.decision_summary.rejected} · Needs info {page.decision_summary.needs_info}</p>}
           </div>
@@ -220,14 +220,14 @@ export function ApprovalMappingReviewWorkspace({ batchId }: { batchId: number })
               <li key={record.id}>
                 <button type="button" onClick={() => setSelectedId(record.id)} aria-pressed={selectedId === record.id} className={`w-full px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#533afd] ${selectedId === record.id ? 'bg-[#f1efff] dark:bg-[#211d37]' : 'hover:bg-[#f7f8fa] dark:hover:bg-[#17191c]'}`}>
                   <span className="flex items-center justify-between gap-2"><span className="text-xs font-semibold text-[#20334c] dark:text-[#e5e7eb]">Row {record.source_row}</span><span className="rounded-full bg-[#edf0f5] px-2 py-0.5 text-[10px] font-semibold text-[#526176] dark:bg-[#25272b] dark:text-[#b8bec8]">{record.decision ?? 'PENDING'}</span></span>
-                  <span className="mt-1 block truncate text-[10px] text-[#64748d] dark:text-[#9299a6]">{record.record_key || Object.values(record.payload).filter((value) => value != null && String(value).trim()).slice(0, 3).map(displayValue).join(' · ')}</span>
+                  <span className="mt-1 block truncate text-[10px] text-[#475569] dark:text-[#9299a6]">{record.record_key || Object.values(record.payload).filter((value) => value != null && String(value).trim()).slice(0, 3).map(displayValue).join(' · ')}</span>
                 </button>
               </li>
             ))}
-            {!loading && (page?.records.length ?? 0) === 0 && <li className="p-4 text-xs text-[#64748d] dark:text-[#9299a6]">No rows match this sheet and decision filter.</li>}
+            {!loading && (page?.records.length ?? 0) === 0 && <li className="p-4 text-xs text-[#475569] dark:text-[#9299a6]">No rows match this sheet and decision filter.</li>}
           </ul>
           <div className="flex items-center justify-between border-t border-[#e3e8ee] px-2 py-1.5 dark:border-[#30333a]">
-            <span className="text-[10px] tabular-nums text-[#64748d] dark:text-[#9299a6]">{page && page.total ? `${offset + 1}–${pageEnd} of ${page.total}` : '0 rows'}</span>
+            <span className="text-[10px] tabular-nums text-[#475569] dark:text-[#9299a6]">{page && page.total ? `${offset + 1}–${pageEnd} of ${page.total}` : '0 rows'}</span>
             <div className="flex gap-1">
               <button type="button" aria-label="Previous review rows" disabled={offset <= 0 || loading} onClick={() => setOffset((value) => Math.max(0, value - PAGE_SIZE))} className="rounded p-1 text-[#526176] hover:bg-[#edf0f5] disabled:opacity-40 dark:text-[#b8bec8] dark:hover:bg-[#25272b]"><ChevronLeft className="h-4 w-4" /></button>
               <button type="button" aria-label="Next review rows" disabled={!page || offset + page.records.length >= page.total || loading} onClick={() => setOffset((value) => value + PAGE_SIZE)} className="rounded p-1 text-[#526176] hover:bg-[#edf0f5] disabled:opacity-40 dark:text-[#b8bec8] dark:hover:bg-[#25272b]"><ChevronRight className="h-4 w-4" /></button>
@@ -236,13 +236,13 @@ export function ApprovalMappingReviewWorkspace({ batchId }: { batchId: number })
         </div>
 
         <div className="space-y-3 rounded-md border border-[#e3e8ee] p-3 dark:border-[#30333a]">
-          {!selected ? <p className="py-6 text-center text-xs text-[#64748d] dark:text-[#9299a6]">Choose a row to review its source evidence.</p> : <>
+          {!selected ? <p className="py-6 text-center text-xs text-[#475569] dark:text-[#9299a6]">Choose a row to review its source evidence.</p> : <>
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <div><h4 className="text-xs font-semibold text-[#20334c] dark:text-[#e5e7eb]">{selected.worksheet} · source row {selected.source_row}</h4><p className="mt-1 break-all font-mono text-[10px] text-[#64748d] dark:text-[#9299a6]">{selected.record_key || `Record ${selected.id}`}</p></div>
-              {selected.reviewed_at && <span className="text-right text-[10px] text-[#64748d] dark:text-[#9299a6]">Reviewed by {selected.reviewed_by || 'unknown'}<br />{new Date(selected.reviewed_at).toLocaleString()}</span>}
+              <div><h4 className="text-xs font-semibold text-[#20334c] dark:text-[#e5e7eb]">{selected.worksheet} · source row {selected.source_row}</h4><p className="mt-1 break-all font-mono text-[10px] text-[#475569] dark:text-[#9299a6]">{selected.record_key || `Record ${selected.id}`}</p></div>
+              {selected.reviewed_at && <span className="text-right text-[10px] text-[#475569] dark:text-[#9299a6]">Reviewed by {selected.reviewed_by || 'unknown'}<br />{new Date(selected.reviewed_at).toLocaleString()}</span>}
             </div>
             <dl className="grid max-h-44 grid-cols-1 gap-x-3 gap-y-1.5 overflow-y-auto rounded-md bg-[#f7f8fa] p-2.5 text-[10px] dark:bg-[#17191c] sm:grid-cols-2">
-              {Object.entries(selected.payload).map(([key, value]) => <div key={key} className="min-w-0"><dt className="truncate font-semibold text-[#64748d] dark:text-[#9299a6]">{key}</dt><dd className="break-words text-[#20334c] dark:text-[#e5e7eb]">{displayValue(value)}</dd></div>)}
+              {Object.entries(selected.payload).map(([key, value]) => <div key={key} className="min-w-0"><dt className="truncate font-semibold text-[#475569] dark:text-[#9299a6]">{key}</dt><dd className="break-words text-[#20334c] dark:text-[#e5e7eb]">{displayValue(value)}</dd></div>)}
             </dl>
             <div className="grid gap-2 sm:grid-cols-2">
               <label className="text-[10px] font-semibold text-[#526176] dark:text-[#a5acb8]">Decision<select value={decision} onChange={(event) => setDecision(event.target.value as ReviewActionDecision)} className="mt-1 block min-h-9 w-full rounded-md border border-[#d8dee8] bg-white px-2 text-xs dark:border-[#30333a] dark:bg-[#141516] dark:text-[#e5e7eb]"><option value="APPROVED">Approve with entered values</option><option value="REJECTED">Reject proposal</option><option value="NEEDS_INFO">Needs more information</option></select></label>
@@ -252,7 +252,7 @@ export function ApprovalMappingReviewWorkspace({ batchId }: { batchId: number })
             {decision === 'APPROVED' && fields.length > 0 && <div className="grid gap-2 sm:grid-cols-2">{fields.map((field) => <label key={field.key} className="text-[10px] font-semibold text-[#526176] dark:text-[#a5acb8]">{field.label}<input type={field.type ?? 'text'} step={field.type === 'number' ? 1 : undefined} min={field.type === 'number' ? 0 : undefined} value={approvedValues[field.key] ?? ''} onChange={(event) => setApprovedValues((current) => ({ ...current, [field.key]: event.target.value }))} className="mt-1 block min-h-9 w-full rounded-md border border-[#d8dee8] bg-white px-2 text-xs dark:border-[#30333a] dark:bg-[#141516] dark:text-[#e5e7eb]" /></label>)}</div>}
             {selected.decision && selected.decision !== 'PENDING' && <label className="flex items-center gap-2 text-[10px] text-[#526176] dark:text-[#a5acb8]"><input type="checkbox" checked={revision} onChange={(event) => setRevision(event.target.checked)} />I am revising an existing decision</label>}
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#e8ebf0] pt-3 dark:border-[#25272b]">
-              <p className="max-w-lg text-[10px] leading-4 text-[#64748d] dark:text-[#9299a6]">Saved decisions remain review evidence only. A separate validation and activation workflow is required before these values can drive scheduling.</p>
+              <p className="max-w-lg text-[10px] leading-4 text-[#475569] dark:text-[#9299a6]">Saved decisions remain review evidence only. A separate validation and activation workflow is required before these values can drive scheduling.</p>
               <button type="button" onClick={saveDecision} disabled={busy || !reason.trim() || (['APPROVED', 'REJECTED'].includes(selected.decision ?? '') && !revision)} className="inline-flex min-h-9 items-center gap-2 rounded-md bg-[#533afd] px-3 py-2 text-xs font-semibold text-white hover:bg-[#442be0] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] focus-visible:ring-offset-2">{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <Save className="h-3.5 w-3.5" aria-hidden="true" />}{busy ? 'Saving…' : 'Save review decision'}</button>
             </div>
           </>}

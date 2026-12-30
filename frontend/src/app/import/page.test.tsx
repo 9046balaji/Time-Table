@@ -5,14 +5,23 @@ import ImportPage from './page';
 import { timetableApi } from '@/lib/api';
 
 vi.mock('@/lib/api', () => ({
+  getApiBaseUrl: () => '',
   timetableApi: {
     previewCSE4ApprovalMappings: vi.fn(),
     commitCSE4ApprovalMappings: vi.fn(),
+    getLatestCSE4ApprovalMappingsBatch: vi.fn(),
+    getLatestGenericWorkbookEvidence: vi.fn(),
     importExcel: vi.fn(),
   },
 }));
 
+vi.mock('@/lib/auth', () => ({
+  AUTH_STATE_EVENT: 'test-auth-state-change',
+  fetchCurrentUser: async (...args: Parameters<typeof fetch>) => { const response = await fetch(...args); return { ok: response.ok, data: await response.json() }; },
+}));
+
 vi.mock('@/components/clash/ClashInspector', () => ({ ClashInspector: () => null }));
+vi.mock('@/components/import/ApprovalMappingReviewWorkspace', () => ({ ApprovalMappingReviewWorkspace: () => null }));
 vi.mock('@/components/import/ImportFidelityNotice', () => ({ ImportFidelityNotice: () => null }));
 vi.mock('@/components/import/ImportCalendarWarningNotice', () => ({ ImportCalendarWarningNotice: () => null }));
 vi.mock('@/components/import/UniversalColumnMapper', () => ({ UniversalColumnMapper: () => null }));
@@ -20,6 +29,8 @@ vi.mock('@/components/import/UniversalColumnMapper', () => ({ UniversalColumnMap
 describe('ImportPage CSE4 approval-mappings staging', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(timetableApi.getLatestCSE4ApprovalMappingsBatch).mockResolvedValue({ data: null } as never);
+    vi.mocked(timetableApi.getLatestGenericWorkbookEvidence).mockResolvedValue({ data: null } as never);
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({ role: 'SUPER_ADMIN' }),

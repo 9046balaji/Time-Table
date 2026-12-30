@@ -1,14 +1,15 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Upload, FileSpreadsheet, Loader2, AlertCircle } from 'lucide-react';
 import { getApiBaseUrl, timetableApi } from '@/lib/api';
-import { AUTH_STATE_EVENT, authenticatedFetch } from '@/lib/auth';
-import type { ApprovalMappingsCommitResult, ApprovalMappingsPreviewResult, ExcelImportResult } from '@/lib/types';
+import { AUTH_STATE_EVENT, fetchCurrentUser } from '@/lib/auth';
+import type { ApprovalMappingsCommitResult, ApprovalMappingsPreviewResult, ExcelImportResult, GenericWorkbookEvidenceResult } from '@/lib/types';
 import { ClashInspector } from '@/components/clash/ClashInspector';
 import { ImportFidelityNotice } from '@/components/import/ImportFidelityNotice';
 import { ImportCalendarWarningNotice } from '@/components/import/ImportCalendarWarningNotice';
 import { UniversalColumnMapper } from '@/components/import/UniversalColumnMapper';
+import { GenericWorkbookReviewApplyPanel } from '@/components/import/GenericWorkbookReviewApplyPanel';
 import { ApprovalMappingReviewWorkspace } from '@/components/import/ApprovalMappingReviewWorkspace';
 
 function getUploadErrorMessage(error: unknown): string {
@@ -32,6 +33,7 @@ function getUploadErrorMessage(error: unknown): string {
 }
 
 export default function ImportPage() {
+  const authScopeGeneration = useRef(0);
   const [loading, setLoading] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -49,6 +51,13 @@ export default function ImportPage() {
   const [approvalBusy, setApprovalBusy] = useState(false);
   const [approvalError, setApprovalError] = useState<string | null>(null);
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [canManageImport, setCanManageImport] = useState(false);
+  const [sourceFile, setSourceFile] = useState<File | null>(null);
+  const [sourceEvidenceCommit, setSourceEvidenceCommit] = useState<GenericWorkbookEvidenceResult | null>(null);
+  const [latestSourceEvidence, setLatestSourceEvidence] = useState<GenericWorkbookEvidenceResult | null>(null);
+  const [sourceEvidenceBusy, setSourceEvidenceBusy] = useState(false);
+  const [sourceEvidenceLoading, setSourceEvidenceLoading] = useState(false);
+  const [sourceEvidenceError, setSourceEvidenceError] = useState<string | null>(null);
 
   useEffect(() => {
     const storedBatchId = Number(window.localStorage.getItem('cse4ApprovalReviewBatchId'));
@@ -61,13 +70,20 @@ export default function ImportPage() {
     const loadRole = async () => {
       const requestId = ++roleRequest;
       setIsSuperAdmin(false);
+      setCanManageImport(false);
+      setLatestSourceEvidence(null);
+      setSourceEvidenceCommit(null);
+      setSourceEvidenceError(null);
       try {
-        const response = await authenticatedFetch(`${getApiBaseUrl()}/api/v1/auth/me`);
-        if (!response.ok) return;
-        const identity = await response.json() as { role?: string };
+        const result = await fetchCurrentUser(getApiBaseUrl());
+        if (!result.ok || !result.data) return;
+        const identity = result.data as { role?: string };
         if (active && requestId === roleRequest) {
-          const superAdmin = String(identity.role || '').toUpperCase() === 'SUPER_ADMIN';
+          const role = String(identity.role || '').toUpperCase();
+          const superAdmin = role === 'SUPER_ADMIN';
+          const canManageEvidence = ['SUPER_ADMIN', 'ADMIN', 'INSTITUTION_ADMIN'].includes(role);
           setIsSuperAdmin(superAdmin);
+          setCanManageImport(canManageEvidence);
           if (superAdmin) {
             try {
               const latest = await timetableApi.getLatestCSE4ApprovalMappingsBatch();
@@ -79,22 +95,54 @@ export default function ImportPage() {
               // Keep the last locally remembered batch available if the lookup fails.
             }
           }
+          if (canManageEvidence) {
+            setSourceEvidenceLoading(true);
+            try {
+              const latestEvidence = await timetableApi.getLatestGenericWorkbookEvidence();
+              if (active && requestId === roleRequest) setLatestSourceEvidence(latestEvidence.data);
+            } catch (loadError: unknown) {
+              if (active && requestId === roleRequest) setSourceEvidenceError(getUploadErrorMessage(loadError));
+            } finally {
+              if (active && requestId === roleRequest) setSourceEvidenceLoading(false);
+            }
+          } else if (active && requestId === roleRequest) {
+            setSourceEvidenceLoading(false);
+          }
         }
       } catch {
-        if (active && requestId === roleRequest) setIsSuperAdmin(false);
+        if (active && requestId === roleRequest) {
+          setIsSuperAdmin(false);
+          setCanManageImport(false);
+          setSourceEvidenceLoading(false);
+        }
       }
     };
+    const handleAuthStateChange = () => {
+      authScopeGeneration.current += 1;
+      setImportResult(null);
+      setSourceFile(null);
+      setSourceEvidenceCommit(null);
+      setSourceEvidenceError(null);
+      setLoading(false);
+      setSourceEvidenceBusy(false);
+      setError(null);
+      void loadRole();
+    };
     void loadRole();
-    window.addEventListener(AUTH_STATE_EVENT, loadRole);
+    window.addEventListener(AUTH_STATE_EVENT, handleAuthStateChange);
     return () => {
       active = false;
-      window.removeEventListener(AUTH_STATE_EVENT, loadRole);
+      window.removeEventListener(AUTH_STATE_EVENT, handleAuthStateChange);
     };
   }, []);
 
   const handleFileUpload = async (file: File) => {
     if (loading) return;
+    const requestScope = authScopeGeneration.current;
     setImportResult(null);
+    setSourceFile(file);
+    setSourceEvidenceCommit(null);
+    setSourceEvidenceError(null);
     if (!file.name.toLowerCase().endsWith('.xlsx')) {
       setError('Please upload an .xlsx workbook. Legacy .xls files are not supported.');
       return;
@@ -105,16 +153,19 @@ export default function ImportPage() {
 
     try {
       const response = await timetableApi.importExcel(file);
-      setImportResult(response.data);
+      if (requestScope === authScopeGeneration.current) setImportResult(response.data);
     } catch (uploadError: unknown) {
-      setError(getUploadErrorMessage(uploadError));
+      if (requestScope === authScopeGeneration.current) setError(getUploadErrorMessage(uploadError));
     } finally {
-      setLoading(false);
+      if (requestScope === authScopeGeneration.current) setLoading(false);
     }
   };
 
   const clearReport = () => {
     setImportResult(null);
+    setSourceFile(null);
+    setSourceEvidenceCommit(null);
+    setSourceEvidenceError(null);
     setError(null);
   };
 
@@ -181,12 +232,34 @@ export default function ImportPage() {
     }
   };
 
+  const saveGenericWorkbookEvidence = async () => {
+    if (!sourceFile || !importResult?.source_fingerprint || sourceEvidenceBusy) return;
+    const requestScope = authScopeGeneration.current;
+    setSourceEvidenceBusy(true);
+    setSourceEvidenceError(null);
+    try {
+      const response = await timetableApi.commitGenericWorkbookEvidence(
+        sourceFile,
+        importResult.source_fingerprint,
+        columnMapping,
+      );
+      if (requestScope === authScopeGeneration.current) {
+        setSourceEvidenceCommit(response.data);
+        setLatestSourceEvidence(response.data);
+      }
+    } catch (commitError: unknown) {
+      if (requestScope === authScopeGeneration.current) setSourceEvidenceError(getUploadErrorMessage(commitError));
+    } finally {
+      if (requestScope === authScopeGeneration.current) setSourceEvidenceBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-6 w-full max-w-full">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-[#0d253d] dark:text-[#f7f8f8]">Excel Timetable Ingestion &amp; Clash Inspector</h1>
-          <p className="text-xs text-[#64748d] dark:text-[#8a8f98] mt-1">
+          <p className="text-xs text-[#475569] dark:text-[#8a8f98] mt-1">
             Upload a timetable spreadsheet (.xlsx) for conflict inspection, section audits, faculty workload, and room utilization reporting.
           </p>
         </div>
@@ -228,7 +301,7 @@ export default function ImportPage() {
           <div className="flex flex-col items-center justify-center py-4 space-y-3" role="status" aria-live="polite">
             <Loader2 className="w-10 h-10 text-[#533afd] animate-spin" aria-hidden="true" />
             <div className="font-bold text-[#0d253d] dark:text-[#f7f8f8] text-sm">Parsing timetable sheets and generating preview…</div>
-            <div className="text-xs text-[#64748d] dark:text-[#8a8f98]">Extracting sections, faculty, rooms, and scheduled slots</div>
+            <div className="text-xs text-[#475569] dark:text-[#8a8f98]">Extracting sections, faculty, rooms, and scheduled slots</div>
           </div>
         ) : (
           <div className="flex flex-col items-center justify-center space-y-3">
@@ -237,7 +310,7 @@ export default function ImportPage() {
             </div>
             <div>
               <h2 className="font-bold text-[#0d253d] dark:text-[#f7f8f8] text-base">Drag &amp; Drop Timetable Excel File Here</h2>
-              <p className="text-xs text-[#64748d] dark:text-[#8a8f98] mt-1">Supports multi-tab `.xlsx` workbooks (up to 15 MB)</p>
+              <p className="text-xs text-[#475569] dark:text-[#8a8f98] mt-1">Supports multi-tab `.xlsx` workbooks (up to 15 MB)</p>
             </div>
             <div className="pt-2">
               <span className="inline-flex items-center gap-2 bg-[#533afd] hover:bg-[#442be0] text-white px-5 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition-colors cursor-pointer">
@@ -281,7 +354,7 @@ export default function ImportPage() {
               onChange={handleApprovalFileSelect}
               className="mt-1.5 block w-full cursor-pointer rounded-md border border-[#d8dee8] bg-white p-2 text-xs text-[#26364a] file:mr-3 file:rounded file:border-0 file:bg-[#edf0f5] file:px-3 file:py-1.5 file:text-xs file:font-semibold dark:border-[#30333a] dark:bg-[#141516] dark:text-[#e5e7eb] dark:file:bg-[#25272b]"
             />
-            <span className="mt-1 block truncate text-[11px] font-normal text-[#64748d] dark:text-[#9299a6]">
+            <span className="mt-1 block truncate text-[11px] font-normal text-[#475569] dark:text-[#9299a6]">
               {approvalFile?.name ?? 'Choose CSE4_Source_Based_Approval_Mappings.xlsx'}
             </span>
           </label>
@@ -325,7 +398,7 @@ export default function ImportPage() {
             <dl className="grid grid-cols-2 gap-x-5 gap-y-2 rounded-md bg-[#f7f8fa] p-3 text-xs dark:bg-[#17191c] sm:grid-cols-4">
               {Object.entries(approvalPreview.source_counts).map(([sheet, count]) => (
                 <div key={sheet} className="min-w-0">
-                  <dt className="truncate text-[11px] text-[#64748d] dark:text-[#9299a6]">{sheet}</dt>
+                  <dt className="truncate text-[11px] text-[#475569] dark:text-[#9299a6]">{sheet}</dt>
                   <dd className="mt-0.5 font-semibold tabular-nums text-[#20334c] dark:text-[#e5e7eb]">{count.toLocaleString()}</dd>
                 </div>
               ))}
@@ -349,15 +422,46 @@ export default function ImportPage() {
         {reviewBatchId && <ApprovalMappingReviewWorkspace batchId={reviewBatchId} />}
       </section>}
 
+      {canManageImport && sourceEvidenceLoading && <p role="status" className="text-xs text-[#475569] dark:text-[#9299a6]">Loading the latest pending workbook evidence for this institution…</p>}
+      {sourceEvidenceError && (
+        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+          {sourceEvidenceError}
+        </div>
+      )}
+      {canManageImport && latestSourceEvidence && (
+        <section aria-label="Latest stored workbook evidence" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-950 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-100">
+          <p className="font-semibold">Latest workbook source rows are stored for review ({latestSourceEvidence.source_filename}, batch {latestSourceEvidence.batch_id}).</p>
+          <p className="mt-1">{latestSourceEvidence.readback_complete
+            ? `${latestSourceEvidence.total_readback_rows.toLocaleString()} rows read back across ${Object.keys(latestSourceEvidence.counts).length} worksheets.`
+            : `Readback needs review: ${latestSourceEvidence.field_diff_total} worksheet row sets differ from the saved source evidence.`} Operational timetable configuration was not applied.</p>
+        </section>
+      )}
+
       {/* Render Live Clash & Entity Inspector when file is uploaded */}
-      {importResult && (
+      {importResult && (() => {
+        const isStoredSourceEvidence = Boolean(
+          importResult.source_fingerprint
+          && sourceEvidenceCommit?.source_fingerprint === importResult.source_fingerprint,
+        );
+        return (
         <>
           <section aria-labelledby="preview-status-heading" className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 p-4">
-            <h2 id="preview-status-heading" className="text-sm font-bold text-amber-900 dark:text-amber-200">Preview only — not saved to the database</h2>
-            <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">Source file: {importResult.filename}. This page analyzes the workbook and does not create or import institution data.</p>
+            <h2 id="preview-status-heading" className="text-sm font-bold text-amber-900 dark:text-amber-200">{isStoredSourceEvidence ? 'Source workbook stored as pending evidence' : 'Preview only — not saved to the database'}</h2>
+            <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">Source file: {importResult.filename}. Pending evidence preserves the worksheet rows for review but does not create or update operational institution configuration.</p>
             {importResult.source_fingerprint && <p className="mt-1 break-all font-mono text-[11px] text-amber-800 dark:text-amber-300">SHA-256: {importResult.source_fingerprint}</p>}
+            {canManageImport && importResult.source_fingerprint && (
+              <button
+                type="button"
+                onClick={saveGenericWorkbookEvidence}
+                disabled={sourceEvidenceBusy || isStoredSourceEvidence}
+                className="mt-3 inline-flex min-h-9 items-center gap-2 rounded-md border border-[#c9c2ff] bg-[#f4f2ff] px-3.5 py-2 text-xs font-semibold text-[#3923c8] hover:bg-[#ebe8ff] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] focus-visible:ring-offset-2 dark:border-[#494078] dark:bg-[#1c1930] dark:text-[#c9c1ff] dark:hover:bg-[#24203d]"
+              >
+                {sourceEvidenceBusy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
+                {sourceEvidenceBusy ? 'Saving pending evidence…' : isStoredSourceEvidence ? 'Stored as pending evidence' : 'Store worksheet rows for review'}
+              </button>
+            )}
             {sourceCountRows.length > 0 && <ul className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-              {sourceCountRows.map(([name, count]) => <li key={name} className="rounded-lg bg-white/70 dark:bg-black/20 px-3 py-2"><span className="text-[#64748d] dark:text-[#8a8f98]">{name}</span><strong className="ml-2">{count}</strong></li>)}
+              {sourceCountRows.map(([name, count]) => <li key={name} className="rounded-lg bg-white/70 dark:bg-black/20 px-3 py-2"><span className="text-[#475569] dark:text-[#8a8f98]">{name}</span><strong className="ml-2">{count}</strong></li>)}
             </ul>}
           </section>
           <ImportFidelityNotice fidelity={importResult.import_fidelity} />
@@ -382,17 +486,18 @@ export default function ImportPage() {
             subjectsReport={importResult.subjects_report}
           />
         </>
-      )}
+        );
+      })()}
 
       {/* Collapsible Universal Spreadsheet Column Mapper */}
       <div className="rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] bg-white dark:bg-[#0f1011] p-4 space-y-3">
         <div className="flex items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-semibold text-[#0d253d] dark:text-[#f7f8f8]">
-              Custom Spreadsheet Column Mapper
+              Proposed Spreadsheet Column Mapping
             </h2>
-            <p className="text-xs text-[#64748d] dark:text-[#8a8f98]">
-              Map non-standard spreadsheet headers to canonical timetable fields before ingestion.
+            <p className="text-xs text-[#475569] dark:text-[#8a8f98]">
+              Choose source headers for review. The mapping is saved as pending metadata and is not applied to operational data yet.
             </p>
           </div>
           <button
@@ -423,6 +528,9 @@ export default function ImportPage() {
           </div>
         )}
       </div>
+
+      {/* Canonical Master-Data Review & Apply (8 Entities, Revision/Digest Bound) */}
+      {canManageImport && <GenericWorkbookReviewApplyPanel />}
     </div>
   );
 }
