@@ -29,6 +29,17 @@ test.describe('Phase 7 Multi-College Onboarding & Provenance E2E Journey', () =>
       const req = route.request();
       const url = new URL(req.url());
 
+      if (url.pathname === '/api/v1/institutions/presets' && req.method() === 'GET') {
+        await route.fulfill({
+          contentType: 'application/json',
+          body: JSON.stringify([
+            { key: 'INDIAN_AICTE_6X8', label: 'India · 6 days × 8 periods', working_days: ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'], daily_periods: 8, period_duration_minutes: 50, morning_start: '08:15', shift_codes: ['REGULAR'], breaks: [] },
+            { key: 'MIDDLE_EAST_SUN_THU', label: 'Middle East · SUN–THU', working_days: ['SUN', 'MON', 'TUE', 'WED', 'THU'], daily_periods: 7, period_duration_minutes: 50, morning_start: '08:00', shift_codes: ['REGULAR'], breaks: [] },
+          ]),
+        });
+        return;
+      }
+
       if (url.pathname === '/api/v1/institutions' && req.method() === 'GET') {
         await route.fulfill({
           contentType: 'application/json',
@@ -51,6 +62,27 @@ test.describe('Phase 7 Multi-College Onboarding & Provenance E2E Journey', () =>
         return;
       }
 
+      if (url.pathname.includes('/bootstrap/preview') || (url.pathname === '/api/v1/institutions/2/bootstrap' && req.method() === 'POST' && (req.postDataJSON() || {}).dry_run)) {
+        await route.fulfill({
+          contentType: 'application/json',
+          body: JSON.stringify({
+            status: 'PREVIEW',
+            institution_id: 2,
+            academic_year: 2026,
+            semester: 1,
+            source_revision: 0,
+            payload_digest: 'e2e-digest-ghu',
+            preview_token: 'ghu-preview-token-e2e',
+            expires_in_seconds: 600,
+            operations: [
+              { entity: 'rooms', action: 'create', key: 'GHU-R101', row_id: null, fields: { capacity: { before: null, after: 60 } } },
+            ],
+            summary: { create: 1, update: 0, unchanged: 0, retained: 0, rejected: 0 },
+          }),
+        });
+        return;
+      }
+
       if (url.pathname === '/api/v1/institutions/2/bootstrap' && req.method() === 'POST') {
         await route.fulfill({
           contentType: 'application/json',
@@ -58,6 +90,7 @@ test.describe('Phase 7 Multi-College Onboarding & Provenance E2E Journey', () =>
             status: 'BOOTSTRAPPED',
             institution_id: 2,
             counts: { rooms: 3, faculty: 3, subjects: 4, sections: 2, elective_baskets_created: 1 },
+            readback: { verified: true, persisted: ['rooms', 'faculty', 'subjects', 'sections'], unresolved: [] },
           }),
         });
         return;
@@ -120,7 +153,7 @@ test.describe('Phase 7 Multi-College Onboarding & Provenance E2E Journey', () =>
     await page.goto('/onboarding');
 
     await expect(page.getByRole('heading', { name: /Institution Onboarding & Readiness Gate/i })).toBeVisible();
-    await expect(page.getByText('VFSTR University ACSE')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'VFSTR University ACSE', level: 3 })).toBeVisible();
 
     await page.getByRole('button', { name: /Provision New College/i }).click();
     await page.getByLabel(/Institution Full Name/i).fill('Gulf Horizon University');
@@ -132,13 +165,19 @@ test.describe('Phase 7 Multi-College Onboarding & Provenance E2E Journey', () =>
     await page.getByRole('button', { name: /Next: Bootstrap Campus & Curriculum/i }).click();
 
     await expect(page.getByRole('heading', { name: /Structured Bootstrap & CBCS Mapping/i })).toBeVisible();
-    await page.getByRole('button', { name: /Apply Starter Bootstrap & Run Readiness/i }).click();
+    await expect(page.getByRole('img', { name: 'Gulf Horizon University Emblem' })).toBeVisible();
+    await page.getByRole('button', { name: /Load Demo Starter Pack/i }).click();
+    await page.getByRole('button', { name: /Load sample data/i }).click();
+    await page.getByRole('button', { name: /Preview bootstrap changes/i }).click();
+    await expect(page.getByRole('region', { name: /Review server bootstrap preview/i })).toBeVisible();
+    await page.getByRole('button', { name: /Confirm reviewed changes and save/i }).click();
 
     await expect(page.getByText('100 / 100')).toBeVisible();
     await expect(page.getByText('READY', { exact: true })).toBeVisible();
     await expect(page.getByText('omega(G)=4/35')).toBeVisible();
 
     await page.getByRole('button', { name: /Continue to Solve & Certificate/i }).click();
+    await page.getByLabel(/Timetable Version ID/i).fill('1');
     await page.getByRole('button', { name: /Verify Integrity Certificate/i }).click();
     await expect(page.getByText('VERIFIED ZERO-CLASH')).toBeVisible();
     await expect(page.getByText('e'.repeat(64))).toBeVisible();

@@ -2,6 +2,22 @@ import { test, expect, type Page } from '@playwright/test';
 
 const createdAt = '2026-11-17T10:00:00Z';
 
+function makeSectionRecords(sections: string[]) {
+  return sections.map((name, index) => ({
+    id: 92000 + index,
+    name,
+    label: name,
+    branch_id: 9200,
+    branch_code: 'CSE',
+    branch_name: 'Computer Science and Engineering',
+    year: 2,
+    year_level: 2,
+    academic_year_id: 91001,
+    academic_year_label: '2026–27',
+    strength: 40,
+  }));
+}
+
 function makeQueuedJob(runId = 'p10-synthetic-run-001') {
   return {
     run_id: runId,
@@ -119,9 +135,9 @@ async function installWizardApiMocks(page: Page, options: MockOptions = {}) {
       await route.fulfill({
         contentType: 'application/json',
         body: JSON.stringify({
-          faculty: [{ name: 'Synthetic Faculty' }],
-          sections,
-          rooms: [],
+          faculty: [{ id: 94001, name: 'Synthetic Faculty' }],
+          sections: makeSectionRecords(sections),
+          rooms: [{ id: 95001, room_code: 'R101', name: 'Synthetic Classroom', capacity: 40, room_type: 'CLASSROOM', is_lab: false }],
           curricula: { 'II Year': [] },
           section_curricula: Object.fromEntries(sections.map((section) => [section, [{
               subject_code: 'P10-101',
@@ -131,6 +147,11 @@ async function installWizardApiMocks(page: Page, options: MockOptions = {}) {
               weekly_hours: 3,
             }]])),
           section_core_counts: Object.fromEntries(sections.map((section) => [section, 1])),
+          section_curricula_by_id: Object.fromEntries(sections.map((section, index) => [
+            String(92000 + index),
+            [{ section_name: section, subject_code: 'P10-101', subject_name: 'Synthetic Timetable Systems', subject_type: 'L', faculty_name: 'Synthetic Faculty', weekly_hours: 3 }],
+          ])),
+          section_core_counts_by_id: Object.fromEntries(sections.map((_, index) => [String(92000 + index), 1])),
         }),
       });
       return;
@@ -147,10 +168,10 @@ async function installWizardApiMocks(page: Page, options: MockOptions = {}) {
         body: JSON.stringify({
           version_id: null,
           version_label: null,
-          total_sections: 1,
+          total_sections: sections.length,
           scheduled_sections: [],
-          available_sections: ['II P10-A'],
-          pending_sections: ['II P10-A'],
+          available_sections: sections,
+          pending_sections: sections,
           total_entries: 0,
         }),
       });
@@ -305,11 +326,14 @@ test('generation API 4xx and 5xx responses are shown without creating a solve jo
     }
     if (url.pathname.endsWith('/configure/wizard-defaults')) {
       await route.fulfill({ contentType: 'application/json', body: JSON.stringify({
-        faculty: [{ name: 'Synthetic Faculty' }], sections: ['II P10-A'], rooms: [],
+        faculty: [{ id: 94001, name: 'Synthetic Faculty' }], sections: makeSectionRecords(['II P10-A']),
+        rooms: [{ id: 95001, room_code: 'R101', name: 'Synthetic Classroom', capacity: 40, room_type: 'CLASSROOM', is_lab: false }],
         curricula: { 'II Year': [] },
         section_curricula: { 'II P10-A': [{ subject_code: 'P10-101', subject_name: 'Synthetic Timetable Systems',
           subject_type: 'L', faculty_name: 'Synthetic Faculty', weekly_hours: 3 }] },
         section_core_counts: { 'II P10-A': 1 },
+        section_curricula_by_id: { '92000': [{ section_name: 'II P10-A', subject_code: 'P10-101', subject_name: 'Synthetic Timetable Systems', subject_type: 'L', faculty_name: 'Synthetic Faculty', weekly_hours: 3 }] },
+        section_core_counts_by_id: { '92000': 1 },
       }) });
       return;
     }

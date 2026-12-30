@@ -169,7 +169,10 @@ test('synthetic authenticated browser generates exact roomless class coverage fo
     await expect(sectionCheckbox, `synthetic section ${sectionName} must be selectable`).toBeVisible();
     await sectionCheckbox.click();
   }
+  await page.getByRole('radio', { name: /Fresh Timetable \(New Version\)/ }).click();
   const classOnly = page.getByRole('checkbox', { name: /Class coverage only/ });
+  await expect(classOnly).not.toBeChecked();
+  await classOnly.check();
   await expect(classOnly).toBeChecked();
   await page.getByRole('button', { name: 'Generate (44 Sections)' }).click();
 
@@ -181,7 +184,14 @@ test('synthetic authenticated browser generates exact roomless class coverage fo
   expect(runId).toBeTruthy();
   expect(generationRequests).toHaveLength(1);
   expect(generationRequests[0].idempotencyKey).toMatch(/\S+/);
-  expect(generationRequests[0].body.sections).toEqual(sectionNames);
+  // The wizard submits canonical database section IDs. Names are kept in the
+  // fixture for labeling and exact persisted-demand verification only.
+  expect(generationRequests[0].body.sections).toEqual([]);
+  const selectedSectionIds = generationRequests[0].body.section_ids;
+  expect(Array.isArray(selectedSectionIds)).toBe(true);
+  expect(selectedSectionIds).toHaveLength(sectionNames.length);
+  expect(new Set(selectedSectionIds as number[]).size).toBe(sectionNames.length);
+  expect((selectedSectionIds as unknown[]).every((id) => Number.isInteger(id) && Number(id) > 0)).toBe(true);
   expect(generationRequests[0].body.generation_mode).toBe('fresh');
   expect(generationRequests[0].body.is_incremental).toBe(false);
   expect(generationRequests[0].body.target_version_id).toBeNull();
