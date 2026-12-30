@@ -3,7 +3,8 @@
 # ==========================================
 # Stage 1: Install dependencies with npm cache mount
 # ==========================================
-FROM node:20-alpine AS deps
+FROM node:24-alpine AS deps
+# hadolint ignore=DL3018
 RUN apk add --no-cache libc6-compat
 WORKDIR /app
 
@@ -14,7 +15,7 @@ RUN --mount=type=cache,target=/root/.npm \
 # ==========================================
 # Stage 2: Build Next.js standalone application with Next.js cache mount
 # ==========================================
-FROM node:20-alpine AS builder
+FROM node:24-alpine AS builder
 WORKDIR /app
 
 COPY --from=deps /app/node_modules ./node_modules
@@ -22,16 +23,14 @@ COPY . .
 
 ARG NEXT_PUBLIC_API_URL=/api
 ARG NEXT_PUBLIC_WS_URL=/api
-ARG NEXT_PUBLIC_DEMO_USERNAME=
-ARG NEXT_PUBLIC_DEMO_PASSWORD=
+ARG BACKEND_INTERNAL_URL=http://backend:8000
 
 ENV NEXT_TELEMETRY_DISABLED=1 \
     NODE_ENV=production \
     NEXT_STANDALONE=1 \
     NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
     NEXT_PUBLIC_WS_URL=$NEXT_PUBLIC_WS_URL \
-    NEXT_PUBLIC_DEMO_USERNAME=$NEXT_PUBLIC_DEMO_USERNAME \
-    NEXT_PUBLIC_DEMO_PASSWORD=$NEXT_PUBLIC_DEMO_PASSWORD
+    BACKEND_INTERNAL_URL=$BACKEND_INTERNAL_URL
 
 RUN --mount=type=cache,target=/app/.next/cache \
     npm run build
@@ -39,7 +38,7 @@ RUN --mount=type=cache,target=/app/.next/cache \
 # ==========================================
 # Stage 3: Minimal & Secure Production Runner
 # ==========================================
-FROM node:20-alpine AS runner
+FROM node:24-alpine AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production \
@@ -47,8 +46,13 @@ ENV NODE_ENV=production \
     PORT=3000 \
     HOSTNAME="0.0.0.0"
 
-# Create non-root system group and user
-RUN addgroup --system --gid 1001 nodejs && \
+# Apply Alpine security patches, remove unused npm/corepack from runtime image
+# (eliminates bundled tar/glob/minimatch CVEs), and create non-root user.
+RUN apk upgrade --no-cache && \
+    rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+           /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg && \
+    addgroup --system --gid 1001 nodejs && \
     adduser --system --uid 1001 nextjs
 
 COPY --from=builder /app/public ./public

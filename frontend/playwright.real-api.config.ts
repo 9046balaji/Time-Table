@@ -22,7 +22,7 @@ export default defineConfig({
   webServer: {
     command: `npm run dev -- --port ${frontendPort}`,
     url: baseURL,
-    reuseExistingServer: false,
+    reuseExistingServer: process.env.P10_KEEP_RUNTIME === '1',
     timeout: 120_000,
     // Keep the application API origin explicit for the real test. There is no
     // production URL fallback; the spec refuses to run without P10 opt-in and

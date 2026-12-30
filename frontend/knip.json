@@ -1,0 +1,24 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "entry": [
+    "src/app/**/{page,layout,loading,error,not-found,route,template,default}.{ts,tsx}",
+    "src/**/__tests__/*.{test,spec}.{ts,tsx}",
+    "next.config.{ts,mjs,js}"
+  ],
+  "project": [
+    "src/**/*.{ts,tsx}"
+  ],
+  "ignore": [
+    ".next/**",
+    "coverage/**",
+    "e2e/**",
+    "node_modules/**"
+  ],
+  "ignoreDependencies": [
+    "@vitejs/plugin-react",
+    "autoprefixer",
+    "oxlint",
+    "postcss",
+    "tailwindcss"
+  ]
+}
