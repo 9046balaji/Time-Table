@@ -64,7 +64,7 @@ def _route_label(path: str) -> str:
 
 def _histogram(values: list[float], buckets: tuple[int, ...], unit: str) -> dict[str, Any]:
     """Return a bounded, cumulative histogram snapshot suitable for serialization."""
-    ordered_buckets = [
+    ordered_buckets: list[dict[str, int | str]] = [
         {"le": boundary, "count": sum(value <= boundary for value in values)}
         for boundary in buckets
     ]
@@ -265,7 +265,7 @@ def _hash_count(values: dict[str, Any], route: str, metric: str, bucket: str) ->
 def _shared_histogram(
     values: dict[str, Any], route: str, metric: str, boundaries: tuple[int, ...], unit: str, count: int, total: int
 ) -> dict[str, Any]:
-    buckets = [
+    buckets: list[dict[str, int | str]] = [
         {"le": boundary, "count": _hash_count(values, route, metric, str(boundary))}
         for boundary in boundaries
     ]

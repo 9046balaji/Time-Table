@@ -87,7 +87,83 @@ _default_sessionmaker = async_sessionmaker(
     expire_on_commit=False,
     autoflush=False,
 )
+from typing import Any, Optional
 _CURRENT_SESSION_MAKER = _default_sessionmaker
+_PLATFORM_ADMIN_ENGINE: Optional[Any] = None
+_PLATFORM_ADMIN_SESSION_MAKER: Optional[Any] = None
+
+
+def _get_platform_admin_session_maker():
+    """Return dedicated session maker for PLATFORM_ADMIN_DATABASE_URL if configured."""
+    global _PLATFORM_ADMIN_ENGINE, _PLATFORM_ADMIN_SESSION_MAKER
+    admin_url = getattr(settings, "PLATFORM_ADMIN_DATABASE_URL", None)
+    if not admin_url:
+        return None
+    if _PLATFORM_ADMIN_SESSION_MAKER is None:
+        from sqlalchemy.ext.asyncio import AsyncSession as _AsyncSession, async_sessionmaker as _asm, create_async_engine as _cae
+        if admin_url.startswith("sqlite"):
+            _PLATFORM_ADMIN_ENGINE = _cae(admin_url, future=True)
+        else:
+            _PLATFORM_ADMIN_ENGINE = _cae(
+                admin_url,
+                future=True,
+                pool_size=2,
+                max_overflow=2,
+                pool_timeout=15,
+                pool_recycle=1800,
+                pool_pre_ping=True,
+            )
+        _PLATFORM_ADMIN_SESSION_MAKER = _asm(_PLATFORM_ADMIN_ENGINE, class_=_AsyncSession, expire_on_commit=False)
+    return _PLATFORM_ADMIN_SESSION_MAKER
+
+
+@asynccontextmanager
+async def metadata_writer_session(db: AsyncSession):
+    """Use a distinct PostgreSQL login only after checking API role and tenant."""
+    if db.get_bind().dialect.name != "postgresql":
+        yield db
+        return
+    from fastapi import HTTPException
+    from sqlalchemy.pool import NullPool
+
+    url = settings.METADATA_DATABASE_URL
+    if not url or not url.startswith("postgresql+asyncpg://") or url == settings.DATABASE_URL:
+        raise HTTPException(status_code=503, detail="Institution metadata writer unavailable.")
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with AsyncSession(engine, expire_on_commit=False) as writer:
+            allowed = await writer.scalar(text("""
+                SELECT pg_has_role(session_user, 'timetable_metadata_writer', 'USAGE')
+                   AND NOT pg_has_role(session_user, 'timetable_app', 'MEMBER')
+                   AND NOT pg_has_role(session_user, 'timetable_platform_admin', 'MEMBER')
+                   AND NOT has_any_column_privilege(session_user, 'public.institutions', 'UPDATE')
+            """))
+            if not allowed:
+                raise HTTPException(status_code=503, detail="Invalid institution metadata writer.")
+            yield writer
+    finally:
+        await engine.dispose()
+
+
+@asynccontextmanager
+async def platform_admin_session(fallback_db: Optional[AsyncSession] = None):
+    """Yield an async session connected with PLATFORM_ADMIN_DATABASE_URL when set.
+
+    When PLATFORM_ADMIN_DATABASE_URL is configured, connections authenticate as a
+    separate DB role granted `timetable_platform_admin`. When unset, yields
+    ``fallback_db`` (if supplied) or a regular session so PostgreSQL itself still
+    enforces 42501 unless the role legitimately holds `timetable_platform_admin`.
+    """
+    maker = _get_platform_admin_session_maker()
+    if maker is None:
+        if fallback_db is not None:
+            yield fallback_db
+            return
+        async with _default_sessionmaker() as sess:
+            yield sess
+        return
+    async with maker() as sess:
+        yield sess
 
 
 @event.listens_for(SyncSession, "before_flush")
@@ -188,7 +264,7 @@ async def ensure_database() -> None:
                             {"tbl": table_name, "col": col_name}
                         )
                         if not res.fetchone():
-                            await conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def};"))
+                            await conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def};"))  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- internal helper called only with static literal identifiers
                             await conn.commit()
 
                     await add_col_if_missing("agent_sessions", "iteration", "INTEGER DEFAULT 1 NOT NULL")

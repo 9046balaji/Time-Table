@@ -15,12 +15,14 @@ Key Features:
 """
 
 import os
+import re
 import sys
 import glob
 import time
 import logging
 import threading
 import traceback
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, List, Dict, Any
@@ -52,6 +54,16 @@ _CURRENT_LOG_FILE: Optional[Path] = None
 _LATEST_LOG_FILE: Optional[Path] = None
 _LOGGING_INITIALIZED: bool = False
 _LOCK = threading.Lock()
+_FALLBACK_LOG_DIR: Optional[Path] = None
+
+
+def _get_private_fallback_log_dir() -> Path:
+    """Create one process-private log directory when the configured path fails."""
+    global _FALLBACK_LOG_DIR
+    if _FALLBACK_LOG_DIR is None:
+        # mkdtemp creates the directory atomically with owner-only permissions.
+        _FALLBACK_LOG_DIR = Path(tempfile.mkdtemp(prefix="timetable_logs_"))
+    return _FALLBACK_LOG_DIR
 
 
 def get_log_dir() -> Path:
@@ -71,15 +83,10 @@ def get_log_dir() -> Path:
         test_file.unlink()
         return candidate
     except Exception:
-        fallback = Path("/tmp/logs") if os.name != "nt" else Path.cwd() / "logs"
         try:
-            fallback.mkdir(parents=True, exist_ok=True)
-            return fallback
-        except Exception:
-            import tempfile
-            temp_dir = Path(tempfile.gettempdir()) / "timetable_logs"
-            temp_dir.mkdir(parents=True, exist_ok=True)
-            return temp_dir
+            return _get_private_fallback_log_dir()
+        except Exception as fallback_error:
+            raise RuntimeError("Unable to create a private fallback directory for application logs") from fallback_error
 
 
 def get_current_log_file() -> Optional[Path]:
@@ -115,6 +122,38 @@ class TwelveHourFormatter(logging.Formatter):
     def formatTime(self, record, datefmt=None):
         dt = datetime.fromtimestamp(record.created, tz=timezone.utc)
         return f"{dt.strftime('%Y-%m-%dT%H:%M:%S')}.{int(record.msecs):03d}Z"
+
+
+class _SensitiveDataRedactionFilter(logging.Filter):
+    """Redact credentials, bearer tokens, API keys, and DSN passwords from log records."""
+
+    _PATTERNS = (
+        (re.compile(r"(?i)(/calendar/signed/)[^/\s?#\"']+"), r"\1[REDACTED]"),
+        (re.compile(r"(?i)([?&](?:api_)?key=)[^'\"\s&#]+"), r"\1[REDACTED]"),
+        (re.compile(r"(?i)(x-goog-api-key['\"]?\s*[:=]\s*['\"]?)([^'\"\s,;]+)"), r"\1[REDACTED]"),
+        (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._\-+/=]+"), r"\1[REDACTED]"),
+        (re.compile(r"(?i)(authorization['\"]?\s*[:=]\s*['\"]?)([^'\"\s,;]+)"), r"\1[REDACTED]"),
+        (re.compile(r"(?i)((?:password|passwd|secret|secret_key|api_key|access_token|refresh_token|hmac_key|hmac|signature|sig|token)['\"]?\s*[:=]\s*['\"]?)([^'\"\s,&;]+)"), r"\1[REDACTED]"),
+        (re.compile(r"(?i)((?:postgres(?:ql)?(?:\+\w+)?|redis|rediss)://[^:\s/@]*:)([^@\s]+)(@)"), r"\1[REDACTED]\3"),
+    )
+
+    @classmethod
+    def redact(cls, text: str) -> str:
+        out = text
+        for pat, repl in cls._PATTERNS:
+            out = pat.sub(repl, out)
+        return out
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            rendered = record.getMessage()
+            redacted = self.redact(rendered)
+            if redacted != rendered:
+                record.msg = redacted
+                record.args = None
+        except Exception:
+            pass
+        return True
 
 
 class _HealthCheckAccessFilter(logging.Filter):
@@ -191,7 +230,7 @@ def setup_backend_logging(log_level: Optional[str] = None, force_new: bool = Fal
         human_start_time = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         startup_banner = (
             f"\n{'=' * 80}\n"
-            f"VFSTR ACSE Automated Timetable Scheduler — Backend Application Service\n"
+            f"Automated Timetable Scheduler — Backend Application Service\n"
             f"Start Timestamp   : {human_start_time} UTC\n"
             f"Log File Path     : {log_file.resolve()}\n"
             f"Latest File Alias : {latest_file.resolve()}\n"
@@ -221,6 +260,9 @@ def setup_backend_logging(log_level: Optional[str] = None, force_new: bool = Fal
         root_logger.addHandler(run_file_handler)
         root_logger.addHandler(latest_file_handler)
         root_logger.addHandler(console_handler)
+        redaction_filter = _SensitiveDataRedactionFilter()
+        for handler in (run_file_handler, latest_file_handler, console_handler):
+            handler.addFilter(redaction_filter)
 
         # 6. Configure specific subsystems to ensure full coverage
         subsystem_loggers = [

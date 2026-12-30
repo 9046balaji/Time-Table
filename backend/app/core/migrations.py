@@ -19,7 +19,7 @@ async def apply_database_engine_constraints(db: AsyncSession) -> dict:
                 {"tbl": table_name, "col": col_name}
             )
             if not res.fetchone():
-                await db.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def};"))
+                await db.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def};"))  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- internal helper called only with static literal identifiers
 
         await add_col_if_missing("faculty", "cadre", "VARCHAR(60)")
         await add_col_if_missing("faculty", "admin_role", "VARCHAR(60)")

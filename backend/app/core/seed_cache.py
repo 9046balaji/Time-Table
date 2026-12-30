@@ -102,7 +102,7 @@ def get_seed_data() -> Dict[str, Any]:
         clean_fac.append({
             "id": len(clean_fac) + 1,
             "name": fname,
-            "employee_id": str(fac.get("employee_id") or f"VF-ACSE-{len(clean_fac) + 1}"),
+            "employee_id": str(fac.get("employee_id") or f"FAC-{len(clean_fac) + 1}"),
             "designation": str(fac.get("designation") or ("Associate Professor" if "DR" in fname.upper() else "Assistant Professor")),
             "max_hours_per_week": max_h,
             "max_daily_classes": 5,

@@ -1,32 +1,23 @@
 """
-High-Performance 2-Tier Caching Layer with Redis 7 and orjson Serializer.
+High-Performance 2-Tier Caching Layer with Redis 7 and JSON serialization.
 Reduces database read traffic by 90% across frontend and autonomous agents.
 Provides seamless TTL-bounded fallback to in-memory cache when Redis is unavailable.
 """
 
 import asyncio
 import fnmatch
+import json
 import logging
 import re
 import time
 from typing import Any, Dict, List, Optional
 
-try:
-    import orjson
+def _dumps(obj: Any) -> str:
+    return json.dumps(obj, separators=(",", ":"))
 
-    def _dumps(obj: Any) -> str:
-        return orjson.dumps(obj).decode("utf-8")
 
-    def _loads(data: str | bytes) -> Any:
-        return orjson.loads(data)
-except ImportError:
-    import json
-
-    def _dumps(obj: Any) -> str:
-        return json.dumps(obj)
-
-    def _loads(data: str | bytes) -> Any:
-        return json.loads(data)
+def _loads(data: str | bytes) -> Any:
+    return json.loads(data)
 
 try:
     import redis.asyncio as aioredis
@@ -141,9 +132,11 @@ class RedisCacheManager:
                     settings.REDIS_URL,
                     encoding="utf-8",
                     decode_responses=True,
-                    max_connections=20,
-                    socket_connect_timeout=1.0,
-                    socket_timeout=1.0,
+                    max_connections=50,
+                    socket_connect_timeout=2.5,
+                    socket_timeout=2.5,
+                    retry_on_timeout=True,
+                    health_check_interval=30,
                 )
             except Exception as e:
                 logger.warning(f"Failed to initialize Redis client: {e}. Falling back to in-memory cache.")
@@ -538,6 +531,10 @@ class RedisCacheManager:
         if client is not None:
             close = getattr(client, "aclose", None) or getattr(client, "close", None)
             if close is not None:
-                result = close()
-                if hasattr(result, "__await__"):
-                    await result
+                try:
+                    result = close()
+                    if hasattr(result, "__await__"):
+                        await result
+                except RuntimeError as exc:
+                    if "Event loop is closed" not in str(exc):
+                        raise
