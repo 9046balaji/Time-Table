@@ -43,7 +43,7 @@ describe('MultiCampusHierarchyDrawer edit flows', () => {
 
   const openTab = async (tab: string) => {
     render(<MultiCampusHierarchyDrawer departments={[{ id: 9, code: 'ACSE', name: 'ACSE' }]} academicYears={[{ id: 6, year: 2026, semester: 1, is_current: true }]} sectionList={[{ id: 10, name: 'II A', strength: 30 }]} subjectList={subjects} />);
-    fireEvent.click(screen.getByText('Multi-campus hierarchy, shifts & CBCS baskets'));
+    fireEvent.click(screen.getByText('Advanced: Multi-campus hierarchy, shifts & baskets'));
     fireEvent.click(await screen.findByRole('button', { name: tab }));
   };
 
@@ -70,7 +70,7 @@ describe('MultiCampusHierarchyDrawer edit flows', () => {
     confirm.mockReturnValue(true);
     fireEvent.click(screen.getByRole('button', { name: 'Regulations' }));
     expect(screen.getByRole('button', { name: 'Regulations' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByLabelText('Lab block size')).toHaveValue(3);
+    expect(screen.getByLabelText('Default lab block')).toHaveValue(3);
     expect(screen.getByLabelText('Code')).toHaveValue('');
   });
 
@@ -166,7 +166,7 @@ describe('MultiCampusHierarchyDrawer edit flows', () => {
 
   it('loads and updates section batch name, section, and student count', async () => {
     await openTab('Lab Sub-Batches');
-    fireEvent.click(await screen.findByRole('button', { name: /Edit Section #10 · B1/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Edit II A · B1/ }));
     expect(screen.getByLabelText('Student count')).toHaveValue(30);
     fireEvent.change(screen.getByLabelText('Student count'), { target: { value: '24' } });
     fireEvent.change(screen.getByLabelText('Batch name'), { target: { value: 'B2' } });
@@ -180,7 +180,7 @@ describe('MultiCampusHierarchyDrawer edit flows', () => {
     api.getCampuses.mockReturnValue(new Promise((resolve) => { resolveCampuses = resolve; }));
     render(<MultiCampusHierarchyDrawer departments={[]} academicYears={[]} sectionList={[]} subjectList={subjects} />);
 
-    fireEvent.click(screen.getByText('Multi-campus hierarchy, shifts & CBCS baskets'));
+    fireEvent.click(screen.getByText('Advanced: Multi-campus hierarchy, shifts & baskets'));
     expect(await screen.findByText('Loading configuration…')).toBeInTheDocument();
     expect(screen.queryByText('0 campuses · 0 shifts')).not.toBeInTheDocument();
 
@@ -193,7 +193,7 @@ describe('MultiCampusHierarchyDrawer edit flows', () => {
     api.getCampuses.mockRejectedValueOnce(new Error('Network unavailable')).mockResolvedValue({ data: [] });
     render(<MultiCampusHierarchyDrawer departments={[]} academicYears={[]} sectionList={[]} subjectList={subjects} />);
 
-    fireEvent.click(screen.getByText('Multi-campus hierarchy, shifts & CBCS baskets'));
+    fireEvent.click(screen.getByText('Advanced: Multi-campus hierarchy, shifts & baskets'));
     expect(await screen.findByRole('alert')).toHaveTextContent(/Could not load all multi-campus configuration/);
     expect(screen.getByText('Configuration unavailable')).toBeInTheDocument();
     expect(screen.queryByText('0 campuses · 0 shifts')).not.toBeInTheDocument();

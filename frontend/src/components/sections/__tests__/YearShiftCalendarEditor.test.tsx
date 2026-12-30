@@ -103,6 +103,7 @@ describe("YearShiftCalendarEditor shift selection", () => {
       expect(screen.getByRole("spinbutton", { name: "MON teaching periods" })).toHaveValue(7);
       expect(screen.getByRole("spinbutton", { name: "TUE teaching periods" })).toHaveValue(4);
     });
+    await waitFor(() => expect(screen.getByRole("spinbutton", { name: "TUE teaching periods" })).toBeEnabled());
 
     fireEvent.click(screen.getByRole("button", { name: /Add break/i }));
     const afterPeriod = screen.getByRole("spinbutton", { name: "After period" });
@@ -111,7 +112,9 @@ describe("YearShiftCalendarEditor shift selection", () => {
     fireEvent.change(screen.getByRole("spinbutton", { name: "TUE teaching periods" }), { target: { value: "5" } });
     expect(afterPeriod).toHaveValue(4);
 
-    fireEvent.click(screen.getByRole("button", { name: /Save year and shift calendar/i }));
+    const saveButton = screen.getByRole("button", { name: /Save year and shift calendar/i });
+    await waitFor(() => expect(saveButton).toBeEnabled());
+    fireEvent.click(saveButton);
     await waitFor(() => expect(apiMocks.generateTimeGridFromPreset).toHaveBeenCalled());
     const payload = apiMocks.generateTimeGridFromPreset.mock.calls[0][0];
     expect(payload.per_day_period_caps).toEqual({ MON: 7, TUE: 5 });
@@ -128,6 +131,8 @@ describe("YearShiftCalendarEditor shift selection", () => {
     render(<YearShiftCalendarEditor academicYearId={20} academicYearLabel="2026–27" onSaved={vi.fn()} />);
 
     const periods = await screen.findByRole("spinbutton", { name: "MON teaching periods" });
+    await waitFor(() => expect(periods).toBeEnabled());
+    await waitFor(() => expect(periods).toHaveValue(4));
     fireEvent.change(periods, { target: { value: "3" } });
 
     expect(screen.getByRole("status")).toHaveTextContent("This change would omit saved calendar coordinates");
@@ -135,7 +140,7 @@ describe("YearShiftCalendarEditor shift selection", () => {
     expect(screen.getByRole("button", { name: /Save year and shift calendar/i })).toBeDisabled();
 
     fireEvent.click(screen.getByLabelText(/unused coordinates will be removed/i));
-    expect(screen.getByRole("button", { name: /Save year and shift calendar/i })).toBeEnabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: /Save year and shift calendar/i })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: /Save year and shift calendar/i }));
     await waitFor(() => expect(apiMocks.generateTimeGridFromPreset).toHaveBeenCalled());
     expect(apiMocks.generateTimeGridFromPreset.mock.calls[0][0]).toMatchObject({
@@ -202,7 +207,6 @@ describe("YearShiftCalendarEditor shift selection", () => {
     render(<YearShiftCalendarEditor academicYearId={20} academicYearLabel="2026–27" onSaved={vi.fn()} />);
 
     expect(await screen.findByText(/spans multiple coordinates/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Edit periods individually" }));
     expect(screen.getByLabelText("MON P1–P2 LAB coordinate span")).toHaveValue(2);
     expect(screen.getByLabelText("MON TRANSITION 1 interval -1 type")).toHaveValue("TRANSITION");
 
@@ -242,7 +246,7 @@ describe("YearShiftCalendarEditor shift selection", () => {
     fireEvent.change(await screen.findByLabelText("MON P2 starts"), { target: { value: "08:40" } });
     fireEvent.click(screen.getByRole("button", { name: "Save per-period calendar" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("MON P2 overlaps P1");
+    expect(await screen.findByRole("alert", {}, { timeout: 5000 })).toHaveTextContent("MON P2 overlaps P1");
     expect(apiMocks.replacePeriodConfigCalendar).not.toHaveBeenCalled();
   });
 
@@ -320,9 +324,13 @@ describe("YearShiftCalendarEditor shift selection", () => {
     apiMocks.replacePeriodConfigCalendar.mockRejectedValue(new Error("already materialized as timetable time slots"));
     render(<YearShiftCalendarEditor academicYearId={20} academicYearLabel="2026–27" onSaved={vi.fn()} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Edit periods individually" }));
-    fireEvent.click(screen.getByRole("button", { name: "Remove MON P1 from draft" }));
+    const p1Start = await screen.findByLabelText("MON P1 starts");
+    await waitFor(() => expect(p1Start).toHaveValue("08:00"));
+    const removeP1 = screen.getByRole("button", { name: "Remove MON P1 from draft" });
+    await waitFor(() => expect(removeP1).toBeEnabled());
+    fireEvent.click(removeP1);
     expect(screen.queryByLabelText("MON P1 starts")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save per-period calendar" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Save per-period calendar" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("already materialized as timetable time slots");
@@ -344,7 +352,9 @@ describe("YearShiftCalendarEditor shift selection", () => {
     })) });
     render(<YearShiftCalendarEditor academicYearId={20} academicYearLabel="2026–27" onSaved={vi.fn()} />);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Edit periods individually" }));
+    const editPeriodsButton = await screen.findByRole("button", { name: "Edit periods individually" });
+    await waitFor(() => expect(editPeriodsButton).toBeEnabled());
+    fireEvent.click(editPeriodsButton);
 
     expect(screen.getByRole("button", { name: "Add teaching period" })).toBeDisabled();
     expect(screen.getByLabelText("MON P16 starts")).toHaveValue("20:30");

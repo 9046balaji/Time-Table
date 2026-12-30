@@ -6,6 +6,7 @@ import { formatApiError } from "@/lib/api-errors";
 import { timetableApi } from "@/lib/api";
 import type { BreakWindowIntervalType, BreakWindowPayload, IntervalType } from "@/lib/institutionsApi";
 import type { CalendarShiftMaster, PeriodConfigSlot } from "@/lib/types";
+import { MAX_CALENDAR_PERIODS } from "@/lib/calendarLimits";
 
 const DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"] as const;
 const INTERVAL_TYPES: Array<{ value: IntervalType; label: string }> = [
@@ -182,8 +183,9 @@ function findOmittedCoordinates(
 
 export function YearShiftCalendarEditor({ academicYearId, academicYearLabel, sourceUnavailable = false, onSaved }: YearShiftCalendarEditorProps) {
   const [shifts, setShifts] = useState<CalendarShiftMaster[]>([]);
-  const [shiftCode, setShiftCode] = useState("REGULAR");
+  const [shiftCode, setShiftCode] = useState("");
   const [creatingShift, setCreatingShift] = useState(false);
+  const [periodDayFilter, setPeriodDayFilter] = useState<string>("ALL");
   const [shiftName, setShiftName] = useState("");
   const [shiftIsDefault, setShiftIsDefault] = useState(false);
   const [shiftIsActive, setShiftIsActive] = useState(true);
@@ -231,7 +233,7 @@ export function YearShiftCalendarEditor({ academicYearId, academicYearLabel, sou
         setCreatingShift(available.length === 0);
         setShiftCode((current) => {
           if (available.some((shift) => shift.code === current)) return current;
-          return available.find((shift) => shift.code === "REGULAR")?.code || available[0]?.code || "REGULAR";
+          return available.find((shift) => shift.is_default)?.code || available[0]?.code || "";
         });
       })
       .catch((reason: unknown) => {
@@ -363,7 +365,7 @@ export function YearShiftCalendarEditor({ academicYearId, academicYearLabel, sou
   }, [omittedCoordinates]);
 
   const changePeriodsPerDay = (value: number) => {
-    const next = Math.max(1, Math.min(16, value || 1));
+    const next = Math.max(1, Math.min(MAX_CALENDAR_PERIODS, value || 1));
     // Keep only explicit weekday overrides. On a new calendar, an empty map
     // means every day follows the overall maximum; materializing the previous
     // maximum here would silently cap a newly raised limit at its old value.
@@ -456,9 +458,9 @@ export function YearShiftCalendarEditor({ academicYearId, academicYearLabel, sou
 
   const addTeachingPeriod = () => {
     const occupied = new Set(calendarRows.filter((row) => row.day === newRowDay && !row.is_blocked).map((row) => row.period));
-    const period = Array.from({ length: 16 }, (_, index) => index + 1).find((candidate) => !occupied.has(candidate));
+    const period = Array.from({ length: MAX_CALENDAR_PERIODS }, (_, index) => index + 1).find((candidate) => !occupied.has(candidate));
     if (period == null) {
-      setError(`${newRowDay} already has all 16 teaching period coordinates.`);
+      setError(`${newRowDay} already has all ${MAX_CALENDAR_PERIODS} teaching period coordinates.`);
       return;
     }
     const clock = nextDraftClock(newRowDay, periodDuration);
@@ -670,7 +672,16 @@ export function YearShiftCalendarEditor({ academicYearId, academicYearLabel, sou
           <button type="button" className="it-button" onClick={() => setInitializeGridConfirmed(true)} disabled={sourceUnavailable || loadingGrid || loadingShifts || Boolean(shiftLoadError || gridLoadError)}>Start a new calendar from these values</button>
         </div>}
         {gridNeedsInitialization && initializeGridConfirmed && <p role="status" className="it-notice it-notice-warning">New calendar setup selected. Review every value below; saving creates a year and shift grid and leaves institution-wide time slots unchanged.</p>}
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="it-badge tabular-nums">{workingDays.length} working days</span>
+          <span className="it-badge tabular-nums">{periodsPerDay} max periods/day</span>
+          <span className="it-badge tabular-nums">{periodDuration} min/period</span>
+          <span className="it-badge tabular-nums">{breaks.length} break{breaks.length === 1 ? "" : "s"}</span>
+          {creatingShift ? <span className="it-badge">New shift draft</span> : selectedShift && (
+            <span className="it-badge">{selectedShift.is_active ? "Active" : "Inactive"}{selectedShift.is_default ? " · Default" : ""}</span>
+          )}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="it-field">Shift
             <select aria-label="Calendar shift" value={creatingShift ? "__CREATE_SHIFT__" : shiftCode} onChange={(event) => {
               if (event.target.value === "__CREATE_SHIFT__") {
@@ -692,71 +703,78 @@ export function YearShiftCalendarEditor({ academicYearId, academicYearLabel, sou
           {creatingShift && <label className="it-field">New shift name
             <input aria-label="New shift name" value={shiftName} onChange={(event) => setShiftName(event.target.value)} required maxLength={100} placeholder="For example, Evening" />
           </label>}
-          <label className="it-field">Maximum teaching periods per day<input type="number" min={1} max={16} value={periodsPerDay} onChange={(event) => changePeriodsPerDay(Number(event.target.value))} required /></label>
-          <label className="it-field">Period duration (minutes)<input type="number" min={20} max={180} value={periodDuration} onChange={(event) => setPeriodDuration(Math.max(20, Math.min(180, Number(event.target.value) || 20)))} required /></label>
-          <label className="it-field">First period starts<input type="time" value={startTime} onChange={(event) => setStartTime(event.target.value)} required /></label>
+          <label className="it-field">Maximum teaching periods per day<input type="number" min={1} max={MAX_CALENDAR_PERIODS} value={periodsPerDay} onChange={(event) => changePeriodsPerDay(Number(event.target.value))} required disabled={loadingGrid} /></label>
+          <label className="it-field">Period duration (minutes)<input type="number" min={20} max={180} value={periodDuration} onChange={(event) => setPeriodDuration(Math.max(20, Math.min(180, Number(event.target.value) || 20)))} required disabled={loadingGrid} /></label>
+          <label className="it-field">First period starts<input type="time" value={startTime} onChange={(event) => setStartTime(event.target.value)} required disabled={loadingGrid} /></label>
         </div>
 
-        {selectedShift && <fieldset className="grid gap-3 rounded-xl border border-[var(--color-border)] p-4 sm:grid-cols-2 lg:grid-cols-4" disabled={savingMetadata}>
-          <legend className="px-1 text-sm font-semibold">Shift metadata</legend>
-          <label className="it-field">Shift name<input aria-label="Shift name" value={shiftName} onChange={(event) => setShiftName(event.target.value)} maxLength={100} required /></label>
-          <label className="it-checkbox self-end"><input type="checkbox" aria-label="Default shift" checked={shiftIsDefault} onChange={(event) => setShiftIsDefault(event.target.checked)} />Default shift</label>
-          <label className="it-checkbox self-end"><input type="checkbox" aria-label="Active shift" checked={shiftIsActive} disabled={selectedShift.is_default && shiftIsActive} onChange={(event) => setShiftIsActive(event.target.checked)} />Active shift</label>
-          <div className="flex flex-col justify-end gap-2">
-            <button type="button" className="it-button" onClick={() => void saveShiftMetadata()} disabled={savingMetadata || !shiftName.trim() || (selectedShift.is_default && !shiftIsDefault)}>
-              <Save size={15} aria-hidden="true" />{savingMetadata ? "Saving metadata…" : "Save shift metadata"}
-            </button>
-            {selectedShift.academic_year_id == null && academicYearId != null && <p className="it-note">This inherited shift is institution-wide; metadata changes apply across academic periods.</p>}
-            {selectedShift.is_default && <p className="it-note">Assign another shift as default before deactivating or clearing this default.</p>}
-          </div>
-        </fieldset>}
+        {selectedShift && (
+          <details className="rounded-xl border border-[var(--color-border)]" open={shiftCodes.length > 1 || undefined}>
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-2.5 text-sm font-semibold text-[var(--color-text-primary)]">
+              <span>Shift metadata ({selectedShift.code} · {selectedShift.name})</span>
+              <span className="text-xs font-normal text-[var(--color-text-muted)]">{selectedShift.is_default ? "Default" : "Custom"} · {selectedShift.is_active ? "Active" : "Inactive"}</span>
+            </summary>
+            <fieldset className="grid gap-3 border-t border-[var(--color-border)] p-4 sm:grid-cols-2 lg:grid-cols-4" disabled={savingMetadata}>
+              <label className="it-field">Shift name<input aria-label="Shift name" value={shiftName} onChange={(event) => setShiftName(event.target.value)} maxLength={100} required /></label>
+              <label className="it-checkbox self-end"><input type="checkbox" aria-label="Default shift" checked={shiftIsDefault} onChange={(event) => setShiftIsDefault(event.target.checked)} />Default shift</label>
+              <label className="it-checkbox self-end"><input type="checkbox" aria-label="Active shift" checked={shiftIsActive} disabled={selectedShift.is_default && shiftIsActive} onChange={(event) => setShiftIsActive(event.target.checked)} />Active shift</label>
+              <div className="flex flex-col justify-end gap-2">
+                <button type="button" className="it-button" onClick={() => void saveShiftMetadata()} disabled={savingMetadata || !shiftName.trim() || (selectedShift.is_default && !shiftIsDefault)}>
+                  <Save size={15} aria-hidden="true" />{savingMetadata ? "Saving metadata…" : "Save shift metadata"}
+                </button>
+                {selectedShift.academic_year_id == null && academicYearId != null && <p className="it-note">This inherited shift is institution-wide; metadata changes apply across academic periods.</p>}
+                {selectedShift.is_default && <p className="it-note">Assign another shift as default before deactivating or clearing this default.</p>}
+              </div>
+            </fieldset>
+          </details>
+        )}
 
         <fieldset className="space-y-2">
           <legend className="text-sm font-semibold text-[var(--color-foreground)]">Working days</legend>
           <div className="flex flex-wrap gap-2">{DAYS.map((day) => (
-            <label key={day} className="it-checkbox"><input type="checkbox" checked={workingDays.includes(day)} onChange={() => toggleWorkingDay(day)} />{day}</label>
+            <label key={day} className="it-checkbox"><input type="checkbox" checked={workingDays.includes(day)} onChange={() => toggleWorkingDay(day)} disabled={loadingGrid} />{day}</label>
           ))}</div>
         </fieldset>
 
         <fieldset className="space-y-2">
           <legend className="text-sm font-semibold text-[var(--color-foreground)]">Teaching periods by weekday</legend>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{workingDays.map((day) => (
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">{workingDays.map((day) => (
             <label key={day} className="it-field">{day} periods
-              <input aria-label={`${day} teaching periods`} type="number" min={1} max={periodsPerDay} value={dayPeriodCap(day)} onChange={(event) => changeDayPeriodCap(day, Number(event.target.value))} required />
+              <input aria-label={`${day} teaching periods`} type="number" min={1} max={periodsPerDay} value={dayPeriodCap(day)} onChange={(event) => changeDayPeriodCap(day, Number(event.target.value))} required disabled={loadingGrid} />
             </label>
           ))}</div>
-          <p className="it-note">Set a shorter teaching day for any weekday. The overall daily maximum above caps these values.</p>
+          <p className="it-note !mt-1">Set a shorter teaching day for any weekday. The overall daily maximum above caps these values.</p>
         </fieldset>
 
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div><h4 className="font-semibold">Break windows</h4><p className="it-note m-0">Breaks are generated on the selected days after the specified teaching period.</p></div>
-            <button type="button" className="it-button" onClick={() => setBreaks((current) => [...current, { localId: Date.now(), label: "BREAK", interval_type: "INSTITUTIONAL_BREAK", after_period: Math.min(2, Math.min(...workingDays.map(dayPeriodCap))), duration_minutes: 15, days: [...workingDays] }])} disabled={!workingDays.length}>
+            <button type="button" className="it-button" onClick={() => setBreaks((current) => [...current, { localId: Date.now(), label: "BREAK", interval_type: "INSTITUTIONAL_BREAK", after_period: Math.min(2, Math.min(...workingDays.map(dayPeriodCap))), duration_minutes: 15, days: [...workingDays] }])} disabled={loadingGrid || !workingDays.length}>
               <Plus size={15} aria-hidden="true" /> Add break
             </button>
           </div>
           {breaks.length === 0 && <p className="it-empty">No break windows. Add one if this shift has a break, meal, prayer, or assembly interval.</p>}
           {breaks.map((item) => (
             <div key={item.localId} className="grid gap-3 rounded-xl border border-[var(--color-border)] p-3 sm:grid-cols-2 lg:grid-cols-5">
-              <label className="it-field">Label<input value={item.label} onChange={(event) => updateBreak(item.localId, { label: event.target.value })} maxLength={20} required /></label>
-              <label className="it-field">Break type<select value={item.interval_type} onChange={(event) => updateBreak(item.localId, { interval_type: event.target.value as BreakIntervalType })}>{INTERVAL_TYPES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
-              <label className="it-field">After period<input type="number" min={1} max={breakPeriodCap(item)} value={item.after_period} onChange={(event) => updateBreak(item.localId, { after_period: Math.max(1, Math.min(breakPeriodCap(item), Number(event.target.value) || 1)) })} required /></label>
-              <label className="it-field">Duration (minutes)<input type="number" min={5} max={180} value={item.duration_minutes} onChange={(event) => updateBreak(item.localId, { duration_minutes: Math.max(5, Math.min(180, Number(event.target.value) || 5)) })} required /></label>
-              <button type="button" className="it-button it-button-danger self-end" onClick={() => setBreaks((current) => current.filter((entry) => entry.localId !== item.localId))} aria-label={`Remove ${item.label || "break"}`}><Trash2 size={15} aria-hidden="true" /> Remove</button>
+              <label className="it-field">Label<input value={item.label} onChange={(event) => updateBreak(item.localId, { label: event.target.value })} maxLength={20} required disabled={loadingGrid} /></label>
+              <label className="it-field">Break type<select value={item.interval_type} onChange={(event) => updateBreak(item.localId, { interval_type: event.target.value as BreakIntervalType })} disabled={loadingGrid}>{INTERVAL_TYPES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
+              <label className="it-field">After period<input type="number" min={1} max={breakPeriodCap(item)} value={item.after_period} onChange={(event) => updateBreak(item.localId, { after_period: Math.max(1, Math.min(breakPeriodCap(item), Number(event.target.value) || 1)) })} required disabled={loadingGrid} /></label>
+              <label className="it-field">Duration (minutes)<input type="number" min={5} max={180} value={item.duration_minutes} onChange={(event) => updateBreak(item.localId, { duration_minutes: Math.max(5, Math.min(180, Number(event.target.value) || 5)) })} required disabled={loadingGrid} /></label>
+              <button type="button" className="it-button it-button-danger self-end" onClick={() => setBreaks((current) => current.filter((entry) => entry.localId !== item.localId))} aria-label={`Remove ${item.label || "break"}`} disabled={loadingGrid}><Trash2 size={15} aria-hidden="true" /> Remove</button>
               <fieldset className="sm:col-span-2 lg:col-span-5">
                 <legend className="text-xs font-semibold">Days this break applies</legend>
                 <div className="mt-2 flex flex-wrap gap-2">{workingDays.map((day) => (
-                  <label key={day} className="it-checkbox"><input type="checkbox" checked={(item.days || []).includes(day)} onChange={(event) => updateBreak(item.localId, { days: event.target.checked ? [...(item.days || []), day] : (item.days || []).filter((entry) => entry !== day) })} />{day}</label>
+                  <label key={day} className="it-checkbox"><input type="checkbox" checked={(item.days || []).includes(day)} onChange={(event) => updateBreak(item.localId, { days: event.target.checked ? [...(item.days || []), day] : (item.days || []).filter((entry) => entry !== day) })} disabled={loadingGrid} />{day}</label>
                 ))}</div>
               </fieldset>
             </div>
           ))}
         </div>
 
-        {unsupportedGeometry.length > 0 && <div className="it-notice it-notice-warning" role="status">
-          <p>This saved calendar has timing details the preset editor cannot represent without changing them:</p>
-          <ul className="list-disc pl-5">{unsupportedGeometry.map((issue) => <li key={issue}>{issue}</li>)}</ul>
-          <p>Use the per-period editor below to adjust a single interval while preserving every other saved time.</p>
+        {unsupportedGeometry.length > 0 && <div className="it-notice it-notice-warning flex-col gap-1.5" role="status">
+          <p className="m-0 font-semibold">This saved calendar has timing details the preset editor cannot represent without changing them:</p>
+          <ul className="m-0 list-disc pl-5 text-xs space-y-0.5">{unsupportedGeometry.map((issue) => <li key={issue}>{issue}</li>)}</ul>
+          <p className="m-0 text-xs">Use the per-period editor below to adjust a single interval while preserving every other saved time.</p>
         </div>}
         {!customEditorEnabled && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--color-border)] p-3">
           <p className="it-note m-0">Need different period lengths, exact bell times, or a hand-built calendar? Edit each saved interval directly.</p>
@@ -764,33 +782,46 @@ export function YearShiftCalendarEditor({ academicYearId, academicYearLabel, sou
             Edit periods individually
           </button>
         </div>}
-        {customEditorEnabled && <section aria-labelledby="per-period-clock-title" className="space-y-3">
+        {customEditorEnabled && <fieldset disabled={loadingGrid} className="m-0 min-w-0 border-0 p-0"><section aria-labelledby="per-period-clock-title" className="space-y-3">
           <div>
             <h4 id="per-period-clock-title" className="font-semibold">Per-period clock times</h4>
             <p className="it-note">Add or remove teaching periods and blocked intervals, or adjust exact clocks. Changes stay in this draft until the complete calendar is saved.</p>
           </div>
           {academicYearId != null && calendarRows.some((row) => row.academic_year_id !== academicYearId) && <p className="it-notice it-notice-warning" role="note">These rows are inherited from the institution calendar. Saving creates a complete copy for {academicYearLabel}; it does not change the institution-wide calendar.</p>}
           {creatingShift && <p className="it-notice it-notice-warning" role="note">Saving this draft will register the new shift and its complete calendar together.</p>}
-          <fieldset className="flex flex-wrap items-end gap-3 rounded-xl border border-[var(--color-border)] p-3" disabled={savingCustomCalendar}>
-            <legend className="px-1 text-sm font-semibold">Add an interval</legend>
-            <label className="it-field">Day
-              <select aria-label="Day for new interval" value={newRowDay} onChange={(event) => setNewRowDay(event.target.value)}>
-                {DAYS.map((day) => <option key={day} value={day}>{day}</option>)}
-              </select>
-            </label>
-            <button type="button" className="it-button" onClick={addTeachingPeriod} disabled={calendarRows.filter((row) => row.day === newRowDay && !row.is_blocked).length >= 16}>
-              <Plus size={15} aria-hidden="true" />Add teaching period
+          <fieldset className="flex flex-wrap items-center gap-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-3" disabled={savingCustomCalendar}>
+            <span className="text-xs font-semibold text-[var(--color-text-muted)] mr-1">Add interval:</span>
+            <select aria-label="Day for new interval" className="!w-auto !h-9 !min-h-0 !py-0 text-xs" value={newRowDay} onChange={(event) => setNewRowDay(event.target.value)}>
+              {DAYS.map((day) => <option key={day} value={day}>{day}</option>)}
+            </select>
+            <button type="button" className="it-button !min-h-9 text-xs" onClick={addTeachingPeriod} disabled={calendarRows.filter((row) => row.day === newRowDay && !row.is_blocked).length >= MAX_CALENDAR_PERIODS}>
+              <Plus size={14} aria-hidden="true" />Add teaching period
             </button>
-            <button type="button" className="it-button" onClick={addBlockedInterval}>
-              <Plus size={15} aria-hidden="true" />Add blocked interval
+            <button type="button" className="it-button !min-h-9 text-xs" onClick={addBlockedInterval}>
+              <Plus size={14} aria-hidden="true" />Add blocked interval
             </button>
           </fieldset>
-          <div className="overflow-x-auto rounded-xl border border-[var(--color-border)]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter calendar rows by day">
+              {["ALL", ...DAYS.filter((day) => calendarRows.some((r) => r.day === day))].map((day) => (
+                <button
+                  key={day}
+                  type="button"
+                  aria-pressed={periodDayFilter === day}
+                  onClick={() => setPeriodDayFilter(day)}
+                  className={`it-button !min-h-8 !px-2.5 !py-0 text-xs ${periodDayFilter === day ? "it-button-primary" : ""}`}
+                >
+                  {day === "ALL" ? `All (${calendarRows.length})` : day}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="max-h-[460px] overflow-auto rounded-xl border border-[var(--color-border)]">
             <table className="min-w-[760px] w-full text-left text-sm">
-              <thead><tr className="border-b border-[var(--color-border)]">
+              <thead className="sticky top-0 z-10 bg-[var(--color-surface)]"><tr className="border-b border-[var(--color-border)]">
                 <th scope="col" className="p-2">Day</th><th scope="col" className="p-2">Interval</th><th scope="col" className="p-2">Label</th><th scope="col" className="p-2">Coordinates</th><th scope="col" className="p-2">Starts</th><th scope="col" className="p-2">Ends</th><th scope="col" className="p-2">Status</th><th scope="col" className="p-2">Draft actions</th>
               </tr></thead>
-              <tbody>{[...calendarRows].sort((a, b) => DAYS.indexOf(a.day as (typeof DAYS)[number]) - DAYS.indexOf(b.day as (typeof DAYS)[number]) || a.start_time.localeCompare(b.start_time) || a.period - b.period).map((row) => {
+              <tbody>{[...calendarRows].filter((row) => periodDayFilter === "ALL" || row.day === periodDayFilter).sort((a, b) => DAYS.indexOf(a.day as (typeof DAYS)[number]) - DAYS.indexOf(b.day as (typeof DAYS)[number]) || a.start_time.localeCompare(b.start_time) || a.period - b.period).map((row) => {
                 const original = persistedCalendarRows.find((saved) => saved.id === row.id);
                 const dirty = Boolean(original && (row.start_time !== original.start_time || row.end_time !== original.end_time || row.slot_label !== original.slot_label || row.interval_type !== original.interval_type || row.block_reason !== original.block_reason));
                 const inherited = academicYearId != null && row.academic_year_id !== academicYearId;
@@ -802,7 +833,7 @@ export function YearShiftCalendarEditor({ academicYearId, academicYearLabel, sou
                     {INTERVAL_TYPES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select> : "Teaching"}</td>
                   <td className="p-2"><input aria-label={`${row.day} ${rowAccessibleName} label`} value={row.slot_label || ""} onChange={(event) => updateCalendarRow(row.id, { slot_label: event.target.value || null })} maxLength={20} disabled={savingCustomCalendar} /></td>
-                  <td className="p-2">{row.is_blocked ? "—" : <input aria-label={`${row.day} ${rowAccessibleName} coordinate span`} type="number" min={1} max={16} value={row.coordinate_span ?? 1} onChange={(event) => updateCalendarRow(row.id, { coordinate_span: Math.max(1, Math.min(16, Number(event.target.value) || 1)) })} required disabled={savingCustomCalendar} />}</td>
+                  <td className="p-2">{row.is_blocked ? "—" : <input aria-label={`${row.day} ${rowAccessibleName} coordinate span`} type="number" min={1} max={MAX_CALENDAR_PERIODS} value={row.coordinate_span ?? 1} onChange={(event) => updateCalendarRow(row.id, { coordinate_span: Math.max(1, Math.min(MAX_CALENDAR_PERIODS, Number(event.target.value) || 1)) })} required disabled={savingCustomCalendar} />}</td>
                   <td className="p-2"><input aria-label={`${row.day} ${rowAccessibleName} starts`} type="time" value={row.start_time.slice(0, 5)} onChange={(event) => updateCalendarRow(row.id, { start_time: event.target.value })} required disabled={savingCustomCalendar} /></td>
                   <td className="p-2"><input aria-label={`${row.day} ${rowAccessibleName} ends`} type="time" value={row.end_time.slice(0, 5)} onChange={(event) => updateCalendarRow(row.id, { end_time: event.target.value })} required disabled={savingCustomCalendar} /></td>
                   <td className="p-2">{dirty ? <span className="it-badge">Unsaved</span> : inherited ? <span className="it-note">Will copy</span> : <span className="it-note">Saved</span>}</td>
@@ -816,13 +847,13 @@ export function YearShiftCalendarEditor({ academicYearId, academicYearLabel, sou
             <Save size={15} aria-hidden="true" />{savingCustomCalendar ? "Saving calendar…" : academicYearId != null && calendarRows.some((row) => row.academic_year_id !== academicYearId) ? "Save as this year’s calendar" : "Save per-period calendar"}
           </button></div>
           <p className="it-note">The editor submits the whole calendar as one update, so timing validation either saves every row or leaves the saved calendar unchanged.</p>
-        </section>}
-        {omittedCoordinates.length > 0 && <div className="it-notice it-notice-warning" role="status">
-          <p>This change would omit saved calendar coordinates:</p>
-          <ul className="list-disc pl-5">{omittedCoordinates.slice(0, 8).map(({ day, period }) => <li key={`${day}|${period}`}>{day} {period < 0 ? `break ${Math.abs(period)}` : `P${period}`}</li>)}</ul>
-          {omittedCoordinates.length > 8 && <p>{omittedCoordinates.length - 8} additional saved coordinates would be omitted.</p>}
-          <p>The backend removes only teaching coordinates that have not been materialized as timetable slots. If a saved version uses one, the save is rejected without changing the calendar.</p>
-          <label className="it-checkbox mt-2"><input type="checkbox" checked={confirmCoordinateRemoval} onChange={(event) => setConfirmCoordinateRemoval(event.target.checked)} />I understand that unused coordinates will be removed and referenced coordinates will block the save.</label>
+        </section></fieldset>}
+        {omittedCoordinates.length > 0 && <div className="it-notice it-notice-warning flex-col gap-1.5" role="status">
+          <p className="m-0 font-semibold">This change would omit saved calendar coordinates:</p>
+          <ul className="m-0 list-disc pl-5 text-xs">{omittedCoordinates.slice(0, 8).map(({ day, period }) => <li key={`${day}|${period}`}>{day} {period < 0 ? `break ${Math.abs(period)}` : `P${period}`}</li>)}</ul>
+          {omittedCoordinates.length > 8 && <p className="m-0 text-xs">{omittedCoordinates.length - 8} additional saved coordinates would be omitted.</p>}
+          <p className="m-0 text-xs">The backend removes only teaching coordinates that have not been materialized as timetable slots. If a saved version uses one, the save is rejected without changing the calendar.</p>
+          <label className="it-checkbox mt-1"><input type="checkbox" checked={confirmCoordinateRemoval} onChange={(event) => setConfirmCoordinateRemoval(event.target.checked)} />I understand that unused coordinates will be removed and referenced coordinates will block the save.</label>
         </div>}
 
         <div className="it-notice it-notice-warning" role="note">Existing day and period rows are updated in place and keep their IDs; new coordinates are added. A confirmed reduction removes only unmaterialized coordinates. Clock changes to materialized teaching slots are blocked to preserve saved timetable versions.</div>

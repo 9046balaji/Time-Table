@@ -26,11 +26,19 @@ export function SectionHierarchyProfileEditor({ academicYearId, sectionList }: S
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [sectionSearch, setSectionSearch] = useState('');
 
   const sections = useMemo(() => sectionList
     .filter((section) => section.is_active !== false)
     .filter((section) => academicYearId === null || section.academic_year_id === academicYearId)
     .slice().sort((left, right) => left.name.localeCompare(right.name)), [academicYearId, sectionList]);
+  const filteredSections = useMemo(() => {
+    const q = sectionSearch.trim().toLowerCase();
+    if (!q) return sections;
+    const matches = sections.filter((s) => s.name.toLowerCase().includes(q));
+    const current = sections.find((s) => s.id === sectionId);
+    return current && !matches.some((s) => s.id === current.id) ? [current, ...matches] : matches;
+  }, [sections, sectionSearch, sectionId]);
   const selectedProfile = profiles.find((profile) => profile.section_id === sectionId);
   const applicableRegulations = useMemo(() => regulations.filter((regulation) =>
     regulation.is_active && (!regulation.program_id || !programId || String(regulation.program_id) === programId)), [programId, regulations]);
@@ -73,13 +81,29 @@ export function SectionHierarchyProfileEditor({ academicYearId, sectionList }: S
     setError(null);
     setNotice(null);
     try {
+      let resolvedShiftCode = String(selectedProfile?.shift_code || '').trim().toUpperCase();
+      if (!resolvedShiftCode) {
+        const shiftRes = await timetableApi.getCalendarShifts(selected.academic_year_id ?? undefined);
+        const activeShifts = (Array.isArray(shiftRes.data) ? shiftRes.data : [])
+          .filter((s) => s.is_active !== false && String(s.code || '').trim());
+        if (activeShifts.length === 1) {
+          resolvedShiftCode = String(activeShifts[0].code).trim().toUpperCase();
+        } else {
+          setError(
+            activeShifts.length === 0
+              ? 'No active calendar shift is configured for this academic period. Configure a shift calendar first.'
+              : 'Assign a shift to this section first before saving its hierarchy profile.'
+          );
+          return;
+        }
+      }
       await timetableApi.upsertSectionProfile(selected.id, {
         section_id: selected.id,
         campus_id: campusId ? Number(campusId) : null,
         program_id: programId ? Number(programId) : null,
         regulation_id: regulationId ? Number(regulationId) : null,
         // Hierarchy edits must not silently reset a section's shift assignment.
-        shift_code: selectedProfile?.shift_code || 'REGULAR',
+        shift_code: resolvedShiftCode,
       });
       await reload();
       setNotice(`Saved hierarchy profile for ${selected.name}.`);
@@ -104,12 +128,18 @@ export function SectionHierarchyProfileEditor({ academicYearId, sectionList }: S
       {error && <div role="alert" className="it-notice it-notice-error">{error}</div>}
       {notice && <div role="status" className="it-notice it-notice-success">{notice}</div>}
       {loading ? <p role="status" className="it-empty">Loading section hierarchy profiles…</p> : sections.length ? (
-        <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-4">
-          <label className="it-field">Section
-            <select value={sectionId ?? ''} onChange={(event) => setSectionId(Number(event.target.value) || null)}>
-              {sections.map((section) => <option key={section.id} value={section.id}>{section.name}</option>)}
-            </select>
-          </label>
+        <div className="space-y-3 p-4">
+          {sections.length > 8 && (
+            <label className="it-field max-w-xs">Search sections
+              <input type="search" aria-label="Search section hierarchy" placeholder="Filter section name…" value={sectionSearch} onChange={(e) => setSectionSearch(e.target.value)} />
+            </label>
+          )}
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <label className="it-field">Section ({filteredSections.length} of {sections.length})
+              <select aria-label="Section" value={sectionId ?? ''} onChange={(event) => setSectionId(Number(event.target.value) || null)}>
+                {filteredSections.map((section) => <option key={section.id} value={section.id}>{section.name}</option>)}
+              </select>
+            </label>
           <label className="it-field">Campus
             <select value={campusId} onChange={(event) => setCampusId(event.target.value)}>
               <option value="">No campus assigned</option>
@@ -128,10 +158,12 @@ export function SectionHierarchyProfileEditor({ academicYearId, sectionList }: S
               {applicableRegulations.filter((regulation) => regulation.is_active || regulation.id === selectedProfile?.regulation_id).map((regulation) => <option key={regulation.id} value={regulation.id}>{regulation.code} · {regulation.name}{regulation.is_active ? '' : ' · inactive'}</option>)}
             </select>
           </label>
-          <div className="flex justify-end sm:col-span-2 xl:col-span-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-2 xl:col-span-4">
+            <span className="it-note m-0">Saved shift: <strong>{selectedProfile?.shift_code || 'Not assigned'}</strong></span>
             <button type="button" className="it-button it-button-primary" onClick={() => void save()} disabled={!sectionId || saving}>
               <Save size={15} aria-hidden="true" /> Save section profile
             </button>
+          </div>
           </div>
         </div>
       ) : <p className="it-empty">No active sections are associated with this academic period.</p>}

@@ -43,9 +43,9 @@ describe('SectionMasterProfile pagination', () => {
       element?.tagName === 'SPAN' && element.textContent?.replace(/\s+/g, ' ').trim() === expected,
     );
 
-    expect(pageStatus('Showing 1 to 12 of 13 active section cohorts')).toBeInTheDocument();
+    expect(pageStatus('Showing 1 to 12 of 13 section cohorts')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Next/ }));
-    expect(pageStatus('Showing 13 to 13 of 13 active section cohorts')).toBeInTheDocument();
+    expect(pageStatus('Showing 13 to 13 of 13 section cohorts')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete section Section 13' }));
 
@@ -53,5 +53,20 @@ describe('SectionMasterProfile pagination', () => {
     expect(screen.queryByText('Section 13')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Next/ })).not.toBeInTheDocument();
     expect(screen.getByText('Section 12')).toBeInTheDocument();
+  });
+
+  it('filters by arbitrary explicit year metadata and leaves missing metadata unclassified', () => {
+    render(
+      <SectionMasterProfile
+        sectionList={[
+          { id: 70, name: 'Year Eight Cohort', year_level: 8, strength: 30, is_active: true },
+          { id: 71, name: 'II Name Does Not Establish Year', strength: 30, is_active: true },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Year 8 (1)' }));
+    expect(screen.getByText('Year Eight Cohort')).toBeInTheDocument();
+    expect(screen.queryByText('II Name Does Not Establish Year')).not.toBeInTheDocument();
   });
 });

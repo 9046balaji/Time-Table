@@ -2,13 +2,13 @@
 
 import { confirmMasterDeletion } from '@/lib/master-delete-review';
 import { MasterRecordHistory } from "@/components/ui/MasterRecordHistory";
+import { SectionSchedulingProfileSection } from "./SectionSchedulingProfileSection";
 import { useDirtyForm, confirmDiscardMasterChanges } from "@/hooks/useDirtyForm";
 import { formatApiError } from "@/lib/api-errors";
 import React, { useCallback, useState, useEffect, useRef } from "react";
 import {
   GraduationCap,
   X,
-  Check,
   CheckCircle2,
   Users,
   Sparkles,
@@ -18,6 +18,9 @@ import {
 import { AcademicYearMaster, BranchMaster, Room, Section } from "@/lib/types";
 import { timetableApi } from "@/lib/api";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
+import { parseAcademicYearLevel } from "@/lib/academicYearLevel";
+
+const YEAR_ROMAN = ["", "I", "II", "III", "IV", "V", "VI"];
 
 interface SectionEditModalProps {
   isOpen: boolean;
@@ -40,13 +43,13 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
 }) => {
   const [formData, setFormData, resetForm] = useDirtyForm({
     name: "",
-    label: "A",
-    year_level: 2,
+    label: "",
+    year_level: null as number | null,
     branch_id: null as number | null,
     academic_year_id: null as number | null,
     anchor_room_id: null as number | null,
     anchor_room_code: '',
-    strength: 60,
+    strength: null as number | null,
     whatsapp_chat_id: "",
     is_active: true
   }, isOpen);
@@ -77,8 +80,6 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
       setRooms(roomRows);
       resetForm((current) => ({
         ...current,
-        branch_id: current.branch_id ?? (editingSection ? null : branchRows[0]?.id ?? null),
-        academic_year_id: current.academic_year_id ?? (editingSection ? null : yearRows.find((year) => year.is_current)?.id ?? yearRows[0]?.id ?? null),
         anchor_room_id: current.anchor_room_id ?? roomRows.find((room) => room.code === current.anchor_room_code)?.id ?? null,
       }));
     } catch (error: unknown) {
@@ -95,40 +96,32 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
     if (editingSection) {
       resetForm({
         name: editingSection.name || "",
-        label: editingSection.label || editingSection.name?.slice(-1) || "A",
-        year_level: Number(editingSection.year_level) || 2,
+        label: editingSection.label ?? "",
+        year_level: parseAcademicYearLevel(editingSection.year_level) ?? null,
         branch_id: editingSection.branch_id ?? null,
         academic_year_id: editingSection.academic_year_id ?? null,
         anchor_room_id: editingSection.anchor_room_id ?? null,
         anchor_room_code: editingSection.anchor_room_code || '',
-        strength: editingSection.strength ?? 60,
+        strength: editingSection.strength ?? null,
         whatsapp_chat_id: editingSection.whatsapp_chat_id || "",
         is_active: editingSection.is_active ?? true
       });
     } else {
       resetForm({
         name: "",
-        label: "A",
-        year_level: 2,
+        label: "",
+        year_level: null,
         branch_id: null,
         academic_year_id: null,
         anchor_room_id: null,
         anchor_room_code: '',
-        strength: 60,
+        strength: null,
         whatsapp_chat_id: "",
         is_active: true
       });
     }
     if (isOpen) void loadReferences();
   }, [editingSection, isOpen, loadReferences, resetForm]);
-
-
-  const handleSelectYearLevel = (yr: number) => {
-    setFormData((prev) => ({
-      ...prev,
-      year_level: yr
-    }));
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -137,10 +130,22 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
       setMutationError("Choose an existing branch and academic period before saving the section.");
       return;
     }
+    if (!Number.isSafeInteger(formData.year_level) || Number(formData.year_level) < 1) {
+      setMutationError("Enter a positive whole-number year level configured by the institution.");
+      return;
+    }
+    if (!formData.label.trim()) {
+      setMutationError("Enter the institution's section label.");
+      return;
+    }
+    if (!Number.isSafeInteger(formData.strength) || Number(formData.strength) < 1) {
+      setMutationError("Enter the section's positive student strength.");
+      return;
+    }
     setIsSaving(true);
     setMutationError(null);
     try {
-      await onSave({
+      const payload: Partial<Section> = {
         name: formData.name,
         label: formData.label,
         year_level: Number(formData.year_level),
@@ -151,7 +156,8 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
         strength: Number(formData.strength),
         whatsapp_chat_id: formData.whatsapp_chat_id.trim() || null,
         is_active: formData.is_active
-      });
+      };
+      await onSave(payload);
     } catch (error: unknown) {
       setMutationError(getMutationError(error));
     } finally {
@@ -197,18 +203,9 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
         {/* MODAL HEADER WITH LIVE PREVIEW */}
         <div className="flex items-start justify-between pb-5 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-4">
-            {/* Dynamic Cohort Avatar */}
-            <div className={`w-14 h-14 rounded-2xl flex flex-col items-center justify-center font-semibold shadow-md border transition-colors motion-reduce:transition-none ${
-              formData.year_level === 4
-                ? "bg-gradient-to-br from-purple-600 to-indigo-700 text-white border-purple-400/40 shadow-purple-500/20"
-                : formData.year_level === 3
-                ? "bg-gradient-to-br from-blue-600 to-indigo-700 text-white border-blue-400/40 shadow-blue-500/20"
-                : "bg-gradient-to-br from-amber-600 to-orange-700 text-white border-amber-400/40 shadow-amber-500/20"
-            }`}>
-              <GraduationCap className="w-5 h-5 mb-0.5 opacity-90" />
-              <span className="text-xs font-semibold tracking-tight leading-none truncate max-w-[50px]">
-                {formData.name ? formData.name.split(" ").pop() : "SEC"}
-              </span>
+            {/* Cohort Icon */}
+            <div className="w-12 h-12 rounded-xl shrink-0 flex items-center justify-center bg-[#533afd] text-white shadow-sm border border-indigo-500/40">
+              <GraduationCap className="w-5 h-5" aria-hidden="true" />
             </div>
 
             <div>
@@ -222,7 +219,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
                   </span>
                 )}
                 <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/80 text-blue-700 dark:text-blue-300 font-semibold text-xs border border-blue-200 dark:border-blue-800">
-                  {formData.strength} Students Allotted
+                {formData.strength == null ? "Strength not set" : `${formData.strength} Students Allotted`}
                 </span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-medium">
@@ -259,14 +256,14 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
                 Branch / program <span className="text-red-600">*</span>
-                <select required aria-label="Branch / program" value={formData.branch_id ?? ""} onChange={(event) => setFormData({ ...formData, branch_id: event.target.value ? Number(event.target.value) : null })} disabled={loadingReferences || branches.length === 0} className="mt-1 min-h-10 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm text-slate-900 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500">
+                <select required aria-label="Branch / program" value={formData.branch_id ?? ""} onChange={(event) => setFormData({ ...formData, branch_id: event.target.value ? Number(event.target.value) : null })} disabled={loadingReferences || branches.length === 0} className="mt-1 min-h-10 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-3 pr-8 text-sm text-slate-900 dark:text-white truncate focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500">
                   <option value="">{loadingReferences ? "Loading branches…" : "Choose a branch"}</option>
                   {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.code} · {branch.name}</option>)}
                 </select>
               </label>
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
                 Academic period <span className="text-red-600">*</span>
-                <select required aria-label="Academic period" value={formData.academic_year_id ?? ""} onChange={(event) => setFormData({ ...formData, academic_year_id: event.target.value ? Number(event.target.value) : null })} disabled={loadingReferences || academicYears.length === 0} className="mt-1 min-h-10 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 text-sm text-slate-900 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500">
+                <select required aria-label="Academic period" value={formData.academic_year_id ?? ""} onChange={(event) => setFormData({ ...formData, academic_year_id: event.target.value ? Number(event.target.value) : null })} disabled={loadingReferences || academicYears.length === 0} className="mt-1 min-h-10 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-3 pr-8 text-sm text-slate-900 dark:text-white truncate focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500">
                   <option value="">{loadingReferences ? "Loading academic periods…" : "Choose an academic period"}</option>
                   {academicYears.map((year) => <option key={year.id} value={year.id}>{year.label || `${year.year}-${String(year.year + 1).slice(-2)} · Semester ${year.semester}`}{year.is_current ? " · Current" : ""}</option>)}
                 </select>
@@ -283,7 +280,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
                 <input
                   type="text"
                   required
-                  placeholder="e.g. II AIML-A, III AIML-B, IV AIML-C"
+                  placeholder="Use the section name used by this institution"
                   value={formData.name}
                   onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                   className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-900 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] transition-colors motion-reduce:transition-none"
@@ -291,14 +288,28 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
               </div>
             </div>
 
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+              Section label <span className="text-red-600">*</span>
+              <input
+                type="text"
+                required
+                maxLength={50}
+                aria-label="Section label"
+                placeholder="Use this institution's section label"
+                value={formData.label}
+                onChange={(event) => setFormData({ ...formData, label: event.target.value })}
+                className="mt-1 min-h-10 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              />
+            </label>
+
             {/* Name suggestions use the selected branch reference and never overwrite the name automatically. */}
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
               <span className="text-xs text-slate-600 dark:text-slate-400 font-bold">Suggested name:</span>
               {(() => {
-                const yr = formData.year_level === 2 ? "II" : formData.year_level === 3 ? "III" : formData.year_level === 4 ? "IV" : "I";
-                const lbl = formData.label || "A";
+                const yr = formData.year_level == null ? null : YEAR_ROMAN[formData.year_level] || `Year ${formData.year_level}`;
+                const lbl = formData.label.trim();
                 const branch = branches.find((item) => item.id === formData.branch_id);
-                return branch ? [`${yr} ${branch.code}-${lbl}`] : [];
+                return branch && yr && lbl ? [`${yr} ${branch.code}-${lbl}`] : [];
               })().map((presetName) => (
                 <button
                   key={presetName}
@@ -316,142 +327,58 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
             </div>
           </div>
 
-          {/* SECTION 2: INTERACTIVE ACADEMIC YEAR LEVEL SELECTION CARDS */}
+          {/* SECTION 2: INSTITUTION-DEFINED YEAR LEVEL */}
           <div className="space-y-2.5 pt-1">
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-              Academic Year Level & Production Schedule Quota
+              Configured year level
             </label>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              {[
-                {
-                  year: 1,
-                  title: "Year I (First year)",
-                  desc: "48 timetable periods/week maximum",
-                  badge: "48 Slots"
-                },
-                {
-                  year: 2,
-                  title: "Year II (Sophomore)",
-                  desc: "36 Teaching Slots/Wk (6/day) • 1 Library • 1 IIC Slot",
-                  badge: "36 Slots"
-                },
-                {
-                  year: 3,
-                  title: "Year III (Junior)",
-                  desc: "45 Teaching Slots/Wk (7.5/day) • 0 Library Slots",
-                  badge: "45 Slots"
-                },
-                {
-                  year: 4,
-                  title: "Year IV (Senior)",
-                  desc: "39 Teaching Slots/Wk (6.5/day) • Morning SL/EL Block",
-                  badge: "39 Slots"
-                }
-              ].map((item) => {
-                const isSelected = formData.year_level === item.year;
-                return (
-                  <button
-                    key={item.year}
-                    type="button"
-                    aria-pressed={isSelected}
-                    onClick={() => handleSelectYearLevel(item.year)}
-                    className={`p-3.5 rounded-2xl border text-left transition-colors motion-reduce:transition-none cursor-pointer flex flex-col justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 ${
-                      isSelected
-                        ? "bg-amber-50/90 dark:bg-amber-950/60 border-amber-600 dark:border-amber-500 ring-2 ring-amber-500/20 shadow-sm"
-                        : "bg-slate-50/70 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600"
-                    }`}
-                  >
-                    <div className="flex items-start justify-between">
-                      <span className="font-semibold text-xs text-slate-900 dark:text-white">
-                        {item.title}
-                      </span>
-                      <div className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 ${
-                        isSelected ? "bg-amber-600 text-white" : "border border-slate-300 dark:border-slate-600"
-                      }`}>
-                        {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                      </div>
-                    </div>
-                    <span className="text-xs text-slate-500 dark:text-slate-400 mt-2 font-medium">
-                      {item.desc}
-                    </span>
-                  </button>
-                );
-              })}
+            <div className="max-w-xs">
+              <label htmlFor="section-year-level" className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                Year level number
+              </label>
+              <input
+                id="section-year-level"
+                type="number"
+                min={1}
+                step={1}
+                required
+                value={formData.year_level ?? ""}
+                onChange={(event) => setFormData({ ...formData, year_level: event.target.value === "" ? null : Number(event.target.value) })}
+                className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              />
             </div>
           </div>
 
-          {/* SECTION 3: STUDENT STRENGTH RANGE SLIDER & PRESETS */}
+          {/* SECTION 3: INSTITUTION-DEFINED STUDENT STRENGTH */}
           <div className="space-y-3 pt-1">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                 <Users className="w-4 h-4 text-orange-600 dark:text-orange-400" />
-                <span>Student Strength & Room Allocation Quota</span>
+                <span>Student Strength</span>
               </div>
               <span className="font-semibold text-xs text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/80 px-2.5 py-0.5 rounded-lg border border-amber-200 dark:border-amber-800">
-                {formData.strength} Enrolled Students
+                {formData.strength ?? "Not set"} Enrolled Students
               </span>
             </div>
 
             <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  aria-label="Decrease student strength"
-                  onClick={() => setFormData({ ...formData, strength: Math.max(1, formData.strength - 1) })}
-                  className="w-8 h-8 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center font-bold text-xs hover:bg-slate-100 cursor-pointer"
-                >
-                  -
-                </button>
-                <input
-                  type="range"
-                  aria-label="Student strength"
-                  min={1}
-                  max={200}
-                  step={1}
-                  value={formData.strength}
-                  onChange={(e) => setFormData({ ...formData, strength: Number(e.target.value) })}
-                  className="flex-1 h-2 bg-slate-200 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-amber-600"
-                />
-                <button
-                  type="button"
-                  aria-label="Increase student strength"
-                  onClick={() => setFormData({ ...formData, strength: Math.min(200, formData.strength + 1) })}
-                  className="w-8 h-8 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center font-bold text-xs hover:bg-slate-100 cursor-pointer"
-                >
-                  +
-                </button>
-              </div>
-
-              {/* Quick Strength Presets */}
-              <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs text-slate-600 dark:text-slate-400 font-bold">Presets:</span>
-                  {[
-                    { label: "50 Students", val: 50 },
-                    { label: "60 Students", val: 60 },
-                    { label: "66 Students", val: 66 },
-                    { label: "70 Students", val: 70 },
-                    { label: "75 Students", val: 75 }
-                  ].map((preset) => (
-                    <button
-                      key={preset.val}
-                      type="button"
-                      onClick={() => setFormData({ ...formData, strength: preset.val })}
-                      className={`text-xs font-bold px-2.5 py-1 rounded-lg border transition-colors motion-reduce:transition-none cursor-pointer ${
-                        formData.strength === preset.val
-                          ? "bg-amber-600 text-white border-amber-600 shadow-sm"
-                          : "bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700"
-                      }`}
-                    >
-                      {preset.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>{rooms.filter((room) => room.is_available && room.capacity >= formData.strength).length} available venues can seat this section. Review equipment and venue type separately.</span>
-                </div>
+              <label htmlFor="section-strength" className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                Student strength
+              </label>
+              <input
+                id="section-strength"
+                type="number"
+                min={1}
+                step={1}
+                required
+                aria-label="Student strength"
+                value={formData.strength ?? ""}
+                onChange={(event) => setFormData({ ...formData, strength: event.target.value === "" ? null : Number(event.target.value) })}
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              />
+              <div className="text-xs font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                <span>{formData.strength == null ? "Enter strength to check venue capacity." : `${rooms.filter((room) => room.is_available && room.capacity >= formData.strength!).length} available venues can seat this section. Review equipment and venue type separately.`}</span>
               </div>
             </div>
           </div>
@@ -514,6 +441,7 @@ export const SectionEditModal: React.FC<SectionEditModalProps> = ({
           </div>
 
         </form>
+        {editingSection?.id && <SectionSchedulingProfileSection key={`profile-${editingSection.id}`} sectionId={editingSection.id} academicYearId={editingSection.academic_year_id} />}
         {editingSection?.id && <MasterRecordHistory key={editingSection.id} entityType="sections" entityId={editingSection.id} />}
       </div>
     </div>

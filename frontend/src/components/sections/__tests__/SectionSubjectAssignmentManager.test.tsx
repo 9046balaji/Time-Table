@@ -2,16 +2,21 @@ import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { getSectionSubjectAssignments, batchAssignSectionSubject, cloneSectionSubjectAssignments, deleteSectionSubjectAssignment, getBranches, getAcademicYears } = vi.hoisted(() => ({
+const { getSectionSubjectAssignments, batchAssignSectionSubject, cloneSectionSubjectAssignments, deleteSectionSubjectAssignment, getBranches, getAcademicYears, getSectionEffectiveConfig } = vi.hoisted(() => ({
   getSectionSubjectAssignments: vi.fn(),
   batchAssignSectionSubject: vi.fn(),
   cloneSectionSubjectAssignments: vi.fn(),
   deleteSectionSubjectAssignment: vi.fn(),
   getBranches: vi.fn(), getAcademicYears: vi.fn(),
+  getSectionEffectiveConfig: vi.fn(),
 }));
 
 vi.mock('@/lib/api', () => ({
   timetableApi: { getSectionSubjectAssignments, batchAssignSectionSubject, cloneSectionSubjectAssignments, deleteSectionSubjectAssignment, getBranches, getAcademicYears },
+}));
+
+vi.mock('@/lib/institutionsApi', () => ({
+  institutionsApi: { getSectionEffectiveConfig },
 }));
 
 import { SectionSubjectAssignmentManager } from '../SectionSubjectAssignmentManager';
@@ -28,12 +33,14 @@ describe('SectionSubjectAssignmentManager', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.clear();
     getSectionSubjectAssignments.mockResolvedValue({ data: [] });
     batchAssignSectionSubject.mockResolvedValue({ data: {} });
     cloneSectionSubjectAssignments.mockResolvedValue({ data: { copied_assignments: 9, total_slots: 36 } });
     deleteSectionSubjectAssignment.mockResolvedValue({ data: null });
     getBranches.mockResolvedValue({ data: [] });
     getAcademicYears.mockResolvedValue({ data: [] });
+    getSectionEffectiveConfig.mockResolvedValue({ data: { practical_policy: { configured: false, max_block_size: null } } });
   });
 
   it('loads the selected section curriculum and persists a new course assignment', async () => {
@@ -233,6 +240,20 @@ describe('SectionSubjectAssignmentManager', () => {
     expect(screen.getByRole('combobox', { name: 'Student section' })).toHaveValue('7');
   });
 
+  it('keeps loaded courses intact when the already-selected section is re-selected', async () => {
+    const row = {
+      id: 2, section_id: 7, section_name: 'II AIML-A', subject_id: 21, subject_code: 'CS101',
+      subject_name: 'Foundations of Computing', lecture_faculty_id: 12, tutorial_faculty_id: null,
+      lab_lead_faculty_id: null, lab_co_faculty_ids: [], lecture_slots_needed: 3,
+      tutorial_slots_needed: 0, lab_slots_needed: 0, total_slots: 3,
+    };
+    getSectionSubjectAssignments.mockResolvedValue({ data: [row] });
+    render(<SectionSubjectAssignmentManager sectionList={sections} facultyList={faculty} subjectList={subjects} initialSectionId={7} />);
+    expect(await screen.findByText('Foundations of Computing')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Student section' }), { target: { value: '7' } });
+    expect(screen.getByText('Foundations of Computing')).toBeInTheDocument();
+  });
+
   it('clears readiness course focus when switching to a different section', async () => {
     const firstSectionCourse = {
       id: 31, section_id: 7, section_name: 'II AIML-A', subject_id: 21,
@@ -261,7 +282,6 @@ describe('SectionSubjectAssignmentManager', () => {
   it('shows when section filters are active and resets them without changing the selected section', async () => {
     render(<SectionSubjectAssignmentManager sectionList={sections} facultyList={faculty} subjectList={subjects} />);
     expect(await screen.findByText(/No courses are assigned/)).toBeInTheDocument();
-    fireEvent.click(screen.getByText('Find another section'));
 
     fireEvent.change(screen.getByRole('combobox', { name: 'Year level' }), { target: { value: '4' } });
     expect(screen.getByLabelText('1 active section filters')).toBeInTheDocument();
@@ -273,6 +293,19 @@ describe('SectionSubjectAssignmentManager', () => {
     expect(screen.getByRole('combobox', { name: 'Student section' })).toHaveValue('7');
     expect(screen.getByRole('combobox', { name: 'Student section' }).querySelectorAll('option')).toHaveLength(2);
     expect(screen.queryByRole('button', { name: 'Reset section filters' })).not.toBeInTheDocument();
+  });
+
+  it('automatically switches to the first matching section when filters change and there are no unsaved edits', async () => {
+    const mixedSections = [
+      sections[0],
+      { id: 9, name: 'IV AIML-A', label: 'A', branch_id: 1, year_level: 4, strength: 60, academic_year_id: 1, is_active: true },
+    ];
+    render(<SectionSubjectAssignmentManager sectionList={mixedSections} facultyList={faculty} subjectList={subjects} initialSectionId={7} />);
+    expect(await screen.findByText(/No courses are assigned/)).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Year level' }), { target: { value: '4' } });
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Student section' })).toHaveValue('9'));
+    expect(screen.queryByRole('option', { name: /outside filter/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Switch to IV AIML-A' })).not.toBeInTheDocument();
   });
 
   it('removes a course mapping after confirmation and refreshes the section curriculum', async () => {
@@ -335,8 +368,8 @@ describe('SectionSubjectAssignmentManager', () => {
     expect(screen.getByRole('combobox', { name: 'Student section' })).toHaveValue('8');
   });
 
-  it('does not offer a three-period practical override', async () => {
-    getSectionSubjectAssignments.mockResolvedValue({ data: [{
+  it('offers technical ceiling when no programme policy is configured and honours scoped max_block_size when configured', async () => {
+    const row = {
       id: 2,
       section_id: 7,
       section_name: 'II AIML-A',
@@ -352,11 +385,21 @@ describe('SectionSubjectAssignmentManager', () => {
       lab_slots_needed: 2,
       lab_consecutive_override: 2,
       total_slots: 2,
-    }] });
+    };
+    getSectionSubjectAssignments.mockResolvedValue({ data: [row] });
 
-    render(<SectionSubjectAssignmentManager sectionList={sections} facultyList={faculty} subjectList={subjects} />);
+    const { unmount } = render(<SectionSubjectAssignmentManager sectionList={sections} facultyList={faculty} subjectList={subjects} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit CS101 assignment' }));
     const override = screen.getByLabelText('CS101 consecutive lab periods');
-    expect(Array.from((override as HTMLSelectElement).options).map((option) => option.value)).toEqual(['', '1', '2']);
+    expect(Array.from((override as HTMLSelectElement).options).map((option) => option.value)).toEqual(['', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12']);
+    unmount();
+
+    getSectionEffectiveConfig.mockResolvedValue({ data: { practical_policy: { configured: true, max_block_size: 4 } } });
+    const scopedSections = sections.map((s) => ({ ...s, institution_id: 1 }));
+    render(<SectionSubjectAssignmentManager sectionList={scopedSections as never} facultyList={faculty} subjectList={subjects} />);
+    await waitFor(() => expect(getSectionEffectiveConfig).toHaveBeenCalledWith(1, 7));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit CS101 assignment' }));
+    const scopedOverride = screen.getByLabelText('CS101 consecutive lab periods');
+    await waitFor(() => expect(Array.from((scopedOverride as HTMLSelectElement).options).map((option) => option.value)).toEqual(['', '1', '2', '3', '4']));
   });
 });

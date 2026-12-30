@@ -1,19 +1,25 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
+import Link from "next/link";
 import {
+  Download,
   Search,
   Plus,
   Edit,
   Trash2,
   Users,
+  Layers,
   LayoutGrid,
   List
 } from "lucide-react";
 import { confirmMasterDeletion } from "@/lib/master-delete-review";
 import { formatApiError } from "@/lib/api-errors";
+import { downloadCsv } from "@/lib/csv-export";
 import { Section } from "@/lib/types";
+import { parseAcademicYearLevel } from "@/lib/academicYearLevel";
 import { timetableApi } from "@/lib/api";
+import { getSavedEnum, getSavedPositiveInt, getSavedState, saveState } from "@/lib/persistence";
 import { PeriodCalendarSnapshot } from "@/lib/historicalCalendar";
 import { SectionDetailModal } from "./SectionDetailModal";
 import { SectionEditModal } from "./SectionEditModal";
@@ -41,14 +47,47 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState(initialSearch || "");
   const [viewMode, setViewMode] = useState<"grid" | "table">("table");
-  const [yearFilter, setYearFilter] = useState<"ALL" | "1" | "2" | "3" | "4" | "UNKNOWN">("ALL");
+  const [yearFilter, setYearFilter] = useState<string>("ALL");
+  const [branchFilter, setBranchFilter] = useState<string>("ALL");
   const [sortBy, setSortBy] = useState<"NAME_ASC" | "YEAR_ASC" | "YEAR_DESC" | "STRENGTH_DESC">("NAME_ASC");
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(12);
+  const [prefsHydrated, setPrefsHydrated] = useState(false);
 
   useEffect(() => {
     if (initialSearch) {
       setSearchQuery(initialSearch);
+    } else {
+      setSearchQuery(getSavedState('vfstr_configure_sections_search', undefined, ''));
     }
-  }, [initialSearch]);
+    setYearFilter(getSavedState('vfstr_configure_sections_year_filter', undefined, 'ALL') || 'ALL');
+    setBranchFilter(getSavedState('vfstr_configure_sections_branch_filter', undefined, 'ALL') || 'ALL');
+    setSortBy(getSavedEnum('vfstr_configure_sections_sort', ['NAME_ASC', 'YEAR_ASC', 'YEAR_DESC', 'STRENGTH_DESC'] as const, 'NAME_ASC'));
+    setViewMode(getSavedEnum('vfstr_configure_sections_view', ['grid', 'table'] as const, 'table'));
+    const savedSize = getSavedPositiveInt('vfstr_configure_sections_page_size');
+    if (savedSize && [12, 24, 50].includes(savedSize)) setItemsPerPage(savedSize);
+    const savedPage = getSavedPositiveInt('vfstr_configure_sections_page');
+    if (savedPage) setCurrentPage(savedPage);
+    setPrefsHydrated(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!prefsHydrated) return;
+    if (initialSearch) {
+      setSearchQuery(initialSearch);
+    }
+  }, [initialSearch, prefsHydrated]);
+
+  useEffect(() => {
+    if (!prefsHydrated) return;
+    saveState('vfstr_configure_sections_search', searchQuery);
+    saveState('vfstr_configure_sections_year_filter', yearFilter);
+    saveState('vfstr_configure_sections_branch_filter', branchFilter);
+    saveState('vfstr_configure_sections_sort', sortBy);
+    saveState('vfstr_configure_sections_view', viewMode);
+    saveState('vfstr_configure_sections_page_size', itemsPerPage);
+  }, [prefsHydrated, searchQuery, yearFilter, branchFilter, sortBy, viewMode, itemsPerPage]);
 
   // Selected Section for Centered Master Dossier Modal
   const [selectedSection, setSelectedSection] = useState<Section | null>(null);
@@ -141,27 +180,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
 
   // Filtered & Sorted Sections
   const getYearNum = (s: Section): number | null => {
-    const raw = s.year ?? s.year_level;
-    if (typeof raw === 'number' && !isNaN(raw) && raw >= 1 && raw <= 4) return raw;
-    const str = String(raw ?? '').trim();
-    if (/^[1-4]$/.test(str)) return Number(str);
-    if (/^IV\b/i.test(str) || /\bYear\s*4\b/i.test(str) || /\b4th\b/i.test(str)) return 4;
-    if (/^III\b/i.test(str) || /\bYear\s*3\b/i.test(str) || /\b3rd\b/i.test(str)) return 3;
-    if (/^II\b/i.test(str) || /\bYear\s*2\b/i.test(str) || /\b2nd\b/i.test(str)) return 2;
-    if (/^I\b/i.test(str) || /\bYear\s*1\b/i.test(str) || /\b1st\b/i.test(str)) return 1;
-    const name = String(s.name ?? '').trim();
-    if (/^IV\b/i.test(name) || /^4(?:th)?\s*year\b/i.test(name)) return 4;
-    if (/^III\b/i.test(name) || /^3(?:rd)?\s*year\b/i.test(name)) return 3;
-    if (/^II\b/i.test(name) || /^2(?:nd)?\s*year\b/i.test(name)) return 2;
-    if (/^I\b/i.test(name) || /^1(?:st)?\s*year\b/i.test(name)) return 1;
-    return null;
-  };
-
-  const getProgramCode = (name: string): string => {
-    if (!name) return 'ACSE';
-    const withoutRoman = name.replace(/^(IV|III|II|I)\s+/i, '').trim();
-    const cleaned = withoutRoman.replace(/^\d+(st|nd|rd|th)?\s*(year)?\s*/i, '').trim();
-    return cleaned.split(/[-\s]/)[0]?.toUpperCase() || 'ACSE';
+    return parseAcademicYearLevel(s.year ?? s.year_level) ?? null;
   };
 
   const filteredSections = useMemo(() => {
@@ -171,14 +190,19 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
           const q = searchQuery.toLowerCase();
           const matchName = (sec.name || '').toLowerCase().includes(q);
           const matchLabel = (sec.label || '').toLowerCase().includes(q);
-          const matchBranch = (sec.branch || '').toLowerCase().includes(q);
-          const matchProgram = getProgramCode(sec.name || '').toLowerCase().includes(q);
-          if (!matchName && !matchLabel && !matchBranch && !matchProgram) return false;
+          const matchBranch = [sec.branch, sec.branch_code, sec.branch_name]
+            .some((value) => String(value || '').toLowerCase().includes(q));
+          if (!matchName && !matchLabel && !matchBranch) return false;
         }
 
         if (yearFilter !== 'ALL') {
           const yr = getYearNum(sec);
-          return yearFilter === 'UNKNOWN' ? yr === null : String(yr) === yearFilter;
+          if (yearFilter === 'UNKNOWN' ? yr !== null : String(yr) !== yearFilter) return false;
+        }
+
+        if (branchFilter !== 'ALL') {
+          const secBranch = (sec.branch_code || sec.branch || sec.branch_name || '').trim();
+          if (secBranch !== branchFilter) return false;
         }
 
         return true;
@@ -208,27 +232,60 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
         // NAME_ASC (default)
         return (a.name || '').localeCompare(b.name || '');
       });
-  }, [sectionList, searchQuery, yearFilter, sortBy]);
+  }, [sectionList, searchQuery, yearFilter, branchFilter, sortBy]);
+
+  const branchOptions = useMemo(() => (
+    Array.from(new Set(sectionList.map((sec) => (sec.branch_code || sec.branch || sec.branch_name || '').trim()).filter(Boolean)))
+      .sort((a, b) => a.localeCompare(b))
+  ), [sectionList]);
+  const filtersActive = Boolean(searchQuery.trim()) || yearFilter !== 'ALL' || branchFilter !== 'ALL';
+  const clearFilters = () => { setSearchQuery(''); setYearFilter('ALL'); setBranchFilter('ALL'); setCurrentPage(1); };
+  const exportSectionsCsv = () => {
+    downloadCsv(
+      'sections.csv',
+      ['Section Name', 'Label', 'Year Level', 'Branch', 'Strength', 'Occupied Slots', 'Status'],
+      filteredSections.map((sec) => [
+        sec.name,
+        sec.label || '',
+        getYearNum(sec) ?? '',
+        (sec.branch_code || sec.branch || sec.branch_name || '').trim(),
+        sec.strength ?? '',
+        sec.scheduled_slots ?? '',
+        sec.is_active === false ? 'Inactive' : 'Active',
+      ]),
+    );
+  };
 
   // Year Level Counts for Quick Filter Badges
   const yearCounts = useMemo(() => {
+    const configuredCounts = new Map<number, number>();
+    for (const section of sectionList) {
+      const year = getYearNum(section);
+      if (year !== null) configuredCounts.set(year, (configuredCounts.get(year) || 0) + 1);
+    }
     return {
-      y1: sectionList.filter((s) => getYearNum(s) === 1).length,
-      y2: sectionList.filter((s) => getYearNum(s) === 2).length,
-      y3: sectionList.filter((s) => getYearNum(s) === 3).length,
-      y4: sectionList.filter((s) => getYearNum(s) === 4).length,
+      years: [...configuredCounts.entries()].sort(([left], [right]) => left - right),
       unknown: sectionList.filter((s) => getYearNum(s) === null).length,
     };
   }, [sectionList]);
 
   // Pagination
-  const [currentPage, setCurrentPage] = useState(1);
-  const itemsPerPage = 12;
+  const prevSectionFilterKey = React.useRef<string | null>(null);
 
-  // Reset page when search, filter, or sort changes
+  // Reset page when search, filter, or sort changes (skip initial hydration restore)
   useEffect(() => {
-    setCurrentPage(1);
-  }, [searchQuery, yearFilter, sortBy, viewMode]);
+    if (!prefsHydrated) return;
+    const key = `${searchQuery}|${yearFilter}|${branchFilter}|${sortBy}|${viewMode}|${itemsPerPage}`;
+    if (prevSectionFilterKey.current !== null && prevSectionFilterKey.current !== key) {
+      setCurrentPage(1);
+    }
+    prevSectionFilterKey.current = key;
+  }, [prefsHydrated, searchQuery, yearFilter, branchFilter, sortBy, viewMode, itemsPerPage]);
+
+  useEffect(() => {
+    if (!prefsHydrated) return;
+    saveState('vfstr_configure_sections_page', currentPage);
+  }, [prefsHydrated, currentPage]);
 
   const paginatedSections = useMemo(() => {
     const start = (currentPage - 1) * itemsPerPage;
@@ -317,7 +374,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
       <div className="bg-white dark:bg-[#0f1011] p-3.5 rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="relative w-full sm:flex-1 sm:max-w-sm">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#64748d] dark:text-[#8a8f98]" aria-hidden="true" />
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#475569] dark:text-[#8a8f98]" aria-hidden="true" />
             <input
               type="text"
               aria-label="Search sections"
@@ -327,11 +384,22 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                 setSearchQuery(e.target.value);
                 setCurrentPage(1);
               }}
-              className="w-full h-9 pl-8 pr-3 bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] rounded-lg text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] text-[#0d253d] dark:text-[#f7f8f8] placeholder:text-[#64748d] dark:placeholder:text-[#8a8f98]"
+              className="w-full h-9 pl-8 pr-3 bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] rounded-lg text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] text-[#0d253d] dark:text-[#f7f8f8] placeholder:text-[#475569] dark:placeholder:text-[#8a8f98]"
             />
           </div>
 
           <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+            {branchOptions.length > 0 && (
+              <select
+                aria-label="Filter sections by branch"
+                value={branchFilter}
+                onChange={(e) => setBranchFilter(e.target.value)}
+                className="h-9 max-w-[160px] px-2.5 rounded-lg bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] cursor-pointer"
+              >
+                <option value="ALL">All branches</option>
+                {branchOptions.map((br) => <option key={br} value={br}>{br}</option>)}
+              </select>
+            )}
             <select
               aria-label="Sort sections"
               value={sortBy}
@@ -343,6 +411,23 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
               <option value="YEAR_DESC">Sort: Year ↓</option>
               <option value="STRENGTH_DESC">Sort: Strength ↓</option>
             </select>
+            <button
+              type="button"
+              onClick={exportSectionsCsv}
+              disabled={filteredSections.length === 0}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a] bg-[#f6f9fc] dark:bg-[#141516] px-2.5 text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] hover:border-[#cbd5e1] disabled:opacity-50 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" /> Export CSV
+            </button>
+            {filtersActive && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="h-9 px-2.5 rounded-lg text-xs font-semibold text-[#533afd] dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+              >
+                Clear filters
+              </button>
+            )}
 
             <div className="flex h-9 items-center bg-[#f6f9fc] dark:bg-[#141516] p-0.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a]">
               <button
@@ -354,7 +439,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                 className={`p-1.5 rounded-md transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
                   viewMode === "grid"
                     ? "bg-white dark:bg-[#0f1011] text-[#533afd] dark:text-indigo-300 shadow-sm font-bold"
-                    : "text-[#64748d] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
+                    : "text-[#475569] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
                 }`}
               >
                 <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
@@ -368,7 +453,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                 className={`p-1.5 rounded-md transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
                   viewMode === "table"
                     ? "bg-white dark:bg-[#0f1011] text-[#533afd] dark:text-indigo-300 shadow-sm font-bold"
-                    : "text-[#64748d] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
+                    : "text-[#475569] hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
                 }`}
               >
                 <List className="w-3.5 h-3.5" aria-hidden="true" />
@@ -393,67 +478,24 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
             className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
               yearFilter === "ALL"
                 ? "bg-[#0d253d] dark:bg-[#f7f8f8] text-white dark:text-[#0d253d] shadow-sm"
-                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
+                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#475569] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
             }`}
           >
             All ({sectionList.length})
           </button>
-          {yearCounts.y1 > 0 && (
-            <button
-              type="button"
-              aria-pressed={yearFilter === "1"}
-              onClick={() => { setYearFilter("1"); setCurrentPage(1); }}
-              className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
-                yearFilter === "1"
-                  ? "bg-[#533afd] text-white shadow-sm"
-                  : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
-              }`}
-            >
-              Year I ({yearCounts.y1})
-            </button>
-          )}
-          <button
+          {yearCounts.years.map(([year, count]) => <button
+            key={year}
             type="button"
-            aria-pressed={yearFilter === "2"}
-            onClick={() => { setYearFilter("2"); setCurrentPage(1); }}
-            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
-              yearFilter === "2"
-                ? "bg-[#533afd] text-white shadow-sm"
-                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
-            }`}
-          >
-            Year II ({yearCounts.y2})
-          </button>
-          <button
-            type="button"
-            aria-pressed={yearFilter === "3"}
-            onClick={() => { setYearFilter("3"); setCurrentPage(1); }}
-            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
-              yearFilter === "3"
-                ? "bg-[#533afd] text-white shadow-sm"
-                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
-            }`}
-          >
-            Year III ({yearCounts.y3})
-          </button>
-          <button
-            type="button"
-            aria-pressed={yearFilter === "4"}
-            onClick={() => { setYearFilter("4"); setCurrentPage(1); }}
-            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
-              yearFilter === "4"
-                ? "bg-[#533afd] text-white shadow-sm"
-                : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
-            }`}
-          >
-            Year IV ({yearCounts.y4})
-          </button>
+            aria-pressed={yearFilter === String(year)}
+            onClick={() => { setYearFilter(String(year)); setCurrentPage(1); }}
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${yearFilter === String(year) ? "bg-[#533afd] text-white shadow-sm" : "bg-[#f6f9fc] dark:bg-[#141516] text-[#475569] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"}`}
+          >Year {year} ({count})</button>)}
           {yearCounts.unknown > 0 && <button
             type="button"
             aria-pressed={yearFilter === "UNKNOWN"}
             onClick={() => { setYearFilter("UNKNOWN"); setCurrentPage(1); }}
-            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${yearFilter === "UNKNOWN" ? "bg-[#0d253d] text-white dark:bg-[#f7f8f8] dark:text-[#0d253d] shadow-sm" : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"}`}
-          >Not classified ({yearCounts.unknown})</button>}
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors motion-reduce:transition-none shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${yearFilter === "UNKNOWN" ? "bg-[#0d253d] text-white dark:bg-[#f7f8f8] dark:text-[#0d253d] shadow-sm" : "bg-[#f6f9fc] dark:bg-[#141516] text-[#475569] dark:text-[#8a8f98] border border-[#e3e8ee] dark:border-[#23252a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"}`}
+          >Year level missing ({yearCounts.unknown})</button>}
         </div>
       </div>
 
@@ -462,21 +504,20 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
           {paginatedSections.map((sec) => {
             const yearInt = getYearNum(sec);
-
-            // Extract program code from section name e.g. "II AIML-A" -> "AIML"
-            const programCode = (() => {
-              const withoutYear = (sec.name || '').replace(/^(IV|I{1,3}V?)\s+/i, '').trim();
-              return withoutYear.split(/[-\s]/)[0] || (sec.branch || 'ACSE');
-            })();
+            const branchLabel = (sec.branch_code || sec.branch || sec.branch_name || '').trim();
 
             // Year color theme
             const yearColors: Record<number, string> = {
-              1: 'bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
-              2: 'bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800',
-              3: 'bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800',
-              4: 'bg-purple-50 dark:bg-purple-950 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800',
+              1: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
+              2: 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800',
+              3: 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800',
+              4: 'bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800',
+              5: 'bg-cyan-50 dark:bg-cyan-950/60 text-cyan-800 dark:text-cyan-300 border-cyan-200 dark:border-cyan-800',
+              6: 'bg-orange-50 dark:bg-orange-950/60 text-orange-800 dark:text-orange-300 border-orange-200 dark:border-orange-800',
             };
-            const yearColor = yearInt === null ? 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700' : yearColors[yearInt];
+            const yearColor = yearInt === null
+              ? 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+              : yearColors[yearInt] || 'bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800';
 
             return (
             <div
@@ -491,52 +532,38 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                   setSelectedSection(sec);
                 }
               }}
-              className="group bg-white dark:bg-[#0f1011] p-4 rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] hover:border-[#533afd]/60 dark:hover:border-indigo-400/60 hover:shadow-md transition-[border-color,box-shadow] duration-200 motion-reduce:transition-none cursor-pointer relative flex flex-col gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] focus-visible:ring-offset-2"
+              className="group bg-white dark:bg-[#0f1011] p-4 rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] hover:border-[#533afd]/60 dark:hover:border-indigo-400/60 hover:shadow-md transition-[border-color,box-shadow] duration-200 motion-reduce:transition-none cursor-pointer relative flex flex-col gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] focus-visible:ring-offset-2"
             >
               {/* Header Row: Name + Year Badge */}
-              <div className="flex items-start justify-between gap-1">
+              <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
-                  <span className="text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] group-hover:text-[#533afd] dark:group-hover:text-indigo-300 transition-colors motion-reduce:transition-none leading-tight block truncate">
+                  <span className="text-sm font-semibold text-[#0d253d] dark:text-[#f7f8f8] group-hover:text-[#533afd] dark:group-hover:text-indigo-300 transition-colors motion-reduce:transition-none leading-tight block truncate">
                     {sec.name}
                   </span>
-                  {sec.branch && (
-                    <span className="text-xs text-[#64748d] dark:text-[#8a8f98] font-medium block truncate mt-0.5">
-                      {sec.branch}
-                    </span>
-                  )}
+                  <span className="text-[11px] text-[#475569] dark:text-[#8a8f98] font-medium block truncate mt-0.5">
+                    {branchLabel || (sec.is_active === true ? "Active cohort" : sec.is_active === false ? "Inactive cohort" : "Cohort")}
+                  </span>
                 </div>
-                <span className={`px-2 py-0.5 text-xs font-bold rounded-full border shrink-0 ${yearColor}`}>
-                  {yearInt === null ? 'Year not recorded' : `Year ${yearInt}`}
+                <span className={`px-2 py-0.5 text-[11px] font-semibold rounded-full border shrink-0 whitespace-nowrap ${yearColor}`}>
+                  {yearInt === null ? 'Year n/a' : `Year ${yearInt}`}
                 </span>
               </div>
 
-              {/* Program + Status Row */}
-              <div className="flex items-center justify-between">
-                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 font-mono">
-                  {programCode}
+              {/* Compact Metrics */}
+              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+                <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] text-[#0d253d] dark:text-[#f7f8f8] tabular-nums whitespace-nowrap">
+                  <Users className="w-3 h-3 text-[#475569] dark:text-[#8a8f98]" aria-hidden="true" />
+                  {sec.strength == null ? '—' : `${sec.strength} students`}
                 </span>
-                <span className={`inline-flex items-center gap-1 text-xs font-semibold ${sec.is_active ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-400'}`}>
-                  <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full inline-block ${sec.is_active ? 'bg-emerald-600' : 'bg-slate-400'}`} />
-                  {sec.is_active === true ? "Active" : sec.is_active === false ? "Inactive" : "Status not recorded"}
+                <span className="text-[#0d253d] dark:text-[#f7f8f8] tabular-nums whitespace-nowrap">
+                  {sec.scheduled_slots == null ? '—' : `${sec.scheduled_slots} slots`}
                 </span>
-              </div>
-
-              {/* Persisted schedule load; academic targets are not inferred from year labels. */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs font-semibold">
-                  <span className="text-slate-500 dark:text-slate-400">Scheduled slots</span>
-                  <span className="text-slate-800 dark:text-slate-200 font-bold">{sec.scheduled_slots == null ? 'Not recorded' : `${sec.scheduled_slots} in selected version`}</span>
-                </div>
-                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                  <span>Enrolled Students</span>
-                  <span className="font-bold text-slate-700 dark:text-slate-300">{sec.strength ?? 'Not recorded'}</span>
-                </div>
               </div>
 
               {/* Footer */}
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-amber-700 dark:text-amber-400 font-bold group-hover:translate-x-0.5 transition-transform">
-                <span>View Timetable</span>
-                <span>→</span>
+              <div className="pt-2.5 border-t border-[#e3e8ee] dark:border-[#23252a] flex items-center justify-between text-xs text-[#533afd] dark:text-indigo-300 font-semibold group-hover:translate-x-0.5 transition-transform motion-reduce:transition-none">
+                <span>View timetable</span>
+                <span aria-hidden="true">→</span>
               </div>
             </div>
             );
@@ -546,12 +573,14 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
         <div className="bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-2xl shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-[#f6f9fc] dark:bg-[#141516] border-b border-[#e3e8ee] dark:border-[#23252a] text-[#64748d] dark:text-[#8a8f98] uppercase text-xs font-bold tracking-wider">
+              <thead className="bg-[#f6f9fc] dark:bg-[#141516] border-b border-[#e3e8ee] dark:border-[#23252a] text-[#475569] dark:text-[#8a8f98] uppercase text-xs font-bold tracking-wider">
                 <tr>
-                  <th className="py-3.5 px-4">Section Name</th>
-                  <th className="py-3.5 px-4">Year Level</th>
-                  <th className="py-3.5 px-4">Cohort Strength</th>
-                  <th className="py-3.5 px-4 text-right">Actions</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Section</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Year Level</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Students</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Scheduled</th>
+                  <th className="py-3 px-4 whitespace-nowrap">Status</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-200 font-medium">
@@ -571,26 +600,52 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                     }}
                     className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-500"
                   >
-                    <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
-                      <span className="bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 px-2.5 py-1 rounded-lg border border-amber-200 dark:border-amber-800 font-bold">
+                    <td className="py-3 px-4 align-middle whitespace-nowrap">
+                      <span className="inline-flex bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 px-2.5 py-0.5 rounded-md border border-amber-200 dark:border-amber-800 font-semibold whitespace-nowrap">
                         {sec.name}
                       </span>
                     </td>
-                    <td className="py-3.5 px-4 font-semibold">
-                      {yearInt === null ? 'Year not recorded' : `Year ${yearInt}`}{sec.branch ? ` · ${sec.branch}` : ''}
+                    <td className="py-3 px-4 align-middle font-medium whitespace-nowrap text-[#0d253d] dark:text-[#f7f8f8]">
+                      {yearInt === null ? '—' : `Year ${yearInt}`}{sec.branch ? ` · ${sec.branch}` : ''}
                     </td>
-                    <td className="py-3.5 px-4 font-bold">
-                      <div className="flex items-center gap-1.5">
-                        <Users className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                        <span>{sec.strength ?? 'Not recorded'} Students</span>
+                    <td className="py-3 px-4 align-middle font-semibold whitespace-nowrap tabular-nums">
+                      <div className="inline-flex items-center gap-1.5">
+                        <Users className="w-3.5 h-3.5 text-[#475569] dark:text-[#8a8f98]" aria-hidden="true" />
+                        <span>{sec.strength == null ? '—' : `${sec.strength} students`}</span>
                       </div>
+                    </td>
+                    <td className="py-3 px-4 align-middle whitespace-nowrap tabular-nums font-medium text-[#0d253d] dark:text-[#f7f8f8]">
+                      {sec.scheduled_slots == null ? '—' : `${sec.scheduled_slots} slots`}
+                    </td>
+                    <td className="py-3 px-4 align-middle whitespace-nowrap">
+                      {sec.is_active === true ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+                          <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-emerald-600" /> Active
+                        </span>
+                      ) : sec.is_active === false ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#475569] dark:text-[#8a8f98]">
+                          <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-slate-400" /> Inactive
+                        </span>
+                      ) : (
+                        <span className="text-[#475569] dark:text-[#8a8f98]">—</span>
+                      )}
                     </td>
                     <td className="py-3.5 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+                        {sec.id != null && (
+                          <Link
+                            href={`/configure?tab=assignments&section_id=${sec.id}`}
+                            className="p-2 text-[#475569] dark:text-[#8a8f98] hover:text-[#533afd] dark:hover:text-indigo-300 hover:bg-[#f6f9fc] dark:hover:bg-[#18191a] rounded-lg transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+                            aria-label={`Manage assignments for section ${sec.name}`}
+                            title="Manage Assignments"
+                          >
+                            <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+                          </Link>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleOpenEditModal(sec)}
-                          className="p-2 text-[#64748d] dark:text-[#8a8f98] hover:text-[#533afd] dark:hover:text-indigo-300 hover:bg-[#f6f9fc] dark:hover:bg-[#18191a] rounded-lg transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+                          className="p-2 text-[#475569] dark:text-[#8a8f98] hover:text-[#533afd] dark:hover:text-indigo-300 hover:bg-[#f6f9fc] dark:hover:bg-[#18191a] rounded-lg transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                           aria-label={`Edit section ${sec.name}`}
                           title="Edit Section"
                         >
@@ -600,7 +655,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                           <button
                             type="button"
                             onClick={() => void handleDeleteTableSection(sec)}
-                            className="p-2 text-[#64748d] dark:text-[#8a8f98] hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+                            className="p-2 text-[#475569] dark:text-[#8a8f98] hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
                             aria-label={`Delete section ${sec.name}`}
                             title="Delete Section"
                           >
@@ -619,12 +674,24 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
       )}
 
       {/* Pagination Controls */}
-      {totalPages > 1 && (
+      {filteredSections.length > 0 && (
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-white dark:bg-[#0f1011] p-4 rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] shadow-sm text-xs font-medium">
-          <span className="text-[#64748d] dark:text-[#8a8f98] tabular-nums">
-            Showing <strong>{(currentPage - 1) * itemsPerPage + 1}</strong> to <strong>{Math.min(currentPage * itemsPerPage, filteredSections.length)}</strong> of <strong>{filteredSections.length}</strong> active section cohorts
-          </span>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-[#475569] dark:text-[#8a8f98] tabular-nums">
+              Showing <strong>{(currentPage - 1) * itemsPerPage + 1}</strong> to <strong>{Math.min(currentPage * itemsPerPage, filteredSections.length)}</strong> of <strong>{filteredSections.length}</strong> section cohorts
+            </span>
+            <select
+              aria-label="Sections per page"
+              value={itemsPerPage}
+              onChange={(e) => setItemsPerPage(Number(e.target.value))}
+              className="h-8 px-2 rounded-lg bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] cursor-pointer"
+            >
+              <option value={12}>12 / page</option>
+              <option value={24}>24 / page</option>
+              <option value={50}>50 / page</option>
+            </select>
+          </div>
+          {totalPages > 1 && <div className="flex items-center gap-1.5">
             <button
               type="button"
               disabled={currentPage === 1}
@@ -642,7 +709,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                   return (
                     <React.Fragment key={page}>
                       {prev && page - prev > 1 && (
-                        <span className="px-1 text-[#64748d] dark:text-[#8a8f98]">…</span>
+                        <span className="px-1 text-[#475569] dark:text-[#8a8f98]">…</span>
                       )}
                       <button
                         type="button"
@@ -650,7 +717,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
                         className={`w-8 h-8 rounded-xl font-bold text-xs tabular-nums transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] ${
                           currentPage === page
                             ? "bg-[#533afd] text-white shadow-sm"
-                            : "bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
+                            : "bg-[#f6f9fc] dark:bg-[#141516] text-[#475569] dark:text-[#8a8f98] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]"
                         }`}
                       >
                         {page}
@@ -668,7 +735,7 @@ export const SectionMasterProfile: React.FC<SectionMasterProfileProps> = ({
             >
               <span>Next</span> →
             </button>
-          </div>
+          </div>}
         </div>
       )}
 

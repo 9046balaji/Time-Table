@@ -17,7 +17,7 @@
 .ca-table th:first-child { width: 28%; }
 .ca-table th:nth-child(2) { width: 17%; }
 .ca-table th:nth-child(3) { width: 30%; }
-.ca-table :is(th,td) { padding-inline: 1rem; }
+.ca-table :is(th,td) { padding: .625rem .875rem; }
 .ca-course-code { color: var(--color-text-muted); font-size: .75rem; font-weight: 600; margin-bottom: .25rem; }
 .ca-demand { display: flex; gap: .5rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ca-demand span { color: var(--color-text-muted); font-size: .8125rem; }
@@ -27,8 +27,8 @@
 .ca-team span { display: inline-block; min-width: 1.25rem; color: var(--color-text-muted); font-size: .75rem; }
 .ca-team small { color: var(--color-text-muted); font-size: .75rem; }
 .ca-needs-links { background: var(--slot-library); }
-.ca-workload, .ca-template { margin-top: 1rem; }
-.ca-workload > summary, .ca-template > summary { display: flex; align-items: center; gap: .75rem; min-height: 60px; padding: 1rem 1.25rem; font-size: .875rem; font-weight: 550; cursor: pointer; list-style: none; }
+.ca-workload, .ca-template { margin-top: .75rem; }
+.ca-workload > summary, .ca-template > summary { display: flex; align-items: center; gap: .75rem; min-height: 46px; padding: .625rem 1rem; font-size: .8125rem; font-weight: 600; cursor: pointer; list-style: none; }
 .ca-workload > summary::-webkit-details-marker, .ca-template > summary::-webkit-details-marker { display: none; }
 .ca-workload > summary > svg:last-child, .ca-template > summary > svg { margin-left: auto; flex-shrink: 0; }
 .ca-workload[open] > summary > svg:last-child, .ca-template[open] > summary > svg { transform: rotate(180deg); }
@@ -89,7 +89,7 @@
   .ca-table td:nth-child(3) { grid-column: 1; grid-row: 3; padding-top: .5rem; padding-bottom: .5rem; }
   .ca-table td:nth-child(4) { grid-column: 2; grid-row: 2; align-self: center; padding-top: .375rem; }
   .ca-table td:last-child { grid-column: 2; grid-row: 3; align-self: end; padding-top: .375rem; }
-  .ca-table :is(th,td) { padding-inline: 1rem; }
+  .ca-table :is(th,td) { padding: .625rem .875rem; }
   .ca-course-filter { max-width: none; }
   .ca-workload > summary { flex-wrap: wrap; gap: .5rem; padding: 1rem; }
   .ca-workload > summary .it-badge { order: 3; margin-left: 1.5rem; }

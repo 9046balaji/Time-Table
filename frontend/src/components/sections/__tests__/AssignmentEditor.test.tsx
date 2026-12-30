@@ -86,4 +86,43 @@ describe('AssignmentEditor reference selectors', () => {
     expect(tutorialSelect).toHaveValue('163');
     expect(screen.getByText('No weekly demand is recorded. The existing instructor link remains editable so it can be cleared.')).toBeInTheDocument();
   });
+
+  it('renders practical consecutive period options up to the configured programme limit', () => {
+    const draft: AssignmentEditorDraft = {
+      lecture_slots_needed: 0,
+      tutorial_slots_needed: 0,
+      lab_slots_needed: 6,
+      lecture_faculty_id: null,
+      tutorial_faculty_id: null,
+      lab_lead_faculty_id: null,
+      lab_co_faculty_ids: [],
+      lab_consecutive_override: 5,
+    };
+    const onChange = vi.fn();
+    render(
+      <AssignmentEditor
+        assignment={null}
+        selectedCourseId={1}
+        courses={[]}
+        faculty={faculty}
+        draft={draft}
+        sectionName="I STUDIO-A"
+        storedTotal={6}
+        maxLabConsecutive={6}
+        busy={false}
+        error={null}
+        onChange={onChange}
+        onCourseChange={vi.fn()}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+        onRemove={vi.fn()}
+      />,
+    );
+
+    const select = screen.getByLabelText('Consecutive lab periods for new course');
+    expect(select).toHaveValue('5');
+    expect(within(select).getByRole('option', { name: '6 periods' })).toBeInTheDocument();
+    expect(within(select).queryByRole('option', { name: '7 periods' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Approved programme limit: up to 6 consecutive periods/)).toBeInTheDocument();
+  });
 });

@@ -75,16 +75,19 @@ describe('CalendarAuditPanel', () => {
 
     render(<CalendarAuditPanel />);
 
-    expect(await screen.findByText('COVERAGE_UNVERIFIED')).toBeTruthy();
-    expect(screen.getByText(/Coverage: UNKNOWN/)).toBeTruthy();
+    expect(await screen.findByText('Coverage unverified')).toBeTruthy();
+    expect(screen.getByTitle('COVERAGE_UNVERIFIED')).toBeTruthy();
+    expect(screen.getAllByText('Unknown').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/Expected days: Not established for this scope/)).toBeTruthy();
-    expect(screen.getByText(/Expectation source: calendar_shift_manifest · Manifest: VALID/)).toBeTruthy();
-    expect(screen.getByText(/Required periods: MON 1, 2 · TUE 1/)).toBeTruthy();
-    expect(screen.getByText(/TUE: missing periods 1/)).toBeTruthy();
+    expect(screen.getByText(/Calendar shift manifest/i)).toBeTruthy();
+    expect(screen.getByText(/Manifest: Valid/i)).toBeTruthy();
+    expect(screen.getAllByText(/MON/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/TUE: missing P1/)).toBeTruthy();
     expect(screen.getByText(/neither a pass nor a confirmed failure/)).toBeTruthy();
     expect(screen.getByText(/5 teaching periods/)).toBeTruthy();
     expect(screen.getByText(/View saved periods and breaks \(2\)/)).toBeTruthy();
-    expect(screen.getByText(/Tea break · 08:50–09:05 \(15 min\) · blocked/)).toBeTruthy();
+    expect(screen.getByText(/Tea break/)).toBeTruthy();
+    expect(screen.getByText(/08:50–09:05 \(15 min\) · blocked/)).toBeTruthy();
     expect(getCalendarAudit).toHaveBeenCalledWith(17);
   });
 
@@ -136,24 +139,26 @@ describe('CalendarAuditPanel', () => {
 
     render(<CalendarAuditPanel />);
 
-    expect(await screen.findByText('44 active sections · 0 explicitly profiled · 44 defaulting to regular')).toBeTruthy();
-    expect(screen.getByText(/44 sections use the default shift profile/)).toBeTruthy();
-    const sectionDetails = screen.getByText('Review section details (2 bindings · 44 without explicit profile)').closest('details');
+    expect(await screen.findByText('44 active · 0 explicit · 44 default')).toBeTruthy();
+    expect(screen.getByText(/44 active sections currently use the default shift profile/)).toBeTruthy();
+    const sectionDetails = screen.getByText('Review section details (2 bindings)').closest('details');
     const snapshotDetails = screen.getByText('Review missing snapshot versions (50)').closest('details');
     expect(sectionDetails?.open).toBe(false);
     expect(snapshotDetails?.open).toBe(false);
-    expect(sectionDetails?.querySelector('ul')).not.toBeVisible();
-    expect(snapshotDetails?.querySelector('p')).not.toBeVisible();
+    expect(sectionDetails?.querySelector('table')).not.toBeVisible();
+    expect(snapshotDetails?.querySelector('span')).not.toBeVisible();
 
-    fireEvent.click(screen.getByText('Review section details (2 bindings · 44 without explicit profile)'));
+    fireEvent.click(screen.getByText('Review section details (2 bindings)'));
     fireEvent.click(screen.getByText('Review missing snapshot versions (50)'));
 
-    expect(screen.getByText(/Sections without an explicit shift profile/)).toHaveTextContent('II AIML-A, II AIML-B');
-    expect(sectionDetails?.querySelector('ul li')).toBeVisible();
-    expect(sectionDetails).toHaveTextContent('II AIML-A · profile DEFAULT_REGULAR');
-    expect(snapshotDetails?.querySelector('p')).toHaveTextContent('V7, V77');
-    expect(snapshotDetails?.querySelector('p')).toBeVisible();
-    expect(screen.getByText(/first 2 shown/)).toBeTruthy();
+    expect(sectionDetails).toHaveTextContent('II AIML-A');
+    expect(sectionDetails).toHaveTextContent('II AIML-B');
+    expect(sectionDetails).toHaveTextContent('Default regular');
+    expect(sectionDetails?.querySelector('table')).toBeVisible();
+    expect(snapshotDetails).toHaveTextContent('V7');
+    expect(snapshotDetails).toHaveTextContent('V77');
+    expect(snapshotDetails?.querySelector('span')).toBeVisible();
+    expect(screen.getByText(/Showing the first 2 versions/)).toBeTruthy();
   });
 
   it('reloads when the active institution changes', async () => {

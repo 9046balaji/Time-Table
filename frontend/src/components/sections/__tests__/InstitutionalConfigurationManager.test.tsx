@@ -23,6 +23,7 @@ import { InstitutionalConfigurationManager } from '../InstitutionalConfiguration
 describe('InstitutionalConfigurationManager', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     apiMocks.getDepartments.mockResolvedValue({ data: [{ id: 1, code: 'ACSE', name: 'Advanced Computer Science and Engineering', program_type: 'UG' }] });
     apiMocks.getBranches.mockResolvedValue({ data: [{ id: 2, dept_id: 1, code: 'AIML', name: 'Artificial Intelligence and Machine Learning' }] });
     apiMocks.getAcademicYears.mockResolvedValue({ data: [] });
@@ -106,9 +107,12 @@ describe('InstitutionalConfigurationManager', () => {
     fireEvent.click(screen.getByRole('button', { name: /Time slots/ }));
     await waitFor(() => expect(apiMocks.getCalendarShifts).toHaveBeenCalledWith(undefined));
     await waitFor(() => expect(apiMocks.getPeriodConfigs).toHaveBeenCalledWith('REGULAR', undefined));
+    fireEvent.click(screen.getByRole('button', { name: /Legacy slots/ }));
     expect(await screen.findByText('54 records')).toBeInTheDocument();
-    expect(screen.getByText('48 teaching periods')).toBeInTheDocument();
-    expect(screen.getByText(/MON · TEA BREAK · 09:55:00–10:10:00/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Filter records by day'), { target: { value: 'MON' } });
+    expect(screen.getByText(/MON · TEA BREAK · 09:55–10:10/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Weekly preview' }));
+    expect(await screen.findByText('48 teaching periods')).toBeInTheDocument();
   });
 
   it('starts new protected-lock creation with an unselected unique key', async () => {
@@ -150,6 +154,7 @@ describe('InstitutionalConfigurationManager', () => {
     render(<InstitutionalConfigurationManager facultyList={[]} roomList={[]} sectionList={[]} />);
     await screen.findByText(/ACSE · Advanced/);
     fireEvent.click(screen.getByRole('button', { name: /Time slots/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Legacy slots/ }));
     expect(await screen.findByText('54 records')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Add legacy slot' }));
 
@@ -169,9 +174,10 @@ describe('InstitutionalConfigurationManager', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Time slots/ }));
 
     expect(await screen.findByText(/Time slots: legacy slots unavailable/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add legacy slot' })).toBeDisabled();
     expect(await screen.findByText(/Calendar data could not be loaded: period configuration unavailable/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Save year and shift calendar/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: /Legacy slots/ }));
+    expect(screen.getByRole('button', { name: 'Add legacy slot' })).toBeDisabled();
     expect(apiMocks.generateTimeGridFromPreset).not.toHaveBeenCalled();
   });
 
@@ -228,27 +234,24 @@ describe('InstitutionalConfigurationManager', () => {
     expect(screen.getByText(/TENANTB · Tenant B Department/)).toBeInTheDocument();
   });
 
-  it('requires explicit confirmation before saving a calendar preset', async () => {
-    apiMocks.generateTimeGridFromPreset.mockResolvedValue({ data: { created_period_configs: 48 } });
+  it('removes the duplicate preset bar from the legacy slot modal and directs users to Calendar builder', async () => {
     render(<InstitutionalConfigurationManager facultyList={[]} roomList={[]} sectionList={[]} />);
     await screen.findByText(/ACSE · Advanced/);
     fireEvent.click(screen.getByRole('button', { name: /Time slots/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Legacy slots/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Add legacy slot' }));
-    fireEvent.click(screen.getByRole('button', { name: 'India 6×8 (MON–SAT)' }));
 
-    expect(await screen.findByRole('group', { name: 'Review calendar preset' })).toHaveTextContent('54 legacy time slots');
+    expect(screen.queryByTestId('timegrid-preset-bar')).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toHaveTextContent(/Calendar builder/);
     expect(apiMocks.generateTimeGridFromPreset).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Keep current grid' }));
-    expect(screen.queryByRole('group', { name: 'Review calendar preset' })).not.toBeInTheDocument();
+  });
 
-    fireEvent.click(screen.getByRole('button', { name: 'India 6×8 (MON–SAT)' }));
-    expect(screen.getByRole('group', { name: 'Review calendar preset' })).toHaveTextContent('Monday–Saturday, 8 teaching periods per day, REGULAR shift');
-    expect(screen.getByRole('group', { name: 'Review calendar preset' })).toHaveTextContent('If this grid omits a saved day or period, the API rejects the save and preserves the current rows');
-    expect(screen.getByRole('group', { name: 'Review calendar preset' })).toHaveTextContent('Legacy time slots are added only when none exist; existing legacy slots are left as-is.');
-    fireEvent.click(screen.getByRole('button', { name: 'Save preset' }));
-    await waitFor(() => expect(apiMocks.generateTimeGridFromPreset).toHaveBeenCalledWith({
-      academic_year_id: null, preset_key: 'INDIAN_AICTE_6X8', replace_existing_shift: true, sync_legacy_time_slots: true,
-    }));
+  it('hides redundant toolbar noise on small tables (<= 5 rows)', async () => {
+    render(<InstitutionalConfigurationManager facultyList={[]} roomList={[]} sectionList={[]} />);
+    await screen.findByText(/ACSE · Advanced/);
+
+    expect(screen.queryByRole('combobox', { name: 'Sort records' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Export CSV' })).not.toBeInTheDocument();
   });
 
   it('filters large reference selectors while retaining the selected option', async () => {

@@ -17,6 +17,7 @@ const issues = [
 describe('MasterDataReadiness', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    window.localStorage.clear();
     getMasterReadiness.mockResolvedValue({ data: { counts: { sections: 44, courses: 108, faculty: 163, venues: 45, assignments: 424 }, issues } });
   });
 
@@ -47,7 +48,7 @@ describe('MasterDataReadiness', () => {
     await screen.findByRole('combobox', { name: 'Filter by severity' });
     fireEvent.change(screen.getByRole('combobox', { name: 'Filter by severity' }), { target: { value: 'all' } });
     await screen.findByText('13 of 13 issues shown · 12 need attention in this view');
-    fireEvent.change(screen.getByRole('combobox', { name: 'Filter by category' }), { target: { value: 'Combined cohorts' } });
+    fireEvent.click(screen.getByRole('button', { name: /Combined cohorts/ }));
     expect(await screen.findByText('Cohort venue capacity needs review')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Review record' })).toHaveAttribute('href', '/configure?tab=institution');
     expect(screen.queryByText('Section 1 exceeds its weekly quota.')).not.toBeInTheDocument();
@@ -63,8 +64,9 @@ describe('MasterDataReadiness', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Filter by severity' }), { target: { value: 'all' } });
     await screen.findByText('13 of 13 issues shown · 12 need attention in this view');
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search readiness issues' }), { target: { value: '11' } });
-    expect(await screen.findByText(/Section 11 has an undersized anchor venue/)).toBeInTheDocument();
-    expect(screen.getByText('1 of 13 issues shown · 0 need attention in this view')).toBeInTheDocument();
+    expect(await screen.findByText('1 of 13 issues shown · 0 need attention in this view')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText(/Show findings and evidence/));
+    expect(screen.getByText(/Section 11 has an undersized anchor venue/)).toBeInTheDocument();
   });
 
   it('links combined-cohort findings to the specific institution record', async () => {
@@ -101,7 +103,7 @@ describe('MasterDataReadiness', () => {
     expect(screen.getByText('Cohort venue reference · #1')).toBeInTheDocument();
     expect(screen.getByText('Duplicate section name · #1')).toBeInTheDocument();
     expect(screen.getByText('Duplicate venue code · #1')).toBeInTheDocument();
-    expect(screen.getAllByRole('link', { name: 'Review record' })[0]).toHaveAttribute('href', '/configure?tab=institution&entity_type=combined_cohort&entity_id=1');
+    expect(screen.getAllByRole('link', { name: 'Review record' }).some((link) => link.getAttribute('href') === '/configure?tab=institution&entity_type=combined_cohort&entity_id=1')).toBe(true);
   });
 
   it('explains why orphan assignments have no editor link', async () => {
@@ -125,8 +127,9 @@ describe('MasterDataReadiness', () => {
     expect(screen.getByText(/Demand 41 · configured target 36 \(source approval needed\) · Course #207 · instructor missing/)).toBeInTheDocument();
     expect(screen.getByText('Source approval needed')).toBeInTheDocument();
     const findingsDisclosure = screen.getByLabelText('Show findings and evidence for II AIML-A');
-    expect(findingsDisclosure.closest('details')).not.toHaveAttribute('open');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     fireEvent.click(findingsDisclosure);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(screen.getByText(/II AIML-A requires 41 slots against a 36-slot weekly limit/)).toBeInTheDocument();
     expect(screen.getByText(/Course #207 has no valid lead instructor/)).toBeInTheDocument();
     expect(screen.getAllByRole('link', { name: 'Review assignments' })).toHaveLength(1);
@@ -177,5 +180,52 @@ describe('MasterDataReadiness', () => {
     expect(screen.queryByText('403')).not.toBeInTheDocument();
     expect(screen.queryByText('{}')).not.toBeInTheDocument();
     expect(screen.queryByText('Expected values')).not.toBeInTheDocument();
+  });
+
+  it('switches between list and card views and persists the selection', async () => {
+    render(<MasterDataReadiness />);
+    const cardBtn = await screen.findByRole('button', { name: 'Show readiness findings as cards' });
+    const listBtn = screen.getByRole('button', { name: 'Show readiness findings as a list' });
+    expect(listBtn).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(cardBtn);
+    expect(cardBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(window.localStorage.getItem('vfstr_configure_readiness_view')).toBe('grid');
+    expect(screen.getAllByRole('button', { name: 'View details' }).length).toBeGreaterThan(0);
+  });
+
+  it('resolves section names from sectionList, classifies issue groups accurately, filters by year, and sorts A-Z', async () => {
+    getMasterReadiness.mockResolvedValueOnce({
+      data: {
+        counts: {},
+        issues: [
+          { code: 'CATALOG_ASSIGNMENT_DEMAND_MISMATCH', message: 'Demand differs for course 22LB001.', tab: 'assignments', entity_id: 51, severity: 'warning', target: { tab: 'assignments', section_id: 682, course_id: 206 } },
+          { code: 'CATALOG_ASSIGNMENT_DEMAND_MISMATCH', message: 'Demand differs for course 22AM201.', tab: 'assignments', entity_id: 52, severity: 'warning', target: { tab: 'assignments', section_id: 681, course_id: 130 } },
+          { code: 'POTENTIAL_FACULTY_CAP_EXCEEDED', message: 'Dr. Ada Lovelace has 20 mapped curriculum periods versus 16 effective configured hours.', tab: 'faculty', entity_id: 441, severity: 'warning', target: { tab: 'faculty', entity_id: 441 } },
+          { code: 'MISSING_INSTRUCTOR', message: 'IV AIML-A, course #300: lecture demand has no valid lead instructor.', tab: 'assignments', entity_id: 53, severity: 'error', target: { tab: 'assignments', section_id: 701, course_id: 300 } },
+        ],
+      },
+    });
+    const sections = [
+      { id: 681, name: 'II AIML-A', label: 'A', branch_id: 1, year_level: 2, strength: 60, academic_year_id: 1, is_active: true },
+      { id: 682, name: 'II AIML-B', label: 'B', branch_id: 1, year_level: 2, strength: 60, academic_year_id: 1, is_active: true },
+      { id: 701, name: 'IV AIML-A', label: 'A', branch_id: 1, year_level: 4, strength: 60, academic_year_id: 1, is_active: true },
+    ];
+    render(<MasterDataReadiness sectionList={sections} />);
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Filter by severity' }), { target: { value: 'all' } });
+    // Real section names + faculty name instead of raw IDs
+    const recordsRegion = await screen.findByLabelText('Readiness review records');
+    const getRecordTitles = () => Array.from(recordsRegion.querySelectorAll('button[aria-label^="Show findings and evidence for "]'))
+      .map((el) => el.getAttribute('aria-label')?.replace('Show findings and evidence for ', ''));
+    expect(getRecordTitles()).toEqual(['Dr. Ada Lovelace', 'II AIML-A', 'II AIML-B', 'IV AIML-A']);
+    expect(recordsRegion.textContent).not.toContain('Section 681');
+    expect(recordsRegion.textContent).not.toContain('Section 682');
+    // Year filter works
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter by year level' }), { target: { value: '4' } });
+    expect(getRecordTitles()).toEqual(['IV AIML-A']);
+    // Section filter works and duplicate category dropdown is gone
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter by year level' }), { target: { value: 'all' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter by section' }), { target: { value: '682' } });
+    expect(getRecordTitles()).toEqual(['II AIML-B']);
+    expect(screen.queryByRole('combobox', { name: 'Filter by category' })).not.toBeInTheDocument();
   });
 });

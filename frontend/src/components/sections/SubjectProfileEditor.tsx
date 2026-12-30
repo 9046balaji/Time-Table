@@ -23,6 +23,7 @@ export function SubjectProfileEditor({ subjectList }: { subjectList: Subject[] }
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [subjectSearch, setSubjectSearch] = useState('');
 
   useUnsavedMasterChanges(dirty);
 
@@ -51,6 +52,12 @@ export function SubjectProfileEditor({ subjectList }: { subjectList: Subject[] }
   }, [subjectId, profiles]);
 
   const selectedSubject = useMemo(() => subjectList.find((subject) => subject.id === Number(subjectId)), [subjectId, subjectList]);
+  const filteredSubjects = useMemo(() => {
+    const q = subjectSearch.trim().toLowerCase();
+    if (!q) return subjectList;
+    const matches = subjectList.filter((s) => `${s.code} ${s.full_name}`.toLowerCase().includes(q));
+    return selectedSubject && !matches.some((s) => s.id === selectedSubject.id) ? [selectedSubject, ...matches] : matches;
+  }, [subjectList, subjectSearch, selectedSubject]);
 
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -77,20 +84,28 @@ export function SubjectProfileEditor({ subjectList }: { subjectList: Subject[] }
 
   return (
     <section className="space-y-3" aria-label="Subject delivery profiles">
-      <p className="it-note">Set delivery requirements used by timetable generation, including equipment needs and whether a laboratory subject must be split into batches.</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="it-note m-0">Set delivery requirements used by timetable generation, including equipment needs and whether a laboratory subject must be split into batches.</p>
+        {profilesReady && <span className="it-badge tabular-nums">{profiles.length} configured</span>}
+      </div>
       {error && <div role="alert" className="it-notice it-notice-error">{error}</div>}
       {notice && <div role="status" className="it-notice it-notice-success">{notice}</div>}
       {loading && !profilesReady && <p role="status" className="it-empty">Loading subject delivery profiles…</p>}
       {!loading && !profilesReady && error && <button type="button" className="it-button" onClick={() => void refresh()}>Retry loading profiles</button>}
       {subjectList.length === 0 ? <p className="it-note">Add subjects before configuring delivery profiles.</p> : profilesReady && (
         <form onSubmit={save} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <label className="it-field">Subject
-            <select disabled={busy || loading} value={subjectId} onChange={(event) => {
+          {subjectList.length > 8 && (
+            <label className="it-field sm:col-span-2 max-w-sm">Search subjects
+              <input type="search" aria-label="Search subject profile" placeholder="Filter code or course name…" value={subjectSearch} onChange={(e) => setSubjectSearch(e.target.value)} />
+            </label>
+          )}
+          <label className="it-field">Subject ({filteredSubjects.length} of {subjectList.length})
+            <select aria-label="Subject" disabled={busy || loading} value={subjectId} onChange={(event) => {
               if (!confirmDiscardMasterChanges()) return;
               setDirty(false);
               setSubjectId(Number(event.target.value));
             }}>
-              {subjectList.map((subject) => <option key={subject.id} value={subject.id}>{subject.code} · {subject.full_name}</option>)}
+              {filteredSubjects.map((subject) => <option key={subject.id} value={subject.id}>{subject.code} · {subject.full_name}</option>)}
             </select>
           </label>
           <label className="it-field">Delivery modality

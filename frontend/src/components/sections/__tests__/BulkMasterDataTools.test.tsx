@@ -14,6 +14,7 @@ import { BulkMasterDataTools } from '../BulkMasterDataTools';
 describe('BulkMasterDataTools', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     previewCSV.mockResolvedValue({ data: { entity_type: 'faculty', valid_count: 1, total_rows: 1, accepted_rows: [2], errors: [], can_commit: true } });
     importCSVData.mockResolvedValue({ data: { success: true, imported_count: 1, valid_count: 1, total_rows: 1, errors: [], message: 'Successfully imported 1 faculty record.' } });
   });

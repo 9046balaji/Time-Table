@@ -30,25 +30,31 @@ export function InstitutionCalendarPreview({
   slots,
   locks,
   periodConfigs = [],
+  defaultOpen = false,
 }: {
   slots: ConfiguredTimeSlot[];
   locks: InstitutionalSlotLockMaster[];
   periodConfigs?: PeriodConfigSlot[];
+  defaultOpen?: boolean;
 }) {
   const [year, setYear] = useState('');
   const [selectedShift, setSelectedShift] = useState<string>('ALL');
 
   const availableShifts = useMemo(() => {
     const set = new Set<string>();
-    periodConfigs.forEach((p) => set.add(p.shift_id || 'REGULAR'));
+    periodConfigs.forEach((p) => {
+      const code = String(p.shift_id || '').trim().toUpperCase();
+      if (code) set.add(code);
+    });
     return Array.from(set);
   }, [periodConfigs]);
 
   const activeSlots: CalendarLikeSlot[] = useMemo(() => {
     if (periodConfigs.length > 0) {
-      const targetShift = selectedShift === 'ALL' ? availableShifts[0] || 'REGULAR' : selectedShift;
+      const targetShift = selectedShift === 'ALL' ? (availableShifts[0] || '') : selectedShift;
+      if (!targetShift) return [];
       return periodConfigs
-        .filter((p) => p.shift_id === targetShift)
+        .filter((p) => String(p.shift_id || '').trim().toUpperCase() === targetShift)
         .map((p) => ({
           ...p,
           period: p.period > 0 ? p.period : null,
@@ -134,7 +140,7 @@ export function InstitutionCalendarPreview({
   const isScopedCalendar = periodConfigs.length > 0;
 
   return (
-    <details className="it-panel it-calendar">
+    <details className="it-panel it-calendar" open={defaultOpen || undefined}>
       <summary>
         <CalendarDays size={18} aria-hidden="true" />
         <span>{isScopedCalendar ? 'Saved shift calendar preview' : 'Institution-wide calendar preview'}</span>

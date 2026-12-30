@@ -44,7 +44,7 @@ describe('Master data cards', () => {
     const card = screen.getByRole('button', { name: 'View timetable details for section II AIML-A' });
     card.focus();
     fireEvent.keyDown(card, { key: ' ' });
-    const dialog = await screen.findByRole('dialog', { name: 'II AIML-A Master Dossier' });
+    const dialog = await screen.findByRole('dialog', { name: 'II AIML-A' });
     expect(dialog).toHaveClass('motion-reduce:animate-none');
     expect(dialog.parentElement).toHaveClass('motion-reduce:animate-none');
     const activeTab = screen.getByRole('tab', { name: /Timetable/ });
@@ -62,7 +62,7 @@ describe('Master data cards', () => {
 
   it('opens a section dossier when reached from a readiness target link', async () => {
     render(<SectionMasterProfile sectionList={[{ id: 7, name: 'II AIML-A', year_level: 2, strength: 60, is_active: true }]} initialSectionId={7} />);
-    expect(await screen.findByRole('dialog', { name: 'II AIML-A Master Dossier' })).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: 'II AIML-A' })).toBeInTheDocument();
     await waitFor(() => expect(getSectionTimetable).toHaveBeenCalledWith('7', undefined));
   });
 
@@ -71,10 +71,26 @@ describe('Master data cards', () => {
       id: 7, name: 'II AIML-A', branch: 'AIML', year_level: 2, strength: 60, is_active: true,
     }]} initialSectionId={7} />);
 
-    const dialog = await screen.findByRole('dialog', { name: 'II AIML-A Master Dossier' });
+    const dialog = await screen.findByRole('dialog', { name: 'II AIML-A' });
     expect(dialog).toHaveTextContent('AIML');
     expect(dialog).not.toHaveTextContent('B.Tech ACSE Cohort');
     expect(dialog).not.toHaveTextContent('ACSE Department');
+  });
+
+  it('shows only persisted branch identity in the section card', () => {
+    render(<SectionMasterProfile sectionList={[{
+      id: 98,
+      name: 'Cohort North',
+      branch_code: 'BIO-X',
+      branch_name: 'Biology Systems',
+      year_level: 8,
+      strength: 42,
+      is_active: true,
+    }]} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show sections as cards' }));
+    expect(screen.getByRole('button', { name: 'View timetable details for section Cohort North' })).toHaveTextContent('BIO-X');
+    expect(screen.queryByText('ACSE')).not.toBeInTheDocument();
   });
 
   it('does not keep the previous section timetable visible while the next one loads', async () => {
@@ -91,7 +107,7 @@ describe('Master data cards', () => {
     await screen.findByRole('button', { name: /First section course/ });
     fireEvent.click(screen.getByRole('button', { name: 'Next section' }));
 
-    const dialog = await screen.findByRole('dialog', { name: 'II DS-A Master Dossier' });
+    const dialog = await screen.findByRole('dialog', { name: 'II DS-A' });
     expect(screen.getByRole('status')).toHaveTextContent('Loading timetable');
     expect(screen.queryByRole('button', { name: /First section course/ })).not.toBeInTheDocument();
 
@@ -167,19 +183,20 @@ describe('Master data cards', () => {
   it('keeps sections with unknown year data out of academic year buckets', () => {
     render(<SectionMasterProfile sectionList={[{ id: 17, name: 'AIML Cohort X', strength: 0, is_active: true }]} />);
     expect(screen.getByRole('button', { name: 'All (1)' })).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(screen.getByRole('button', { name: 'Not classified (1)' }));
-    expect(screen.getByText('Year not recorded')).toBeInTheDocument();
-    expect(screen.getByText('0 Students')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Year level missing (1)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show sections as cards' }));
+    expect(screen.getByRole('button', { name: 'View timetable details for section AIML Cohort X' })).toHaveTextContent('Year n/a');
+    expect(screen.getByText('0 students')).toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: 'Policy status' })).not.toBeInTheDocument();
   });
 
   it('shows recorded zero strength and missing year honestly in the section dossier', async () => {
     render(<SectionMasterProfile sectionList={[{ id: 18, name: 'AIML Cohort X', strength: 0, is_active: true }]} initialSectionId={18} />);
-    const dialog = await screen.findByRole('dialog', { name: 'AIML Cohort X Master Dossier' });
-    expect(dialog).toHaveTextContent('0 Enrolled Students');
+    const dialog = await screen.findByRole('dialog', { name: 'AIML Cohort X' });
+    expect(dialog).toHaveTextContent('0 students');
     expect(dialog).toHaveTextContent('0 Students');
-    expect(dialog).toHaveTextContent('Year not recorded');
-    expect(dialog).not.toHaveTextContent('66 Enrolled Students');
+    expect(dialog).toHaveTextContent('Year CohortNot recorded');
+    expect(dialog).not.toHaveTextContent(/66 students/i);
     expect(dialog).not.toHaveTextContent('Year 2');
   });
 });

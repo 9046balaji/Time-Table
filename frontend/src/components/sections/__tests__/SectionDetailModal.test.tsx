@@ -82,7 +82,7 @@ describe('SectionDetailModal effective calendar and policy claims', () => {
     ] });
 
     expect(screen.getByText('Section overlap check')).toBeInTheDocument();
-    expect(screen.getByText('1 overlapping cells')).toBeInTheDocument();
+    expect(screen.getByText('1 overlap(s)')).toBeInTheDocument();
     expect(screen.getByText('1 / 3 available periods')).toBeInTheDocument();
     expect(screen.getByText('Local section check; not a full solver validation.')).toBeInTheDocument();
     expect(screen.queryByText(/Solver HC-03 Status|Zero Clashes/)).not.toBeInTheDocument();
