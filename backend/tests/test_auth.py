@@ -67,10 +67,12 @@ async def test_postgres_auth_uses_resolver_for_parent_active_check_while_sqlite_
     postgres = FakeSession("postgresql")
     authenticated = await authenticate_membership(postgres, account["email"], TEST_PASSWORD)
     assert authenticated == {
+        "id": 17,
         "sub": account["email"],
         "role": "ADMIN",
-        "dept_id": 1,
+        "dept_id": None,
         "institution_id": account["institution_id"],
+        "must_change_password": False,
     }
     assert len(postgres.statements) == 1
     assert "resolve_login_user" in postgres.statements[0]
@@ -506,3 +508,50 @@ async def test_membership_auth_never_uses_bootstrap_as_tenant_one(monkeypatch):
     )
 
     assert await security.authenticate_membership(None, bootstrap.email, TEST_PASSWORD) is None
+
+
+@pytest.mark.asyncio
+async def test_session_revocation_boundary_before_equal_and_after(auth_database, monkeypatch):
+    """Verify issued_at_ms <= revoked_at rejects tokens before and AT the exact revocation millisecond, allowing only strictly after."""
+    from datetime import datetime, timedelta, timezone
+    from app.core import auth as auth_mod
+
+    revoked_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    _, user_key = auth_mod._revocation_keys("", "coordinator@vfstr.test", 1)
+
+    class _BoundaryRedis:
+        async def get(self, key: str):
+            return str(revoked_ms) if key == user_key else None
+
+    monkeypatch.setattr(auth_mod, "_redis_client_or_unavailable", lambda: _BoundaryRedis())
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        login = await client.post(
+            "/api/v1/auth/login",
+            json={"username": "coordinator@vfstr.test", "password": TEST_PASSWORD},
+        )
+        assert login.status_code == 200
+        claims = auth_mod.decode_access_token(login.json()["access_token"])
+        role = claims["role"]
+        inst_id = int(claims["institution_id"])
+
+        base_dt = datetime.fromtimestamp(revoked_ms / 1000.0, tz=timezone.utc)
+        tok_before = create_access_token(
+            {"sub": "coordinator@vfstr.test", "role": role, "institution_id": inst_id},
+            issued_at=base_dt - timedelta(milliseconds=1),
+        )
+        tok_equal = create_access_token(
+            {"sub": "coordinator@vfstr.test", "role": role, "institution_id": inst_id},
+            issued_at=base_dt,
+        )
+        tok_after = create_access_token(
+            {"sub": "coordinator@vfstr.test", "role": role, "institution_id": inst_id},
+            issued_at=base_dt + timedelta(milliseconds=1),
+        )
+
+        r_before = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {tok_before}"})
+        assert r_before.status_code == 401 and "revoked" in r_before.json()["detail"].lower()
+        r_equal = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {tok_equal}"})
+        assert r_equal.status_code == 401 and "revoked" in r_equal.json()["detail"].lower()
+        r_after = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {tok_after}"})
+        assert r_after.status_code == 200

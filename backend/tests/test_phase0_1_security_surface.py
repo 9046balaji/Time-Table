@@ -77,3 +77,15 @@ def test_production_compose_requires_redis_and_jwt_secrets():
     for key in ("REDIS_PASSWORD", "SECRET_KEY"):
         assert re.search(rf"\$\{{{key}:\?Set [^}}]+\}}", compose)
         assert not re.search(rf"\$\{{{key}:-[^}}]*\}}", compose)
+
+    assert "NEXT_PUBLIC_DEMO_USERNAME" not in compose
+    assert "NEXT_PUBLIC_DEMO_PASSWORD" not in compose
+
+
+def test_frontend_does_not_embed_demo_credentials_in_public_assets():
+    auth_gate = require_asset("frontend/src/components/auth/AuthGate.tsx").read_text(encoding="utf-8")
+    dockerfile = require_asset("frontend/Dockerfile").read_text(encoding="utf-8")
+
+    assert "QUICK_SIGN_IN" not in auth_gate
+    assert "NEXT_PUBLIC_DEMO_USERNAME" not in auth_gate + dockerfile
+    assert "NEXT_PUBLIC_DEMO_PASSWORD" not in auth_gate + dockerfile

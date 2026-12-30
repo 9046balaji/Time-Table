@@ -609,7 +609,7 @@ def test_multi_worker_shared_secret_key_consistency():
         jwt.decode(token, drifted_worker_settings.SECRET_KEY, algorithms=[drifted_worker_settings.ALGORITHM])
 
 
-def test_token_and_user_revocation_enforcement(client):
+def test_token_and_user_revocation_enforcement(client, monkeypatch):
     """
     Verify explicit token and user session revocation at the middleware/dependency layer:
     1. Revoked token is rejected with HTTP 401.
@@ -640,8 +640,21 @@ def test_token_and_user_revocation_enforcement(client):
     assert client.get("/protected/coordinator", headers={"Authorization": f"Bearer {token_b}"}).status_code == 200
     assert client.get("/protected/admin-only", headers={"Authorization": f"Bearer {admin_token}"}).status_code == 200
 
-    # Revoke all coordinator sessions as of now
-    asyncio.run(revoke_user_sessions("coordinator@vfstr.ac.in", 1))
+    # Use a known past millisecond. A future iat can cross a whole second
+    # boundary and be rejected before the revocation check is reached.
+    from types import SimpleNamespace
+    from app.core import auth
+
+    cutoff = now.replace(microsecond=0) - timedelta(seconds=2)
+    with monkeypatch.context() as patch:
+        patch.setattr(auth, "time", SimpleNamespace(time_ns=lambda: int(cutoff.timestamp()) * 10**9))
+        asyncio.run(revoke_user_sessions("coordinator@vfstr.ac.in", 1))
+    same_ms = create_access_token(
+        {"sub": "coordinator@vfstr.ac.in", "role": "DEPT_COORDINATOR", "institution_id": 1},
+        issued_at=cutoff,
+    )
+    denied = client.get("/protected/coordinator", headers={"Authorization": f"Bearer {same_ms}"})
+    assert denied.status_code == 401 and "revoked" in denied.json()["detail"].lower()
 
     # token_b (issued at past_t0, 10s ago) is now also rejected
     res_b = client.get("/protected/coordinator", headers={"Authorization": f"Bearer {token_b}"})
@@ -651,6 +664,9 @@ def test_token_and_user_revocation_enforcement(client):
     # Admin token is still valid
     assert client.get("/protected/admin-only", headers={"Authorization": f"Bearer {admin_token}"}).status_code == 200
 
-    # Fresh token issued after the revocation timestamp remains authorized.
-    fresh_token = create_access_token({"sub": "coordinator@vfstr.ac.in", "role": "DEPT_COORDINATOR", "institution_id": 1})
+    # Fresh token issued strictly after the revocation millisecond remains authorized.
+    fresh_token = create_access_token(
+        {"sub": "coordinator@vfstr.ac.in", "role": "DEPT_COORDINATOR", "institution_id": 1},
+        issued_at=cutoff + timedelta(milliseconds=1),
+    )
     assert client.get("/protected/coordinator", headers={"Authorization": f"Bearer {fresh_token}"}).status_code == 200

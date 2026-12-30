@@ -107,7 +107,7 @@ async def authenticated_mcp_clients(monkeypatch):
             session.add_all([
                 TimetableEntry(institution_id=institution_id, timetable_version_id=version_id,
                                section_id=section.id, room_id=room_id, time_slot_id=slot_id,
-                               entry_type="L")
+                               entry_type="L", raw_subject_text="SYNTH101", raw_room_text=room_code)
                 for section in sections
             ])
             await session.commit()

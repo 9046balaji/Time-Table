@@ -1,5 +1,4 @@
 import asyncio
-import sys
 from typing import Any
 
 import pytest
@@ -16,11 +15,8 @@ from app.core.database import (
 pytestmark = pytest.mark.no_db
 
 
-@pytest.mark.skipif(
-    sys.platform == "win32",
-    reason="Windows heart environment stalls while creating asyncio self-pipe sockets; run this async security check on Linux.",
-)
-def test_unauthenticated_websocket_dependency_rejects_before_yielding():
+@pytest.mark.asyncio
+async def test_unauthenticated_websocket_dependency_rejects_before_yielding():
     scope = {
         "type": "websocket",
         "asgi": {"version": "3.0", "spec_version": "2.3"},
@@ -52,7 +48,7 @@ def test_unauthenticated_websocket_dependency_rejects_before_yielding():
             await dependency.__anext__()
         assert rejected.value.code == 4401
 
-    asyncio.run(assert_rejected_before_entering_endpoint())
+    await assert_rejected_before_entering_endpoint()
 
 
 @pytest.mark.parametrize(

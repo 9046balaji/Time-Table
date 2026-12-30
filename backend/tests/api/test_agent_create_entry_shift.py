@@ -24,6 +24,7 @@ async def test_create_entry_route_passes_optional_shift_to_service(monkeypatch):
     response = await agent.create_entry(7, payload, SimpleNamespace())
 
     assert response == {"status": "created"}
+    assert create_entry.await_args is not None
     assert create_entry.await_args.kwargs["version_id"] == 73
     assert create_entry.await_args.kwargs["shift_code"] == "EVENING"
 
@@ -47,6 +48,7 @@ async def test_create_entry_route_preserves_legacy_optional_shift_behavior(monke
     response = await agent.create_entry(8, payload, SimpleNamespace())
 
     assert response == {"status": "created"}
+    assert create_entry.await_args is not None
     assert create_entry.await_args.kwargs["version_id"] == 74
     assert create_entry.await_args.kwargs["shift_code"] is None
 

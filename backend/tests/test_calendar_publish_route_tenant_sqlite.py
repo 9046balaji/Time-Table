@@ -25,7 +25,10 @@ from app.api.v1.export import router as export_router
 @pytest.mark.no_db
 async def test_calendar_publish_route_is_authenticated_and_tenant_scoped(async_db_session, monkeypatch):
     """Run the real route and publication service against only the in-memory test DB."""
-    from backend.tests.test_p04_session_contract import make_bridge_fixture
+    try:
+        from backend.tests.test_p04_session_contract import make_bridge_fixture
+    except ImportError:
+        from test_p04_session_contract import make_bridge_fixture
     from app.core.redis_cache import RedisCacheManager
 
     class SyntheticAuthRedis:
@@ -43,7 +46,7 @@ async def test_calendar_publish_route_is_authenticated_and_tenant_scoped(async_d
     tenant_b = Institution(name="Synthetic tenant B", short_name="SYNTHB")
     async_db_session.add(tenant_b)
     await async_db_session.flush()
-    tenant_ids = (1, tenant_b.id)
+    tenant_ids = (1, int(tenant_b.id))
 
     versions: dict[int, int] = {}
     actors: dict[int, str] = {}
@@ -99,8 +102,8 @@ async def test_calendar_publish_route_is_authenticated_and_tenant_scoped(async_d
             await async_db_session.flush()
         finally:
             reset_current_institution_id(tenant_token)
-        versions[tenant_id] = version.id
-        actors[tenant_id] = actor.email
+        versions[tenant_id] = int(version.id)
+        actors[tenant_id] = str(actor.email)
     async_db_session.info["institution_id"] = original_session_tenant
     await async_db_session.commit()
 

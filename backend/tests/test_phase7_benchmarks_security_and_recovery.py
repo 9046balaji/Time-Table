@@ -125,20 +125,61 @@ async def test_adversarial_penetration_rbac_and_sha256_certificate_tamper_detect
             assert c_res.status_code == 201
             b_id = int(c_res.json()["institution"]["id"])
 
+            bootstrap_payload = {
+                "department_code": "ADV",
+                "department_name": "Adversarial Dept",
+                "branch_code": "ADV",
+                "branch_name": "Adversarial Branch",
+                "academic_year": 2026,
+                "semester": 1,
+                "academic_label": "2026-27 ODD",
+                "campus_code": "MAIN",
+                "campus_name": "Main Campus",
+                "building_code": "A",
+                "building_name": "Block A",
+                "rooms": [
+                    {"code": "R101", "room_type": "classroom", "capacity": 70, "block": "A", "gpu_capable": False, "is_ada_accessible": False},
+                    {"code": "R102", "room_type": "classroom", "capacity": 70, "block": "A", "gpu_capable": False, "is_ada_accessible": False},
+                ],
+                "faculty": [{
+                    "employee_id": "AF1",
+                    "name": "Prof. Adversarial",
+                    "designation": "Assistant Professor",
+                    "max_hours_per_week": 16,
+                    "max_daily_classes": 4,
+                }],
+                "subjects": [{
+                    "code": "CS101",
+                    "full_name": "Intro CS",
+                    "lecture_hours": 2,
+                    "tutorial_hours": 0,
+                    "lab_hours": 0,
+                    "is_lab": False,
+                    "gpu_required": False,
+                    "slot_type": "L",
+                    "delivery_modality": "IN_PERSON",
+                    "lab_batch_required": False,
+                }],
+                "sections": [{"year_level": 2, "label": "A", "name": "ADV-A", "strength": 60, "shift_code": "REGULAR"}],
+                "assignments": [{
+                    "section_name": "ADV-A",
+                    "subject_code": "CS101",
+                    "lecture_slots": 2,
+                    "tutorial_slots": 0,
+                    "lab_slots": 0,
+                    "lecture_faculty_emp_id": "AF1",
+                }],
+            }
+            prev = await client.post(
+                f"/api/v1/institutions/{b_id}/bootstrap/preview",
+                json=bootstrap_payload,
+            )
+            assert prev.status_code == 200, prev.text
             boot = await client.post(
                 f"/api/v1/institutions/{b_id}/bootstrap",
-                json={
-                    "rooms": [
-                        {"code": "R101", "room_type": "classroom", "capacity": 70, "block": "A"},
-                        {"code": "R102", "room_type": "classroom", "capacity": 70, "block": "A"},
-                    ],
-                    "faculty": [{"employee_id": "AF1", "name": "Prof. Adversarial"}],
-                    "subjects": [{"code": "CS101", "full_name": "Intro CS", "lecture_hours": 2, "slot_type": "L"}],
-                    "sections": [{"year_level": 2, "label": "A", "name": "ADV-A", "strength": 60}],
-                    "assignments": [{"section_name": "ADV-A", "subject_code": "CS101", "lecture_slots": 2, "lecture_faculty_emp_id": "AF1"}],
-                },
+                json={"payload": bootstrap_payload, "preview_token": prev.json()["preview_token"]},
             )
-            assert boot.status_code == 200
+            assert boot.status_code == 200, boot.text
 
             # Seed version & two non-clashing entries for College B
             async_db_session.info["institution_id"] = b_id

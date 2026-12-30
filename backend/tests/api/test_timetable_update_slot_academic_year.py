@@ -68,11 +68,12 @@ async def test_update_slot_rejects_section_from_another_academic_year(monkeypatc
 
     with pytest.raises(HTTPException) as error:
         await update_timetable_slot(
-            {"version_id": 88, "section_name": "III CSE-A", "day": "TUE", "period": 2},
+            {"version_id": 88, "section_name": "III CSE-A", "subject_code": "DS", "day": "TUE", "period": 2},
             db,
         )
 
     assert error.value.status_code == 422
+    assert isinstance(error.value.detail, dict)
     assert error.value.detail["code"] == "SECTION_ACADEMIC_YEAR_MISMATCH"
     assert db.lookup_count == 2
 
@@ -109,10 +110,11 @@ async def test_update_slot_rejects_published_version_before_writing(monkeypatch)
 
     with pytest.raises(HTTPException) as error:
         await update_timetable_slot(
-            {"version_id": 88, "section_name": "III CSE-A", "day": "TUE", "period": 2},
+            {"version_id": 88, "section_name": "III CSE-A", "subject_code": "DS", "day": "TUE", "period": 2},
             db,
         )
 
     assert error.value.status_code == 409
+    assert isinstance(error.value.detail, dict)
     assert error.value.detail["code"] == "PUBLISHED_TIMETABLE_OUTPUT_IMMUTABLE"
     assert db.lookup_count == 2

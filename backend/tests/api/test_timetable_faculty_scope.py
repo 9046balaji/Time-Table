@@ -121,7 +121,7 @@ async def test_faculty_timetable_rejects_faculty_id_outside_current_tenant(monke
 @pytest.mark.asyncio
 async def test_room_timetable_resolves_aliases_only_inside_current_tenant(monkeypatch):
     db = _postgres_session()
-    observed = {}
+    observed = {"sqls": []}
 
     async def get_version_timetable(_db, *, version_id, section_name):
         assert version_id == 9
@@ -133,8 +133,8 @@ async def test_room_timetable_resolves_aliases_only_inside_current_tenant(monkey
         }
 
     async def execute(statement):
-        observed["sql"] = str(statement.compile(compile_kwargs={"literal_binds": True}))
-        return SimpleNamespace(scalar_one_or_none=lambda: None)
+        observed["sqls"].append(str(statement.compile(compile_kwargs={"literal_binds": True})))
+        return SimpleNamespace(scalar_one_or_none=lambda: None, scalar=lambda: 0)
 
     db.execute = execute
     monkeypatch.setattr(TimetableService, "get_version_timetable", get_version_timetable)
@@ -143,5 +143,6 @@ async def test_room_timetable_resolves_aliases_only_inside_current_tenant(monkey
         db, room_code="R1", version_id=9
     )
 
-    assert "rooms.institution_id = 1" in observed["sql"]
+    assert any("rooms.institution_id = 1" in sql for sql in observed["sqls"])
+    assert any("time_slots.institution_id = 1" in sql for sql in observed["sqls"])
     assert result["session_count"] == 0

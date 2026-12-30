@@ -12,7 +12,131 @@ pytestmark = pytest.mark.no_db
 def test_wizard_request_does_not_default_to_institution_one():
     from app.schemas.wizard import TimetableGenerationRequest
 
-    assert TimetableGenerationRequest().institution_id is None
+    request = TimetableGenerationRequest()
+    assert request.institution_id is None
+    assert request.sections == []
+    assert request.section_ids == []
+
+
+def test_wizard_generation_can_select_sections_by_stable_ids():
+    from app.schemas.wizard import TimetableGenerationRequest
+    from pydantic import ValidationError
+
+    request = TimetableGenerationRequest(section_ids=[101, 205])
+
+    assert request.section_ids == [101, 205]
+    assert request.sections == []
+    with pytest.raises(ValidationError, match="Provide section_ids or sections"):
+        TimetableGenerationRequest(section_ids=[101], sections=["CSE-A"])
+
+
+def test_wizard_generation_rejects_ambiguous_section_display_names():
+    from app.api.v1.wizard_solve import _validate_selected_sections
+
+    sections = [
+        SimpleNamespace(id=101, name="CSE-A", strength=60),
+        SimpleNamespace(id=205, name="CSE-A", strength=60),
+    ]
+    with pytest.raises(HTTPException) as ambiguous:
+        _validate_selected_sections(["CSE-A"], sections, provisional=True)
+
+    assert ambiguous.value.status_code == 409
+    assert isinstance(ambiguous.value.detail, dict)
+    assert ambiguous.value.detail["code"] == "AMBIGUOUS_SECTION_DISPLAY_NAME"
+    assert ambiguous.value.detail["ambiguous_sections"] == [{
+        "section_name": "CSE-A",
+        "section_ids": [101, 205],
+    }]
+
+
+def test_wizard_generation_allows_duplicate_display_names_when_selection_uses_stable_ids():
+    from app.api.v1.wizard_solve import _validate_selected_sections
+
+    sections = [
+        SimpleNamespace(id=101, name="CSE-A", strength=60),
+        SimpleNamespace(id=205, name="CSE-A", strength=60),
+    ]
+
+    _validate_selected_sections(["CSE-A", "CSE-A"], sections, provisional=True, allow_duplicate_names=True)
+
+
+def test_wizard_section_shift_uses_only_unambiguous_configured_calendar_when_profile_is_absent():
+    from app.api.v1.wizard_solve import _resolve_selected_section_shifts
+
+    sections = [SimpleNamespace(id=101, name="CSE-A")]
+
+    assert _resolve_selected_section_shifts(sections, [], {"AFTERNOON"}) == {101: "AFTERNOON"}
+
+
+def test_wizard_section_shift_keeps_explicit_profiles_for_multiple_shifts_by_stable_id():
+    from app.api.v1.wizard_solve import _resolve_selected_section_shifts
+
+    sections = [
+        SimpleNamespace(id=101, name="CSE-A"),
+        SimpleNamespace(id=205, name="CSE-B"),
+    ]
+    profiles = [
+        SimpleNamespace(section_id=101, shift_code="MORNING"),
+        SimpleNamespace(section_id=205, shift_code="EVENING"),
+    ]
+
+    assert _resolve_selected_section_shifts(
+        sections,
+        profiles,
+        {"MORNING", "EVENING"},
+    ) == {101: "MORNING", 205: "EVENING"}
+
+
+def test_wizard_section_shift_requires_profile_when_multiple_calendars_are_configured():
+    from app.api.v1.wizard_solve import _resolve_selected_section_shifts
+
+    with pytest.raises(HTTPException) as incomplete:
+        _resolve_selected_section_shifts(
+            [SimpleNamespace(id=101, name="CSE-A")],
+            [],
+            {"MORNING", "EVENING"},
+        )
+
+    assert incomplete.value.status_code == 422
+    assert isinstance(incomplete.value.detail, dict)
+    assert incomplete.value.detail["code"] == "SECTION_SHIFT_CONFIGURATION_INCOMPLETE"
+    assert incomplete.value.detail["sections_requiring_shift_profiles"] == [
+        {"section_id": 101, "section_name": "CSE-A"}
+    ]
+
+
+def test_wizard_section_shift_rejects_blank_persisted_profile():
+    from app.api.v1.wizard_solve import _resolve_selected_section_shifts
+
+    with pytest.raises(HTTPException) as incomplete:
+        _resolve_selected_section_shifts(
+            [SimpleNamespace(id=101, name="CSE-A")],
+            [SimpleNamespace(section_id=101, shift_code="  ")],
+            {"REGULAR"},
+        )
+
+    assert incomplete.value.status_code == 422
+    assert isinstance(incomplete.value.detail, dict)
+    assert incomplete.value.detail["invalid_profiles"] == [
+        {"section_id": 101, "section_name": "CSE-A"}
+    ]
+
+
+def test_wizard_calendar_inherits_global_slots_for_each_matching_shift():
+    from app.api.v1.wizard_solve import _calendar_slots_by_academic_year_shift
+
+    global_morning = SimpleNamespace(id=1, academic_year_id=None, shift_code="MORNING")
+    year_morning = SimpleNamespace(id=2, academic_year_id=2027, shift_code="MORNING")
+    global_evening = SimpleNamespace(id=3, academic_year_id=None, shift_code="EVENING")
+
+    actual = _calendar_slots_by_academic_year_shift(
+        [global_morning, year_morning, global_evening],
+        2027,
+        {"MORNING", "EVENING"},
+    )
+
+    assert actual["MORNING"] == [year_morning]
+    assert actual["EVENING"] == [global_evening]
 
 
 def test_tenant_context_selects_tenant_b_when_request_omits_id():

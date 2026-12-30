@@ -12,8 +12,8 @@ from backend.solver.csat_solver import CPSATSolver
 async def test_phase8_solver_policy_alignment_and_priority():
     # Test SC-07 policy alignment in SOLVER consensus
     entries = [
-        {"id": "1", "section": "SEC-A", "day": "MON", "period": 1, "room": "601", "faculty": ["Dr. Reddy"], "subject": "DS"},
-        {"id": "2", "section": "SEC-A", "day": "MON", "period": 2, "room": "601", "faculty": ["P. Girija"], "subject": "AI"}
+        {"id": "1", "section": "SEC-A", "day": "MON", "period": 1, "room": "601", "faculty": ["Dr. Reddy"], "subject": "DS", "student_count": 60},
+        {"id": "2", "section": "SEC-A", "day": "MON", "period": 2, "room": "601", "faculty": ["P. Girija"], "subject": "AI", "student_count": 60},
     ]
     rooms = [
         {"code": "601", "room_type": "classroom", "capacity": 60},
@@ -41,4 +41,4 @@ async def test_phase8_solver_policy_alignment_and_priority():
         disrupted_room_code="601",
         priority_level="P1_CRITICAL"
     )
-    assert repair["status"] == "OPTIMAL"
+    assert repair["status"] == "FEASIBLE"

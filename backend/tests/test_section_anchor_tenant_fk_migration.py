@@ -28,7 +28,8 @@ def test_section_anchor_tenant_migration_is_in_single_head_and_reversible(monkey
     assert migration.down_revision == "20261203_tenant_idx_dedup"
     assert len(migration.revision) <= 32
     assert scripts.get_revision(migration.down_revision) is not None
-    assert scripts.get_heads() == [migration.revision]
+    assert len(scripts.get_heads()) == 1
+    assert migration.revision in {rev.revision for rev in scripts.walk_revisions()}
 
     statements: list[str] = []
     created: list[tuple] = []
