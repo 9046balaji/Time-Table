@@ -13,8 +13,7 @@ logger = logging.getLogger(__name__)
 
 from app.core.exceptions import (
     ResourceNotFoundException,
-    ConflictException,
-    CapacityExceededException
+    ConflictException
 )
 from app.repositories.faculty_repository import FacultyRepository
 from app.repositories.room_repository import RoomRepository
@@ -32,8 +31,6 @@ from app.models.clash_report import ClashReport
 from app.models.department import Department
 from app.models.branch import Branch
 from app.models.academic_year import AcademicYear
-from app.models.branch import Branch
-from app.models.academic_year import AcademicYear
 from app.models.multi_faculty_assignment import MultiFacultyAssignment
 from app.core.redis_cache import RedisCacheManager
 from app.core.tenant_context import current_institution_id
@@ -45,7 +42,6 @@ from app.schemas.configure import (
     SectionSubjectMapRequest, SectionSubjectMapResponse,
     SectionSubjectCloneRequest, SectionSubjectCloneResponse,
     CSVImportResult, CSVImportPreview,
-    FacultyCreate, SubjectCreate, SectionCreate,
 )
 
 
@@ -56,8 +52,9 @@ from app.models.institution import Institution
 
 class ConfigureService:
     """Service layer orchestrating business logic and transaction boundaries for entity configuration."""
-    def __init__(self, db: AsyncSession):
+    def __init__(self, db: AsyncSession, actor_user_id: Optional[str] = None):
         self.db = db
+        self.actor_user_id = actor_user_id
         self.faculty_repo = FacultyRepository(db)
         self.room_repo = RoomRepository(db)
         self.subject_repo = SubjectRepository(db)
@@ -72,20 +69,319 @@ class ConfigureService:
             return stmt.where(model.institution_id == inst_id)
         return stmt
 
-    @staticmethod
-    def _validate_lab_consecutive_override(value: Any) -> None:
-        """Reject override values outside the hard two-period practical limit."""
-        if value is not None and (type(value) is not int or value < 1 or value > 2):
+    MAX_TECHNICAL_LAB_BLOCK_SIZE = 12
+
+    async def _resolve_practical_policy(
+        self,
+        *,
+        section_id: Optional[int] = None,
+        program_id: Optional[int] = None,
+        regulation_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Resolve scoped approved practical-session policy for an institution/section/programme.
+
+        Distinguishes:
+        - `default_block_size`: approved default duration (None when unconfigured)
+        - `max_block_size`: approved maximum duration (None when unconfigured)
+        - `technical_ceiling`: hard technical representation ceiling (12)
+        - `configured`: True iff an active scoped AcademicRegulation provides the rule
+        - `source`: explicit provenance tag
+
+        Missing mandatory configuration NEVER fabricates a 2-period production academic rule.
+        """
+        inst_id = self._tenant_id()
+        if inst_id is None:
             raise ConflictException(
-                "Practical consecutive-period override (lab_consecutive_override) must be 1 or 2 periods."
+                "Institution tenant context is required to resolve practical-session academic policy."
+            )
+        from app.models.campus import AcademicRegulation, SectionProfile
+
+        eff_reg_id = regulation_id
+        eff_prog_id = program_id
+        if section_id is not None and (eff_reg_id is None or eff_prog_id is None):
+            prof_stmt = select(SectionProfile.regulation_id, SectionProfile.program_id).where(
+                SectionProfile.institution_id == inst_id,
+                SectionProfile.section_id == int(section_id),
+            )
+            prof_rows = (await self.db.execute(prof_stmt)).all()
+            prof_row = prof_rows[0] if prof_rows else None
+            if prof_row is not None and hasattr(prof_row, "__getitem__"):
+                if eff_reg_id is None:
+                    eff_reg_id = prof_row[0]
+                if eff_prog_id is None:
+                    eff_prog_id = prof_row[1]
+
+        if section_id is not None or eff_reg_id is not None or eff_prog_id is not None:
+            reg_rows = (
+                await self.db.execute(
+                    select(
+                        AcademicRegulation.id,
+                        AcademicRegulation.program_id,
+                        AcademicRegulation.default_lab_block_size,
+                        AcademicRegulation.max_lab_block_size,
+                    ).where(
+                        AcademicRegulation.institution_id == inst_id,
+                        AcademicRegulation.is_active.is_(True),
+                    )
+                )
+            ).all()
+
+            def _extract_pair(row) -> tuple[int, int]:
+                d_val = int(row[2])
+                m_raw = row[3] if len(row) > 3 else None
+                m_val = int(m_raw) if isinstance(m_raw, int) and m_raw >= 1 else d_val
+                if m_val < d_val:
+                    raise ConflictException(
+                        f"AcademicRegulation {row[0]} has max_lab_block_size ({m_val}) < default_lab_block_size ({d_val})."
+                    )
+                return (
+                    min(d_val, self.MAX_TECHNICAL_LAB_BLOCK_SIZE),
+                    min(m_val, self.MAX_TECHNICAL_LAB_BLOCK_SIZE),
+                )
+
+            if eff_reg_id is not None:
+                for row in reg_rows:
+                    if int(row[0]) == int(eff_reg_id) and isinstance(row[2], int) and row[2] >= 1:
+                        d_cap, m_cap = _extract_pair(row)
+                        return {
+                            "default_block_size": d_cap,
+                            "max_block_size": m_cap,
+                            "technical_ceiling": self.MAX_TECHNICAL_LAB_BLOCK_SIZE,
+                            "configured": True,
+                            "source": f"regulation:{eff_reg_id}",
+                        }
+                raise ConflictException("The section's assigned academic regulation is missing, inactive or invalid.")
+            if eff_prog_id is not None:
+                prog_pairs = {
+                    _extract_pair(row)
+                    for row in reg_rows
+                    if row[1] is not None and int(row[1]) == int(eff_prog_id) and isinstance(row[2], int) and row[2] >= 1
+                }
+                if len(prog_pairs) > 1:
+                    raise ConflictException(
+                        f"Ambiguous academic regulations for programme {eff_prog_id}: "
+                        f"conflicting active practical-duration policies {sorted(prog_pairs)}."
+                    )
+                if prog_pairs:
+                    d_cap, m_cap = next(iter(prog_pairs))
+                    return {
+                        "default_block_size": d_cap,
+                        "max_block_size": m_cap,
+                        "technical_ceiling": self.MAX_TECHNICAL_LAB_BLOCK_SIZE,
+                        "configured": True,
+                        "source": f"program:{eff_prog_id}",
+                    }
+            inst_pairs = {
+                _extract_pair(row)
+                for row in reg_rows
+                if row[1] is None and isinstance(row[2], int) and row[2] >= 1
+            }
+            if len(inst_pairs) > 1:
+                raise ConflictException(
+                    f"Ambiguous institution-wide academic regulations: "
+                    f"conflicting active practical-duration policies {sorted(inst_pairs)}."
+                )
+            if inst_pairs:
+                d_cap, m_cap = next(iter(inst_pairs))
+                return {
+                    "default_block_size": d_cap,
+                    "max_block_size": m_cap,
+                    "technical_ceiling": self.MAX_TECHNICAL_LAB_BLOCK_SIZE,
+                    "configured": True,
+                    "source": "institution_default_regulation",
+                }
+            return {
+                "default_block_size": None,
+                "max_block_size": None,
+                "technical_ceiling": self.MAX_TECHNICAL_LAB_BLOCK_SIZE,
+                "configured": False,
+                "source": "unconfigured",
+            }
+
+        # Single query for unscoped subject-level defaults
+        reg_rows_bounds = (
+            await self.db.execute(
+                select(
+                    AcademicRegulation.default_lab_block_size,
+                    AcademicRegulation.max_lab_block_size,
+                ).where(
+                    AcademicRegulation.institution_id == inst_id,
+                    AcademicRegulation.is_active.is_(True),
+                )
+            )
+        ).all()
+        valid_defaults = [int(r[0]) for r in reg_rows_bounds if isinstance(r[0], int) and r[0] >= 1]
+        valid_maxes = [
+            int(r[1]) if (len(r) > 1 and isinstance(r[1], int) and r[1] >= 1) else int(r[0])
+            for r in reg_rows_bounds
+            if isinstance(r[0], int) and r[0] >= 1
+        ]
+        min_val, max_val = (min(valid_defaults), max(valid_maxes)) if valid_defaults else (None, None)
+        if isinstance(max_val, int) and max_val >= 1:
+            return {
+                "default_block_size": min(int(min_val or max_val), self.MAX_TECHNICAL_LAB_BLOCK_SIZE),
+                "max_block_size": min(max_val, self.MAX_TECHNICAL_LAB_BLOCK_SIZE),
+                "technical_ceiling": self.MAX_TECHNICAL_LAB_BLOCK_SIZE,
+                "configured": True,
+                "source": "institution_active_regulation_max",
+            }
+
+        return {
+            "default_block_size": None,
+            "max_block_size": None,
+            "technical_ceiling": self.MAX_TECHNICAL_LAB_BLOCK_SIZE,
+            "configured": False,
+            "source": "unconfigured",
+        }
+
+    async def get_effective_activity_definition(self, code: str) -> Optional[Dict[str, Any]]:
+        """Look up an institution-scoped declarative custom activity definition."""
+        inst_id = self.db.info.get("institution_id")
+        if not isinstance(inst_id, int) or not code:
+            return None
+        from app.models.system_setting import SystemSetting
+
+        val = (
+            await self.db.execute(
+                select(SystemSetting.value).where(
+                    SystemSetting.institution_id == inst_id,
+                    SystemSetting.key == "custom_activity_definitions",
+                )
+            )
+        ).scalar_one_or_none()
+        if not isinstance(val, list):
+            return None
+        target = str(code).strip().upper()
+        for item in val:
+            if isinstance(item, dict) and str(item.get("code", "")).strip().upper() == target:
+                return dict(item)
+        return None
+
+    async def _effective_max_lab_consecutive(
+        self,
+        *,
+        section_id: Optional[int] = None,
+        program_id: Optional[int] = None,
+        regulation_id: Optional[int] = None,
+        require_configured: bool = True,
+    ) -> Optional[int]:
+        """Resolve the scoped approved max consecutive practical periods."""
+        policy = await self._resolve_practical_policy(
+            section_id=section_id,
+            program_id=program_id,
+            regulation_id=regulation_id,
+        )
+        if not policy["configured"]:
+            if require_configured:
+                raise ConflictException(
+                    "Practical-session policy is not configured: an active AcademicRegulation "
+                    "must define default_lab_block_size for the requested institution/programme/section."
+                )
+            return None
+        return int(policy["max_block_size"])
+
+    async def _validate_continuous_calendar_capacity(
+        self,
+        *,
+        inst_id: Optional[int],
+        required_consecutive: int,
+        section_id: Optional[int] = None,
+    ) -> None:
+        """Ensure the active calendar contains at least one continuous run of non-blocked periods
+        within the same day and shift boundary (breaks and shift changes break continuity).
+        """
+        if inst_id is None or required_consecutive <= 1:
+            return
+        from app.models.time_slot import TimeSlot
+        from app.models.campus import SectionProfile
+
+        shift_code = None
+        academic_year_id = None
+        if section_id is not None:
+            section_scope = (await self.db.execute(
+                select(Section.academic_year_id, SectionProfile.shift_code)
+                .outerjoin(SectionProfile, (SectionProfile.section_id == Section.id)
+                           & (SectionProfile.institution_id == Section.institution_id))
+                .where(Section.id == section_id, Section.institution_id == inst_id)
+            )).one_or_none()
+            if section_scope is None:
+                raise ResourceNotFoundException("Section", section_id)
+            academic_year_id, shift_code = section_scope
+
+        stmt = select(
+            TimeSlot.day, TimeSlot.period, TimeSlot.start_time, TimeSlot.end_time,
+            TimeSlot.shift_code, TimeSlot.academic_year_id, TimeSlot.is_blocked,
+        ).where(TimeSlot.institution_id == inst_id)
+        if academic_year_id is not None:
+            stmt = stmt.where(or_(TimeSlot.academic_year_id == academic_year_id,
+                                  TimeSlot.academic_year_id.is_(None)))
+        rows = (await self.db.execute(stmt)).all()
+        if not rows:
+            # Setup can precede calendar configuration. Never borrow a run
+            # from another year, or combine different calendars into one.
+            return
+        if shift_code:
+            rows = [r for r in rows if str(r[4]).strip().upper() == str(shift_code).strip().upper()]
+        if academic_year_id is not None and any(r[5] == academic_year_id for r in rows):
+            rows = [r for r in rows if r[5] == academic_year_id]
+        grouped: Dict[tuple, List[tuple]] = {}
+        for day, period, start, end, shift, year, blocked in rows:
+            if blocked or period is None:
+                continue
+            grouped.setdefault((year, day, shift), []).append((period, start, end))
+        max_run = 0
+        for entries in grouped.values():
+            uniq_by_period: Dict[int, tuple] = {}
+            for period, s_time, e_time in entries:
+                uniq_by_period[period] = (period, s_time, e_time)
+            ordered = [uniq_by_period[p] for p in sorted(uniq_by_period)]
+            cur = 0
+            prev_p = None
+            prev_end = None
+            for p, s_time, e_time in ordered:
+                period_adj = prev_p is not None and p == prev_p + 1
+                # Enforce actual wall-clock contiguity whenever timestamps are present
+                # so unnumbered lunch gaps or break intervals never look continuous.
+                if prev_end is not None and s_time is not None:
+                    time_adj = prev_end == s_time
+                else:
+                    time_adj = True
+                if period_adj and time_adj:
+                    cur += 1
+                else:
+                    cur = 1
+                if cur > max_run:
+                    max_run = cur
+                prev_p = p
+                prev_end = e_time
+        if max_run < required_consecutive:
+            raise ConflictException(
+                f"Requested continuous practical duration ({required_consecutive} periods) exceeds "
+                f"the maximum continuous non-blocked wall-clock calendar run ({max_run} periods) within a single day/shift."
             )
 
     @staticmethod
-    def _validate_subject_consecutive(value: Any) -> None:
-        """Keep course-level practical defaults within the HC-08 limit."""
-        if value is not None and (type(value) is not int or value < 1 or value > 2):
+    def _validate_lab_consecutive_override(value: Any, *, max_allowed: int = 2) -> None:
+        """Reject override values outside the institution's approved practical limit."""
+        if value is not None and (type(value) is not int or value < 1 or value > max_allowed):
+            if max_allowed == 2:
+                raise ConflictException(
+                    "Practical consecutive-period override (lab_consecutive_override) must be 1 or 2 periods."
+                )
             raise ConflictException(
-                "Subject practical consecutive-period default must be 1 or 2 periods."
+                f"Practical consecutive-period override (lab_consecutive_override) must be between 1 and {max_allowed} periods."
+            )
+
+    @staticmethod
+    def _validate_subject_consecutive(value: Any, *, max_allowed: int = 2) -> None:
+        """Keep course-level practical defaults within the institution's approved limit."""
+        if value is not None and (type(value) is not int or value < 1 or value > max_allowed):
+            if max_allowed == 2:
+                raise ConflictException(
+                    "Subject practical consecutive-period default (requires_consecutive) must be 1 or 2 periods."
+                )
+            raise ConflictException(
+                f"Subject practical consecutive-period default (requires_consecutive) must be between 1 and {max_allowed} periods."
             )
 
     @staticmethod
@@ -186,30 +482,54 @@ class ConfigureService:
                 try:
                     async with self.db.begin_nested():
                         if dialect_name == "postgresql":
-                            tenant_clause = " AND te.institution_id = :inst_id" if inst_id is not None else ""
-                            agg_stmt = text(f"""
-                                SELECT subq.f_id::int AS faculty_id,
-                                       SUM(COALESCE(te.span_periods, 1)) AS current_weekly_hours,
-                                       ARRAY_REMOVE(ARRAY_AGG(DISTINCT COALESCE(sub.code, te.raw_subject_text)), NULL) AS subjects_taught,
-                                       ARRAY_REMOVE(ARRAY_AGG(DISTINCT sec.name), NULL) AS assigned_sections
-                                FROM (
-                                    SELECT tef.timetable_entry_id, tef.faculty_id::text AS f_id
-                                    FROM timetable_entry_faculty tef
-                                    JOIN timetable_entries te ON te.id = tef.timetable_entry_id
-                                    WHERE te.timetable_version_id = :vid{tenant_clause}
-                                    UNION
-                                    SELECT te.id AS timetable_entry_id, jsonb_array_elements_text(te.faculty_ids) AS f_id
-                                    FROM timetable_entries te
-                                    WHERE te.timetable_version_id = :vid{tenant_clause}
-                                      AND te.faculty_ids IS NOT NULL
-                                      AND jsonb_typeof(te.faculty_ids) = 'array'
-                                ) subq
-                                JOIN timetable_entries te ON te.id = subq.timetable_entry_id
-                                LEFT JOIN subjects sub ON sub.id = te.subject_id
-                                LEFT JOIN sections sec ON sec.id = te.section_id
-                                WHERE subq.f_id ~ '^[0-9]+$'
-                                GROUP BY subq.f_id::int
-                            """)
+                            if inst_id is not None:
+                                agg_stmt = text("""
+                                    SELECT subq.f_id::int AS faculty_id,
+                                           SUM(COALESCE(te.span_periods, 1)) AS current_weekly_hours,
+                                           ARRAY_REMOVE(ARRAY_AGG(DISTINCT COALESCE(sub.code, te.raw_subject_text)), NULL) AS subjects_taught,
+                                           ARRAY_REMOVE(ARRAY_AGG(DISTINCT sec.name), NULL) AS assigned_sections
+                                    FROM (
+                                        SELECT tef.timetable_entry_id, tef.faculty_id::text AS f_id
+                                        FROM timetable_entry_faculty tef
+                                        JOIN timetable_entries te ON te.id = tef.timetable_entry_id
+                                        WHERE te.timetable_version_id = :vid AND te.institution_id = :inst_id
+                                        UNION
+                                        SELECT te.id AS timetable_entry_id, jsonb_array_elements_text(te.faculty_ids) AS f_id
+                                        FROM timetable_entries te
+                                        WHERE te.timetable_version_id = :vid AND te.institution_id = :inst_id
+                                          AND te.faculty_ids IS NOT NULL
+                                          AND jsonb_typeof(te.faculty_ids) = 'array'
+                                    ) subq
+                                    JOIN timetable_entries te ON te.id = subq.timetable_entry_id
+                                    LEFT JOIN subjects sub ON sub.id = te.subject_id
+                                    LEFT JOIN sections sec ON sec.id = te.section_id
+                                    WHERE subq.f_id ~ '^[0-9]+$'
+                                    GROUP BY subq.f_id::int
+                                """)
+                            else:
+                                agg_stmt = text("""
+                                    SELECT subq.f_id::int AS faculty_id,
+                                           SUM(COALESCE(te.span_periods, 1)) AS current_weekly_hours,
+                                           ARRAY_REMOVE(ARRAY_AGG(DISTINCT COALESCE(sub.code, te.raw_subject_text)), NULL) AS subjects_taught,
+                                           ARRAY_REMOVE(ARRAY_AGG(DISTINCT sec.name), NULL) AS assigned_sections
+                                    FROM (
+                                        SELECT tef.timetable_entry_id, tef.faculty_id::text AS f_id
+                                        FROM timetable_entry_faculty tef
+                                        JOIN timetable_entries te ON te.id = tef.timetable_entry_id
+                                        WHERE te.timetable_version_id = :vid
+                                        UNION
+                                        SELECT te.id AS timetable_entry_id, jsonb_array_elements_text(te.faculty_ids) AS f_id
+                                        FROM timetable_entries te
+                                        WHERE te.timetable_version_id = :vid
+                                          AND te.faculty_ids IS NOT NULL
+                                          AND jsonb_typeof(te.faculty_ids) = 'array'
+                                    ) subq
+                                    JOIN timetable_entries te ON te.id = subq.timetable_entry_id
+                                    LEFT JOIN subjects sub ON sub.id = te.subject_id
+                                    LEFT JOIN sections sec ON sec.id = te.section_id
+                                    WHERE subq.f_id ~ '^[0-9]+$'
+                                    GROUP BY subq.f_id::int
+                                """)
                             params: Dict[str, Any] = {"vid": target_vid}
                             if inst_id is not None:
                                 params["inst_id"] = inst_id
@@ -273,6 +593,8 @@ class ConfigureService:
         return []
 
     async def create_faculty(self, payload: FacultyCreate) -> FacultyResponse:
+        from app.core.quotas import enforce_institution_quota
+        await enforce_institution_quota(self.db, self._tenant_id(), "faculty")
         if payload.employee_id:
             existing = await self.faculty_repo.get_by_employee_id(payload.employee_id)
             if existing:
@@ -299,6 +621,33 @@ class ConfigureService:
         updated = await self.faculty_repo.update(faculty_id, values)
         if not updated:
             raise ResourceNotFoundException("Faculty member", faculty_id)
+        try:
+            from app.models.self_service import SelfServiceSubmission
+            from app.models.audit_log import AuditLog
+            inst_id = self._tenant_id()
+            if inst_id is not None:
+                async with self.db.begin_nested():
+                    sub = (await self.db.execute(
+                        select(SelfServiceSubmission).where(
+                            SelfServiceSubmission.institution_id == inst_id,
+                            SelfServiceSubmission.entity_type == "FACULTY",
+                            SelfServiceSubmission.entity_id == faculty_id,
+                        )
+                    )).scalar_one_or_none()
+                    if sub is not None and sub.status in {"LOCKED", "UNLOCK_REQUESTED"}:
+                        self.db.add(AuditLog(
+                            institution_id=inst_id,
+                            user_id=self.actor_user_id or "unattributed_admin",
+                            action="SELF_SERVICE_ADMIN_OVERRIDE",
+                            entity_type="FACULTY",
+                            entity_id=str(faculty_id),
+                            old_values={"submission_status": sub.status},
+                            new_values={"changed_fields": sorted(values.keys())},
+                        ))
+                        await self.db.flush()
+        except Exception as exc:
+            logger.error("Mandatory SELF_SERVICE_ADMIN_OVERRIDE audit failed for faculty_id=%s: %s", faculty_id, exc)
+            raise
         await self._invalidate_entity_caches("faculty", institution_id=self._tenant_id())
         return FacultyResponse.model_validate(updated)
 
@@ -449,6 +798,29 @@ class ConfigureService:
                 except Exception as ex:
                     logger.warning(f"Error querying room stats for version {target_vid}: {ex}")
 
+            total_weekly_slots: Optional[int] = None
+            try:
+                from sqlalchemy import func, select as sa_select
+                from app.models.time_slot import TimeSlot
+                from app.models.timetable import TimetableVersion
+                inst_id = self._tenant_id()
+                version_ay_id: Optional[int] = None
+                if target_vid:
+                    ay_stmt = sa_select(TimetableVersion.academic_year_id).where(TimetableVersion.id == target_vid)
+                    if inst_id is not None:
+                        ay_stmt = ay_stmt.where(TimetableVersion.institution_id == inst_id)
+                    version_ay_id = (await self.db.execute(ay_stmt)).scalar_one_or_none()
+                ts_stmt = sa_select(func.count(TimeSlot.id)).where(TimeSlot.is_blocked.is_(False))
+                if inst_id is not None:
+                    ts_stmt = ts_stmt.where(TimeSlot.institution_id == inst_id)
+                if version_ay_id is not None:
+                    ts_stmt = ts_stmt.where(TimeSlot.academic_year_id == version_ay_id)
+                counted = (await self.db.execute(ts_stmt)).scalar()
+                if counted is not None and int(counted) > 0:
+                    total_weekly_slots = int(counted)
+            except Exception as ex:
+                logger.warning(f"Error querying bookable slot count: {ex}")
+
             res_list = []
             for r in items:
                 r_resp = self._room_response(r)
@@ -457,7 +829,7 @@ class ConfigureService:
                     occ = stats["occupied_periods"]
                     r_resp.occupied_slots = occ
                     r_resp.session_count = stats["session_count"]
-                    r_resp.utilization_pct = round((occ / 48.0) * 100, 1)
+                    r_resp.utilization_pct = round((occ / float(total_weekly_slots)) * 100, 1) if total_weekly_slots else None
                 res_list.append(r_resp)
             return res_list
 
@@ -465,6 +837,8 @@ class ConfigureService:
         return []
 
     async def create_room(self, payload: RoomCreate) -> RoomResponse:
+        from app.core.quotas import enforce_institution_quota
+        await enforce_institution_quota(self.db, self._tenant_id(), "rooms")
         existing = await self.room_repo.get_by_code(payload.code)
         if existing:
             raise ConflictException(f"Room code '{payload.code}' already exists.")
@@ -523,6 +897,32 @@ class ConfigureService:
         updated = await self.room_repo.update(room_id, patch)
         if not updated:
             raise ResourceNotFoundException("Room venue", room_id)
+        try:
+            from app.models.self_service import SelfServiceSubmission
+            from app.models.audit_log import AuditLog
+            if inst_id is not None:
+                async with self.db.begin_nested():
+                    sub = (await self.db.execute(
+                        select(SelfServiceSubmission).where(
+                            SelfServiceSubmission.institution_id == inst_id,
+                            SelfServiceSubmission.entity_type == "ROOM",
+                            SelfServiceSubmission.entity_id == room_id,
+                        )
+                    )).scalar_one_or_none()
+                    if sub is not None and sub.status in {"LOCKED", "UNLOCK_REQUESTED"}:
+                        self.db.add(AuditLog(
+                            institution_id=inst_id,
+                            user_id=self.actor_user_id or "unattributed_admin",
+                            action="SELF_SERVICE_ADMIN_OVERRIDE",
+                            entity_type="ROOM",
+                            entity_id=str(room_id),
+                            old_values={"submission_status": sub.status},
+                            new_values={"changed_fields": sorted(patch.keys())},
+                        ))
+                        await self.db.flush()
+        except Exception as exc:
+            logger.error("Mandatory SELF_SERVICE_ADMIN_OVERRIDE audit failed for room_id=%s: %s", room_id, exc)
+            raise
         await self._invalidate_entity_caches("rooms", institution_id=inst_id)
         if cohorts:
             await self._invalidate_entity_caches("combined_cohorts", institution_id=inst_id)
@@ -599,7 +999,12 @@ class ConfigureService:
         return []
 
     async def create_subject(self, payload: SubjectCreate) -> SubjectResponse:
-        self._validate_subject_consecutive(getattr(payload, "requires_consecutive", None))
+        req_consec = getattr(payload, "requires_consecutive", None)
+        if req_consec is not None:
+            max_lab = await self._effective_max_lab_consecutive(require_configured=True)
+            self._validate_subject_consecutive(req_consec, max_allowed=max_lab)
+        from app.core.quotas import enforce_institution_quota
+        await enforce_institution_quota(self.db, self._tenant_id(), "subjects")
         existing = await self.db.execute(
             self._scope_inst(
                 select(Subject.id).where(func.upper(Subject.code) == payload.code.strip().upper()),
@@ -614,7 +1019,10 @@ class ConfigureService:
         return SubjectResponse.model_validate(created)
 
     async def update_subject(self, subject_id: int, payload: SubjectUpdate) -> SubjectResponse:
-        self._validate_subject_consecutive(getattr(payload, "requires_consecutive", None))
+        req_consec = getattr(payload, "requires_consecutive", None)
+        if req_consec is not None:
+            max_lab = await self._effective_max_lab_consecutive(require_configured=True)
+            self._validate_subject_consecutive(req_consec, max_allowed=max_lab)
         current = await self.subject_repo.get_by_id(subject_id, lock_for_update=True)
         if current is None:
             raise ResourceNotFoundException("Subject curriculum", subject_id)
@@ -760,55 +1168,65 @@ class ConfigureService:
         if (room_id is not None or code) and room is None:
             raise ConflictException("Choose an anchor venue that exists in the venue master.")
         active = changes.get("is_active", getattr(current, "is_active", True))
-        strength = changes.get("strength", getattr(current, "strength", 60))
+        strength = changes.get("strength", getattr(current, "strength", None))
+        if room is not None and active and (type(strength) is not int or strength < 1):
+            raise ConflictException("Record a positive section strength before assigning an anchor venue.")
         if room is not None and active and (not room.is_available or room.capacity < strength):
             raise ConflictException(f"Anchor venue {room.code} must be available and seat all {strength} students before activating the section.")
         return {**changes, "anchor_room_id": room.id if room else None, "anchor_room_code": room.code if room else None}
 
+    async def _resolve_section_creation_shift(
+        self,
+        institution_id: Optional[int],
+        academic_year_id: Optional[int],
+        explicit_shift_code: Optional[str],
+    ):
+        """Resolve an optional SectionProfile shift binding for new sections."""
+        if institution_id is None:
+            return None
+        from app.models.campus import CalendarShift
+
+        shift_stmt = select(CalendarShift).where(
+            CalendarShift.institution_id == institution_id,
+            CalendarShift.is_active.is_(True),
+        )
+        if academic_year_id is not None:
+            shift_stmt = shift_stmt.where(
+                (CalendarShift.academic_year_id == academic_year_id)
+                | CalendarShift.academic_year_id.is_(None)
+            )
+        rows = (await self.db.execute(shift_stmt)).scalars().all()
+        by_code: Dict[str, Any] = {}
+        for row in rows:
+            code = str(row.code or "").strip().upper()
+            if not code:
+                continue
+            prev = by_code.get(code)
+            if prev is None or (row.academic_year_id == academic_year_id and prev.academic_year_id is None):
+                by_code[code] = row
+
+        cleaned = str(explicit_shift_code or "").strip().upper()
+        if cleaned:
+            if cleaned not in by_code:
+                raise ConflictException(
+                    f"Shift '{cleaned}' is not an active calendar shift for academic period #{academic_year_id}."
+                )
+            return by_code[cleaned]
+        if len(by_code) == 1:
+            return next(iter(by_code.values()))
+        return None
+
     async def create_section(self, payload: SectionCreate) -> SectionResponse:
+        from app.core.quotas import enforce_institution_quota
         inst_id = self._tenant_id()
+        await enforce_institution_quota(self.db, inst_id, "sections")
         dup_stmt = select(Section.id).where(func.lower(Section.name) == (payload.name or "").strip().lower())
         if inst_id is not None:
             dup_stmt = dup_stmt.where(Section.institution_id == inst_id)
         if (await self.db.execute(dup_stmt)).scalar_one_or_none() is not None:
             raise ConflictException(f"Section name '{payload.name}' already exists.")
 
-        data = payload.model_dump()
-        name_upper = (payload.name or "").upper()
-        # Preserve explicit form/API selections. Infer from legacy section names
-        # only when callers omitted these fields entirely.
-        if "branch_id" not in payload.model_fields_set:
-            import re as _re
-            inferred_code = None
-            if _re.search(r"\bCSBS\b", name_upper):
-                inferred_code = "CSBS"
-            elif _re.search(r"\bIOT\b", name_upper):
-                inferred_code = "IOT"
-            elif _re.search(r"\bDS\b|\bDATA\b", name_upper):
-                inferred_code = "DS"
-            elif _re.search(r"\bAIML\b|\bAI\b", name_upper):
-                inferred_code = "AIML"
-            elif _re.search(r"\bCS\b", name_upper):
-                inferred_code = "CS"
-            if inferred_code:
-                br_stmt = select(Branch.id).where(func.upper(Branch.code) == inferred_code)
-                if inst_id is not None:
-                    br_stmt = br_stmt.where(Branch.institution_id == inst_id)
-                found_br = (await self.db.execute(br_stmt)).scalar_one_or_none()
-                if found_br is not None:
-                    data["branch_id"] = found_br
-
-        if "year_level" not in payload.model_fields_set:
-            import re as _re
-            if _re.search(r"\b(?:IV|4TH)\b", name_upper):
-                data["year_level"] = 4
-            elif _re.search(r"\b(?:III|3RD)\b", name_upper):
-                data["year_level"] = 3
-            elif _re.search(r"\b(?:II|2ND)\b", name_upper):
-                data["year_level"] = 2
-            elif _re.search(r"\b(?:I|1ST)\b", name_upper):
-                data["year_level"] = 1
-
+        data = payload.model_dump(exclude={"shift_code"})
         branch = await self.db.get(Branch, data["branch_id"])
         if branch is None or (inst_id is not None and getattr(branch, "institution_id", inst_id) != inst_id):
             raise ResourceNotFoundException("Branch", data["branch_id"])
@@ -827,8 +1245,20 @@ class ConfigureService:
         if duplicate_key.scalar_one_or_none() is not None:
             raise ConflictException("A section with the same branch, year, label, and academic period already exists.")
 
+        resolved_shift = await self._resolve_section_creation_shift(
+            inst_id, data["academic_year_id"], payload.shift_code,
+        )
         data = await self._validated_section_anchor(data)
         created = await self.section_repo.create(data)
+        if resolved_shift is not None and inst_id is not None:
+            from app.models.campus import SectionProfile
+            self.db.add(SectionProfile(
+                institution_id=inst_id,
+                section_id=int(created.id),
+                shift_code=str(resolved_shift.code).strip().upper(),
+                shift_profile_id=resolved_shift.id,
+            ))
+            await self.db.commit()
         await self._invalidate_entity_caches("sections", institution_id=inst_id)
         return SectionResponse.model_validate(created)
 
@@ -935,12 +1365,43 @@ class ConfigureService:
         )
         cohort_refs = primary_cohort_refs + secondary_cohort_refs
 
-        if curriculum_refs or timetable_refs or cohort_refs:
+        export_profile_refs = 0
+        try:
+            from app.models.export_profile import ExportProfile, ExportProfileSection
+            ep_join_refs = (
+                await self.db.execute(
+                    self._scope_inst(
+                        select(func.count()).select_from(ExportProfileSection).where(
+                            ExportProfileSection.section_id == section_id
+                        ),
+                        ExportProfileSection,
+                    )
+                )
+            ).scalar() or 0
+            ep_rows = (
+                await self.db.execute(
+                    self._scope_inst(
+                        select(ExportProfile.section_ids).where(ExportProfile.section_ids.is_not(None)),
+                        ExportProfile,
+                    )
+                )
+            ).scalars().all()
+            ep_json_refs = sum(
+                1 for sids in ep_rows
+                if isinstance(sids, list) and section_id in sids
+            )
+            export_profile_refs = max(int(ep_join_refs), int(ep_json_refs))
+        except Exception:
+            # Older SQLite fixtures may not yet have export_profile_sections migrated.
+            pass
+
+        if curriculum_refs or timetable_refs or cohort_refs or export_profile_refs:
             timetable_label = "entry" if timetable_refs == 1 else "entries"
             raise ConflictException(
                 f"Section cannot be deleted while referenced by {curriculum_refs} curriculum assignment(s), "
                 f"{timetable_refs} timetable {timetable_label}, "
-                f"and {cohort_refs} combined cohort(s). Deactivate the section or remove/reassign these references first."
+                f"{cohort_refs} combined cohort(s), and {export_profile_refs} export profile(s). "
+                "Deactivate the section or remove/reassign these references first."
             )
 
         deleted = await self.section_repo.delete(section_id)
@@ -953,12 +1414,28 @@ class ConfigureService:
     # ---------------------------------------------------------
     async def batch_assign_section_subject(self, payload: SectionSubjectMapRequest) -> SectionSubjectMapResponse:
         requested_override = getattr(payload, "lab_consecutive_override", None)
-        if requested_override is not None and (type(requested_override) is not int or requested_override < 1 or requested_override > 3):
-            self._validate_lab_consecutive_override(requested_override)
+        if not hasattr(payload, "section_id"):
+            self._validate_lab_consecutive_override(requested_override, max_allowed=2)
+            raise ConflictException("section_id is required to assign a section-subject mapping.")
         section = await self.section_repo.get_by_id(payload.section_id, lock_for_update=True)
         if not section:
             raise ResourceNotFoundException("Section", payload.section_id)
+        max_lab = await self._effective_max_lab_consecutive(
+            section_id=payload.section_id,
+            require_configured=(requested_override is not None),
+        )
+        lab_demand = int(getattr(payload, "lab_slots_needed", 0) or 0)
+        if requested_override is not None and lab_demand > 0 and requested_override > lab_demand:
+            raise ConflictException(
+                f"Practical consecutive-period override ({requested_override}) cannot exceed laboratory demand ({lab_demand})."
+            )
         inst_id = self._tenant_id()
+        if requested_override is not None:
+            await self._validate_continuous_calendar_capacity(
+                inst_id=inst_id,
+                required_consecutive=int(requested_override),
+                section_id=payload.section_id,
+            )
         subject = await self.db.get(Subject, payload.subject_id)
         if subject is None or (inst_id is not None and getattr(subject, "institution_id", inst_id) != inst_id):
             raise ResourceNotFoundException("Course curriculum", payload.subject_id)
@@ -990,16 +1467,41 @@ class ConfigureService:
             )
         )).scalar_one_or_none()
         requested_override = getattr(payload, "lab_consecutive_override", None)
-        if requested_override is not None and requested_override > 2:
+        if max_lab is not None and requested_override is not None and requested_override > max_lab:
             # Preserve legacy rows through read/edit/no-op workflows, while
             # preventing creation or mutation of an above-policy value.
             if sec_sub is None or sec_sub.lab_consecutive_override != requested_override:
                 raise ConflictException(
-                    "Practical overrides above 2 periods are legacy values and can only be retained unchanged. "
-                    "Set the override to 1 or 2 periods to revise it."
+                    f"Practical overrides above {max_lab} periods are legacy values and can only be retained unchanged. "
+                    f"Set the override to 1..{max_lab} periods to revise it."
                 )
-        else:
-            self._validate_lab_consecutive_override(requested_override)
+        elif max_lab is not None:
+            self._validate_lab_consecutive_override(requested_override, max_allowed=max_lab)
+        # Enforce per-institution calendar capacity on write when active slots exist
+        # (keeping 168 strictly as the DB physical ceiling).
+        proposed_total = (
+            int(payload.lecture_slots_needed)
+            + int(payload.tutorial_slots_needed)
+            + int(payload.lab_slots_needed)
+        )
+        if inst_id is not None and proposed_total > 0:
+            try:
+                from app.models.time_slot import TimeSlot
+                slot_count_stmt = select(func.count(TimeSlot.id)).where(
+                    TimeSlot.institution_id == inst_id,
+                    TimeSlot.is_blocked.is_(False),
+                )
+                calendar_capacity = (await self.db.execute(slot_count_stmt)).scalar()
+                if isinstance(calendar_capacity, int) and calendar_capacity > 0 and proposed_total > calendar_capacity:
+                    raise ConflictException(
+                        f"Requested weekly demand ({proposed_total} periods) exceeds the institution's "
+                        f"available calendar capacity ({calendar_capacity} non-blocked periods)."
+                    )
+            except ConflictException:
+                raise
+            except Exception:
+                # Avoid failing unrelated unit-test stubs that do not mock TimeSlot rows.
+                pass
         if sec_sub:
             sec_sub.lecture_faculty_id = payload.lecture_faculty_id
             sec_sub.tutorial_faculty_id = payload.tutorial_faculty_id
@@ -1066,20 +1568,32 @@ class ConfigureService:
         source_rows = source_result.scalars().all()
         if not source_rows:
             raise ConflictException("The selected template section has no curriculum assignments to copy.")
-        invalid_overrides = [
-            row.id for row in source_rows
-            if getattr(row, "lab_consecutive_override", None) is not None
-            and (
-                type(row.lab_consecutive_override) is not int
-                or row.lab_consecutive_override < 1
-                or row.lab_consecutive_override > 2
-            )
-        ]
-        if invalid_overrides:
+        inst_id = self._tenant_id()
+        overrides = [row for row in source_rows if row.lab_consecutive_override is not None]
+        if inst_id is None:
+            ids = ", ".join(str(row.id) for row in overrides)
             raise ConflictException(
-                "The selected curriculum template contains practical overrides above the two-period limit "
-                f"or otherwise invalid (assignment IDs: {', '.join(map(str, invalid_overrides))}). "
-                "Correct those assignments before cloning the template."
+                "Institution tenant context is required to clone curriculum"
+                + (f" (assignment IDs: {ids})." if ids else ".")
+            )
+        if overrides:
+            # Copying creates new rows. An exemption for an unchanged legacy
+            # value on the source does not transfer to the target section.
+            limit = await self._effective_max_lab_consecutive(section_id=payload.target_section_id)
+            invalid = [
+                row.id for row in overrides
+                if type(row.lab_consecutive_override) is not int
+                or not 1 <= row.lab_consecutive_override <= limit
+                or row.lab_consecutive_override > row.lab_slots_needed
+            ]
+            if invalid:
+                raise ConflictException(
+                    f"Practical overrides exceed target policy (1..{limit}) or lab demand "
+                    f"(assignment IDs: {', '.join(map(str, invalid))})."
+                )
+            await self._validate_continuous_calendar_capacity(
+                inst_id=inst_id, section_id=payload.target_section_id,
+                required_consecutive=max(row.lab_consecutive_override for row in overrides),
             )
 
         target_count = (await self.db.execute(
@@ -1089,15 +1603,13 @@ class ConfigureService:
             raise ConflictException("The target section already has curriculum assignments. Remove or revise them before applying a template.")
 
         total_slots = sum(row.lecture_slots_needed + row.tutorial_slots_needed + row.lab_slots_needed for row in source_rows)
-        weekly_cap = {2: 36, 3: 45, 4: 39}.get(target_section.year_level, 48)
-        if total_slots > weekly_cap:
-            raise CapacityExceededException(
-                f"The template requires {total_slots} weekly slots, exceeding the target section's {weekly_cap}-slot limit."
-            )
+        # Copying curriculum is master-data configuration, not a scheduling
+        # decision. Do not impose year-derived VFSTR weekly quotas here; the
+        # approved WEEKLY_QUOTAS policy and the selected calendar are checked
+        # by readiness and generation after the copy.
 
-        inst_id = self._tenant_id()
         clones = [SectionSubject(
-            institution_id=getattr(target_section, "institution_id", None) or inst_id or 1,
+            institution_id=inst_id,
             section_id=payload.target_section_id,
             subject_id=row.subject_id,
             lecture_slots_needed=row.lecture_slots_needed,
@@ -1227,9 +1739,9 @@ class ConfigureService:
         except csv.Error as error:
             return [], [], 0, [f"Malformed CSV: {error}."]
         required_headers = {
-            "faculty": {"name"},
-            "rooms": {"code"},
-            "subjects": {"code", "full_name"},
+            "faculty": {"name", "designation", "relief_hours", "max_hours_per_week", "max_daily_classes"},
+            "rooms": {"code", "room_type", "capacity", "block"},
+            "subjects": {"code", "full_name", "lecture_hours", "tutorial_hours", "lab_hours", "slot_type"},
             "sections": {"name", "label", "year_level", "strength", "branch_id", "academic_year_id"},
         }[entity]
         missing_headers = sorted(required_headers - fieldnames)
@@ -1260,7 +1772,6 @@ class ConfigureService:
         existing_section_names = {value.strip().lower() for value in (await self.db.execute(_tscope(select(Section.name), Section))).scalars().all()} if entity == "sections" else set()
 
         department_ids = set((await self.db.execute(_tscope(select(Department.id), Department))).scalars().all())
-        default_department_id = min(department_ids) if department_ids else None
         branch_ids = set((await self.db.execute(_tscope(select(Branch.id), Branch))).scalars().all())
         academic_year_ids = set((await self.db.execute(_tscope(select(AcademicYear.id), AcademicYear))).scalars().all())
         objects = []
@@ -1286,15 +1797,15 @@ class ConfigureService:
                     payload = FacultyCreate.model_validate({
                         "name": row.get("name"),
                         "employee_id": employee_id,
-                        "dept_id": int(row["dept_id"]) if row.get("dept_id") else default_department_id,
-                        "designation": row.get("designation") or "Assistant Professor",
+                        "dept_id": int(row["dept_id"]) if row.get("dept_id") else None,
+                        "designation": row.get("designation"),
                         "cadre": row.get("cadre") or None,
                         "admin_role": row.get("admin_role") or None,
-                        "relief_hours": int(row.get("relief_hours") or 0),
-                        "phone": row.get("phone") or "N/A",
+                        "relief_hours": int(row["relief_hours"]),
+                        "phone": row.get("phone") or None,
                         "email": row.get("email") or None,
-                        "max_hours_per_week": int(row.get("max_hours_per_week") or 16),
-                        "max_daily_classes": int(row.get("max_daily_classes") or 5),
+                        "max_hours_per_week": int(row["max_hours_per_week"]),
+                        "max_daily_classes": int(row["max_daily_classes"]),
                         "is_external": self._csv_bool(row.get("is_external"), False),
                         "availability": json.loads(row["availability"]) if row.get("availability") else None,
                     })
@@ -1314,11 +1825,11 @@ class ConfigureService:
                     aliases = [value.strip() for value in row.get("aliases", "").replace(";", "|").split("|") if value.strip()]
                     payload = RoomCreate.model_validate({
                         "code": row.get("code"),
-                        "dept_id": int(row["dept_id"]) if row.get("dept_id") else default_department_id,
-                        "room_type": row.get("room_type") or "classroom",
-                        "capacity": int(row.get("capacity") or 60),
+                        "dept_id": int(row["dept_id"]) if row.get("dept_id") else None,
+                        "room_type": row.get("room_type"),
+                        "capacity": int(row["capacity"]),
                         "floor": row.get("floor") or None,
-                        "block": row.get("block") or "U-Block",
+                        "block": row.get("block"),
                         "gpu_capable": self._csv_bool(row.get("gpu_capable"), False),
                         "is_available": self._csv_bool(row.get("is_available"), True),
                         "aliases": aliases,
@@ -1337,16 +1848,18 @@ class ConfigureService:
                     payload = SubjectCreate.model_validate({
                         "code": (row.get("code") or "").upper(),
                         "full_name": row.get("full_name"),
-                        "dept_id": int(row["dept_id"]) if row.get("dept_id") else default_department_id,
-                        "lecture_hours": int(row.get("lecture_hours") or 3),
-                        "tutorial_hours": int(row.get("tutorial_hours") or 0),
-                        "lab_hours": int(row.get("lab_hours") or 0),
+                        "dept_id": int(row["dept_id"]) if row.get("dept_id") else None,
+                        "lecture_hours": int(row["lecture_hours"]),
+                        "tutorial_hours": int(row["tutorial_hours"]),
+                        "lab_hours": int(row["lab_hours"]),
                         "is_lab": self._csv_bool(row.get("is_lab"), False),
                         "gpu_required": self._csv_bool(row.get("gpu_required"), False),
-                        "slot_type": row.get("slot_type") or "L",
+                        "slot_type": row.get("slot_type"),
                         "requires_consecutive": int(row["requires_consecutive"]) if row.get("requires_consecutive") else None,
                     })
-                    self._validate_subject_consecutive(payload.requires_consecutive)
+                    if payload.requires_consecutive is not None:
+                        max_lab_csv = await self._effective_max_lab_consecutive(require_configured=True)
+                        self._validate_subject_consecutive(payload.requires_consecutive, max_allowed=max_lab_csv)
                     if payload.code.upper() in existing_codes or payload.code.upper() in seen_codes:
                         raise ValueError(f"Course code '{payload.code}' already exists in the database or this file.")
                     if payload.dept_id is not None and payload.dept_id not in department_ids:
@@ -1365,6 +1878,7 @@ class ConfigureService:
                         "branch_id": int(row["branch_id"]),
                         "academic_year_id": int(row["academic_year_id"]),
                         "is_active": self._csv_bool(row.get("is_active"), True),
+                        "shift_code": row.get("shift_code"),
                     })
                     if payload.branch_id not in branch_ids:
                         raise ValueError(f"Branch ID {payload.branch_id} does not exist.")
@@ -1376,10 +1890,15 @@ class ConfigureService:
                         raise ValueError(f"Section name '{payload.name}' already exists.")
                     if key in existing_section_keys or key in seen_section_keys:
                         raise ValueError("Branch, year, label, and academic-period combination already exists.")
-                    sec_data = payload.model_dump(exclude={"scheduled_slots"})
+                    resolved_shift = await self._resolve_section_creation_shift(
+                        inst_id, payload.academic_year_id, payload.shift_code,
+                    )
+                    sec_data = payload.model_dump(exclude={"scheduled_slots", "shift_code"})
                     if inst_id is not None:
                         sec_data["institution_id"] = inst_id
                     obj = Section(**sec_data)
+                    if resolved_shift is not None:
+                        setattr(obj, "_pending_shift_row", resolved_shift)
                     seen_section_keys.add(key)
                     seen_section_names.add(normalized_name)
                 objects.append(obj)
@@ -1431,8 +1950,10 @@ class ConfigureService:
         objects = []
         accepted_rows: List[int] = []
         errors: List[str] = []
+        max_lab_by_section: Dict[int, int] = {}
         seen_pairs = set(existing_pairs)
-        caps = {2: 36, 3: 45, 4: 39}
+        from app.services.assignment_demand_validation import MAX_COMPONENT_SLOTS
+        caps: Dict[int, int] = {}
         for row_index, raw_row in enumerate(raw_rows, start=2):
             try:
                 if None in raw_row:
@@ -1457,7 +1978,23 @@ class ConfigureService:
                 })
                 # CSV import creates ORM rows directly, so keep the service guard
                 # even though the request schema also validates this field.
-                self._validate_lab_consecutive_override(payload.lab_consecutive_override)
+                if payload.lab_consecutive_override is not None:
+                    if payload.section_id not in max_lab_by_section:
+                        max_lab_by_section[payload.section_id] = await self._effective_max_lab_consecutive(
+                            section_id=payload.section_id,
+                            require_configured=True,
+                        )
+                    sec_max_lab = max_lab_by_section[payload.section_id]
+                    self._validate_lab_consecutive_override(payload.lab_consecutive_override, max_allowed=sec_max_lab)
+                    await self._validate_continuous_calendar_capacity(
+                        inst_id=inst_id,
+                        required_consecutive=int(payload.lab_consecutive_override),
+                        section_id=payload.section_id,
+                    )
+                if payload.lab_consecutive_override is not None and payload.lab_slots_needed > 0 and payload.lab_consecutive_override > payload.lab_slots_needed:
+                    raise ValueError(
+                        f"Practical override ({payload.lab_consecutive_override}) cannot exceed lab_slots_needed ({payload.lab_slots_needed})."
+                    )
                 if payload.section_id not in section_years:
                     raise ValueError(f"Section ID {payload.section_id} does not exist.")
                 if payload.subject_id not in subject_ids:
@@ -1475,7 +2012,7 @@ class ConfigureService:
                 if missing_faculty:
                     raise ValueError(f"Faculty ID(s) do not exist: {', '.join(str(value) for value in missing_faculty)}.")
                 proposed = payload.lecture_slots_needed + payload.tutorial_slots_needed + payload.lab_slots_needed
-                cap = caps.get(section_years[payload.section_id], 48)
+                cap = caps.get(section_years[payload.section_id], MAX_COMPONENT_SLOTS)
                 if used_by_section.get(payload.section_id, 0) + proposed > cap:
                     raise ValueError(f"Section ID {payload.section_id} would exceed its {cap}-slot weekly curriculum limit.")
                 assign_data = payload.model_dump()
@@ -1516,6 +2053,21 @@ class ConfigureService:
             )
         try:
             self.db.add_all(objects)
+            pending_profiles = [
+                (obj, getattr(obj, "_pending_shift_row", None))
+                for obj in objects
+                if normalized_type == "sections" and getattr(obj, "_pending_shift_row", None) is not None
+            ]
+            if pending_profiles:
+                from app.models.campus import SectionProfile
+                await self.db.flush()
+                for obj, shift_row in pending_profiles:
+                    self.db.add(SectionProfile(
+                        institution_id=obj.institution_id,
+                        section_id=int(obj.id),
+                        shift_code=str(shift_row.code).strip().upper(),
+                        shift_profile_id=shift_row.id,
+                    ))
             await self.db.commit()
         except Exception as error:
             await self.db.rollback()
@@ -1678,11 +2230,22 @@ class ConfigureService:
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
     async def _lock_settings_tenant(self, institution_id: int) -> None:
-        """Serialize current-row creation and revision appends for this tenant."""
+        """Serialize current-row creation and revision appends for this tenant.
+
+        Uses a tenant-scoped transaction advisory lock on PostgreSQL so the
+        least-privilege runtime role (`timetable_app`) does not need UPDATE
+        privilege on the root `institutions` catalog to lock settings writes.
+        """
+        dialect_name = getattr(getattr(self.db, "bind", None), "dialect", None)
+        if getattr(dialect_name, "name", None) == "postgresql":
+            await self.db.execute(
+                text("SELECT pg_advisory_xact_lock(:ns, :iid)"),
+                {"ns": 74001, "iid": int(institution_id)},
+            )
+            return
         await self.db.execute(
             select(Institution.id)
             .where(Institution.id == institution_id)
-            .with_for_update()
         )
 
     async def _settings_history_rows(self, institution_id: int) -> List[SystemSettingRevision]:

@@ -7,7 +7,7 @@ from datetime import datetime, time, timezone
 import hashlib
 import json
 import time as time_module
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, NoReturn, Optional, Tuple
 
 import jwt
 from fastapi import HTTPException, status
@@ -311,13 +311,13 @@ async def _load_scoped_time_slots(
         TimeSlot.shift_code == shift_code,
     )
     rows = (await db.execute(stmt.order_by(TimeSlot.day, TimeSlot.period, TimeSlot.id))).scalars().all()
-    if rows or shift_code != "REGULAR" or academic_year_id is None:
+    if rows or academic_year_id is None:
         return list(rows)
 
     legacy_stmt = select(TimeSlot).where(
         TimeSlot.institution_id == institution_id,
         TimeSlot.academic_year_id.is_(None),
-        TimeSlot.shift_code == "REGULAR",
+        TimeSlot.shift_code == shift_code,
     )
     return list((await db.execute(legacy_stmt.order_by(TimeSlot.day, TimeSlot.period, TimeSlot.id))).scalars().all())
 
@@ -348,7 +348,8 @@ def _to_summary(inst: Institution) -> InstitutionSummary:
         working_days=list(getattr(inst, "working_days", None) or []),
         daily_periods=int(getattr(inst, "daily_periods", 8) or 8),
         period_duration_minutes=int(getattr(inst, "period_duration_minutes", 50) or 50),
-        morning_start=m_start.strftime("%H:%M") if m_start else "08:15",
+        morning_start=m_start.strftime("%H:%M") if m_start else None,
+        logo_url=getattr(inst, "logo_url", None),
         is_active=bool(getattr(inst, "is_active", True)),
     )
 
@@ -414,29 +415,100 @@ class InstitutionService:
         db: AsyncSession,
         institution_id: int,
         payload: InstitutionUpdateRequest,
+        actor_user_id: str = "unknown",
     ) -> InstitutionSummary:
         inst = (await db.execute(select(Institution).where(Institution.id == institution_id))).scalar_one_or_none()
         if inst is None:
             raise HTTPException(status_code=404, detail="Institution not found.")
-        if payload.name is not None:
-            inst.name = payload.name.strip()
-        if payload.domain is not None:
-            dom_norm = payload.domain.strip().lower() or None
-            if dom_norm:
-                dup = (
-                    await db.execute(
-                        select(Institution).where(func.lower(Institution.domain) == dom_norm, Institution.id != institution_id)
-                    )
-                ).scalar_one_or_none()
-                if dup is not None:
-                    raise HTTPException(status_code=409, detail=f"Institution domain '{dom_norm}' already exists.")
-            inst.domain = dom_norm
-        if payload.country is not None:
-            inst.country = payload.country.strip()
-        if payload.timezone is not None:
-            inst.timezone = payload.timezone.strip()
-        if payload.academic_year_start_month is not None:
-            inst.academic_year_start_month = payload.academic_year_start_month
+
+        is_pg = db.bind is not None and db.bind.dialect.name == "postgresql"
+        set_name = payload.name is not None
+        new_name = payload.name.strip() if payload.name is not None else None
+        set_domain = payload.domain is not None
+        dom_norm = (payload.domain.strip().lower() or None) if payload.domain is not None else None
+        if set_domain and dom_norm:
+            dup = (
+                await db.execute(
+                    select(Institution).where(func.lower(Institution.domain) == dom_norm, Institution.id != institution_id)
+                )
+            ).scalar_one_or_none()
+            if dup is not None:
+                raise HTTPException(status_code=409, detail=f"Institution domain '{dom_norm}' already exists.")
+        set_country = payload.country is not None
+        new_country = payload.country.strip() if payload.country is not None else None
+        set_timezone = payload.timezone is not None
+        new_timezone = payload.timezone.strip() if payload.timezone is not None else None
+        set_ay_month = payload.academic_year_start_month is not None
+        new_ay_month = payload.academic_year_start_month
+        logo_url_provided = "logo_url" in getattr(payload, "model_fields_set", set())
+
+        if is_pg:
+            await _activate_tenant_scope(db, institution_id)
+            if any((set_name, set_domain, set_country, set_timezone, set_ay_month)):
+                from sqlalchemy.exc import DBAPIError
+                try:
+                    updated = (
+                        await db.execute(
+                            text(
+                                """
+                                SELECT public.update_institution_metadata(
+                                    :inst_id,
+                                    :set_name, :name,
+                                    :set_domain, :domain,
+                                    :set_country, :country,
+                                    :set_timezone, :timezone,
+                                    :set_ay_month, :ay_month,
+                                    :actor
+                                )
+                                """
+                            ),
+                            {
+                                "inst_id": institution_id,
+                                "set_name": set_name,
+                                "name": new_name,
+                                "set_domain": set_domain,
+                                "domain": dom_norm,
+                                "set_country": set_country,
+                                "country": new_country,
+                                "set_timezone": set_timezone,
+                                "timezone": new_timezone,
+                                "set_ay_month": set_ay_month,
+                                "ay_month": new_ay_month,
+                                "actor": str(actor_user_id or "unknown")[:50],
+                            },
+                        )
+                    ).scalar_one_or_none()
+                except DBAPIError as exc:
+                    sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None)
+                    await db.rollback()
+                    if sqlstate == "23505":
+                        raise HTTPException(status_code=409, detail=f"Institution domain '{dom_norm}' already exists.") from exc
+                    if sqlstate == "22023":
+                        raise HTTPException(status_code=422, detail="Invalid institution metadata.") from exc
+                    if sqlstate == "42501":
+                        raise HTTPException(status_code=403, detail="Institution metadata update denied for current tenant context.") from exc
+                    raise
+                if not updated:
+                    raise HTTPException(status_code=404, detail="Institution not found.")
+            if logo_url_provided:
+                await db.execute(
+                    text("SELECT public.set_institution_logo_url(:inst_id, :logo_url)"),
+                    {"inst_id": institution_id, "logo_url": payload.logo_url},
+                )
+        else:
+            if set_name:
+                inst.name = new_name
+            if set_domain:
+                inst.domain = dom_norm
+            if set_country:
+                inst.country = new_country
+            if set_timezone:
+                inst.timezone = new_timezone
+            if set_ay_month:
+                inst.academic_year_start_month = new_ay_month
+            if logo_url_provided:
+                inst.logo_url = payload.logo_url
+
         await db.commit()
         await db.refresh(inst)
         return _to_summary(inst)
@@ -470,6 +542,17 @@ class InstitutionService:
             is_active=True,
         )
         db.add(user_row)
+        await db.flush()
+        from app.models.audit_log import AuditLog
+        db.add(AuditLog(
+            institution_id=institution_id,
+            user_id="super-admin-provisioning",
+            action="USER_CREATED",
+            entity_type="USER",
+            entity_id=str(user_row.id),
+            old_values=None,
+            new_values={"email": email_norm, "role": payload.role, "source": "admin-user-endpoint"},
+        ))
         await db.commit()
         await db.refresh(user_row)
         return {
@@ -704,17 +787,30 @@ class InstitutionService:
             # owns this insert while all tenant-scoped setup remains in this
             # transaction and under the authenticated institution context.
             from sqlalchemy import text
+            from sqlalchemy.exc import DBAPIError
+            from app.core.database import platform_admin_session
             import json
 
-            inst_id = int((await db.execute(
-                text(
-                    "SELECT public.provision_institution("
-                    ":name, :short_name, :domain, :country, :timezone, "
-                    ":academic_year_start_month, CAST(:working_days AS jsonb), "
-                    ":daily_periods, :period_duration_minutes, :morning_start)"
-                ),
-                {**institution_values, "working_days": json.dumps(working_days)},
-            )).scalar_one())
+            try:
+                async with platform_admin_session(fallback_db=db) as admin_db:
+                    inst_id = int((await admin_db.execute(
+                        text(
+                            "SELECT public.provision_institution("
+                            ":name, :short_name, :domain, :country, :timezone, "
+                            ":academic_year_start_month, CAST(:working_days AS jsonb), "
+                            ":daily_periods, :period_duration_minutes, :morning_start)"
+                        ),
+                        {**institution_values, "working_days": json.dumps(working_days)},
+                    )).scalar_one())
+                    if admin_db is not db:
+                        await admin_db.commit()
+            except DBAPIError as exc:
+                if "42501" in str(exc) or "not authorized" in str(exc).lower():
+                    raise HTTPException(
+                        status_code=503,
+                        detail="Database connection role lacks timetable_platform_admin privilege for institution provisioning.",
+                    ) from exc
+                raise
             inst = (await db.execute(
                 select(Institution).where(Institution.id == inst_id)
             )).scalar_one()
@@ -767,6 +863,11 @@ class InstitutionService:
             )
 
             if payload.preset_key == "DUAL_SHIFT_MORNING_EVENING":
+                evening_t = (
+                    _parse_hhmm(payload.evening_start)
+                    if payload.evening_start is not None
+                    else morning_t
+                )
                 await tg_svc.generate_timegrid_from_preset(
                     TimeGridPresetRequest(
                         preset_key="DUAL_SHIFT_MORNING_EVENING",
@@ -774,7 +875,7 @@ class InstitutionService:
                         working_days=working_days,
                         daily_periods=daily_periods,
                         period_duration_minutes=period_duration,
-                        morning_start=morning_t,
+                        morning_start=evening_t,
                         breaks=breaks,
                         per_day_period_caps=payload.per_day_period_caps,
                         replace_existing_shift=True,
@@ -1043,7 +1144,10 @@ class InstitutionService:
                 "room_id": room_ref,
                 "building_id": ref(building, "buildings", building_code),
                 "equipment_tags": [tag.strip().upper() for tag in item.equipment_tags if tag.strip()],
-                "allowed_shift_codes": item.allowed_shift_codes or ["REGULAR"],
+                "allowed_shift_codes": (
+                    [code.strip().upper() for code in item.allowed_shift_codes if code.strip()]
+                    if item.allowed_shift_codes is not None else None
+                ),
                 "is_ada_accessible": item.is_ada_accessible,
             })
         for row in rooms:
@@ -1063,6 +1167,8 @@ class InstitutionService:
             fields = {"dept_id": ref(department, "departments", department_code), "name": item.name.strip(),
                       "designation": item.designation, "max_hours_per_week": item.max_hours_per_week,
                       "max_daily_classes": item.max_daily_classes}
+            if row is None or item.is_lab_only is not None:
+                fields["is_lab_only"] = bool(item.is_lab_only) if item.is_lab_only is not None else False
             if row is None or item.email is not None:
                 fields["email"] = item.email
             emit("faculty", key, row, fields)
@@ -1383,7 +1489,7 @@ class InstitutionService:
             record_reconciliation(entity, "updated" if changed else "unchanged")
             return changed
 
-        def reject_bootstrap(code: str, entity: str, key: str, message: str) -> None:
+        def reject_bootstrap(code: str, entity: str, key: str, message: str) -> NoReturn:
             detail = {"code": code, "entity": entity, "key": key, "message": message}
             reconciliation["rejected"].append(detail)
             raise HTTPException(status_code=422, detail=detail)
@@ -1593,6 +1699,10 @@ class InstitutionService:
                 await db.flush()
                 record_reconciliation("rooms", "created")
             else:
+                from app.services.self_service_service import SelfServiceService
+                await SelfServiceService.ensure_not_locked(
+                    db, institution_id, "ROOM", int(room.id), for_update=True
+                )
                 update_existing("rooms", room, {
                     "dept_id": int(dept.id),
                     "room_type": r_item.room_type,
@@ -1612,7 +1722,10 @@ class InstitutionService:
                 )
             ).scalar_one_or_none()
             clean_tags = [t.strip().upper() for t in r_item.equipment_tags if t.strip()]
-            clean_shifts = r_item.allowed_shift_codes or ["REGULAR"]
+            clean_shifts = (
+                [code.strip().upper() for code in r_item.allowed_shift_codes if code.strip()]
+                if r_item.allowed_shift_codes is not None else None
+            )
             if rp is None:
                 db.add(
                     RoomProfile(
@@ -1659,12 +1772,17 @@ class InstitutionService:
                     designation=f_item.designation,
                     max_hours_per_week=f_item.max_hours_per_week,
                     max_daily_classes=f_item.max_daily_classes,
+                    is_lab_only=bool(f_item.is_lab_only) if f_item.is_lab_only is not None else False,
                     email=f_item.email,
                 )
                 db.add(fac)
                 await db.flush()
                 record_reconciliation("faculty", "created")
             else:
+                from app.services.self_service_service import SelfServiceService
+                await SelfServiceService.ensure_not_locked(
+                    db, institution_id, "FACULTY", int(fac.id), for_update=True
+                )
                 values = {
                     "dept_id": int(dept.id),
                     "name": f_item.name.strip(),
@@ -1672,6 +1790,8 @@ class InstitutionService:
                     "max_hours_per_week": f_item.max_hours_per_week,
                     "max_daily_classes": f_item.max_daily_classes,
                 }
+                if f_item.is_lab_only is not None:
+                    values["is_lab_only"] = bool(f_item.is_lab_only)
                 if f_item.email is not None:
                     values["email"] = f_item.email
                 update_existing("faculty", fac, values)
@@ -2064,12 +2184,16 @@ class InstitutionService:
                     "is_blocked": bool(row.is_blocked),
                     "slot_label": row.slot_label or f"P{row.period}",
                 })
-        elif shift_code == "REGULAR":
+        elif ts_rows:
             for row in ts_rows:
+                row_shift = str(getattr(row, "shift_code", "") or "").strip().upper()
+                if shift_code != "REGULAR" and row_shift != shift_code:
+                    continue
                 slot_dicts.append({
                     "id": int(row.id),
                     "day": str(row.day),
                     "period": int(row.period) if row.period is not None else None,
+                    "shift_id": row_shift or shift_code,
                     "start_time": row.start_time.strftime("%H:%M") if row.start_time else None,
                     "end_time": row.end_time.strftime("%H:%M") if row.end_time else None,
                     "is_blocked": bool(row.is_blocked),
@@ -2115,7 +2239,9 @@ class InstitutionService:
         room_profiles = {
             int(rp.room_id): {
                 "equipment_tags": list(rp.equipment_tags or []),
-                "allowed_shift_codes": list(rp.allowed_shift_codes or ["REGULAR"]),
+                "allowed_shift_codes": (
+                    list(rp.allowed_shift_codes) if rp.allowed_shift_codes is not None else None
+                ),
             }
             for rp in (
                 await db.execute(select(RoomProfile).where(RoomProfile.institution_id == institution_id))
@@ -2172,11 +2298,11 @@ class InstitutionService:
         fac_name_by_id = {int(f.id): str(f.name) for f in faculty}
         sub_by_id = {int(s.id): s for s in subjects}
         sec_dicts = [
-            {"id": int(s.id), "name": str(s.name), "student_count": int(s.strength or 60), "year_level": int(s.year_level or 2)}
+            {"id": int(s.id), "name": str(s.name), "student_count": int(s.strength), "year_level": int(s.year_level)}
             for s in sections
         ]
         room_dicts = [
-            {"id": int(r.id), "code": str(r.code), "capacity": int(r.capacity or 60), "room_type": str(r.room_type), "gpu_capable": bool(r.gpu_capable)}
+            {"id": int(r.id), "code": str(r.code), "capacity": int(r.capacity), "room_type": str(r.room_type), "gpu_capable": bool(r.gpu_capable)}
             for r in rooms
         ]
         ss_dicts: List[Dict[str, Any]] = []
@@ -2249,12 +2375,32 @@ class InstitutionService:
             blockers.append(message)
             _add_issue("CONSTRAINT_COMPILER_ERROR", message, "constraints", "error", "/constraints")
 
+        constraint_defs = (
+            await db.execute(
+                select(ConstraintDefinition).where(ConstraintDefinition.institution_id == institution_id)
+            )
+        ).scalars().all()
         constraint_rows = (
             await db.execute(
                 select(InstitutionConstraintConfig).where(InstitutionConstraintConfig.institution_id == institution_id)
             )
         ).scalars().all()
-        enabled_constraints = [c for c in constraint_rows if c.is_active]
+        # Use the same effective enabled semantics as list_constraints (Stage 6):
+        # tenant override row wins when present; otherwise fall back to the
+        # tenant's ConstraintDefinition.is_active flag.
+        override_by_code = {str(c.constraint_code): c for c in constraint_rows}
+        if constraint_defs:
+            enabled_constraints = [
+                d
+                for d in constraint_defs
+                if bool(
+                    override_by_code[str(d.code)].is_active
+                    if str(d.code) in override_by_code
+                    else d.is_active
+                )
+            ]
+        else:
+            enabled_constraints = [c for c in constraint_rows if c.is_active]
         if not enabled_constraints:
             warnings.append("No institutional constraint policies are currently enabled.")
 
@@ -2299,6 +2445,10 @@ class InstitutionService:
             d2_score = max(0, 20 - d2_penalty)
 
         # Check D3: Faculty registry, component assignment & weekly hour quotas
+        from app.services.config_package_service import load_faculty_exempt_activity_codes
+        from solver.activity_classification import is_self_directed_activity
+
+        faculty_exempt_codes = await load_faculty_exempt_activity_codes(db, institution_id)
         unassigned_components: List[str] = []
         faculty_load: Dict[int, int] = defaultdict(int)
         sec_name_by_id = {int(s.id): str(s.name) for s in sections}
@@ -2306,26 +2456,42 @@ class InstitutionService:
             sub = sub_by_id.get(int(ss.subject_id))
             sec_label = sec_name_by_id.get(int(ss.section_id), f"Section#{ss.section_id}")
             sub_label = str(sub.code) if sub else f"Subject#{ss.subject_id}"
+            slot_type_key = str(getattr(sub, "slot_type", "") or "").strip().upper().replace(" ", "_")
+            faculty_exempt = sub is not None and (
+                is_self_directed_activity(
+                    getattr(sub, "slot_type", ""),
+                    getattr(sub, "code", ""),
+                    getattr(sub, "full_name", ""),
+                )
+                or slot_type_key in faculty_exempt_codes
+            )
             if int(ss.lecture_slots_needed or 0) > 0:
                 if ss.lecture_faculty_id:
                     faculty_load[int(ss.lecture_faculty_id)] += int(ss.lecture_slots_needed)
-                else:
+                elif not faculty_exempt:
                     unassigned_components.append(f"{sec_label}/{sub_label} (Lecture)")
             if int(ss.tutorial_slots_needed or 0) > 0:
                 if ss.tutorial_faculty_id:
                     faculty_load[int(ss.tutorial_faculty_id)] += int(ss.tutorial_slots_needed)
-                else:
+                elif not faculty_exempt:
                     unassigned_components.append(f"{sec_label}/{sub_label} (Tutorial)")
             if int(ss.lab_slots_needed or 0) > 0:
                 if ss.lab_lead_faculty_id:
                     faculty_load[int(ss.lab_lead_faculty_id)] += int(ss.lab_slots_needed)
-                else:
+                elif not faculty_exempt:
                     unassigned_components.append(f"{sec_label}/{sub_label} (Lab)")
+                # Note: lab_co_faculty_ids represent supporting/side lab faculty.
+                # Per empirical institutional practice (verified against ACSE_TIMETABLE_V7),
+                # they are enforced for time-exclusivity (HC-02) during solving, NOT counted
+                # at full weight against the primary weekly teaching cap (max_hours_per_week).
 
         overloaded_faculty: List[str] = []
         for fac in faculty:
             assigned_hrs = faculty_load.get(int(fac.id), 0)
-            max_hrs = int(getattr(fac, "max_weekly_hours", 18) or 18)
+            raw_max_hrs = getattr(fac, "max_hours_per_week", None)
+            if raw_max_hrs is None:
+                continue
+            max_hrs = int(raw_max_hrs)
             if assigned_hrs > max_hrs:
                 overloaded_faculty.append(f"{fac.name} ({assigned_hrs}h > {max_hrs}h)")
 
@@ -2434,6 +2600,7 @@ class InstitutionService:
                 "elective_baskets": len(elective_baskets),
                 "break_slots": len(break_slots),
                 "constraints_enabled": len(enabled_constraints),
+                "constraint_overrides_saved": len(constraint_rows),
             },
             dimensions=dimensions,
             preflight_diagnostics=preflight,
@@ -2484,10 +2651,41 @@ class InstitutionService:
                 )
             )).scalars().all()
         profiles = {int(row.section_id): row for row in profile_rows}
+        # Resolve unprofiled sections against actual configured CalendarShift rows:
+        # - 1 active shift -> unambiguous single-shift institution default
+        # - >1 active shifts -> never silently guess "REGULAR"; block unprofiled sections
+        # - 0 active shifts -> legacy "REGULAR" check reports missing timegrid
+        from app.models.campus import CalendarShift
+        shift_stmt = select(CalendarShift).where(
+            CalendarShift.institution_id == institution_id,
+            CalendarShift.is_active.is_(True),
+        )
+        if resolved_year_id is not None and not institution_wide_calendar:
+            shift_stmt = shift_stmt.where(
+                (CalendarShift.academic_year_id == resolved_year_id)
+                | (CalendarShift.academic_year_id.is_(None))
+            )
+        active_shifts = (await db.execute(shift_stmt)).scalars().all()
+        active_shift_codes = sorted({str(s.code).strip().upper() for s in active_shifts if str(s.code).strip()})
+
+        unprofiled_section_ids = [sid for sid in section_ids if sid not in profiles or not getattr(profiles[sid], "shift_code", None)]
+        if unprofiled_section_ids and len(active_shift_codes) > 1:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "SECTION_SHIFT_PROFILE_REQUIRED",
+                    "message": "Multi-shift institution requires explicit SectionProfile shift assignments for all active sections.",
+                    "institution_id": institution_id,
+                    "academic_year_id": resolved_year_id,
+                    "unprofiled_section_ids": unprofiled_section_ids[:20],
+                    "available_shift_codes": active_shift_codes,
+                },
+            )
+        fallback_shift = active_shift_codes[0] if len(active_shift_codes) == 1 else "REGULAR"
         shift_codes = sorted({
-            str(getattr(profiles.get(section_id), "shift_code", None) or "REGULAR").strip().upper()
+            str(getattr(profiles.get(section_id), "shift_code", None) or fallback_shift).strip().upper()
             for section_id in section_ids
-        }) or ["REGULAR"]
+        }) or [fallback_shift]
 
         reports = []
         for shift_code in shift_codes:
@@ -2509,7 +2707,7 @@ class InstitutionService:
                     "academic_year_id": resolved_year_id,
                     "shift_code": shift_code,
                 }) from exc
-        summary_by_shift = {
+        summary_by_shift: Dict[str, Dict[str, Any]] = {
             str(report.shift_code or "REGULAR").strip().upper(): {
                 "shift_code": str(report.shift_code or "REGULAR").strip().upper(),
                 "gate_status": str(report.gate_status or "UNKNOWN").upper(),
@@ -2722,6 +2920,8 @@ class InstitutionService:
         period_rows_by_shift: Dict[str, Dict[Tuple[str, int], Any]] = {}
         if snapshot_shift or snapshot_calendars:
             if snapshot_shift:
+                if not isinstance(calendar_snapshot, dict):
+                    raise HTTPException(status_code=409, detail="Certificate calendar snapshot is unavailable for its saved shift.")
                 calendars_to_validate = {
                     snapshot_shift: {
                         "teaching_slots": calendar_snapshot.get("teaching_slots"),
@@ -2814,16 +3014,35 @@ class InstitutionService:
                         for row in scoped_rows
                     ]
                 elif current_shift == "REGULAR" and ts_map:
+                    # Overlay year-scoped slots over tenant-wide default (academic_year_id IS NULL)
+                    # slots for this shift so duplicate logical coordinates do not crash ConflictChecker.
+                    overlay_by_coord: Dict[Tuple[str, Optional[int]], Any] = {}
+                    for row in sorted(
+                        ts_map.values(),
+                        key=lambda r: (
+                            0 if getattr(r, "academic_year_id", None) is None else 1,
+                            int(getattr(r, "id", 0) or 0),
+                        ),
+                    ):
+                        row_shift = str(getattr(row, "shift_code", None) or "REGULAR").strip().upper()
+                        if row_shift != current_shift:
+                            continue
+                        row_ay = getattr(row, "academic_year_id", None)
+                        if version_academic_year_id is not None and row_ay not in (None, version_academic_year_id):
+                            continue
+                        day_norm = str(row.day).strip().upper()[:3]
+                        period_norm = int(row.period) if row.period is not None else None
+                        overlay_by_coord[(day_norm, period_norm)] = row
                     calendars_by_shift[current_shift] = [
                         {
-                            "day": str(row.day).strip().upper()[:3],
-                            "period": int(row.period) if row.period is not None else None,
+                            "day": day_norm,
+                            "period": period_norm,
                             "is_blocked": bool(row.is_blocked),
                             "slot_label": row.slot_label or "",
                             "start_time": row.start_time.strftime("%H:%M") if row.start_time else None,
                             "end_time": row.end_time.strftime("%H:%M") if row.end_time else None,
                         }
-                        for row in ts_map.values()
+                        for (day_norm, period_norm), row in overlay_by_coord.items()
                     ]
                     period_rows_by_shift[current_shift] = {}
                 else:
@@ -2832,14 +3051,28 @@ class InstitutionService:
                         detail=f"No persisted calendar can be resolved for academic period #{version_academic_year_id}, shift {current_shift}.",
                     )
 
-        operating_days = _ordered_weekdays([
+        raw_operating_days = [
             str(row["day"]) for calendar in calendars_by_shift.values() for row in calendar
-        ] or list(getattr(inst, "working_days", None) or ["MON", "TUE", "WED", "THU", "FRI", "SAT"]))
-        max_period = max(
-            [int(row["period"]) for calendar in calendars_by_shift.values() for row in calendar
-             if row.get("period") is not None and int(row["period"]) > 0]
-            or [int(getattr(inst, "daily_periods", 8) or 8)]
-        )
+        ] or list(getattr(inst, "working_days", None) or [])
+        if not raw_operating_days:
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot issue certificate: no operating days are configured for this institution or calendar snapshot.",
+            )
+        operating_days = _ordered_weekdays(raw_operating_days)
+        period_numbers = [
+            int(row["period"]) for calendar in calendars_by_shift.values() for row in calendar
+            if row.get("period") is not None and int(row["period"]) > 0
+        ]
+        if period_numbers:
+            max_period = max(period_numbers)
+        elif getattr(inst, "daily_periods", None):
+            max_period = int(inst.daily_periods)
+        else:
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot issue certificate: no teaching period count is configured for this institution or calendar snapshot.",
+            )
 
         canonical_entries: List[Dict[str, Any]] = []
         for entry in entries:
@@ -2872,8 +3105,8 @@ class InstitutionService:
                     )
                 legacy_start = ts.start_time.strftime("%H:%M") if ts.start_time else None
                 legacy_end = ts.end_time.strftime("%H:%M") if ts.end_time else None
-                calendar_start = snapshot_start.strftime("%H:%M") if hasattr(snapshot_start, "strftime") else str(snapshot_start or "")[:5] or None
-                calendar_end = snapshot_end.strftime("%H:%M") if hasattr(snapshot_end, "strftime") else str(snapshot_end or "")[:5] or None
+                calendar_start = snapshot_start.strftime("%H:%M") if snapshot_start is not None and hasattr(snapshot_start, "strftime") else str(snapshot_start or "")[:5] or None
+                calendar_end = snapshot_end.strftime("%H:%M") if snapshot_end is not None and hasattr(snapshot_end, "strftime") else str(snapshot_end or "")[:5] or None
                 if legacy_start != calendar_start or legacy_end != calendar_end:
                     raise HTTPException(
                         status_code=409,
@@ -2893,7 +3126,7 @@ class InstitutionService:
                 "section": str(sec.name) if sec else str(entry.section_id),
                 "section_id": int(entry.section_id),
                 "shift_code": entry_shift,
-                "section_strength": int(getattr(sec, "strength", 60) or 60) if sec else 60,
+                "section_strength": int(sec.strength) if sec is not None and sec.strength is not None else None,
                 "day": day_key,
                 "period": period_key,
                 "span_periods": int(getattr(entry, "span_periods", 1) or 1),
@@ -2901,8 +3134,8 @@ class InstitutionService:
                 "subject_id": int(entry.subject_id) if entry.subject_id else None,
                 "subject_type": str(getattr(entry, "entry_type", "L") or "L"),
                 "room": str(room.code) if room else "",
-                "room_type": str(getattr(room, "room_type", "classroom") or "classroom") if room else "",
-                "room_capacity": int(getattr(room, "capacity", 60) or 60) if room else 60,
+                "room_type": str(room.room_type) if room is not None and room.room_type else None,
+                "room_capacity": int(room.capacity) if room is not None and room.capacity is not None else None,
                 "faculty_list": fac_names,
                 "faculty": ", ".join(fac_names),
                 "clock_start_minutes": ts.start_time.hour * 60 + ts.start_time.minute if ts.start_time else None,
@@ -2955,8 +3188,9 @@ class InstitutionService:
                     continue
                 left_start, left_end = left.get("clock_start_minutes"), left.get("clock_end_minutes")
                 right_start, right_end = right.get("clock_start_minutes"), right.get("clock_end_minutes")
-                if None in (left_start, left_end, right_start, right_end):
+                if any(value is None for value in (left_start, left_end, right_start, right_end)):
                     continue
+                assert left_start is not None and left_end is not None and right_start is not None and right_end is not None
                 if max(left_start, right_start) >= min(left_end, right_end):
                     continue
                 if left.get("room") and left["room"] == right.get("room"):

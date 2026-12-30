@@ -926,9 +926,36 @@ class VersionLifecycleService:
             )
 
         # 2b. Reject explicitly provisional / room-pending class-only schedules
+        # and versions blocked from publication due to missing/invalid canonical session contracts.
         c_snap_dict = c_snap if isinstance(c_snap, dict) else {}
         notes_upper = str(version.notes or "").upper()
         source_upper = str(version.source or "").upper()
+        if c_snap_dict.get("publication_blocked_reason"):
+            raise HTTPException(
+                status_code=422,
+                detail=str(c_snap_dict["publication_blocked_reason"]),
+            )
+        if version.session_contract_snapshot is not None:
+            try:
+                from app.schemas.session_contract import SessionContractSnapshot
+                from app.services.canonical_session_schedule_validator import validate_canonical_session_schedule
+                _parsed_sc = SessionContractSnapshot.model_validate(version.session_contract_snapshot)
+                _sc_report = validate_canonical_session_schedule(_parsed_sc)
+                if _sc_report.status != "PASS":
+                    raise HTTPException(
+                        status_code=422,
+                        detail=(
+                            "CANONICAL_SESSION_CONTRACT_INVALID: "
+                            f"{len(_sc_report.violations)} violation(s) found."
+                        ),
+                    )
+            except HTTPException:
+                raise
+            except Exception as _sc_exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"CANONICAL_SESSION_CONTRACT_INVALID: {_sc_exc}",
+                ) from _sc_exc
         if (
             c_snap_dict.get("provisional_class_coverage") is True
             or c_snap_dict.get("acceptance_profile") in {"CLASS_COMPLETE_ROOM_PENDING", "PROVISIONAL_CLASS_COVERAGE_ONLY"}
@@ -1048,6 +1075,30 @@ class VersionLifecycleService:
                             "calendar-coordinate unevaluated row(s)."
                         ),
                     )
+                if enforce_room_completeness:
+                    from app.models.room import Room
+                    from app.models.section import Section
+                    from backend.solver.independent_reference_validator import validate_schedule_independently
+                    _db_rooms = (await db.execute(
+                        select(Room).where(Room.institution_id == version.institution_id)
+                    )).scalars().all()
+                    _db_secs = (await db.execute(
+                        select(Section).where(Section.institution_id == version.institution_id)
+                    )).scalars().all()
+                    _ref_val = validate_schedule_independently(
+                        tt_entries,
+                        sections=[{"id": int(s.id), "name": s.name, "student_count": getattr(s, "student_count", None) or getattr(s, "strength", None)} for s in _db_secs],
+                        rooms=[{"id": int(r.id), "code": r.code, "capacity": r.capacity, "room_type": r.room_type} for r in _db_rooms],
+                        time_slots=(p_snap.get("teaching_slots") if isinstance(p_snap, dict) and isinstance(p_snap.get("teaching_slots"), list) else ()),
+                    )
+                    if not _ref_val.valid:
+                        raise HTTPException(
+                            status_code=422,
+                            detail=(
+                                "INDEPENDENT_VALIDATOR_REJECTED: Cannot publish version; "
+                                f"violations={_ref_val.to_dict()['violation_counts']}"
+                            ),
+                        )
 
         # 4. Atomically demote existing current versions within the same institution (and academic year if scoped)
         demote_filters = [

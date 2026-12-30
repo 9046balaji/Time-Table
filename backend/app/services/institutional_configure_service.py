@@ -616,9 +616,19 @@ class InstitutionalConfigureService:
             for key in TimeSlotCreate.model_fields
         }
         values.update(payload.model_dump(exclude_unset=True))
+        new_scope_year_id = (
+            payload.academic_year_id
+            if "academic_year_id" in payload.model_fields_set
+            else row.academic_year_id
+        )
+        new_scope_shift_code = (
+            payload.shift_code
+            if "shift_code" in payload.model_fields_set
+            else row.shift_code
+        )
         await self._lock_time_slot_write_scopes([
             (row.academic_year_id, row.shift_code),
-            (values["academic_year_id"], values["shift_code"]),
+            (new_scope_year_id, new_scope_shift_code),
         ])
         timetable_count = (await self.db.execute(select(func.count()).select_from(TimetableEntry).where(
             TimetableEntry.institution_id == tenant_id, TimetableEntry.time_slot_id == row_id,

@@ -28,7 +28,7 @@ from parser.excel_parser import ExcelTimetableParser, resolve_version_path
 from backend.solver.conflict_checker import faculty_identity_key
 from backend.solver.combined_cohorts import OFFICIAL_COMBINED_COHORT_DIRECTIVES, get_section_anchor_room
 from backend.solver.campus_spatial_matrix import _TRANSIT_COST
-from backend.parser.normalizer import SUBJECT_TITLE_TO_CODE, extract_individual_faculty_names
+from backend.parser.normalizer import _load_master_subject_catalog, extract_individual_faculty_names
 from app.services.constraint_context_service import ConstraintContextService
 from app.services.period_config_scope_lock import lock_period_config_scope
 from app.core.seed_safety import (
@@ -246,7 +246,7 @@ class SeedService:
             bind = db.bind
             database_url = getattr(bind, "url", None)
             if database_url is None:
-                database_url = db.get_bind().url
+                database_url = db.get_bind().engine.url
             authorize_forced_seed(
                 database_url,
                 confirmation=force_target_confirmation,
@@ -372,7 +372,9 @@ class SeedService:
             excel_path = resolve_version_path("V7")
         except FileNotFoundError as ex:
             print(f"[Auto-Seed] {ex}. Falling back to git-tracked master JSON seed.")
-            return await SeedService._seed_from_json(db, dept, ay, branch_map)
+            return await SeedService._seed_from_json(
+                db, dept, ay, branch_map, institution_id=institution_id
+            )
         parser: Optional[ExcelTimetableParser] = None
         parsed_result = None
         try:
@@ -384,7 +386,9 @@ class SeedService:
 
         if not parsed_result or parser is None:
             print(f"[Auto-Seed] Baseline Excel file not found or unparseable. Falling back to git-tracked master JSON seed.")
-            return await SeedService._seed_from_json(db, dept, ay, branch_map)
+            return await SeedService._seed_from_json(
+                db, dept, ay, branch_map, institution_id=institution_id
+            )
 
         # 5. Seed Sections
         section_map = {}
@@ -648,18 +652,19 @@ class SeedService:
             else:
                 subject_map[c_code] = int(existing_sub.id)
 
-        # Map any remaining raw slots to canonical subject ID
+        # Map any remaining raw slots to canonical subject ID (explicit legacy seed path)
+        _legacy_title_to_code = _load_master_subject_catalog(allow_legacy_aliases=True)[1]
         for slot in parsed_result.raw_entries:
             code = (slot.subject_code or "UNKNOWN").strip()
             if not code or code in subject_map:
                 continue
-            norm_code = SUBJECT_TITLE_TO_CODE.get(code, code)
+            norm_code = _legacy_title_to_code.get(code, code)
             if norm_code in subject_map:
                 subject_map[code] = subject_map[norm_code]
                 continue
             stype = slot.subject_type or "L"
             is_lab = (stype in ("P", "LAB")) or "LAB" in code or "(P)" in code
-            gpu = "AFTF" in (slot.room or "")
+            gpu = "GPU" in (slot.room or "").upper()
             sub = Subject(
                 dept_id=dept.id,
                 code=code,
@@ -827,7 +832,9 @@ class SeedService:
         db: AsyncSession,
         dept: Department,
         ay: AcademicYear,
-        branch_map: Dict[str, int]
+        branch_map: Dict[str, int],
+        *,
+        institution_id: int,
     ) -> bool:
         """
         Graceful fallback seeder: Uses git-tracked master JSON (data/seed/demo_timetable_seed.json)
@@ -949,9 +956,9 @@ class SeedService:
             clean_fname = re.sub(r"^\([PT]\):", "", raw_fname).strip()
             desig = fac_data.get("designation") or ("Associate Professor" if "DR" in clean_fname.upper() else "Assistant Professor")
             max_h = fac_data.get("max_hours_per_week") or (14 if "DR" in clean_fname.upper() else 16)
-            emp_id = fac_data.get("employee_id") or f"VF-ACSE-{len(faculty_map) + 1}"
+            emp_id = fac_data.get("employee_id") or f"FAC-{len(faculty_map) + 1}"
             if emp_id in seen_emp_ids:
-                emp_id = f"VF-ACSE-{len(faculty_map) + 1}"
+                emp_id = f"FAC-{len(faculty_map) + 1}"
             seen_emp_ids.add(emp_id)
 
             fac = Faculty(
