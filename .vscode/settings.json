@@ -1,5 +1,30 @@
 {
   "python.defaultInterpreterPath": "C:\\ProgramData\\anaconda3\\envs\\heart\\python.exe",
+  "python.languageServer": "None",
+  "python.pyrefly.configPath": "${workspaceFolder}/pyrefly.toml",
+  "python.pyrefly.typeCheckingMode": "default",
+  "editor.formatOnSave": true,
+  "[python]": {
+    "editor.defaultFormatter": "charliermarsh.ruff",
+    "editor.codeActionsOnSave": {
+      "source.fixAll.ruff": "explicit",
+      "source.organizeImports.ruff": "explicit"
+    }
+  },
+  "[typescript]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode",
+    "editor.codeActionsOnSave": {
+      "source.fixAll.eslint": "explicit",
+      "source.organizeImports": "explicit"
+    }
+  },
+  "[typescriptreact]": {
+    "editor.defaultFormatter": "esbenp.prettier-vscode",
+    "editor.codeActionsOnSave": {
+      "source.fixAll.eslint": "explicit",
+      "source.organizeImports": "explicit"
+    }
+  },
   "python.analysis.extraPaths": [
     "${workspaceFolder}/backend",
     "${workspaceFolder}/backend/app"
@@ -8,6 +33,5 @@
     "${workspaceFolder}/backend",
     "${workspaceFolder}/backend/app"
   ],
-  "python.pyrefly.typeCheckingMode": "default",
   "css.lint.unknownAtRules": "ignore"
 }
