@@ -77,4 +77,53 @@ describe("BootstrapStructuredEditor shift configuration", () => {
     });
     expect(JSON.parse(latestPayload).sections[0].shift_code).toBe("EVENING");
   });
+
+  it("adds room, faculty, subject and basket rows without guessed configuration values", () => {
+    const institution = {
+      id: 1,
+      name: "Test College",
+      short_name: "TEST",
+      working_days: ["MON", "TUE", "WED", "THU", "FRI"],
+      daily_periods: 7,
+      period_duration_minutes: 50,
+      morning_start: "09:00",
+      is_active: true,
+    };
+
+    function StatefulEditor() {
+      const [payload, setPayload] = React.useState("{}");
+      return (
+        <BootstrapStructuredEditor
+          institution={institution}
+          bootstrapJson={payload}
+          onChangeBootstrapJson={setPayload}
+          bootstrapping={false}
+          bootstrapAction={null}
+          bootstrapPreview={null}
+          bootstrapReadbackWarning={null}
+          bootstrapResult={null}
+          onRunBootstrap={() => undefined}
+          onConfirmBootstrap={() => undefined}
+          onDiscardBootstrapPreview={() => undefined}
+          onSwitchSession={async () => undefined}
+        />
+      );
+    }
+
+    render(<StatefulEditor />);
+    fireEvent.click(screen.getByRole("button", { name: "Rooms (0)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add Room" }));
+    fireEvent.click(screen.getByRole("button", { name: "Faculty (0)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add Faculty" }));
+    fireEvent.click(screen.getByRole("button", { name: "Courses & Baskets (0)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add Course" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add Basket" }));
+    fireEvent.click(screen.getByRole("button", { name: "Advanced JSON" }));
+
+    const payload = JSON.parse((screen.getByLabelText(/Bootstrap Payload JSON/) as HTMLTextAreaElement).value);
+    expect(payload.rooms[0]).toEqual({});
+    expect(payload.faculty[0]).toEqual({});
+    expect(payload.subjects[0]).toEqual({});
+    expect(payload.elective_baskets[0]).toEqual({});
+  });
 });

@@ -77,7 +77,7 @@ vi.mock('@/lib/institutionsApi', () => ({
 describe('InstitutionOnboardingWizard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockListTimeGrid.mockReset();
+    mockListTimeGrid.mockReset().mockResolvedValue({ data: [] });
     mockListAcademicYears.mockReset();
     mockList.mockResolvedValue({
       data: [
@@ -111,21 +111,37 @@ describe('InstitutionOnboardingWizard', () => {
     mockListAcademicYears.mockResolvedValue({ data: [] });
   });
 
+  it('opens provisioning from a later step and identifies the active campus section', async () => {
+    render(<InstitutionOnboardingWizard />);
+    const institution = await screen.findByRole('button', { name: 'VFSTR University ACSE' });
+    expect(institution).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: /4\. Rooms and faculty/i }));
+    const rooms = screen.getByRole('button', { name: /^Rooms \(/ });
+    fireEvent.click(rooms);
+    expect(rooms).toHaveAttribute('aria-pressed', 'true');
+    const provision = screen.getByRole('button', { name: /Provision New College/i });
+    fireEvent.click(provision);
+    expect(provision).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('heading', { name: /Provision New Institution Tenant/i })).toBeVisible();
+    expect(mockBootstrap).not.toHaveBeenCalled();
+  });
+
   it('keeps bootstrap blank for a selected institution until the user explicitly loads sample data', async () => {
     render(<InstitutionOnboardingWizard />);
     await screen.findByText('VFSTR University ACSE');
     expect(screen.getByRole('button', { name: /1\. Select or Create College/i })).toHaveAttribute('aria-current', 'step');
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /3\. Campus, Rooms & CBCS/i }));
+    fireEvent.click(screen.getByRole('button', { name: /2\. Academic structure/i }));
 
-    expect(screen.getByLabelText('Department Code')).toHaveValue('');
-    expect(screen.getByLabelText('Department Name')).toHaveValue('');
+    expect(screen.getByLabelText(/^Department Code/)).toHaveValue('');
+    expect(screen.getByLabelText(/^Department Name/)).toHaveValue('');
     expect(mockBootstrap).not.toHaveBeenCalled();
 
+    fireEvent.click(screen.getByText(/Sample data & bulk tools/i));
     fireEvent.click(screen.getByRole('button', { name: /Load Demo Starter Pack/i }));
     expect(screen.getByRole('alertdialog')).toHaveTextContent('fictional demo data');
     fireEvent.click(screen.getByRole('button', { name: /Load sample data/i }));
-    expect(screen.getByLabelText('Department Code')).toHaveValue('CSE');
+    expect(screen.getByLabelText(/^Department Code/)).toHaveValue('CSE');
     expect(mockBootstrap).not.toHaveBeenCalled();
   });
 
@@ -155,10 +171,11 @@ describe('InstitutionOnboardingWizard', () => {
 
     render(<InstitutionOnboardingWizard />);
     await screen.findByText('VFSTR University ACSE');
-    fireEvent.click(screen.getByRole('button', { name: /4\. Readiness & Pre-Flight/i }));
+    fireEvent.click(screen.getByRole('button', { name: /7\. Readiness review/i }));
     expect(await screen.findByText('100 / 100')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /3\. Campus, Rooms & CBCS/i }));
+    fireEvent.click(screen.getByRole('button', { name: /2\. Academic structure/i }));
+    fireEvent.click(screen.getByText(/Sample data & bulk tools/i));
     fireEvent.click(screen.getByRole('button', { name: /Load Demo Starter Pack/i }));
     fireEvent.click(screen.getByRole('button', { name: /Load sample data/i }));
     fireEvent.click(screen.getByRole('button', { name: /Preview bootstrap changes/i }));
@@ -166,10 +183,10 @@ describe('InstitutionOnboardingWizard', () => {
     fireEvent.click(screen.getByRole('button', { name: /Confirm reviewed changes and save/i }));
     await waitFor(() => expect(mockBootstrap).toHaveBeenCalledTimes(1));
 
-    const verifyStep = screen.getByRole('button', { name: /5\. Solve & Provenance/i });
+    const verifyStep = screen.getByRole('button', { name: /8\. Generate and verify/i });
     expect(verifyStep).toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(verifyStep);
-    expect(screen.queryByText('Launch Solver & Cryptographic Schedule Provenance')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Verify saved timetable/i)).not.toBeInTheDocument();
 
     await act(async () => {
       resolveBootstrap?.({
@@ -182,7 +199,7 @@ describe('InstitutionOnboardingWizard', () => {
       });
     });
     expect(await screen.findByText(/refresh is required before continuing/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /5\. Solve & Provenance/i })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: /8\. Generate and verify/i })).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('creates a tenant without a default calendar when calendar setup is deferred', async () => {
@@ -210,15 +227,23 @@ describe('InstitutionOnboardingWizard', () => {
     await screen.findByRole('alert');
     fireEvent.change(screen.getByLabelText(/Institution Full Name/i), { target: { value: 'College B' } });
     fireEvent.change(screen.getByLabelText(/Short Code/i), { target: { value: 'COLLEGE-B' } });
+    fireEvent.change(screen.getByLabelText(/Timezone \(IANA\)/i), { target: { value: 'Europe/Oslo' } });
+    fireEvent.change(screen.getByLabelText(/Academic Year Start Month/i), { target: { value: '8' } });
     fireEvent.click(screen.getByLabelText(/Configure calendars after creating the tenant/i));
+    fireEvent.click(screen.getByRole('button', { name: 'MON' }));
+    fireEvent.change(screen.getByLabelText('Daily Periods'), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText(/Period Duration/i), { target: { value: '40' } });
+    fireEvent.change(screen.getByLabelText(/Morning Start Time/i), { target: { value: '08:00' } });
 
-    const createButton = screen.getByRole('button', { name: /Create Tenant \(Calendar Later\)/i });
+    const createButton = screen.getByRole('button', { name: /Create College \(Calendar Later\) & Continue/i });
     expect(createButton).toBeEnabled();
     fireEvent.click(createButton);
 
     await waitFor(() => expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({
       short_name: 'COLLEGE-B',
       defer_timegrid: true,
+      country: undefined, timezone: 'Europe/Oslo', academic_year_start_month: 8,
+      working_days: ['MON'], daily_periods: 3, period_duration_minutes: 40,
     })));
     expect(await screen.findByText(/without a calendar/i)).toBeInTheDocument();
   });
@@ -227,12 +252,25 @@ describe('InstitutionOnboardingWizard', () => {
     mockListAcademicYears.mockRejectedValueOnce(new Error('period service unavailable'));
     render(<InstitutionOnboardingWizard />);
     await screen.findByText('VFSTR University ACSE');
-    fireEvent.click(screen.getByRole('button', { name: /2\. Dynamic TimeGrid/i }));
+    fireEvent.click(screen.getByRole('button', { name: /3\. Calendar and shifts/i }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('period service unavailable');
     expect(mockListTimeGrid).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: /Retry calendar load/i }));
+    await waitFor(() => expect(mockListTimeGrid).toHaveBeenCalledWith(1, undefined, undefined));
+  });
+
+  it('prevents manual readiness checks while period selection is unresolved', async () => {
+    mockListAcademicYears.mockRejectedValueOnce(new Error('period service unavailable'));
+    render(<InstitutionOnboardingWizard />);
+    await screen.findByText('VFSTR University ACSE');
+    fireEvent.click(screen.getByRole('button', { name: /3\. Calendar and shifts/i }));
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('button', { name: /7\. Readiness review/i }));
+    expect(screen.queryByRole('button', { name: /Re-Evaluate Readiness/i })).not.toBeInTheDocument();
+    expect(mockGetReadiness).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /Review calendar and shifts/i }));
     await waitFor(() => expect(mockListTimeGrid).toHaveBeenCalledWith(1, undefined, undefined));
   });
 
@@ -252,7 +290,7 @@ describe('InstitutionOnboardingWizard', () => {
 
     render(<InstitutionOnboardingWizard />);
     await screen.findByText('VFSTR University ACSE');
-    fireEvent.click(screen.getByRole('button', { name: /2\. Dynamic TimeGrid/i }));
+    fireEvent.click(screen.getByRole('button', { name: /3\. Calendar and shifts/i }));
     await waitFor(() => expect(resolveFirst).toBeDefined());
     fireEvent.change(screen.getByLabelText(/Academic period calendar/i), { target: { value: '102' } });
     await waitFor(() => expect(resolveSecond).toBeDefined());
@@ -328,14 +366,17 @@ describe('InstitutionOnboardingWizard', () => {
 
     render(<InstitutionOnboardingWizard />);
     await screen.findByText('VFSTR University ACSE');
-    fireEvent.click(screen.getByRole('button', { name: /2\. Dynamic TimeGrid/i }));
+    fireEvent.click(screen.getByRole('button', { name: /3\. Calendar and shifts/i }));
     await screen.findByText('MORNING P1');
     fireEvent.change(screen.getByLabelText(/Academic period calendar/i), { target: { value: '102' } });
     await waitFor(() => expect(mockListTimeGrid).toHaveBeenCalledWith(1, undefined, 102));
+    const leave = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(leave);
+    expect(leave.defaultPrevented).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'EVENING' }));
     expect(screen.getByText('EVENING P1')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /4\. Readiness & Pre-Flight/i }));
+    fireEvent.click(screen.getByRole('button', { name: /7\. Readiness review/i }));
     expect(await screen.findByText('100 / 100')).toBeInTheDocument();
     expect(mockGetReadiness).toHaveBeenCalledWith(1, 102, 'EVENING', false, false);
     expect(screen.getByText(/Academic year 102 · Shift EVENING/i)).toBeInTheDocument();
@@ -435,6 +476,7 @@ describe('InstitutionOnboardingWizard', () => {
     );
     fireEvent.change(screen.getByLabelText(/Institution Full Name/i), { target: { value: 'Bharat Engineering College' } });
     fireEvent.change(screen.getByLabelText(/Short Code/i), { target: { value: 'BHARAT-ENG' } });
+    fireEvent.change(screen.getByLabelText(/Country \(optional\)/), { target: { value: 'AE' } });
     fireEvent.change(presetSelect, { target: { value: 'MIDDLE_EAST_SUN_THU' } });
 
     // Switch mockList to return College B too after creation
@@ -454,7 +496,7 @@ describe('InstitutionOnboardingWizard', () => {
       ],
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Create & Seed TimeGrid/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Create & Continue to Structure/i }));
     await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
     expect(mockCreate).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -466,7 +508,8 @@ describe('InstitutionOnboardingWizard', () => {
     );
 
     // Move to Step 3 Bootstrap and submit starter pack
-    fireEvent.click(screen.getByRole('button', { name: /3\. Campus, Rooms & CBCS/i }));
+    fireEvent.click(screen.getByRole('button', { name: /2\. Academic structure/i }));
+    fireEvent.click(screen.getByText(/Sample data & bulk tools/i));
     fireEvent.click(screen.getByRole('button', { name: /Load Demo Starter Pack/i }));
     fireEvent.click(screen.getByRole('button', { name: /Load sample data/i }));
     fireEvent.click(screen.getByRole('button', { name: /Preview bootstrap changes/i }));
@@ -482,18 +525,21 @@ describe('InstitutionOnboardingWizard', () => {
       'preview-token-1234567890',
     ));
 
-    // Step 4 Readiness shows 100 / 100 READY + omega(G)=4/35
+    // Stage 7 Readiness shows 100 / 100 Ready to generate + omega(G)=4/35
     expect(await screen.findByText('100 / 100')).toBeInTheDocument();
-    expect(screen.getAllByText('READY')).toHaveLength(2);
+    expect(screen.getAllByText('Ready to generate')).toHaveLength(2);
+    fireEvent.click(screen.getByText(/Technical diagnostics & data audit/i));
     expect(screen.getByText('omega(G)=4/35')).toBeInTheDocument();
     expect(screen.getByText('Readiness by shift')).toBeInTheDocument();
     expect(mockGetReadiness).toHaveBeenCalledWith(2, undefined, undefined, true, true);
 
-    // Step 5 Verify SHA-256 provenance certificate
-    fireEvent.click(screen.getByRole('button', { name: /5\. Solve & Provenance/i }));
+    // Stage 8 Generate & Verify SHA-256 provenance certificate
+    fireEvent.click(screen.getByRole('button', { name: /8\. Generate and verify/i }));
     expect(await screen.findByText(/#1 — B-V1/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Verify Integrity Certificate/i }));
     expect(await screen.findByText('VERIFIED ZERO-CLASH')).toBeInTheDocument();
+    expect(screen.getByText(/Setup complete & timetable verified/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByText(/Technical provenance details/i));
     expect(screen.getByText('a'.repeat(64))).toBeInTheDocument();
   });
 
@@ -520,13 +566,14 @@ describe('InstitutionOnboardingWizard', () => {
     await screen.findByRole('option', { name: 'Server International Calendar' });
     fireEvent.change(screen.getByLabelText(/Institution Full Name/i), { target: { value: 'Custom Calendar College' } });
     fireEvent.change(screen.getByLabelText(/Short Code/i), { target: { value: 'CUSTOM-CAL' } });
+    fireEvent.change(screen.getByLabelText(/Country \(optional\)/), { target: { value: 'GB' } });
     fireEvent.change(screen.getByLabelText('Daily Periods'), { target: { value: '8' } });
     fireEvent.change(screen.getByLabelText(/Period Duration/i), { target: { value: '45' } });
     fireEvent.change(screen.getByLabelText(/Morning Start Time/i), { target: { value: '07:45' } });
     fireEvent.change(screen.getByLabelText(/After Period/i), { target: { value: '8' } });
     fireEvent.change(screen.getByLabelText(/Minutes/i), { target: { value: '35' } });
 
-    fireEvent.click(screen.getByRole('button', { name: /Create & Seed TimeGrid/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Create & Continue to Structure/i }));
     await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
     expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({
       daily_periods: 8,
@@ -543,11 +590,12 @@ describe('InstitutionOnboardingWizard', () => {
     await screen.findByRole('option', { name: 'Server International Calendar' });
     fireEvent.change(screen.getByLabelText(/Institution Full Name/i), { target: { value: 'Invalid Cap College' } });
     fireEvent.change(screen.getByLabelText(/Short Code/i), { target: { value: 'INVALID-CAP' } });
+    fireEvent.change(screen.getByLabelText(/Country \(optional\)/), { target: { value: 'AU' } });
     const fridayCap = screen.getByLabelText('FRI:');
     fireEvent.change(fridayCap, { target: { value: '9' } });
     expect(fridayCap).toBeInvalid();
 
-    fireEvent.click(screen.getByRole('button', { name: /Create & Seed TimeGrid/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Create & Continue to Structure/i }));
 
     expect(mockCreate).not.toHaveBeenCalled();
   });
@@ -562,7 +610,7 @@ describe('InstitutionOnboardingWizard', () => {
     fireEvent.click(screen.getByRole('button', { name: /Provision New College/i }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/preset service unavailable/i);
-    const createButton = screen.getByRole('button', { name: /Create & Seed TimeGrid/i });
+    const createButton = screen.getByRole('button', { name: /Create & Continue to Structure/i });
     expect(createButton).toBeDisabled();
     expect(mockCreate).not.toHaveBeenCalled();
 
@@ -597,8 +645,8 @@ describe('InstitutionOnboardingWizard', () => {
     render(<InstitutionOnboardingWizard />);
     await screen.findByText('VFSTR University ACSE');
 
-    fireEvent.click(screen.getByRole('button', { name: /4\. Readiness & Pre-Flight/i }));
-    expect(await screen.findByText('BLOCKED_UNSAT')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /7\. Readiness review/i }));
+    expect(await screen.findByText('Schedule conflict detected')).toBeInTheDocument();
     expect(screen.getByText(/CSE-A · Q401/i)).toBeInTheDocument();
   });
 
@@ -726,19 +774,23 @@ describe('InstitutionOnboardingWizard', () => {
     await waitFor(() => expect(mockSwitchSession).toHaveBeenCalledWith(1));
 
     // Step 2 live TimeGrid preview
-    fireEvent.click(screen.getByRole('button', { name: /2\. Dynamic TimeGrid/i }));
+    fireEvent.click(screen.getByRole('button', { name: /3\. Calendar and shifts/i }));
     expect(await screen.findByText('1 teaching • 1 break')).toBeInTheDocument();
 
-    // Step 4 Constraint Policy toggle
-    fireEvent.click(screen.getByRole('button', { name: /4\. Readiness & Pre-Flight/i }));
+    // Stage 6 Academic policies toggle
+    fireEvent.click(screen.getByRole('button', { name: /6\. Academic policies/i }));
     expect(await screen.findByText(/No Room Double Booking/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'ENABLED' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Enabled' }));
     await waitFor(() =>
       expect(mockUpdateConstraint).toHaveBeenCalledWith(1, 'NO_CLASH_ROOM', { is_enabled: false }),
     );
 
-    // Step 5 Dynamic Version Picker picks #7 automatically
-    fireEvent.click(screen.getByRole('button', { name: /5\. Solve & Provenance/i }));
+    // Stage 7 Readiness review unlocks Stage 8
+    fireEvent.click(screen.getByRole('button', { name: /7\. Readiness review/i }));
+    await screen.findByText('100 / 100');
+
+    // Stage 8 Dynamic Version Picker picks #7 automatically
+    fireEvent.click(screen.getByRole('button', { name: /8\. Generate and verify/i }));
     await screen.findByText(/#7 — SOLVER-V7/i);
     fireEvent.click(screen.getByRole('button', { name: /Verify Integrity Certificate/i }));
     await waitFor(() => expect(mockGetCertificate).toHaveBeenCalledWith(1, 7));
@@ -796,10 +848,12 @@ describe('InstitutionOnboardingWizard', () => {
 
     render(<InstitutionOnboardingWizard />);
     await screen.findByText('VFSTR University ACSE');
-    fireEvent.click(screen.getByRole('button', { name: /4\. Readiness & Pre-Flight/i }));
+    fireEvent.click(screen.getByRole('button', { name: /7\. Readiness review/i }));
     expect(await screen.findByText('100 / 100')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'ENABLED' }));
+    fireEvent.click(screen.getByRole('button', { name: /6\. Academic policies/i }));
+    expect(await screen.findByText(/No Room Double Booking/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Enabled' }));
     await waitFor(() => expect(mockUpdateConstraint).toHaveBeenCalledWith(
       1,
       'NO_CLASH_ROOM',
@@ -807,14 +861,13 @@ describe('InstitutionOnboardingWizard', () => {
     ));
     await waitFor(() => expect(mockGetReadiness).toHaveBeenCalledTimes(2));
 
-    expect(screen.getByRole('button', { name: 'Continue to Solve & Certificate' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /5\. Solve & Provenance/i })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: /8\. Generate and verify/i })).toHaveAttribute('aria-disabled', 'true');
 
     await act(async () => {
       resolveFreshReadiness?.({ data: ready });
     });
 
-    await waitFor(() => expect(screen.getByRole('button', { name: /5\. Solve & Provenance/i })).toHaveAttribute('aria-disabled', 'false'));
+    await waitFor(() => expect(screen.getByRole('button', { name: /8\. Generate and verify/i })).toHaveAttribute('aria-disabled', 'false'));
   });
 
   it('discards a certificate response when the selected institution changes', async () => {
@@ -872,9 +925,9 @@ describe('InstitutionOnboardingWizard', () => {
 
     render(<InstitutionOnboardingWizard />);
     await screen.findByText('VFSTR University ACSE');
-    fireEvent.click(screen.getByRole('button', { name: /4\. Readiness & Pre-Flight/i }));
+    fireEvent.click(screen.getByRole('button', { name: /7\. Readiness review/i }));
     await screen.findByText('100 / 100');
-    fireEvent.click(screen.getByRole('button', { name: /5\. Solve & Provenance/i }));
+    fireEvent.click(screen.getByRole('button', { name: /8\. Generate and verify/i }));
     await screen.findByText(/#11 — V-1/i);
     fireEvent.click(screen.getByRole('button', { name: /Verify Integrity Certificate/i }));
     await waitFor(() => expect(mockGetCertificate).toHaveBeenCalledWith(1, 11));
@@ -906,10 +959,41 @@ describe('InstitutionOnboardingWizard', () => {
       });
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /4\. Readiness & Pre-Flight/i }));
+    fireEvent.click(screen.getByRole('button', { name: /7\. Readiness review/i }));
+    await screen.findByText(/Readiness does not match the selected institution/i);
+    expect(screen.queryByText('100 / 100')).not.toBeInTheDocument();
+    const firstResponse = await mockGetReadiness.mock.results.at(-1)?.value;
+    mockGetReadiness.mockResolvedValue({
+      data: { ...firstResponse.data, institution_id: 2, institution_name: 'College B', short_name: 'COLLEGE-B' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Re-Evaluate Readiness/i }));
     await screen.findByText('100 / 100');
-    fireEvent.click(screen.getByRole('button', { name: /5\. Solve & Provenance/i }));
+    fireEvent.click(screen.getByRole('button', { name: /8\. Generate and verify/i }));
     await screen.findByText(/#22 — V-2/i);
+    expect(screen.queryByRole('link', { name: /Open AI Scheduler/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /View Schedule Workbench/i })).not.toBeInTheDocument();
     expect(screen.queryByText('VERIFIED ZERO-CLASH')).not.toBeInTheDocument();
+  });
+
+  it('separates Stage 1 entry journeys cleanly (continue, create, import)', async () => {
+    render(<InstitutionOnboardingWizard />);
+    await screen.findByText('VFSTR University ACSE');
+    const continueBtn = screen.getByRole('button', { name: /Continue existing college/i });
+    const createBtn = screen.getByRole('button', { name: /Create a new college/i });
+    const importBtn = screen.getByRole('button', { name: /Import existing college/i });
+    expect(continueBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('Existing colleges (1)')).toBeVisible();
+
+    fireEvent.click(importBtn);
+    expect(importBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('heading', { name: /Import an existing college/i })).toBeVisible();
+    expect(screen.getByText(/Excel \/ CSV workbook import/i)).toBeVisible();
+    expect(screen.getByText('Portable configuration package', { exact: true })).toBeVisible();
+
+    fireEvent.click(createBtn);
+    expect(createBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('heading', { name: /Provision New Institution Tenant/i })).toBeVisible();
+    expect(screen.getByText(/1\. College identity & location/i)).toBeVisible();
+    expect(screen.getByText(/2\. Teaching schedule & operating hours/i)).toBeVisible();
   });
 });

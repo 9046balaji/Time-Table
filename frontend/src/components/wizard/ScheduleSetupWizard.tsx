@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import axios from "axios";
 import {
   Loader2, CheckCircle2, Zap, ShieldCheck,
@@ -15,39 +15,35 @@ import {
   WizardGenerationResponse,
   WorkingVersionSummary,
   TimetableVersionInfo,
+  Section,
   isSolveJobSnapshot
 } from "@/lib/types";
 import { TimetableGrid } from "@/components/timetable/TimetableGrid";
 import { getActiveVersion, getSavedState, resolvePreferredVersion, saveActiveVersion, saveState } from "@/lib/persistence";
 import { sortVersionsByOrder, pickDefaultVersion } from "@/lib/versionSort";
 import { toast } from "@/hooks/useToast";
-import { formatIndian12Hour } from "@/lib/dateUtils";
+import { formatIndian12Hour, getInstitutionTimezone } from "@/lib/dateUtils";
 import Link from "next/link";
 import { useSolveJob, createSolveIdempotencyKey } from "@/hooks/useSolveJob";
 import { SolveJobStatusPanel } from "@/components/solver/SolveJobStatusPanel";
 import type { SlotEntry } from "@/components/timetable/TimetableGrid";
 import { classifyWizardOutcome } from "@/components/wizard/wizardOutcome";
+import { curriculumTimingError, parseWizardDefaults } from "@/components/wizard/wizardDefaults";
+import {
+  filterWizardSections,
+  getWizardAcademicPeriodFilterOptions,
+  getWizardBranchFilterOptions,
+  getWizardSectionYear,
+  getWizardYearFilterOptions,
+  isWizardSectionSolverSupported,
+  requireWizardSectionRecords,
+  wizardSectionDisplayLabels,
+} from "@/components/wizard/wizardSections";
+import { formatApiError } from "@/lib/api-errors";
 
 interface ScheduleSetupWizardProps {
   onSuccess?: (response: WizardGenerationResponse) => void;
 }
-
-// Hard Constraints — always enforced, shown to user for transparency
-const HARD_CONSTRAINTS = [
-  { id: "HC-01", label: "No room double-booking" },
-  { id: "HC-02", label: "No faculty double-booking" },
-  { id: "HC-03", label: "No student conflict" },
-  { id: "HC-04", label: "Subject weekly frequency" },
-  { id: "HC-05", label: "Room capacity respected" },
-  { id: "HC-06", label: "Lab subjects → lab rooms" },
-  { id: "HC-07", label: "Break & Lunch blocked" },
-  { id: "HC-08", label: "Lab sessions consecutive" },
-  { id: "HC-09", label: "Minors/Honors: Wed/Thu P7-P8" },
-  { id: "HC-10", label: "IV Yr SL/EL: P1-P2 only" },
-];
-
-const YEAR_FILTERS = ["All", "I Year", "II Year", "III Year", "IV Year"];
-const BRANCH_FILTERS = ["All", "AIML", "CS", "DS", "CSBS", "IOT", "BS(DS)", "MSC(DS)", "M.TECH"];
 
 type PreviewEntry = SlotEntry;
 
@@ -113,31 +109,6 @@ function mapPreviewEntry(value: unknown, idx: number, sectionName: string): Prev
   };
 }
 
-function matchesFilters(sec: string, year: string, branch: string, search: string): boolean {
-  const up = sec.trim().toUpperCase();
-  const yearMatch = year === "All" ||
-    (year === "I Year" && up.startsWith("I ")) ||
-    (year === "II Year" && up.startsWith("II ")) ||
-    (year === "III Year" && up.startsWith("III ")) ||
-    (year === "IV Year" && up.startsWith("IV "));
-  const cleanUp = up.replace(/\s+/g, "");
-  let branchMatch = branch === "All";
-  if (!branchMatch) {
-    const bUp = branch.toUpperCase();
-    if (bUp === "CS") {
-      branchMatch = cleanUp.includes("CS") && !cleanUp.includes("CSBS");
-    } else if (bUp === "DS") {
-      branchMatch = cleanUp.includes("DS") && !cleanUp.includes("BS(DS)") && !cleanUp.includes("MSC(DS)");
-    } else if (bUp === "M.TECH") {
-      branchMatch = cleanUp.includes("M.TECH") || cleanUp.includes("MTECH");
-    } else {
-      branchMatch = cleanUp.includes(bUp.replace(/\s+/g, ""));
-    }
-  }
-  const searchMatch = !search.trim() || up.includes(search.trim().toUpperCase());
-  return yearMatch && branchMatch && searchMatch;
-}
-
 const NON_CORE_CODES_SET = new Set([
   'SL', 'LIB', 'LIBRARY', 'COUNSELLING', 'COUNSELING', 'MINORS/HONORS',
   'MINORS', 'HONORS', 'CRT', 'CRT-FSD', 'OE', 'IDP', 'IIC', 'SL/EL',
@@ -146,12 +117,24 @@ const NON_CORE_CODES_SET = new Set([
 
 export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSuccess }) => {
   // Data state
-  const [availableSections, setAvailableSections] = useState<string[]>([]);
-  const [, setFacultyPool] = useState<string[]>([]);
-  const [curriculaMap, setCurriculaMap] = useState<Record<string, CourseAssignmentInput[]>>({});
+  const [availableSections, setAvailableSections] = useState<Section[]>([]);
+  const [selectedSectionIds, setSelectedSectionIds] = useState<number[]>([]);
+  const sectionById = useMemo(() => new Map<number, Section>(availableSections.map((section) => [section.id, section] as const)), [availableSections]);
+  const selectedSectionRecords = useMemo(
+    () => selectedSectionIds.map((id) => sectionById.get(id)).filter((section): section is Section => Boolean(section)),
+    [selectedSectionIds, sectionById],
+  );
+  const selectedSections = useMemo(() => selectedSectionRecords.map((section) => section.name), [selectedSectionRecords]);
+  const sectionDisplayLabels = useMemo(() => wizardSectionDisplayLabels(availableSections), [availableSections]);
+  const [referenceDataCounts, setReferenceDataCounts] = useState({ faculty: 0, rooms: 0 });
   const [sectionCurriculaMap, setSectionCurriculaMap] = useState<Record<string, CourseAssignmentInput[]>>({});
   const [sectionCoreCounts, setSectionCoreCounts] = useState<Record<string, number>>({});
+  const [sectionCurriculaById, setSectionCurriculaById] = useState<Record<string, CourseAssignmentInput[]>>({});
+  const [sectionCoreCountsById, setSectionCoreCountsById] = useState<Record<string, number>>({});
   const [loadingDefaults, setLoadingDefaults] = useState(true);
+  const [defaultsLoaded, setDefaultsLoaded] = useState(false);
+  const [defaultsLoadError, setDefaultsLoadError] = useState<string | null>(null);
+  const defaultsRequestGeneration = useRef(0);
 
   // Working Timetable & Incremental state
   const [workingVersion, setWorkingVersion] = useState<WorkingVersionSummary | null>(null);
@@ -170,11 +153,15 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
   const [generationMode, setGenerationModeState] = useState<"incremental" | "fresh">(() =>
     getSavedState<"incremental" | "fresh">("vfstr_wizard_gen_mode", "mode", "incremental")
   );
+  const [provisionalClassCoverage, setProvisionalClassCoverage] = useState(false);
   const setGenerationMode = (mode: "incremental" | "fresh") => {
+    if (mode === "incremental") setProvisionalClassCoverage(false);
     setGenerationModeState(mode);
     saveState("vfstr_wizard_gen_mode", mode, "mode");
   };
   const [branchNewVersion, setBranchNewVersion] = useState(false);
+  const [solverTimeoutSeconds, setSolverTimeoutSeconds] = useState<string>("auto");
+  const [errorRemediationTarget, setErrorRemediationTarget] = useState<string | null>(null);
   const [splitRatio, setSplitRatio] = useState(2);
   const splitContainerRef = useRef<HTMLDivElement>(null);
 
@@ -207,9 +194,15 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
   };
 
   // Selection & filter state
-  const [selectedSections, setSelectedSections] = useState<string[]>([]);
   const [lastGeneratedSections, setLastGeneratedSections] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
+  const [academicPeriodFilter, setAcademicPeriodFilterState] = useState<string>(() =>
+    getSavedState("vfstr_wizard_academic_period_filter", "academic_year", "CURRENT")
+  );
+  const setAcademicPeriodFilter = (value: string) => {
+    setAcademicPeriodFilterState(value);
+    saveState("vfstr_wizard_academic_period_filter", value, "academic_year");
+  };
   const [yearFilter, setYearFilterState] = useState<string>(() =>
     getSavedState("vfstr_wizard_year_filter", "year", "All")
   );
@@ -268,46 +261,43 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
     setError(null);
   };
 
-  const checkWorkingVersionManually = async () => {
-    setLoadingWorkingVersion(true);
+  const loadWizardDefaults = useCallback(async () => {
+    const requestGeneration = ++defaultsRequestGeneration.current;
+    setLoadingDefaults(true);
+    setDefaultsLoaded(false);
+    setDefaultsLoadError(null);
     try {
-      const res = await timetableApi.getWorkingVersionSummary(selectedVersionId || undefined);
-      setWorkingVersion(res.data);
-      if (res.data?.version_id && res.data.total_entries > 0) {
-        setError(null);
-        saveActiveVersion(
-          res.data.version_id,
-          "version_id",
-          res.data.version_label,
-          res.data.created_at_ist
-        );
-        const scheduledSecs = res.data.scheduled_sections?.map((s) => s.name) || [];
-        setLastGeneratedSections(scheduledSecs);
-        if (scheduledSecs.length > 0) {
-          loadPreview(scheduledSecs[0], res.data.version_id);
-        }
-        triggerExcelDownload(res.data.version_id);
-      }
-    } catch (e) {
-      console.error("Manual status check failed", e);
+      const response = await timetableApi.getWizardDefaults();
+      if (requestGeneration !== defaultsRequestGeneration.current) return;
+      const defaults = parseWizardDefaults(response.data);
+      setReferenceDataCounts({ faculty: defaults.faculty.length, rooms: defaults.rooms.length });
+      const sectionRecords = requireWizardSectionRecords(defaults.sections);
+      setAvailableSections(sectionRecords);
+      const availableIds = new Set(sectionRecords.filter(isWizardSectionSolverSupported).map((section) => section.id));
+      setSelectedSectionIds((previous) => previous.filter((id) => availableIds.has(id)));
+      setSectionCurriculaMap(defaults.section_curricula || {});
+      setSectionCoreCounts(defaults.section_core_counts || {});
+      setSectionCurriculaById(defaults.section_curricula_by_id || {});
+      setSectionCoreCountsById(defaults.section_core_counts_by_id || {});
+      setDefaultsLoaded(true);
+    } catch (cause: unknown) {
+      if (requestGeneration !== defaultsRequestGeneration.current) return;
+      setReferenceDataCounts({ faculty: 0, rooms: 0 });
+      setAvailableSections([]);
+      setSelectedSectionIds([]);
+      setSectionCurriculaMap({});
+      setSectionCoreCounts({});
+      setSectionCurriculaById({});
+      setSectionCoreCountsById({});
+      setDefaultsLoadError(formatApiError(cause, "Could not load timetable setup data for the active institution. Retry, or check your connection and access."));
     } finally {
-      setLoadingWorkingVersion(false);
+      if (requestGeneration === defaultsRequestGeneration.current) setLoadingDefaults(false);
     }
-  };
+  }, []);
 
-  // Load defaults on mount
+  // Load defaults on mount and again only when the user requests a retry.
   useEffect(() => {
-    timetableApi.getWizardDefaults()
-      .then((res) => {
-        const d = res.data;
-        setFacultyPool((d.faculty || []).map((f) => f.name));
-        setAvailableSections((d.sections || []).map((s) => typeof s === 'string' ? s : s.name));
-        setCurriculaMap(d.curricula || {});
-        if (d.section_curricula) setSectionCurriculaMap(d.section_curricula);
-        if (d.section_core_counts) setSectionCoreCounts(d.section_core_counts);
-      })
-      .catch(console.error)
-      .finally(() => setLoadingDefaults(false));
+    void loadWizardDefaults();
 
     timetableApi.getVersions()
       .then((res) => {
@@ -330,31 +320,62 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
         console.error(err);
         fetchWorkingVersion();
       });
-  }, []);
+  }, [loadWizardDefaults]);
 
   // Filtered section list based on year + branch + search query
+  const academicPeriodFilterOptions = useMemo(() => getWizardAcademicPeriodFilterOptions(availableSections), [availableSections]);
+  const yearFilterOptions = useMemo(() => getWizardYearFilterOptions(availableSections), [availableSections]);
+  const branchFilterOptions = useMemo(() => getWizardBranchFilterOptions(availableSections), [availableSections]);
   const visibleSections = useMemo(
-    () => availableSections.filter((s) => matchesFilters(s, yearFilter, branchFilter, searchQuery)),
-    [availableSections, yearFilter, branchFilter, searchQuery]
+    () => filterWizardSections(availableSections, academicPeriodFilter, yearFilter, branchFilter, searchQuery),
+    [academicPeriodFilter, availableSections, yearFilter, branchFilter, searchQuery]
   );
+  useEffect(() => {
+    if (!academicPeriodFilterOptions.some((option) => option.value === academicPeriodFilter)) {
+      if (academicPeriodFilter === "CURRENT" && !defaultsLoaded && !defaultsLoadError) return;
+      const currentIds = [...new Set(availableSections
+        .filter((section) => section.academic_year_is_current)
+        .map((section) => Number(section.academic_year_id))
+        .filter((id) => Number.isInteger(id) && id > 0))];
+      const next = currentIds.length === 1 ? `PERIOD:${currentIds[0]}` : "All";
+      setAcademicPeriodFilterState(next);
+      saveState("vfstr_wizard_academic_period_filter", next, "academic_year");
+    }
+    if (!yearFilterOptions.some((option) => option.value === yearFilter)) {
+      setYearFilterState("All");
+      saveState("vfstr_wizard_year_filter", "All", "year");
+    }
+    if (!branchFilterOptions.some((option) => option.value === branchFilter)) {
+      setBranchFilterState("All");
+      saveState("vfstr_wizard_branch_filter", "All", "branch");
+    }
+  }, [academicPeriodFilter, academicPeriodFilterOptions, availableSections, branchFilter, branchFilterOptions, defaultsLoadError, defaultsLoaded, yearFilter, yearFilterOptions]);
+  const requiredWizardResourcesReady = defaultsLoaded
+    && availableSections.length > 0
+    && referenceDataCounts.faculty > 0
+    && referenceDataCounts.rooms > 0;
 
-  const toggleSection = (sec: string) => {
-    setSelectedSections((prev) =>
-      prev.includes(sec) ? prev.filter((s) => s !== sec) : [...prev, sec]
+  const toggleSection = (sectionId: number) => {
+    const section = sectionById.get(sectionId);
+    if (!section || !isWizardSectionSolverSupported(section)) return;
+    setSelectedSectionIds((prev) =>
+      prev.includes(sectionId) ? prev.filter((id) => id !== sectionId) : [...prev, sectionId]
     );
     setResult(null);
     setError(null);
   };
 
   const selectVisible = () => {
-    setSelectedSections((prev) => {
-      const combined = new Set([...prev, ...visibleSections]);
+    setSelectedSectionIds((prev) => {
+      const selectableIds = visibleSections.filter(isWizardSectionSolverSupported).map((section) => section.id);
+      const combined = new Set([...prev, ...selectableIds]);
       return Array.from(combined);
     });
   };
 
   const clearVisible = () => {
-    setSelectedSections((prev) => prev.filter((s) => !visibleSections.includes(s)));
+    const visibleIds = new Set(visibleSections.map((section) => section.id));
+    setSelectedSectionIds((prev) => prev.filter((id) => !visibleIds.has(id)));
   };
 
   // Map of scheduled sections to slot counts from active working timetable
@@ -362,7 +383,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
     const map = new Map<string, number>();
     if (generationMode === "fresh" || !workingVersion?.scheduled_sections) return map;
     for (const item of workingVersion.scheduled_sections) {
-      const norm = item.name.toUpperCase().replace(/[\s\-]/g, "");
+      const norm = item.name.toUpperCase().replace(/[\s-]/g, "");
       const count = item.slots_count ?? item.slots ?? 0;
       map.set(norm, count);
     }
@@ -372,6 +393,10 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
   const scheduledCount = workingVersion?.scheduled_sections?.length || 0;
   const totalSectionsCount = workingVersion?.available_sections?.length || availableSections.length || 0;
   const progressPercent = totalSectionsCount > 0 ? Math.round((scheduledCount / totalSectionsCount) * 100) : 0;
+  const selectedAcademicYearIds = useMemo(() => new Set(selectedSectionRecords
+    .map((section) => Number(section.academic_year_id))
+    .filter((id) => Number.isInteger(id) && id > 0)), [selectedSectionRecords]);
+  const selectedSectionsShareAcademicYear = selectedAcademicYearIds.size === 1;
 
   // Derive scope summary from selected sections + curricula
   const scopeSummary = useMemo(() => {
@@ -379,13 +404,21 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
     const coreSubjectSet = new Set<string>();
     const facultySet = new Set<string>();
     let totalSlots = 0;
+    const labSpans = new Set<number>();
+    let timingError = "";
 
-    selectedSections.forEach((sec) => {
-      const up = sec.toUpperCase();
-      const yearKey = up.startsWith("IV ") ? "IV Year" : up.startsWith("III ") ? "III Year" : "II Year";
-      const curriculum = sectionCurriculaMap[sec] || curriculaMap[sec] || curriculaMap[yearKey] || [];
+    selectedSectionRecords.forEach((section) => {
+      const curriculum = sectionCurriculaById[String(section.id)]
+        || (sectionDisplayLabels.get(section.id) === section.name ? sectionCurriculaMap[section.name] : undefined)
+        || [];
 
       curriculum.forEach((c) => {
+        const issue = curriculumTimingError(c);
+        if (issue) {
+          timingError ||= [sectionDisplayLabels.get(section.id) || section.name, c?.subject_code, issue].filter(Boolean).join(" \u00b7 ");
+          return;
+        }
+        if (c.subject_type === "P" && c.continuous_slots != null) labSpans.add(c.continuous_slots);
         const rawCode = (c.subject_code || "").trim();
         const baseCode = rawCode.replace(/\(P\)|\(T\)$/i, '').trim().toUpperCase();
         subjectSet.add(rawCode);
@@ -393,7 +426,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
           coreSubjectSet.add(baseCode);
         }
         if (c.faculty_name) facultySet.add(c.faculty_name);
-        totalSlots += c.weekly_hours || 3;
+        totalSlots += c.weekly_hours;
       });
     });
 
@@ -402,13 +435,80 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
     const slots = totalSlots;
 
     return {
-      sections: selectedSections.length,
+      sections: selectedSectionRecords.length,
       subjects: subjectCount,
       faculty: facultyCount,
       slots,
+      timingError,
+      labSpans: Array.from(labSpans).sort((a, b) => a - b),
       subjectList: Array.from(coreSubjectSet.size > 0 ? coreSubjectSet : subjectSet).slice(0, 12),
     };
-  }, [selectedSections, curriculaMap, sectionCurriculaMap]);
+  }, [selectedSectionRecords, sectionCurriculaById, sectionCurriculaMap, sectionDisplayLabels]);
+
+  const triggerExcelDownload = async (versionId?: number) => {
+    if (!versionId) return;
+    setDownloadStatus('downloading');
+    try {
+      const res = await timetableApi.exportExcel(versionId);
+      const blob = new Blob([res.data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      });
+      const now = new Date();
+      const ts = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
+      const filename = `Timetable_V${versionId}_${ts}.xlsx`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(url); document.body.removeChild(a); }, 1000);
+      setDownloadStatus('done');
+      setTimeout(() => setDownloadStatus('idle'), 4000);
+    } catch {
+      setDownloadStatus('error');
+      toast.error("Excel Export Failed", "Could not download the generated timetable workbook.");
+      setTimeout(() => setDownloadStatus('idle'), 4000);
+    }
+  };
+
+  const loadPreview = async (sectionName: string, versionId?: number, solverResultOverride?: WizardGenerationResponse | null) => {
+    setPreviewSection(sectionName);
+    setLoadingPreview(true);
+    setPreviewEntries([]);
+
+    const sourceResult = solverResultOverride || result;
+    if (sourceResult && Array.isArray(sourceResult.entries) && sourceResult.entries.length > 0) {
+      const targetNorm = sectionName.toUpperCase().replace(/[\s-]/g, "");
+      const matched = sourceResult.entries.filter((e) => {
+        const secStr = String(e.section || e.section_id || "").toUpperCase().replace(/[\s-]/g, "");
+        return secStr === targetNorm;
+      });
+      if (matched.length > 0) {
+        const mapped = matched.map((entry, idx) => mapPreviewEntry(entry, idx, sectionName)).filter((entry): entry is PreviewEntry => entry !== null);
+        setPreviewEntries(mapped);
+        setLoadingPreview(false);
+        return;
+      }
+    }
+
+    if (versionId == null) {
+      setPreviewEntries([]);
+      setLoadingPreview(false);
+      return;
+    }
+    try {
+      const res = await timetableApi.getTimetable(versionId, sectionName);
+      const raw = res.data?.entries || res.data?.slots || res.data || [];
+      const entries = (Array.isArray(raw) ? raw : []).map((entry, idx) => mapPreviewEntry(entry, idx, sectionName))
+        .filter((entry): entry is PreviewEntry => entry !== null);
+      setPreviewEntries(entries);
+    } catch {
+      setPreviewEntries([]);
+    } finally {
+      setLoadingPreview(false);
+    }
+  };
 
   function applyWizardResult(response: WizardGenerationResponse, fallbackSections: string[] = []) {
     if (response.status === "INFEASIBLE") {
@@ -449,7 +549,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
     if (scheduledSections.length > 0) {
       loadPreview(scheduledSections[0], response.version_id, response);
     }
-    setSelectedSections([]);
+    setSelectedSectionIds([]);
   }
 
   useEffect(() => {
@@ -493,47 +593,52 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
     }
   }, [solveJob.job]);
 
+  const autoTimeoutSeconds = Math.max(90, Math.min(420, selectedSectionIds.length * 10 + 60));
+  const effectiveTimeoutSeconds = solverTimeoutSeconds === "auto" ? autoTimeoutSeconds : Number(solverTimeoutSeconds);
+  const estimatedStrategy = useMemo(() => {
+    const sectionsCount = selectedSectionRecords.length;
+    if (sectionsCount <= 1) return { strategy: "FLAT", stages: 1, estimatedVars: 0 };
+    const assignmentsCount = selectedSectionRecords.reduce((acc, sec) => {
+      const list = sectionCurriculaById[String(sec.id)] || (sectionDisplayLabels.get(sec.id) === sec.name ? sectionCurriculaMap[sec.name] : undefined) || [];
+      return acc + list.length;
+    }, 0);
+    const roomsCount = Math.max(1, referenceDataCounts.rooms || 1);
+    const estimatedVars = assignmentsCount * roomsCount * 40;
+    const isHierarchical = estimatedVars > 250_000;
+    const stages = isHierarchical ? (sectionsCount > 20 ? sectionsCount : Math.ceil(sectionsCount / 2)) : 1;
+    return { strategy: isHierarchical ? "HIERARCHICAL" : "FLAT", stages, estimatedVars };
+  }, [selectedSectionRecords, sectionCurriculaById, sectionCurriculaMap, sectionDisplayLabels, referenceDataCounts.rooms]);
+
   const handleGenerate = async () => {
-    if (selectedSections.length === 0) return;
+    if (!requiredWizardResourcesReady || loadingDefaults || defaultsLoadError || selectedSections.length === 0) return;
+    if (scopeSummary.timingError) {
+      setError(scopeSummary.timingError);
+      return;
+    }
+    if (!selectedSectionsShareAcademicYear) {
+      setError("Select sections from one academic period at a time. Use the academic period filter to choose a single period.");
+      return;
+    }
     setLoading(true);
     setError(null);
+    setErrorRemediationTarget(null);
     setResult(null);
     setPreviewSection(null);
     setPreviewEntries([]);
 
-    const hasII = selectedSections.some((s) => s.toUpperCase().startsWith("II "));
-    const hasIII = selectedSections.some((s) => s.toUpperCase().startsWith("III "));
-    const hasIV = selectedSections.some((s) => s.toUpperCase().startsWith("IV "));
-    const yearLevel = hasII && hasIII && hasIV ? "Entire Department"
-      : hasIV ? "IV Year" : hasIII ? "III Year" : "II Year";
-
-    let assignments: CourseAssignmentInput[] = [];
-    selectedSections.forEach((sec) => {
-      const up = sec.toUpperCase();
-      const yearKey = up.startsWith("IV ") ? "IV Year" : up.startsWith("III ") ? "III Year" : "II Year";
-      const secCurriculum = (sectionCurriculaMap[sec] || curriculaMap[sec] || curriculaMap[yearKey] || []).map((c) => ({
-        ...c,
-        section_name: sec,
-      }));
-      assignments = [...assignments, ...secCurriculum];
-    });
-
-    if (assignments.length === 0) {
-      if (yearLevel === "Entire Department") {
-        ["II Year", "III Year", "IV Year"].forEach((y) => {
-          assignments = [...assignments, ...(curriculaMap[y] || [])];
-        });
-      } else {
-        assignments = curriculaMap[yearLevel] || [];
-      }
-    }
+    const selectedYears = new Set(selectedSectionRecords
+      .map(getWizardSectionYear)
+      .filter((year): year is number => year !== undefined));
+    const yearLevel = selectedYears.size === 1 ? `YEAR_${[...selectedYears][0]}`
+      : selectedYears.size > 1 ? "MULTIPLE_YEARS" : "SELECTED_SECTIONS";
 
     const payload: TimetableGenerationRequest = {
       branch: "ALL",
       year_level: yearLevel,
-      sections: selectedSections,
+      sections: [],
+      section_ids: [...selectedSectionIds],
       use_hierarchical: false,
-      preferred_block: "Block-VI (601-619)",
+      solver_timeout_seconds: solverTimeoutSeconds === "auto" ? null : Number(solverTimeoutSeconds),
       max_daily_teaching_hours: 6,
       max_classes_per_teacher_per_day: 6,
       enforce_ltp_bundling: true,
@@ -544,11 +649,13 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
       assignments: [],
       generation_mode: generationMode,
       is_incremental: generationMode === "incremental",
-      target_version_id: selectedVersionId ?? workingVersion?.version_id,
+      target_version_id: generationMode === "incremental"
+        ? selectedVersionId ?? workingVersion?.version_id
+        : null,
       branch_new_version: branchNewVersion,
       publish_if_complete: false,
-      defer_room_assignment: false,
-      provisional_class_coverage: false,
+      defer_room_assignment: generationMode === "fresh" && provisionalClassCoverage,
+      provisional_class_coverage: generationMode === "fresh" && provisionalClassCoverage,
     };
 
     const targetSectionsSnapshot = [...selectedSections];
@@ -575,12 +682,59 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
       applyWizardResult(response.data, targetSectionsSnapshot);
     } catch (generationError: unknown) {
       let message = "Generation failed. Please check the backend connection and try again.";
+      let remediationTarget: string | null = null;
       if (axios.isAxiosError(generationError)) {
         const detail: unknown = generationError.response?.data && typeof generationError.response.data === "object"
           ? (generationError.response.data as Record<string, unknown>).detail
           : undefined;
         if (typeof detail === "string") message = detail;
-        else if (Array.isArray(detail)) {
+        else if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+          const detailObj = detail as Record<string, unknown>;
+          const rawTarget = typeof detailObj.remediation_target === "string" ? detailObj.remediation_target.trim() : "";
+          if (rawTarget === "/configure" || rawTarget.startsWith("/configure?")) remediationTarget = rawTarget;
+          else if (rawTarget === "/sections" || rawTarget.startsWith("/sections?")) remediationTarget = "/configure?tab=sections";
+          else if (rawTarget === "/schedule" || rawTarget === "/settings" || rawTarget === "/constraints") remediationTarget = rawTarget;
+          else if (rawTarget.includes("readiness")) remediationTarget = "/configure";
+          const parts: string[] = [];
+          if (typeof detailObj.message === "string" && detailObj.message.trim()) {
+            parts.push(detailObj.message.trim());
+          }
+          const missingSections = Array.isArray(detailObj.sections_requiring_shift_profiles)
+            ? detailObj.sections_requiring_shift_profiles
+                .map((item) => (item && typeof item === "object" ? String((item as Record<string, unknown>).section_name ?? (item as Record<string, unknown>).section_id ?? "") : String(item)))
+                .filter(Boolean)
+            : [];
+          if (missingSections.length) {
+            const shown = missingSections.slice(0, 8).join(", ");
+            const extra = missingSections.length > 8 ? ` (+${missingSections.length - 8} more)` : "";
+            parts.push(`Missing shift profile: ${shown}${extra}.`);
+          }
+          const invalidProfiles = Array.isArray(detailObj.invalid_profiles)
+            ? detailObj.invalid_profiles
+                .map((item) => (item && typeof item === "object" ? String((item as Record<string, unknown>).section_name ?? (item as Record<string, unknown>).section_id ?? "") : String(item)))
+                .filter(Boolean)
+            : [];
+          if (invalidProfiles.length) {
+            const shown = invalidProfiles.slice(0, 8).join(", ");
+            const extra = invalidProfiles.length > 8 ? ` (+${invalidProfiles.length - 8} more)` : "";
+            parts.push(`Blank shift profile: ${shown}${extra}.`);
+          }
+          const configuredShifts = Array.isArray(detailObj.configured_shift_codes)
+            ? detailObj.configured_shift_codes.map((c) => String(c || "").trim()).filter(Boolean)
+            : [];
+          if (configuredShifts.length) {
+            parts.push(`Available shifts: ${configuredShifts.join(", ")}.`);
+          }
+          const blockers = Array.isArray(detailObj.blockers)
+            ? detailObj.blockers.map((b) => String(b || "").trim()).filter(Boolean)
+            : [];
+          if (blockers.length) {
+            const shown = blockers.slice(0, 5).join(" | ");
+            const extra = blockers.length > 5 ? ` (+${blockers.length - 5} more)` : "";
+            parts.push(`Blockers: ${shown}${extra}`);
+          }
+          message = parts.length ? parts.join(" ") : (generationError.message || message);
+        } else if (Array.isArray(detail)) {
           message = detail.map((item) => {
             if (typeof item === "string") return item;
             if (item && typeof item === "object") {
@@ -592,73 +746,36 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
         } else if (generationError.message) message = generationError.message;
       }
       setError(message);
+      setErrorRemediationTarget(remediationTarget);
     } finally {
       setLoading(false);
     }
   };
 
-  const triggerExcelDownload = async (versionId?: number) => {
-    if (!versionId) return;
-    setDownloadStatus('downloading');
+  const checkWorkingVersionManually = async () => {
+    setLoadingWorkingVersion(true);
     try {
-      const res = await timetableApi.exportExcel(versionId);
-      const blob = new Blob([res.data], {
-        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      });
-      const now = new Date();
-      const ts = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}${String(now.getSeconds()).padStart(2, '0')}`;
-      const filename = `VFSTR_Timetable_AI_V${versionId}_${ts}.xlsx`;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => { URL.revokeObjectURL(url); document.body.removeChild(a); }, 1000);
-      setDownloadStatus('done');
-      setTimeout(() => setDownloadStatus('idle'), 4000);
-    } catch {
-      setDownloadStatus('error');
-      toast.error("Excel Export Failed", "Could not download the generated timetable workbook.");
-      setTimeout(() => setDownloadStatus('idle'), 4000);
-    }
-  };
-
-  const loadPreview = async (sectionName: string, versionId?: number, solverResultOverride?: WizardGenerationResponse | null) => {
-    setPreviewSection(sectionName);
-    setLoadingPreview(true);
-    setPreviewEntries([]);
-
-    const sourceResult = solverResultOverride || result;
-    if (sourceResult && Array.isArray(sourceResult.entries) && sourceResult.entries.length > 0) {
-      const targetNorm = sectionName.toUpperCase().replace(/[\s\-]/g, "");
-      const matched = sourceResult.entries.filter((e) => {
-        const secStr = String(e.section || e.section_id || "").toUpperCase().replace(/[\s\-]/g, "");
-        return secStr === targetNorm;
-      });
-      if (matched.length > 0) {
-        const mapped = matched.map((entry, idx) => mapPreviewEntry(entry, idx, sectionName)).filter((entry): entry is PreviewEntry => entry !== null);
-        setPreviewEntries(mapped);
-        setLoadingPreview(false);
-        return;
+      const res = await timetableApi.getWorkingVersionSummary(selectedVersionId || undefined);
+      setWorkingVersion(res.data);
+      if (res.data?.version_id && res.data.total_entries > 0) {
+        setError(null);
+        saveActiveVersion(
+          res.data.version_id,
+          "version_id",
+          res.data.version_label,
+          res.data.created_at_ist
+        );
+        const scheduledSecs = res.data.scheduled_sections?.map((s) => s.name) || [];
+        setLastGeneratedSections(scheduledSecs);
+        if (scheduledSecs.length > 0) {
+          loadPreview(scheduledSecs[0], res.data.version_id);
+        }
+        triggerExcelDownload(res.data.version_id);
       }
-    }
-
-    if (versionId == null) {
-      setPreviewEntries([]);
-      setLoadingPreview(false);
-      return;
-    }
-    try {
-      const res = await timetableApi.getTimetable(versionId, sectionName);
-      const raw = res.data?.entries || res.data?.slots || res.data || [];
-      const entries = (Array.isArray(raw) ? raw : []).map((entry, idx) => mapPreviewEntry(entry, idx, sectionName))
-        .filter((entry): entry is PreviewEntry => entry !== null);
-      setPreviewEntries(entries);
-    } catch {
-      setPreviewEntries([]);
+    } catch (e) {
+      console.error("Manual status check failed", e);
     } finally {
-      setLoadingPreview(false);
+      setLoadingWorkingVersion(false);
     }
   };
 
@@ -669,6 +786,30 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
         <span className="text-xs font-bold text-slate-600 dark:text-slate-400">
           Loading department data — faculty, rooms & curricula...
         </span>
+      </div>
+    );
+  }
+
+  if (defaultsLoadError) {
+    return (
+      <div className="mx-auto flex w-full max-w-2xl flex-col items-center gap-4 rounded-2xl border border-red-200 bg-card p-8 text-center shadow-sm dark:border-red-900/70 sm:p-12" role="alert">
+        <AlertCircle className="h-9 w-9 text-red-600 dark:text-red-400" aria-hidden="true" />
+        <div className="space-y-1">
+          <h2 className="text-base font-bold text-slate-900 dark:text-white">Timetable setup data could not be loaded</h2>
+          <p className="whitespace-pre-line text-sm text-slate-600 dark:text-slate-300">{defaultsLoadError}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void loadWizardDefaults()}
+          disabled={loadingDefaults}
+          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          <RefreshCw className="h-4 w-4" aria-hidden="true" />
+          Retry loading setup data
+        </button>
+        <Link href="/configure?tab=sections" className="text-sm font-semibold text-blue-700 underline underline-offset-2 dark:text-blue-300">
+          Open Data Manager
+        </Link>
       </div>
     );
   }
@@ -698,7 +839,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                   {selectedSections.length} of {availableSections.length} Selected
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+              <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
                 Pick sections to schedule together; the result must pass independent validation before it is saved.
               </p>
             </div>
@@ -711,13 +852,13 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                 className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/60 rounded-lg border border-blue-200 dark:border-blue-900 transition-colors cursor-pointer"
               >
                 <CheckSquare className="w-3 h-3" />
-                Select Visible ({visibleSections.length})
+                Select Visible ({visibleSections.filter(isWizardSectionSolverSupported).length})
               </button>
-              {selectedSections.length > 0 && (
+      {selectedSections.length > 0 && (
                 <button
                   type="button"
                   onClick={clearVisible}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-slate-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg border border-slate-200 dark:border-slate-800 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-slate-600 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg border border-slate-200 dark:border-slate-800 transition-colors cursor-pointer"
                 >
                   <Square className="w-3 h-3" />
                   Clear
@@ -737,7 +878,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                   <span className="text-xs font-black text-slate-900 dark:text-white">
                     Base Timetable Version:
                   </span>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="text-[11px] text-slate-600 dark:text-slate-400">
                     (Lock and generate incremental versions upon)
                   </span>
                 </div>
@@ -767,24 +908,45 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
           </div>
 
           <div className="p-4 sm:p-5 space-y-3.5">
+            {(referenceDataCounts.faculty === 0 || referenceDataCounts.rooms === 0) && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/30 dark:text-amber-200" role="status">
+                This generator is set up for staffed, roomed timetables. It loaded {referenceDataCounts.faculty} active faculty and {referenceDataCounts.rooms} available venues, so generation stays disabled until those master-data records are configured. <Link href="/configure?tab=faculty" className="font-bold underline">Open Data Manager</Link>.
+              </div>
+            )}
+            {selectedSections.length > 0 && !selectedSectionsShareAcademicYear && (
+              <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100">
+                Selected sections span multiple academic periods. Generate one period at a time using the academic period filter.
+              </div>
+            )}
             {/* Filter Toolbar: Search + Year + Branch */}
             <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+              <select
+                id="wizard-academic-period-filter"
+                aria-label="Academic period"
+                value={academicPeriodFilter}
+                onChange={(event) => setAcademicPeriodFilter(event.target.value)}
+                className="text-xs font-bold px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 shadow-xs focus:ring-2 focus:ring-blue-500 focus:outline-hidden cursor-pointer"
+              >
+                {academicPeriodFilterOptions.map(({ value, label }) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
               {/* Search Bar */}
               <div className="relative flex-1 min-w-[200px]">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-600 dark:text-slate-400" />
                 <input
                   type="text"
-                  placeholder="Filter sections (e.g. AIML, DS, III)..."
+                  placeholder="Filter sections..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-8 pr-7 py-1.5 text-xs rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  className="w-full pl-8 pr-7 py-1.5 text-xs rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 placeholder:text-slate-600 dark:placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
                 />
                 {searchQuery && (
                   <button
                     type="button"
                     aria-label="Clear section filter"
                     onClick={() => setSearchQuery("")}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-600 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -793,17 +955,17 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
 
               {/* Year Filter Pills */}
               <div className="flex items-center gap-1 overflow-x-auto pb-1 sm:pb-0 shrink-0">
-                {YEAR_FILTERS.map((y) => (
+                {yearFilterOptions.map(({ value, label }) => (
                   <button
-                    key={y}
-                    onClick={() => setYearFilter(y)}
+                    key={value}
+                    onClick={() => setYearFilter(value)}
                     className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer shrink-0 ${
-                      yearFilter === y
+                      yearFilter === value
                         ? "bg-blue-600 text-white shadow-xs"
                         : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700"
                     }`}
                   >
-                    {y}
+                    {label}
                   </button>
                 ))}
               </div>
@@ -814,23 +976,23 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
               <span className="text-[11px] font-black uppercase text-slate-600 dark:text-slate-400 tracking-wider mr-1">
                 Branch:
               </span>
-              {BRANCH_FILTERS.map((b) => (
+              {branchFilterOptions.map(({ value, label }) => (
                 <button
-                  key={b}
-                  onClick={() => setBranchFilter(b)}
+                  key={value}
+                  onClick={() => setBranchFilter(value)}
                   className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition-all cursor-pointer shrink-0 ${
-                    branchFilter === b
+                    branchFilter === value
                       ? "bg-indigo-600 text-white shadow-xs"
                       : "bg-slate-100 dark:bg-slate-800/70 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700"
                   }`}
                 >
-                  {b}
+                  {label}
                 </button>
               ))}
             </div>
 
             {/* Visual Legend: Completed in green vs Selected (no green) */}
-            <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500 dark:text-slate-400 px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200/60 dark:border-slate-800/60 flex-wrap gap-2">
+            <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 dark:text-slate-400 px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800/40 rounded-xl border border-slate-200/60 dark:border-slate-800/60 flex-wrap gap-2">
               <div className="flex items-center gap-3 flex-wrap">
                 <div className="flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-xs" />
@@ -843,7 +1005,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                   <span className="text-blue-700 dark:text-blue-300 font-bold">
                     Selected for Generation ({selectedSections.length})
                   </span>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400 font-normal">(no green)</span>
+                  <span className="text-[11px] text-slate-600 dark:text-slate-400 font-normal">(no green)</span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-full bg-slate-300 dark:bg-slate-600 shadow-xs" />
@@ -853,20 +1015,25 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
             </div>
 
             {/* Section Grid */}
-            {visibleSections.length === 0 ? (
-              <div className="py-12 text-center text-xs text-slate-500 dark:text-slate-400 font-medium bg-slate-50/50 dark:bg-slate-900/40 rounded-xl border border-dashed border-slate-200 dark:border-slate-800">
+            {availableSections.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-amber-300 bg-amber-50/70 py-10 text-center text-sm font-medium text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200" role="status">
+                No active sections are configured for this institution. Add sections in the Data Manager before generating a timetable.
+              </div>
+            ) : visibleSections.length === 0 ? (
+              <div className="py-12 text-center text-xs text-slate-600 dark:text-slate-400 font-medium bg-slate-50/50 dark:bg-slate-900/40 rounded-xl border border-dashed border-slate-200 dark:border-slate-800">
                 No sections match &quot;{searchQuery || `${yearFilter} · ${branchFilter}`}&quot;
               </div>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2 max-h-[380px] overflow-y-auto pr-1">
                 {visibleSections.map((sec) => {
-                  const isSelected = selectedSections.includes(sec);
-                  const up = sec.toUpperCase();
-                  const secNorm = sec.toUpperCase().replace(/[\s\-]/g, "");
+                  const displayName = sectionDisplayLabels.get(sec.id) || sec.name;
+                  const isSelected = selectedSectionIds.includes(sec.id);
+                  const canGenerateSection = isWizardSectionSolverSupported(sec);
+                  const secNorm = sec.name.toUpperCase().replace(/[\s-]/g, "");
                   const isScheduled = generationMode === "incremental" && scheduledMap.has(secNorm);
                   const slotsCount = scheduledMap.get(secNorm) || 0;
-                  const coreCount = sectionCoreCounts[sec] || (() => {
-                    const cur = sectionCurriculaMap[sec] || curriculaMap[sec];
+                  const coreCount = sectionCoreCountsById[String(sec.id)] ?? (() => {
+                    const cur = sectionDisplayLabels.get(sec.id) === sec.name ? sectionCurriculaMap[sec.name] : undefined;
                     if (cur && cur.length > 0) {
                       const cores = new Set(
                         cur
@@ -875,24 +1042,27 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                       );
                       return cores.size;
                     }
-                    return up.startsWith("IV ") ? 5 : up.startsWith("III ") ? 5 : 6;
+                    return sectionDisplayLabels.get(sec.id) === sec.name ? (sectionCoreCounts[sec.name] || 0) : 0;
                   })();
 
                   return (
                     <button
-                      key={sec}
+                      key={sec.id}
                       type="button"
                       role="checkbox"
                       aria-checked={isSelected}
-                      onClick={() => toggleSection(sec)}
+                      disabled={!canGenerateSection}
+                      onClick={() => toggleSection(sec.id)}
                       title={
-                        isSelected
-                          ? `${sec} is selected for generation`
+                        !canGenerateSection
+                          ? `${displayName} is missing a valid configured academic year level.`
+                          : isSelected
+                          ? `${displayName} is selected for generation`
                           : isScheduled
-                          ? `${sec} is completed in V#${selectedVersionId ?? workingVersion?.version_id ?? ''} (${slotsCount} slots). Click to select for re-generation`
-                          : `${sec} is pending (${coreCount} core subjects). Click to select`
+                          ? `${displayName} is completed in V#${selectedVersionId ?? workingVersion?.version_id ?? ''} (${slotsCount} slots). Click to select for re-generation`
+                          : `${displayName} is pending (${coreCount} core subjects). Click to select`
                       }
-                      className={`relative flex flex-col items-start justify-between p-2.5 rounded-xl border text-left text-xs font-bold transition-all cursor-pointer group ${
+                      className={`relative flex flex-col items-start justify-between p-2.5 rounded-xl border text-left text-xs font-bold transition-all group ${!canGenerateSection ? "cursor-not-allowed opacity-55" : "cursor-pointer"} ${
                         isSelected
                           ? "border-blue-500 bg-blue-50/90 dark:bg-blue-950/70 text-blue-900 dark:text-blue-100 shadow-xs ring-2 ring-blue-500/20"
                           : isScheduled
@@ -901,7 +1071,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                       }`}
                     >
                       <div className="flex items-center justify-between w-full gap-1">
-                        <span className="truncate text-xs font-black">{sec}</span>
+                        <span className="truncate text-xs font-black">{displayName}</span>
                         {isSelected ? (
                           <span className="w-2.5 h-2.5 rounded-full bg-blue-600 dark:bg-blue-400 shadow-xs shrink-0" />
                         ) : isScheduled ? (
@@ -949,16 +1119,16 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                   <span className="text-[11px] font-black text-slate-600 dark:text-slate-400 uppercase tracking-wider shrink-0">
                     Selected:
                   </span>
-                  {selectedSections.map((sec) => (
+                  {selectedSectionRecords.map((section) => (
                     <span
-                      key={sec}
+                      key={section.id}
                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-blue-100 dark:bg-blue-950/80 text-blue-800 dark:text-blue-300 border border-blue-200 dark:border-blue-800"
                     >
-                      <span>{sec}</span>
+                      <span>{sectionDisplayLabels.get(section.id) || section.name}</span>
                       <button
                         type="button"
-                        aria-label={`Remove ${sec}`}
-                        onClick={() => toggleSection(sec)}
+                        aria-label={`Remove ${sectionDisplayLabels.get(section.id) || section.name}`}
+                        onClick={() => toggleSection(section.id)}
                         className="hover:text-red-500 cursor-pointer"
                       >
                         <X className="w-2.5 h-2.5" />
@@ -968,7 +1138,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                 </div>
                 <button
                   type="button"
-                  onClick={() => setSelectedSections([])}
+                  onClick={() => setSelectedSectionIds([])}
                   className="text-[11px] font-bold text-red-500 hover:text-red-600 hover:underline cursor-pointer shrink-0"
                 >
                   Clear All ({selectedSections.length})
@@ -1033,7 +1203,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                     {(result.created_at_ist || result.version_created_at_ist) && (
                       <div className={`flex items-center gap-2 text-[11px] font-bold pt-0.5 ${resultOutcome === "complete" ? "text-emerald-900 dark:text-emerald-200" : ""}`}>
                         <Clock className={`w-3.5 h-3.5 shrink-0 ${resultOutcome === "complete" ? "text-emerald-600 dark:text-emerald-400" : "text-[var(--color-text-muted)]"}`} aria-hidden="true" />
-                        <span>{resultOutcome === "not_saved" ? "Run: " : "Version created: "}{formatIndian12Hour(result.created_at_ist || result.version_created_at_ist)} IST</span>
+                        <span>{resultOutcome === "not_saved" ? "Run: " : "Version created: "}{formatIndian12Hour(result.created_at_ist || result.version_created_at_ist, true, getInstitutionTimezone())} ({getInstitutionTimezone()})</span>
                         {resultOutcome !== "not_saved" && result.locked_sections_count ? (
                           <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 opacity-90">
                             (Preserved {result.locked_sections_count} sections under same locked version)
@@ -1116,7 +1286,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
             {resultOutcome !== "not_saved" ? (
             <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
               <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide shrink-0">
+                <span className="text-[11px] font-bold text-slate-600 dark:text-slate-400 uppercase tracking-wide shrink-0">
                   Preview:
                 </span>
                 {(lastGeneratedSections.length > 0 ? lastGeneratedSections : (result.newly_scheduled_sections?.length ? result.newly_scheduled_sections : selectedSections)).map((sec) => (
@@ -1135,7 +1305,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
               </div>
 
               {loadingPreview ? (
-                <div className="flex items-center justify-center py-10 gap-2 text-xs font-bold text-slate-500">
+                <div className="flex items-center justify-center py-10 gap-2 text-xs font-bold text-slate-600">
                   <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
                   Loading timetable for {previewSection}...
                 </div>
@@ -1145,7 +1315,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                     <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
                       Generated Timetable — {previewSection}
                     </span>
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+                    <span className="text-[11px] text-slate-600 dark:text-slate-400 font-medium">
                       {previewEntries.length} scheduled slots
                     </span>
                   </div>
@@ -1156,7 +1326,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                         entries={previewEntries}
                       />
                     ) : (
-                      <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400 font-medium">
+                      <div className="py-8 text-center text-xs text-slate-600 dark:text-slate-400 font-medium">
                         No timetable entries found for {previewSection}.
                       </div>
                     )}
@@ -1210,7 +1380,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
         className="group relative hidden h-full min-h-[24rem] w-6 self-stretch touch-none select-none items-center justify-center justify-self-center cursor-col-resize lg:flex"
       >
         <span className="absolute inset-y-3 left-1/2 w-px -translate-x-1/2 bg-slate-200 transition-colors group-hover:bg-blue-400 dark:bg-slate-700 dark:group-hover:bg-blue-500" />
-        <span className="relative z-10 flex h-10 w-6 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 shadow-sm transition-all group-hover:border-blue-400 group-hover:text-blue-600 group-focus-visible:outline-none group-focus-visible:ring-2 group-focus-visible:ring-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400 dark:group-hover:text-blue-400">
+        <span className="relative z-10 flex h-10 w-6 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-sm transition-all group-hover:border-blue-400 group-hover:text-blue-600 group-focus-visible:outline-none group-focus-visible:ring-2 group-focus-visible:ring-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400 dark:group-hover:text-blue-400">
           <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
         </span>
       </div>
@@ -1242,9 +1412,9 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                 ))}
               </select>
               {workingVersion?.created_at_ist && (
-                <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                <span className="text-[11px] font-mono text-slate-600 dark:text-slate-400 flex items-center gap-1">
                   <Clock className="w-2.5 h-2.5 text-blue-500 shrink-0" />
-                  {formatIndian12Hour(workingVersion.created_at_ist, false)}
+                  {formatIndian12Hour(workingVersion.created_at_ist, false, getInstitutionTimezone())}
                 </span>
               )}
             </div>
@@ -1296,7 +1466,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                         {secTs && (
                           <span className="flex items-center gap-1 text-[11px] font-mono text-emerald-700 dark:text-emerald-300 bg-white/80 dark:bg-slate-900/80 px-1.5 py-0.5 rounded border border-emerald-300/40 dark:border-emerald-700/40">
                             <Clock className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
-                            {formatIndian12Hour(secTs, false)}
+                            {formatIndian12Hour(secTs, false, getInstitutionTimezone())}
                           </span>
                         )}
                       </div>
@@ -1313,7 +1483,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
               type="button"
               onClick={() => fetchWorkingVersion()}
               disabled={loadingWorkingVersion}
-              className="inline-flex items-center gap-1 text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 font-semibold cursor-pointer"
+              className="inline-flex items-center gap-1 text-slate-600 hover:text-blue-600 dark:hover:text-blue-400 font-semibold cursor-pointer"
             >
               <RefreshCw className={`w-3 h-3 ${loadingWorkingVersion ? "animate-spin text-blue-600" : ""}`} />
               Sync Status
@@ -1366,20 +1536,9 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                   Hard-rule gated
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-normal">
+              <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-normal">
                 Locks {scheduledCount} previously scheduled section(s){workingVersion?.version_id == null ? "" : ` in V#${workingVersion.version_id}`} at their current slots, rooms, and faculty. New sections are checked against those locked entries; the candidate is saved only after independent hard-rule and demand validation. Section timestamps are preserved when a version is committed.
               </p>
-              {generationMode === "incremental" && (
-                <label className="mt-2 pt-2 border-t border-blue-200/60 dark:border-blue-800/60 flex items-center gap-2 text-[11px] font-bold text-blue-800 dark:text-blue-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={branchNewVersion}
-                    onChange={(e) => setBranchNewVersion(e.target.checked)}
-                    className="rounded text-blue-600 focus:ring-blue-500 h-3 w-3"
-                  />
-                  <span>Branch to new snapshot{workingVersion?.version_id == null ? "" : ` (preserves V${workingVersion.version_id})`}</span>
-                </label>
-              )}
             </div>
 
             {/* Fresh Timetable Mode */}
@@ -1409,11 +1568,40 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                   Clean Slate
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-normal">
+              <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-normal">
                 Generates a completely independent new timetable version from scratch with a new version number. Existing versions remain untouched.
               </p>
             </div>
           </div>
+          {generationMode === "incremental" && (
+            <div className="rounded-xl border border-blue-200/80 bg-blue-50/50 p-3 dark:border-blue-900/70 dark:bg-blue-950/20">
+              <label className="flex items-center gap-2 text-xs font-bold text-blue-900 dark:text-blue-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={branchNewVersion}
+                  onChange={(e) => setBranchNewVersion(e.target.checked)}
+                  className="rounded text-blue-600 focus:ring-blue-500 h-3.5 w-3.5"
+                />
+                <span>Branch to new snapshot{workingVersion?.version_id == null ? "" : ` (preserves V${workingVersion.version_id})`}</span>
+              </label>
+            </div>
+          )}
+          {generationMode === "fresh" && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 dark:border-amber-900 dark:bg-amber-950/20">
+              <label className="flex items-start gap-2 text-xs font-bold text-amber-950 dark:text-amber-100">
+                <input
+                  type="checkbox"
+                  checked={provisionalClassCoverage}
+                  onChange={(event) => setProvisionalClassCoverage(event.target.checked)}
+                  className="mt-0.5 rounded border-amber-400 text-amber-600 focus:ring-amber-500"
+                />
+                <span>Class coverage only (provisional)</span>
+              </label>
+              <p className="mt-1.5 pl-6 text-[11px] leading-relaxed text-amber-900 dark:text-amber-200">
+                Checks class-period coverage only. Room assignment, staffing, and academic-policy readiness remain unverified. The result is a nonpublishable draft.
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Card 3: Live Scope KPI Summary + Generate Action */}
@@ -1431,21 +1619,54 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
           <div className="grid grid-cols-4 gap-2 tabular-nums">
             <div className="bg-blue-50 dark:bg-blue-950/40 rounded-xl p-2 text-center border border-blue-100 dark:border-blue-900/60">
               <div className="text-base font-black text-blue-700 dark:text-blue-300">{scopeSummary.sections}</div>
-              <div className="text-[11px] font-bold text-blue-600/80 dark:text-blue-400">Sections</div>
+              <div className="text-[11px] font-bold text-blue-700 dark:text-blue-300">Sections</div>
             </div>
             <div className="bg-purple-50 dark:bg-purple-950/40 rounded-xl p-2 text-center border border-purple-100 dark:border-purple-900/60">
               <div className="text-base font-black text-purple-700 dark:text-purple-300">{scopeSummary.subjects}</div>
-              <div className="text-[11px] font-bold text-purple-600/80 dark:text-purple-400">Subjects</div>
+              <div className="text-[11px] font-bold text-purple-700 dark:text-purple-300">Subjects</div>
             </div>
             <div className="bg-indigo-50 dark:bg-indigo-950/40 rounded-xl p-2 text-center border border-indigo-100 dark:border-indigo-900/60">
               <div className="text-base font-black text-indigo-700 dark:text-indigo-300">{scopeSummary.faculty}</div>
-              <div className="text-[11px] font-bold text-indigo-600/80 dark:text-indigo-400">Faculty</div>
+              <div className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300">Faculty</div>
             </div>
             <div className="bg-emerald-50 dark:bg-emerald-950/40 rounded-xl p-2 text-center border border-emerald-100 dark:border-emerald-900/60">
-              <div className="text-base font-black text-emerald-700 dark:text-emerald-300">{scopeSummary.slots}</div>
-              <div className="text-[11px] font-bold text-emerald-600/80 dark:text-emerald-400">Slots</div>
+              <div className="text-base font-black text-emerald-700 dark:text-emerald-300">{scopeSummary.timingError ? "\u2014" : scopeSummary.slots}</div>
+              <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">Slots</div>
             </div>
           </div>
+
+          {scopeSummary.timingError ? (
+            <p role="alert" className="text-sm text-red-700 dark:text-red-300">{scopeSummary.timingError}</p>
+          ) : scopeSummary.labSpans.length > 0 && (
+            <p className="text-xs text-muted-foreground">Consecutive lab periods: {scopeSummary.labSpans.join(", ")}</p>
+          )}
+
+          {selectedSections.length > 0 && (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40 p-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div className="text-slate-700 dark:text-slate-300">
+                <span className="font-bold">Est. strategy:</span>{" "}
+                <span className="font-semibold text-foreground">{estimatedStrategy.strategy}</span>
+                {estimatedStrategy.strategy === "HIERARCHICAL" && (
+                  <span className="text-muted-foreground"> ({estimatedStrategy.stages} stages · ~{(effectiveTimeoutSeconds / estimatedStrategy.stages).toFixed(1)}s/stage)</span>
+                )}
+              </div>
+              <label className="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-300">
+                <span>Timeout</span>
+                <select
+                  aria-label="Solver timeout"
+                  value={solverTimeoutSeconds}
+                  onChange={(e) => setSolverTimeoutSeconds(e.target.value)}
+                  className="rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] font-semibold text-foreground"
+                >
+                  <option value="auto">Auto ({autoTimeoutSeconds}s)</option>
+                  <option value="600">600s (10 min)</option>
+                  <option value="900">900s (15 min)</option>
+                  <option value="1200">1200s (20 min)</option>
+                  <option value="1800">1800s (30 min)</option>
+                </select>
+              </label>
+            </div>
+          )}
 
           {solveJob.job && (
             <SolveJobStatusPanel
@@ -1487,7 +1708,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                 </div>
                 <button
                   type="button"
-                  onClick={() => setError(null)}
+                  onClick={() => { setError(null); setErrorRemediationTarget(null); }}
                   className="p-1 text-red-500 hover:text-red-800 transition-colors cursor-pointer rounded-sm"
                   aria-label="Dismiss error"
                   title="Dismiss error message"
@@ -1495,6 +1716,17 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
+              {errorRemediationTarget && (
+                <div className="pt-1 border-t border-red-200/60 dark:border-red-800/60">
+                  <Link
+                    href={errorRemediationTarget}
+                    className="text-[11px] font-bold text-red-700 dark:text-red-300 hover:underline inline-flex items-center gap-1"
+                  >
+                    <span>Open {errorRemediationTarget.startsWith("/configure") ? "Configure & Readiness" : errorRemediationTarget}</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </Link>
+                </div>
+              )}
               {(error.includes("timed out") || error.includes("gateway") || error.includes("computing")) && (
                 <div className="flex items-center gap-2 pt-1 border-t border-red-200/60 dark:border-red-800/60">
                   <button
@@ -1522,7 +1754,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
           <button
             type="button"
             onClick={result ? () => { setResult(null); setError(null); handleGenerate(); } : handleGenerate}
-            disabled={loading || isRecovering || selectedSections.length === 0}
+            disabled={!requiredWizardResourcesReady || loadingDefaults || Boolean(defaultsLoadError) || loading || isRecovering || selectedSections.length === 0 || !selectedSectionsShareAcademicYear || Boolean(scopeSummary.timingError)}
             className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-primary hover:bg-primary-hover px-4 py-3 text-xs font-black text-primary-foreground shadow-md disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors active:scale-[0.99] uppercase tracking-wider"
           >
             {isRecovering ? (
@@ -1551,7 +1783,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
           </button>
 
           {/* Hard Constraints Verification Badge */}
-          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[10px] text-slate-600 dark:text-slate-400">
             <span className="flex items-center gap-1 font-semibold">
               <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
               {result?.hard_conflict_free || result?.validation_status === "VALIDATED"
@@ -1560,7 +1792,7 @@ export const ScheduleSetupWizard: React.FC<ScheduleSetupWizardProps> = ({ onSucc
                 ? "Hard-rule validation not confirmed"
                 : "Hard-rule validation not yet run"}
             </span>
-            <span className="text-slate-500 dark:text-slate-400">
+            <span className="text-slate-600 dark:text-slate-400">
               {result?.demand_complete ?? resultOutcome === "complete"
                 ? "Demand complete"
                 : resultOutcome === "saved"

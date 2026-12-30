@@ -1,0 +1,269 @@
+
+.setup-hint { display: none; }
+.setup-layout { display: grid; gap: 1.25rem; }
+
+.schedule-start {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  justify-content: space-between;
+  align-items: center;
+  padding: clamp(1.25rem, 3vw, 2.25rem);
+  background: #123650;
+  border-radius: .75rem;
+  color: white;
+}
+.schedule-start h2 { font-size: 1.25rem; font-weight: 650; }
+.schedule-start p { color: #d6e7f4; max-width: 65ch; margin-top: .375rem; }
+.schedule-start a {
+  display: inline-flex;
+  align-items: center;
+  gap: .75rem;
+  padding: .65rem 1rem;
+  border-radius: .5rem;
+  background: white;
+  color: #123650;
+  font-weight: 600;
+}
+.schedule-start a:focus-visible { outline: 3px solid white; outline-offset: 4px; }
+
+.institution-setup {
+  --setup-accent: #533afd;
+  --setup-accent-soft: rgba(83, 58, 253, 0.08);
+  --setup-rule: rgba(203, 213, 225, 0.72);
+  --setup-text-muted: #475569;
+}
+
+.dark .institution-setup,
+[data-theme="dark"] .institution-setup {
+  --setup-accent: #a598ff;
+  --setup-accent-soft: rgba(165, 152, 255, 0.14);
+  --setup-rule: #24272e;
+  --setup-text-muted: #94a3b8;
+}
+
+/* Native <progress> styling for both Chromium/WebKit and Firefox */
+.setup-progress-bar {
+  appearance: none;
+  -webkit-appearance: none;
+  display: block;
+  width: 100%;
+  height: 0.3125rem;
+  border: 0;
+  border-radius: 9999px;
+  overflow: hidden;
+  background: #e2e8f0;
+}
+.dark .setup-progress-bar,
+[data-theme="dark"] .setup-progress-bar {
+  background: #1f242d;
+}
+.setup-progress-bar::-webkit-progress-bar {
+  background: transparent;
+}
+.setup-progress-bar::-webkit-progress-value {
+  background: linear-gradient(90deg, #533afd 0%, #7c3aed 55%, #059669 100%);
+  border-radius: 9999px;
+  transition: width 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.setup-progress-bar::-moz-progress-bar {
+  background: linear-gradient(90deg, #533afd 0%, #7c3aed 55%, #059669 100%);
+  border-radius: 9999px;
+}
+
+/* Context status line (quiet, crisp, hairline separated) */
+.setup-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1.25rem;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--setup-text-muted);
+}
+.setup-context > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.375rem 0.75rem;
+}
+
+/* Desktop two-column Operate layout: quiet sticky rail + spacious canvas */
+@media screen and (min-width: 1024px) {
+  .institution-setup {
+    padding: 0.5rem 1.25rem 3rem;
+  }
+
+  .setup-layout {
+    display: grid;
+    grid-template-columns: 14.5rem minmax(0, 1fr);
+    align-items: start;
+    gap: 1.75rem;
+  }
+
+  .setup-layout > nav {
+    position: sticky;
+    top: 4.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    padding-right: 0.75rem;
+  }
+
+  .setup-layout > nav button.setup-step-btn {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1.375rem minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.625rem;
+    width: 100%;
+    padding: 0.5rem 0.625rem;
+    border: 0;
+    border-radius: 0.5rem;
+    background: transparent;
+    color: #334155;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.3;
+    text-align: left;
+    transition: background-color 140ms ease, color 140ms ease;
+  }
+
+  .dark .setup-layout > nav button.setup-step-btn,
+  [data-theme="dark"] .setup-layout > nav button.setup-step-btn {
+    color: #cbd5e1;
+  }
+
+  .setup-layout > nav button.setup-step-btn:hover:not([aria-disabled="true"]) {
+    background: rgba(15, 23, 42, 0.045);
+    color: #0f172a;
+  }
+  .dark .setup-layout > nav button.setup-step-btn:hover:not([aria-disabled="true"]),
+  [data-theme="dark"] .setup-layout > nav button.setup-step-btn:hover:not([aria-disabled="true"]) {
+    background: rgba(255, 255, 255, 0.05);
+    color: #f8fafc;
+  }
+
+  .setup-layout > nav button.setup-step-btn[aria-current="step"] {
+    background: transparent;
+    color: #3d27d6;
+    font-weight: 600;
+  }
+  .dark .setup-layout > nav button.setup-step-btn[aria-current="step"],
+  [data-theme="dark"] .setup-layout > nav button.setup-step-btn[aria-current="step"] {
+    background: transparent;
+    color: #c7bfff;
+  }
+
+  .setup-layout > nav button.setup-step-btn[aria-disabled="true"] {
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
+
+  .setup-layout .setup-hint {
+    display: block;
+    margin-top: 0.125rem;
+    font-size: 0.6875rem;
+    font-weight: 450;
+    line-height: 1.2;
+  }
+
+  .setup-step-number {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 1.375rem;
+    height: 1.375rem;
+    border-radius: 9999px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #475569;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .dark .setup-step-number,
+  [data-theme="dark"] .setup-step-number {
+    border-color: #303540;
+    background: #14171c;
+    color: #94a3b8;
+  }
+
+  .setup-step-btn[data-state="done"] .setup-step-number,
+  .dark .setup-step-btn[data-state="done"] .setup-step-number,
+  [data-theme="dark"] .setup-step-btn[data-state="done"] .setup-step-number {
+    background: #059669;
+    border-color: #059669;
+    color: #ffffff;
+  }
+  .setup-step-btn[data-state="warn"] .setup-step-number {
+    background: #fff1f2;
+    border-color: #e11d48;
+    color: #be123c;
+  }
+  .dark .setup-step-btn[data-state="warn"] .setup-step-number,
+  [data-theme="dark"] .setup-step-btn[data-state="warn"] .setup-step-number {
+    background: rgba(225, 29, 72, 0.2);
+    border-color: #fb7185;
+    color: #fecdd3;
+  }
+  .setup-step-btn[aria-current="step"] .setup-step-number,
+  .dark .setup-step-btn[aria-current="step"] .setup-step-number,
+  [data-theme="dark"] .setup-step-btn[aria-current="step"] .setup-step-number {
+    background: #533afd;
+    border-color: #533afd;
+    color: #ffffff;
+  }
+
+  .setup-workspace :is(h2, h3) { text-wrap: balance; }
+  .setup-workspace .setup-subsections { gap: 0.25rem; }
+
+  .institution-setup #config-package-json {
+    min-height: 7.5rem;
+    line-height: 1.55;
+    resize: vertical;
+  }
+
+  .institution-setup button:focus-visible,
+  .institution-setup a:focus-visible,
+  .institution-setup summary:focus-visible {
+    outline: 2px solid var(--setup-accent);
+    outline-offset: 2px;
+  }
+
+  .operations-dashboard :is(h2, h3) { text-wrap: balance; }
+  .operations-dashboard > header select { max-width: 18rem; }
+  .operations-dashboard > header + section[aria-label="Selected timetable metrics"] { scroll-margin-top: 5rem; }
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  .setup-panel {
+    animation: setup-change 170ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@keyframes setup-change {
+  from { opacity: 0.72; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Stripe-style form section rows for Stage 1 create & Stage 2 structure */
+.setup-form-section {
+  display: grid;
+  gap: 1rem 2rem;
+  padding-block: 1.5rem;
+}
+.setup-form-section + .setup-form-section {
+  border-top: 1px solid rgba(226, 232, 240, 0.85);
+}
+.dark .setup-form-section + .setup-form-section,
+[data-theme="dark"] .setup-form-section + .setup-form-section {
+  border-top-color: #23262d;
+}
+@media screen and (min-width: 1120px) {
+  .setup-form-section {
+    grid-template-columns: 14rem minmax(0, 1fr);
+    align-items: start;
+  }
+}

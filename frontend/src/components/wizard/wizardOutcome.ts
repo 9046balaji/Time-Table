@@ -6,7 +6,7 @@ export function classifyWizardOutcome(
   response: Pick<WizardGenerationResponse,
     'status' | 'validation_status' | 'persistence_status' | 'version_id' | 'hard_violations' | 'unscheduled_demand' | 'is_complete' | 'class_coverage_status' | 'room_assignment_status'>,
 ): WizardOutcome {
-  if (['FAILED', 'INFEASIBLE', 'TIMEOUT'].includes(response.status.toUpperCase())) return 'not_saved';
+  if (['FAILED', 'INFEASIBLE', 'TIMEOUT', 'CANCELLED'].includes(response.status.toUpperCase())) return 'not_saved';
 
   const committedClassCompleteDraft = response.status === 'CLASS_COMPLETE_ROOM_PENDING'
     && response.class_coverage_status === 'COMPLETE'
