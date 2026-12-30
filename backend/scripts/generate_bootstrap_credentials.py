@@ -1,57 +1,91 @@
 #!/usr/bin/env python3
 """
-VFSTR ACSE Automated Timetable Scheduler — Secure Bootstrap Credential Generator
-================================================================================
+Automated Timetable Scheduler — Secure Bootstrap Credential Generator
+=====================================================================
 Generates cryptographically random passwords and Argon2id hashes for initial
-institutional administrator setup in Phase 0.
+institutional accounts. Zero hardcoded institution names or credentials.
 
-Usage:
-    python backend/scripts/generate_bootstrap_credentials.py
-    python backend/scripts/generate_bootstrap_credentials.py --role ADMIN --email admin@college.edu
+To persist generated accounts into PostgreSQL (which `/api/v1/auth/login`
+authenticates against via `public.resolve_login_user`), run:
+    python backend/scripts/provision_accounts.py sync-bootstrap-env --institution-short-name <CODE>
 """
 
-import sys
-import os
 import argparse
-import secrets
+import os
+import sys
 
-# Ensure backend root is on sys.path
 backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
-from app.core.security import hash_password
+from app.core.security import generate_temporary_password, hash_password, validate_password_strength
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Generate Argon2id bootstrap credentials for the timetable system.")
-    parser.add_argument("--role", choices=["ADMIN", "DEPT_COORDINATOR", "HOD"], default="ADMIN", help="Bootstrap role to configure")
-    parser.add_argument("--email", default=None, help="Email address for the bootstrap account")
-    parser.add_argument("--password", default=None, help="Plaintext password (if omitted, a 24-character cryptographic password will be generated)")
-    parser.add_argument("--all-roles", action="store_true", help="Generate credentials for all three bootstrap roles at once")
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Generate Argon2id bootstrap credentials for the timetable platform."
+    )
+    parser.add_argument(
+        "--role",
+        choices=["SUPER_ADMIN", "ADMIN", "DEPT_COORDINATOR", "HOD"],
+        default="ADMIN",
+        help="Bootstrap role to configure",
+    )
+    parser.add_argument("--email", default=None, help="Explicit email address for single-role mode")
+    parser.add_argument("--domain", default=None, help="Institution email domain for --all-roles (e.g. college.edu)")
+    parser.add_argument(
+        "--password",
+        default=None,
+        help="Optional explicit password for single-role mode (validated against strength policy)",
+    )
+    parser.add_argument(
+        "--all-roles",
+        action="store_true",
+        help="Generate credentials for SUPER_ADMIN, ADMIN, DEPT_COORDINATOR, and HOD",
+    )
     args = parser.parse_args()
 
     print("=" * 80)
-    print("VFSTR Automated Timetable Scheduler — Bootstrap Credential Provisioning")
+    print("Automated Timetable Scheduler — Bootstrap Credential Provisioning")
     print("Argon2id (RFC 9106: m=65536, t=3, p=4)")
     print("=" * 80)
 
-    roles_to_generate = []
     if args.all_roles:
+        if not args.domain or "." not in args.domain:
+            print("ERROR: --domain <institution-domain> is required with --all-roles.", file=sys.stderr)
+            return 1
+        domain = args.domain.strip().lower()
         roles_to_generate = [
-            ("ADMIN", args.email or "admin@vfstr.ac.in", "BOOTSTRAP_ADMIN_EMAIL", "BOOTSTRAP_ADMIN_PASSWORD_HASH"),
-            ("DEPT_COORDINATOR", "coordinator@vfstr.ac.in", "BOOTSTRAP_COORDINATOR_EMAIL", "BOOTSTRAP_COORDINATOR_PASSWORD_HASH"),
-            ("HOD", "hod@vfstr.ac.in", "BOOTSTRAP_HOD_EMAIL", "BOOTSTRAP_HOD_PASSWORD_HASH"),
+            ("SUPER_ADMIN", f"superadmin@{domain}", "BOOTSTRAP_SUPER_ADMIN_EMAIL", "BOOTSTRAP_SUPER_ADMIN_PASSWORD_HASH"),
+            ("ADMIN", f"admin@{domain}", "BOOTSTRAP_ADMIN_EMAIL", "BOOTSTRAP_ADMIN_PASSWORD_HASH"),
+            ("DEPT_COORDINATOR", f"coordinator@{domain}", "BOOTSTRAP_COORDINATOR_EMAIL", "BOOTSTRAP_COORDINATOR_PASSWORD_HASH"),
+            ("HOD", f"hod@{domain}", "BOOTSTRAP_HOD_EMAIL", "BOOTSTRAP_HOD_PASSWORD_HASH"),
         ]
     else:
-        env_email_key = f"BOOTSTRAP_{args.role}_EMAIL"
-        env_hash_key = f"BOOTSTRAP_{args.role}_PASSWORD_HASH"
-        default_email = f"{args.role.lower()}@vfstr.ac.in"
-        roles_to_generate = [(args.role, args.email or default_email, env_email_key, env_hash_key)]
+        if not args.email or "@" not in args.email:
+            print("ERROR: --email <address> is required in single-role mode.", file=sys.stderr)
+            return 1
+        key_prefix = {
+            "SUPER_ADMIN": "SUPER_ADMIN",
+            "ADMIN": "ADMIN",
+            "DEPT_COORDINATOR": "COORDINATOR",
+            "HOD": "HOD",
+        }[args.role]
+        roles_to_generate = [
+            (
+                args.role,
+                args.email.strip().lower(),
+                f"BOOTSTRAP_{key_prefix}_EMAIL",
+                f"BOOTSTRAP_{key_prefix}_PASSWORD_HASH",
+            )
+        ]
 
     env_lines = []
     for role, email, email_key, hash_key in roles_to_generate:
-        plaintext = args.password if (args.password and not args.all_roles) else secrets.token_urlsafe(20)
+        if args.password and not args.all_roles:
+            plaintext = validate_password_strength(args.password)
+        else:
+            plaintext = generate_temporary_password(20)
         argon_hash = hash_password(plaintext)
 
         print(f"\n[Role: {role}]")
@@ -63,14 +97,15 @@ def main():
         env_lines.append(f"{hash_key}={argon_hash}")
 
     print("\n" + "=" * 80)
-    print("COPY THE FOLLOWING LINES INTO YOUR .env FILE:")
+    print("SET THESE IN YOUR .env FILE, THEN PERSIST TO POSTGRESQL:")
     print("=" * 80)
     for line in env_lines:
         print(line)
     print("=" * 80)
+    print("Next step: python backend/scripts/provision_accounts.py sync-bootstrap-env --institution-short-name <CODE>")
     print("IMPORTANT: Store the generated passwords securely. Do not commit .env to version control.\n")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
-
+    raise SystemExit(main())

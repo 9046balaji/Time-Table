@@ -34,7 +34,11 @@ async def test_generation():
     )
 
     start_time = time.time()
-    result = await generate_from_wizard(req)
+    from types import SimpleNamespace
+    from fastapi.responses import JSONResponse
+    raw_result = await generate_from_wizard(req)
+    assert not isinstance(raw_result, JSONResponse), f"Unexpected JSONResponse: {raw_result.body}"
+    result = SimpleNamespace(**raw_result) if isinstance(raw_result, dict) else raw_result
     elapsed = time.time() - start_time
 
     print("\n" + "=" * 80)

@@ -259,7 +259,10 @@ async def main():
                 FROM timetable_entries
                 WHERE timetable_version_id = :vid AND institution_id = 1
             """), {"vid": committed_version_id})
-            entries_count, sec_count, assigned_rooms, null_rooms = entry_res.fetchone()
+            entry_row = entry_res.fetchone()
+            if entry_row is None:
+                raise RuntimeError("Missing timetable_entries summary row")
+            entries_count, sec_count, assigned_rooms, null_rooms = entry_row
             
             ver_res = await db.execute(text("""
                 SELECT id, version_label, is_current, notes, created_at, constraint_config_snapshot

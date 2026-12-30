@@ -134,22 +134,17 @@ async def assert_empty(
                 f"(expected {allowed_extensions}, found {actual_extensions})"
             )
     extension_names = sorted(allowed_extensions)
-    extension_filter = ""
-    if extension_names:
-        extension_filter = """
+    occupied = await connection.fetchval("""
+        SELECT EXISTS (
+          SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+          WHERE n.nspname NOT IN ('pg_catalog','information_schema')
+            AND n.nspname NOT LIKE 'pg_toast%' AND c.relkind IN ('r','p','v','m','S','f')
             AND NOT EXISTS (
               SELECT 1 FROM pg_depend d
                WHERE d.classid='pg_class'::regclass AND d.objid=c.oid
                  AND d.refclassid='pg_extension'::regclass AND d.deptype='e'
                  AND d.refobjid IN (SELECT oid FROM pg_extension WHERE extname=ANY($1::text[]))
             )
-        """
-    occupied = await connection.fetchval(f"""
-        SELECT EXISTS (
-          SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-          WHERE n.nspname NOT IN ('pg_catalog','information_schema')
-            AND n.nspname NOT LIKE 'pg_toast%' AND c.relkind IN ('r','p','v','m','S','f')
-            {extension_filter}
         ) OR EXISTS (
           SELECT 1 FROM pg_namespace WHERE nspname NOT IN ('pg_catalog','information_schema','public')
             AND nspname NOT LIKE 'pg_toast%'
