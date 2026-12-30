@@ -1024,7 +1024,7 @@ class AnalyticsService:
             gaps_by_year[year_level] += len((between & available_by_day.get(day, set())) - occupied)
 
         total_gaps = sum(gaps_by_year.values()) if version_entry_count else None
-        gaps_observed = gaps_by_year if version_entry_count else {2: None, 3: None, 4: None}
+        gaps_observed: Dict[int, Optional[int]] = dict(gaps_by_year) if version_entry_count else {2: None, 3: None, 4: None}
         idle_gaps = [
             {"cohort": "2nd Year", "reference_baseline": None, "observed_idle_gaps": gaps_observed[2], "comparison_status": "NO_APPROVED_BASELINE" if version_entry_count else "NO_SCHEDULE_DATA"},
             {"cohort": "3rd Year", "reference_baseline": None, "observed_idle_gaps": gaps_observed[3], "comparison_status": "NO_APPROVED_BASELINE" if version_entry_count else "NO_SCHEDULE_DATA"},

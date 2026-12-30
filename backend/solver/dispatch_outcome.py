@@ -11,6 +11,8 @@ class RepairOutcome(BaseModel):
     fallback_reason: str | None = None
     optimality_scope: str = "NONE"
     soft_penalty: int | float | str = "NOT_EVALUATED"
+    soft_penalty_metric: str = "NOT_EVALUATED"
+    soft_penalty_status: str = "NOT_EVALUATED"
     elapsed_seconds: float = 0.0
 
 

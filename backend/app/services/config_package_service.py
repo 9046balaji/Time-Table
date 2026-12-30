@@ -989,21 +989,21 @@ async def _apply_or_preview_import(
 
     # Combined cohorts
     ex_cc = {str(c).strip().upper() for c in (await db.execute(select(CombinedCohort.code).where(CombinedCohort.institution_id == institution_id))).scalars().all()}
-    for cc in package.get("combined_cohorts") or []:
-        code = str(cc["code"]).strip().upper()
+    for cc_item in package.get("combined_cohorts") or []:
+        code = str(cc_item["code"]).strip().upper()
         if code in ex_cc:
             skipped["combined_cohorts"] += 1
         else:
             if not dry_run:
                 db.add(CombinedCohort(
                     institution_id=institution_id, code=code,
-                    primary_section_name=cc.get("primary_section_name"),
-                    secondary_section_names=list(cc.get("secondary_section_names") or []),
-                    subject_code=cc.get("subject_code"),
-                    subject_name=cc.get("subject_name"),
-                    designated_room_code=cc.get("designated_room_code"),
-                    room_capacity_needed=cc.get("room_capacity_needed"),
-                    is_active=bool(cc.get("is_active", True)),
+                    primary_section_name=cc_item.get("primary_section_name"),
+                    secondary_section_names=list(cc_item.get("secondary_section_names") or []),
+                    subject_code=cc_item.get("subject_code"),
+                    subject_name=cc_item.get("subject_name"),
+                    designated_room_code=cc_item.get("designated_room_code"),
+                    room_capacity_needed=cc_item.get("room_capacity_needed"),
+                    is_active=bool(cc_item.get("is_active", True)),
                 ))
             ex_cc.add(code)
             created["combined_cohorts"] += 1

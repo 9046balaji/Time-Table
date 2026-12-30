@@ -1,4 +1,4 @@
-name: Timetable Continuous Integration (Lint, Security & Tests)
+name: Timetable CI
 
 on:
   push:
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   lint-workflows-and-dockerfiles:
-    name: Lint GitHub Workflows & Dockerfiles
+    name: Workflow & Dockerfile Lint
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -62,7 +62,7 @@ jobs:
             hadolint /Dockerfile
 
   secret-scan-and-lockfile-audit:
-    name: Secret Scan & Python Lockfile Vulnerability Check
+    name: Secrets & Lockfile Audit
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -84,10 +84,10 @@ jobs:
         run: |
           docker run --rm -v "${{ github.workspace }}:/src:ro" \
             ghcr.io/google/osv-scanner@sha256:d643fe87a1690564aad3675d994a2b602b03ac8284f54ee832b2222d0c0c2612 \
-            scan --lockfile=/src/backend/uv.lock
+            scan --config=/src/.osv-scanner.toml --lockfile=/src/backend/uv.lock
 
   backend-code-quality:
-    name: Backend Lint, Type Check & Security Analysis
+    name: Backend Lint & Types
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -113,10 +113,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-lint-
 
-      - name: Install Ruff, Mypy & Bandit
+      - name: Install Ruff, Mypy, Type Stubs & Bandit
         run: |
           python -m pip install --upgrade pip
-          pip install "ruff==0.6.9" "mypy==1.11.0" "bandit==1.8.3"
+          pip install "ruff==0.6.9" "mypy==1.11.0" "types-redis" "bandit==1.8.3"
 
       - name: Check backend code style and bugs (Ruff)
         run: ruff check backend/ --config ruff.toml
@@ -128,7 +128,7 @@ jobs:
         run: bandit -r backend/app backend/solver backend/parser backend/tasks -ll -ii -q
 
   multi-tenant-portability-check:
-    name: Multi-Tenant Hardcoding & Portability Check
+    name: Tenant Portability
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -167,7 +167,7 @@ jobs:
           retention-days: 14
 
   frontend-quality-and-tests:
-    name: Frontend Type Check, Lint, Dependency Audit & Unit Tests
+    name: Frontend Checks
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -228,7 +228,7 @@ jobs:
           retention-days: 7
 
   backend-unit-tests:
-    name: Backend Unit Tests & Code Coverage (Offline)
+    name: Backend Unit Tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -331,7 +331,7 @@ jobs:
           PYEOF
 
   database-and-redis-integration-tests:
-    name: Backend Integration Tests (PostgreSQL 16 & Redis 7)
+    name: PostgreSQL & Redis Tests
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:

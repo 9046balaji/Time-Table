@@ -1,3 +1,4 @@
+from datetime import date, timedelta
 import inspect
 from pathlib import Path
 
@@ -17,7 +18,7 @@ def _base_options(**overrides):
     opts = {
         "exam_type": "MID_TERM_1",
         "exam_mode": "THEORY",
-        "start_date": "2026-12-28",
+        "start_date": (date.today() + timedelta(days=7)).isoformat(),
         "num_days": 2,
         "papers_per_section": 1,
         "max_exams_per_day": 1,
@@ -170,7 +171,7 @@ def test_overlapping_custom_timings_cannot_share_room_or_invigilator_same_day():
 
 def test_audit_exams_uses_real_clock_intervals():
     base = {
-        "date": "2026-12-28",
+        "date": (date.today() + timedelta(days=7)).isoformat(),
         "subject": "CS101",
         "component": "THEORY",
         "registered_students": 20,

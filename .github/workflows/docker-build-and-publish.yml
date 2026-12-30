@@ -1,4 +1,4 @@
-name: Timetable Docker Build, Security Scan & Publish
+name: Timetable Docker
 
 on:
   push:
@@ -41,7 +41,7 @@ env:
 
 jobs:
   build-scan-and-publish:
-    name: Build, Vulnerability Scan & Publish (${{ matrix.display_name }})
+    name: Build & Scan (${{ matrix.display_name }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -68,7 +68,7 @@ jobs:
             dockerhub_name: timetable-frontend
             build_args: ""
           - component: laya-cpu
-            display_name: Laya AI Service (CPU)
+            display_name: Laya CPU
             context: .
             file: ./Dockerfile.laya.optimized
             image_name: timetable-laya-cpu

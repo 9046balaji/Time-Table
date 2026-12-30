@@ -1773,7 +1773,7 @@ class MultiCampusTimeGridService:
         await self._lock_shift_code_scopes(scopes)
 
         shift_by_year: Dict[Optional[int], Any] = {}
-        distinct_years: List[Optional[int]] = sorted(year_ids) if year_ids else [None]
+        distinct_years: List[Optional[int]] = [*sorted(year_ids)] if year_ids else [None]
         if any(row.academic_year_id is None for row in sec_rows) and None not in distinct_years:
             distinct_years.append(None)
         for year_id in distinct_years:

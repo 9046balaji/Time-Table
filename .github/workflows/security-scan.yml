@@ -1,4 +1,4 @@
-name: Timetable Security Scan (Secrets, Code & Dependencies)
+name: Timetable Security
 
 on:
   push:
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   security-and-dependency-audit:
-    name: Secrets, Code Security, Dependencies & Container Configs
+    name: Code, Secrets & Dependencies
     runs-on: ubuntu-latest
     timeout-minutes: 15
 

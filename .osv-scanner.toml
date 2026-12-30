@@ -1,0 +1,9 @@
+# Documented unfixed upstream advisory exception for backend/uv.lock.
+# GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940 (Pillow 13.0.0 ImageMath INT32_MIN / -1 DoS)
+# has no fixed release on PyPI yet (latest is 13.0.0).
+# Compensating runtime control disables PIL.ImageMath.{eval,unsafe_eval,lambda_eval}
+# across all entrypoints in backend/app/core/security_mitigations.py.
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+effectiveUntil = 2027-03-31
+reason = "No upstream fix in Pillow 13.0.0; compensating control disables PIL.ImageMath in backend/app/core/security_mitigations.py"

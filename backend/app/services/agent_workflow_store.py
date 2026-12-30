@@ -688,7 +688,7 @@ async def resume_checkpoint(
                 commit=False,
                 approved_workflow_id=workflow_id,
             )
-            if mutation_result.get("status") != "applied":
+            if mutation_result is None or mutation_result.get("status") != "applied":
                 raise HTTPException(
                     status_code=409,
                     detail="The approved repair remains held; no timetable mutation was committed.",
