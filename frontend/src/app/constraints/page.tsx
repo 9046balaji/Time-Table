@@ -11,38 +11,24 @@ import {
   Plus,
   RotateCcw,
   Search,
-  Filter,
-  CheckCircle2,
   AlertTriangle,
   Info,
   Edit3,
   Trash2,
-  Save,
   X,
   Sparkles,
-  Layers,
   Building2,
-  UserCheck,
   Clock,
   BookOpen,
   ArrowLeft,
-  Settings,
-  HelpCircle,
   Download,
   LayoutGrid,
   List,
   ChevronDown,
   ChevronUp,
-  Check,
-  Flame,
-  SlidersHorizontal,
   RefreshCw,
-  ExternalLink,
-  Code2,
   GraduationCap,
   FolderTree,
-  Maximize2,
-  Minimize2,
   ArrowUpDown,
 } from 'lucide-react';
 import { constraintsApi, timetableApi } from '@/lib/api';
@@ -50,16 +36,12 @@ import { getSavedState, saveState } from '@/lib/persistence';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
 import { toast } from '@/hooks/useToast';
 import {
-  RULE_METADATA_MAP,
   DOMAIN_SECTIONS,
-  DOMAIN_THEMES,
   getRuleMetadata,
   getDomainTheme,
-  RuleMetadata,
-  DomainSection,
-  DomainTheme,
 } from './rulesMetadata';
 import { CustomRuleBuilder, RULE_ACTION_CATALOG } from './CustomRuleBuilder';
+import { loadConstraintReferenceData } from './referenceData';
 
 function renderDomainIcon(iconName: string, className = 'w-4 h-4') {
   switch (iconName) {
@@ -115,17 +97,6 @@ export default function ConstraintsManagementPage() {
 
   // View Layout: 'grouped' (domain cards) | 'matrix' (compact table) | 'cards' (3-col cards)
   const [viewMode, setViewModeState] = useState<'grouped' | 'matrix' | 'cards'>('grouped');
-  const [isClient, setIsClient] = useState(false);
-
-  useEffect(() => {
-    setIsClient(true);
-    setViewModeState(getSavedState<'grouped' | 'matrix' | 'cards'>('vfstr_constraints_view_mode', 'view', 'grouped'));
-    setSelectedDomainState(getSavedState('vfstr_constraints_domain', 'tab', 'ALL'));
-  }, []);
-  const setViewMode = (mode: 'grouped' | 'matrix' | 'cards') => {
-    setViewModeState(mode);
-    saveState('vfstr_constraints_view_mode', mode, 'view');
-  };
 
   // Search & Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -133,6 +104,15 @@ export default function ConstraintsManagementPage() {
   const setSelectedDomain = (domain: string) => {
     setSelectedDomainState(domain);
     saveState('vfstr_constraints_domain', domain, 'tab');
+  };
+
+  useEffect(() => {
+    setViewModeState(getSavedState<'grouped' | 'matrix' | 'cards'>('vfstr_constraints_view_mode', 'view', 'grouped'));
+    setSelectedDomainState(getSavedState('vfstr_constraints_domain', 'tab', 'ALL'));
+  }, []);
+  const setViewMode = (mode: 'grouped' | 'matrix' | 'cards') => {
+    setViewModeState(mode);
+    saveState('vfstr_constraints_view_mode', mode, 'view');
   };
 
   const [strictnessFilter, setStrictnessFilter] = useState<'ALL' | 'HARD' | 'SOFT'>('ALL');
@@ -201,9 +181,13 @@ export default function ConstraintsManagementPage() {
     };
   }, []);
 
-  const [dynamicDays, setDynamicDays] = useState<string[]>(['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']);
-  const [dynamicPeriods, setDynamicPeriods] = useState<number[]>([1, 2, 3, 4, 5, 6, 7, 8]);
+  const [dynamicDays, setDynamicDays] = useState<string[]>([]);
+  const [dynamicPeriods, setDynamicPeriods] = useState<number[]>([]);
   const [facultyNames, setFacultyNames] = useState<string[]>([]);
+  const [referenceDataLoading, setReferenceDataLoading] = useState(true);
+  const [referenceDataErrors, setReferenceDataErrors] = useState<string[]>([]);
+  const [referenceDataWarnings, setReferenceDataWarnings] = useState<string[]>([]);
+  const referenceDataRequestGeneration = useRef(0);
 
   // Form State for Add New Custom Rule
   const [newRule, setNewRule] = useState({
@@ -246,36 +230,40 @@ export default function ConstraintsManagementPage() {
     }
   };
 
+  const loadRuleBuilderReferences = async () => {
+    const requestGeneration = ++referenceDataRequestGeneration.current;
+    setReferenceDataLoading(true);
+    setReferenceDataErrors([]);
+    setReferenceDataWarnings([]);
+    try {
+      const referenceData = await loadConstraintReferenceData({
+        periodConfigs: () => timetableApi.getPeriodConfigs(),
+        configuredTimeSlots: () => timetableApi.getConfiguredTimeSlots(),
+        faculty: () => timetableApi.getFaculty(),
+      });
+      if (requestGeneration !== referenceDataRequestGeneration.current) return;
+      setDynamicDays(referenceData.days);
+      setDynamicPeriods(referenceData.periods);
+      setFacultyNames(referenceData.facultyNames);
+      setReferenceDataErrors(referenceData.errors);
+      setReferenceDataWarnings(referenceData.warnings);
+    } catch {
+      if (requestGeneration === referenceDataRequestGeneration.current) {
+        setReferenceDataErrors(['Calendar and faculty reference data could not be loaded. Retry or check the active institution configuration.']);
+      }
+    } finally {
+      if (requestGeneration === referenceDataRequestGeneration.current) {
+        setReferenceDataLoading(false);
+      }
+    }
+  };
+
   useEffect(() => {
-    fetchConstraintsData();
-    Promise.allSettled([timetableApi.getPeriodConfigs(), timetableApi.getConfiguredTimeSlots(), timetableApi.getFaculty()])
-      .then(([pcRes, tsRes, facultyRes]) => {
-        const pcRows = pcRes.status === 'fulfilled' && Array.isArray(pcRes.value.data) ? pcRes.value.data : [];
-        const tsRows = tsRes.status === 'fulfilled' && Array.isArray(tsRes.value.data) ? tsRes.value.data : [];
-        const facultyRows = facultyRes.status === 'fulfilled' && Array.isArray(facultyRes.value.data) ? facultyRes.value.data : [];
-        setFacultyNames(Array.from(new Set(facultyRows
-          .map((faculty) => String(faculty.name || '').trim())
-          .filter(Boolean)))
-          .sort((a, b) => a.localeCompare(b)));
-        const rows = pcRows.length > 0 ? pcRows : tsRows;
-        if (rows.length === 0) return;
-        const orderedWeekdays = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
-        const foundDays = new Set<string>();
-        let maxPeriod = 0;
-        for (const r of rows) {
-          const d = String(r.day || '').trim().toUpperCase().slice(0, 3);
-          if (orderedWeekdays.includes(d)) foundDays.add(d);
-          const p = typeof r.period === 'number' ? r.period : 0;
-          if (!r.is_blocked && p > maxPeriod && p <= 16) maxPeriod = p;
-        }
-        if (foundDays.size > 0) {
-          setDynamicDays(orderedWeekdays.filter((d) => foundDays.has(d)));
-        }
-        if (maxPeriod > 0) {
-          setDynamicPeriods(Array.from({ length: maxPeriod }, (_, i) => i + 1));
-        }
-      })
-      .catch(() => {});
+    void fetchConstraintsData();
+    void loadRuleBuilderReferences();
+    return () => {
+      referenceDataRequestGeneration.current += 1;
+    };
   }, []);
 
   // Compute Enriched & Filtered Rules
@@ -631,7 +619,7 @@ export default function ConstraintsManagementPage() {
     const url = URL.createObjectURL(blob);
     const downloadAnchor = document.createElement('a');
     downloadAnchor.setAttribute('href', url);
-    downloadAnchor.setAttribute('download', `vfstr_constraints_config_${new Date().toISOString().split('T')[0]}.json`);
+    downloadAnchor.setAttribute('download', `constraints_config_${new Date().toISOString().split('T')[0]}.json`);
     document.body.appendChild(downloadAnchor);
     downloadAnchor.click();
     downloadAnchor.remove();
@@ -655,7 +643,7 @@ export default function ConstraintsManagementPage() {
             <span className="text-muted-foreground">/</span>
             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/70 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 text-[11px] font-bold">
               <Shield className="w-3 h-3 text-blue-600 dark:text-blue-400" />
-              VFSTR ACSE Institutional Governance
+              Institutional Governance
             </span>
           </div>
 
@@ -967,6 +955,32 @@ export default function ConstraintsManagementPage() {
         </div>
       )}
 
+      {(referenceDataLoading || referenceDataErrors.length > 0 || referenceDataWarnings.length > 0) && (
+        <section
+          className={`rounded-xl border px-4 py-3 text-xs ${referenceDataErrors.length > 0
+            ? 'border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/20 dark:text-amber-100'
+            : 'border-border bg-card text-muted-foreground'}`}
+          role={referenceDataErrors.length > 0 ? 'alert' : 'status'}
+          aria-live="polite"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <strong className="font-bold text-foreground">Custom-rule reference data</strong>
+            <button
+              type="button"
+              onClick={() => void loadRuleBuilderReferences()}
+              disabled={referenceDataLoading}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 font-bold text-foreground disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3 w-3 ${referenceDataLoading ? 'animate-spin' : ''}`} />
+              {referenceDataLoading ? 'Loading' : 'Reload references'}
+            </button>
+          </div>
+          {referenceDataLoading && <p className="mt-1">Loading the active institution’s calendar and faculty references…</p>}
+          {referenceDataErrors.map((message) => <p key={message} className="mt-1">{message}</p>)}
+          {referenceDataWarnings.map((message) => <p key={message} className="mt-1">{message}</p>)}
+        </section>
+      )}
+
       {/* MAIN CONTENT AREA */}
       {loading && constraints.length === 0 ? (
         <div className="bg-card border border-border rounded-2xl p-12 text-center space-y-3 shadow-xs">
@@ -995,7 +1009,7 @@ export default function ConstraintsManagementPage() {
           </div>
           <h3 className="text-lg font-black text-foreground">Institutional Rules Database Is Ready</h3>
           <p className="text-xs sm:text-sm text-muted-foreground max-w-md mx-auto">
-            No constraints are currently loaded in the database table. Populate all 64 official VFSTR ACSE rules (HC-01 to HC-15, SC-01 to SC-12, Quotas, Cadres, and Building rules) with one click.
+            No constraints are currently loaded in the database table. Populate all 64 baseline institutional rules (HC-01 to HC-15, SC-01 to SC-12, Quotas, Cadres, and Building rules) with one click.
           </p>
           <div className="pt-2">
             <button
@@ -1099,7 +1113,7 @@ export default function ConstraintsManagementPage() {
                         <div
                           key={item.code}
                           className={`p-3.5 sm:px-4 sm:py-3 transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/30 ${
-                            !item.is_active ? 'opacity-60 bg-slate-50/40 dark:bg-slate-900/40' : ''
+                            !item.is_active ? 'bg-slate-50/70 dark:bg-slate-900/60 border-l-4 border-l-slate-300 dark:border-l-slate-700' : ''
                           }`}
                         >
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1180,7 +1194,7 @@ export default function ConstraintsManagementPage() {
 
                                   {/* Secondary Technical Name if different */}
                                   {item.meta.friendlyName !== item.name && (
-                                    <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono hidden md:inline">
+                                    <span className="text-[10px] text-slate-600 dark:text-slate-400 font-mono hidden md:inline">
                                       ({item.name})
                                     </span>
                                   )}
@@ -1205,7 +1219,7 @@ export default function ConstraintsManagementPage() {
                                       key={idx}
                                       className="text-[10px] font-medium bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded-md border border-slate-200/80 dark:border-slate-700/70"
                                     >
-                                      <span className="text-slate-500 dark:text-slate-400 font-normal">{pill.label}:</span>{' '}
+                                      <span className="text-slate-600 dark:text-slate-400 font-normal">{pill.label}:</span>{' '}
                                       <strong>{pill.value}</strong>
                                     </span>
                                   ))}
@@ -1481,7 +1495,7 @@ export default function ConstraintsManagementPage() {
                             </span>
                           ))}
                         </div>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-1 mt-0.5">
                           {item.meta.plainDescription}
                         </p>
                       </td>
@@ -1544,7 +1558,7 @@ export default function ConstraintsManagementPage() {
                           } ${
                             item.is_locked
                               ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800/80 text-amber-700 dark:text-amber-300'
-                              : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+                              : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
                           }`}
                           title={
                             isNonRelaxableHardInvariant(item) && item.is_locked
@@ -1607,7 +1621,7 @@ export default function ConstraintsManagementPage() {
                 key={item.code}
                 className={`bg-card rounded-2xl border transition-colors duration-200 flex flex-col justify-between p-4 shadow-2xs hover:shadow-xs relative overflow-hidden group ${
                   !item.is_active
-                    ? 'border-slate-200 dark:border-slate-800 opacity-60'
+                    ? 'border-slate-300 border-dashed dark:border-slate-700 bg-slate-50/50 dark:bg-slate-900/40'
                     : isHard
                     ? 'border-rose-200/80 dark:border-rose-900/40 hover:border-rose-300 dark:hover:border-rose-800'
                     : 'border-indigo-200/80 dark:border-indigo-900/40 hover:border-indigo-300 dark:hover:border-indigo-800'
@@ -1661,7 +1675,7 @@ export default function ConstraintsManagementPage() {
                       } ${
                         item.is_locked
                           ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-200 dark:border-amber-800/80 text-amber-700 dark:text-amber-300'
-                          : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
+                          : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
                       }`}
                     >
                       {item.is_locked ? <Lock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" /> : <Unlock className="w-3.5 h-3.5" />}
@@ -1673,7 +1687,7 @@ export default function ConstraintsManagementPage() {
                     <h3 className="text-sm font-black text-slate-900 dark:text-white leading-snug">
                       {item.meta.friendlyName}
                     </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2 leading-relaxed">
+                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 line-clamp-2 leading-relaxed">
                       {item.meta.plainDescription}
                     </p>
                   </div>
@@ -1696,7 +1710,7 @@ export default function ConstraintsManagementPage() {
                 {/* Card Footer: Weight Slider & Active Toggle */}
                 <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-2 z-10">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-slate-500 font-bold">Weight:</span>
+                    <span className="text-slate-600 font-bold">Weight:</span>
                     {isHard ? (
                       <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-rose-700 dark:text-rose-300 bg-rose-50/90 dark:bg-rose-950/50 border border-rose-200/70 dark:border-rose-900/50 px-2 py-0.5 rounded-lg">
                         <ShieldAlert className="w-3 h-3 text-rose-500" />
@@ -2029,7 +2043,7 @@ export default function ConstraintsManagementPage() {
               </div>
               <div>
                 <h3 id="reset-baseline-title" className="font-black text-sm text-foreground">Reset to 64 Baseline Rules?</h3>
-                <span className="text-xs text-rose-500 font-bold">Synchronize with Official ACSE Specification</span>
+                <span className="text-xs text-rose-500 font-bold">Synchronize with Baseline Rule Specification</span>
               </div>
             </div>
 

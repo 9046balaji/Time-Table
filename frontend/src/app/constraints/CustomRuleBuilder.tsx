@@ -39,7 +39,7 @@ export const RULE_ACTION_CATALOG: ActionMeta[] = [
     label: 'Fix / Pin Target to Slot (pin_slot)',
     summary: 'Locks one section/course/faculty to an exact day + period (and optional room); solver schedules everything else automatically.',
     typeMode: 'HARD',
-    defaults: { kind: 'pin_slot', section: 'II CSE-A', subject_code: 'CS301', day: 'MON', period: 3 },
+    defaults: { kind: 'pin_slot', section: '', subject_code: '', day: 'MON', period: 1 },
   },
   {
     kind: 'ban_slot',
@@ -55,7 +55,7 @@ export const RULE_ACTION_CATALOG: ActionMeta[] = [
     label: 'Block Entire Day (ban_day)',
     summary: 'Blocks all 8 periods of a chosen weekday for a faculty member, section, course, building, or room.',
     typeMode: 'HARD',
-    defaults: { kind: 'ban_day', day: 'SAT', faculty_name: 'Dr. Rao' },
+    defaults: { kind: 'ban_day', day: 'MON', faculty_name: '' },
   },
   {
     kind: 'time_window',
@@ -63,7 +63,7 @@ export const RULE_ACTION_CATALOG: ActionMeta[] = [
     label: 'Restrict Allowed Days & Periods (time_window)',
     summary: 'Allows a target to be scheduled ONLY inside the chosen weekdays and/or period slots.',
     typeMode: 'HARD',
-    defaults: { kind: 'time_window', section: 'II CSE-A', allowed_periods: [1, 2, 3, 4, 5] },
+    defaults: { kind: 'time_window', section: '', allowed_periods: [] },
   },
   {
     kind: 'ban_faculty_slot',
@@ -71,7 +71,7 @@ export const RULE_ACTION_CATALOG: ActionMeta[] = [
     label: 'Block Faculty Slot (ban_faculty_slot)',
     summary: 'Prevents a named faculty member from teaching during a specific day and period.',
     typeMode: 'HARD',
-    defaults: { kind: 'ban_faculty_slot', faculty_name: 'Dr. Rao', day: 'FRI', period: 6 },
+    defaults: { kind: 'ban_faculty_slot', faculty_name: '', day: 'MON', period: 1 },
   },
   {
     kind: 'prefer_slot',
@@ -95,7 +95,7 @@ export const RULE_ACTION_CATALOG: ActionMeta[] = [
     label: 'Prefer Weekdays (prefer_day)',
     summary: 'Encourages scheduling a target on selected days of the week.',
     typeMode: 'SOFT',
-    defaults: { kind: 'prefer_day', subject_code: 'CS301', allowed_days: ['MON', 'WED', 'FRI'] },
+    defaults: { kind: 'prefer_day', subject_code: '', allowed_days: ['MON', 'WED', 'FRI'] },
   },
   {
     kind: 'prefer_room_code',
@@ -103,7 +103,7 @@ export const RULE_ACTION_CATALOG: ActionMeta[] = [
     label: 'Prefer Specific Rooms (prefer_room_code)',
     summary: 'Rewards placing a target inside preferred rooms while still permitting fallback rooms if needed.',
     typeMode: 'SOFT',
-    defaults: { kind: 'prefer_room_code', section: 'II CSE-A', allowed_rooms: ['NB-601'] },
+    defaults: { kind: 'prefer_room_code', section: '', allowed_rooms: [] },
   },
   {
     kind: 'faculty_allowed_sections',
@@ -111,7 +111,7 @@ export const RULE_ACTION_CATALOG: ActionMeta[] = [
     label: 'Faculty Allowed Sections Only (faculty_allowed_sections)',
     summary: 'Restricts a faculty member exclusively to the specified section list.',
     typeMode: 'HARD',
-    defaults: { kind: 'faculty_allowed_sections', faculty_name: 'Dr. Rao', allowed_sections: ['II CSE-A', 'II CSE-B'] },
+    defaults: { kind: 'faculty_allowed_sections', faculty_name: '', allowed_sections: [] },
   },
   {
     kind: 'max_daily_periods',
@@ -119,7 +119,7 @@ export const RULE_ACTION_CATALOG: ActionMeta[] = [
     label: 'Max Daily Periods Cap (max_daily_periods)',
     summary: 'Caps total periods per day (all days or one chosen weekday) for a faculty member, section, course, or room.',
     typeMode: 'FLEX',
-    defaults: { kind: 'max_daily_periods', faculty_name: 'Dr. Rao', max_periods: 3 },
+    defaults: { kind: 'max_daily_periods', faculty_name: '', max_periods: 4 },
   },
   {
     kind: 'require_room_code',
@@ -127,7 +127,7 @@ export const RULE_ACTION_CATALOG: ActionMeta[] = [
     label: 'Restrict to Listed Rooms (require_room_code)',
     summary: 'Requires matching classes to use only the listed room codes; remaining classes pick rooms automatically.',
     typeMode: 'HARD',
-    defaults: { kind: 'require_room_code', section: 'II CSE-A', allowed_rooms: ['NB-601', 'NB-602'] },
+    defaults: { kind: 'require_room_code', section: '', allowed_rooms: [] },
   },
   {
     kind: 'require_room_type',
@@ -135,7 +135,7 @@ export const RULE_ACTION_CATALOG: ActionMeta[] = [
     label: 'Require Room Type (require_room_type)',
     summary: 'Requires a specific venue type (classroom, computer_lab, gpu_lab) for the targeted classes.',
     typeMode: 'HARD',
-    defaults: { kind: 'require_room_type', subject_code: 'CS301', room_type: 'computer_lab' },
+    defaults: { kind: 'require_room_type', subject_code: '', room_type: 'computer_lab' },
   },
   {
     kind: 'require_building',
@@ -143,7 +143,7 @@ export const RULE_ACTION_CATALOG: ActionMeta[] = [
     label: 'Restrict to Building Block (require_building)',
     summary: 'Keeps matching sections, courses, or faculty inside specified campus building(s) such as NB or AF.',
     typeMode: 'HARD',
-    defaults: { kind: 'require_building', section: 'II CSE-A', allowed_buildings: ['NB'] },
+    defaults: { kind: 'require_building', section: '', allowed_buildings: [] },
   },
   {
     kind: 'minimum_room_capacity',
@@ -173,7 +173,7 @@ function cleanScopePayload(kind: RuleKind, draft: Record<string, any>): Record<s
   };
   const copyYear = () => {
     const y = draft.year_level;
-    if (typeof y === 'number' && y >= 1 && y <= 8) out.year_level = y;
+    if (Number.isSafeInteger(y) && y >= 1) out.year_level = y;
   };
   const copyList = (key: string) => {
     const arr = Array.isArray(draft[key]) ? draft[key].map((x: any) => String(x).trim()).filter(Boolean) : [];
@@ -566,7 +566,7 @@ export function CustomRuleBuilder({
               <input
                 id="builder-allowed-sections"
                 type="text"
-                placeholder="II CSE-A, II CSE-B"
+                placeholder="SEC-A, SEC-B"
                 value={Array.isArray(parsed?.allowed_sections) ? parsed.allowed_sections.join(', ') : ''}
                 onChange={(e) =>
                   updateField({
@@ -689,7 +689,7 @@ export function CustomRuleBuilder({
                 <input
                   id="builder-target-faculty"
                   type="text"
-                  placeholder="Dr. Rao"
+                  placeholder="e.g. Faculty Name"
                   list={facultyNames.length > 0 ? facultyListId : undefined}
                   value={parsed?.faculty_name || ''}
                   onChange={(e) => updateField({ faculty_name: e.target.value })}
@@ -710,7 +710,7 @@ export function CustomRuleBuilder({
                   <input
                     id="builder-target-section"
                     type="text"
-                    placeholder="II CSE-A"
+                    placeholder="SEC-A"
                     value={parsed?.section || ''}
                     onChange={(e) => updateField({ section: e.target.value })}
                     className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-background text-foreground"
@@ -739,22 +739,16 @@ export function CustomRuleBuilder({
                   <label htmlFor="builder-target-year" className="block text-[10px] font-bold text-foreground mb-0.5">
                     Year Level
                   </label>
-                  <select
+                  <input
                     id="builder-target-year"
+                    type="number"
+                    min={1}
+                    step={1}
+                    placeholder="All years"
                     value={parsed?.year_level ? String(parsed.year_level) : ''}
                     onChange={(e) => updateField({ year_level: e.target.value ? Number(e.target.value) : undefined })}
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-background text-foreground cursor-pointer"
-                  >
-                    <option value="">All Years</option>
-                    <option value="1">Year 1</option>
-                    <option value="2">Year 2</option>
-                    <option value="3">Year 3</option>
-                    <option value="4">Year 4</option>
-                    <option value="5">Year 5</option>
-                    <option value="6">Year 6</option>
-                    <option value="7">Year 7</option>
-                    <option value="8">Year 8</option>
-                  </select>
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-background text-foreground"
+                  />
                 </div>
               )}
 

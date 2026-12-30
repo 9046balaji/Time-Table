@@ -21,8 +21,8 @@ describe('CustomRuleBuilder', () => {
     expect(nextType).toBe('HARD');
     expect(JSON.parse(nextJson)).toEqual({
       kind: 'faculty_allowed_sections',
-      faculty_name: 'Dr. Rao',
-      allowed_sections: ['II CSE-A', 'II CSE-B'],
+      faculty_name: '',
+      allowed_sections: [],
     });
   });
 
@@ -72,7 +72,7 @@ describe('CustomRuleBuilder', () => {
     expect(JSON.parse(windowChange.mock.calls[0][0]).allowed_periods).toEqual([12]);
   });
 
-  it('preserves daily caps through P16 and exposes compiler-supported year levels', () => {
+  it('preserves daily caps through P16 and accepts configured year levels', () => {
     const onChange = vi.fn();
     render(
       <CustomRuleBuilder
@@ -85,8 +85,8 @@ describe('CustomRuleBuilder', () => {
     fireEvent.change(screen.getByLabelText(/Max Periods Per Day/i), { target: { value: '16' } });
     expect(JSON.parse(onChange.mock.calls[0][0]).max_periods).toBe(16);
 
-    fireEvent.change(screen.getByLabelText('Year Level'), { target: { value: '8' } });
-    expect(JSON.parse(onChange.mock.calls[1][0]).year_level).toBe(8);
+    fireEvent.change(screen.getByLabelText('Year Level'), { target: { value: '12' } });
+    expect(JSON.parse(onChange.mock.calls[1][0]).year_level).toBe(12);
   });
 
   it('offers tenant-loaded faculty names for preference and availability rules while allowing custom text', () => {
