@@ -109,11 +109,6 @@ def test_cpsat_solver_hierarchical_and_linearization_config():
 
 
 # ============================================================================
-# 3. SmartClass Telemetry Kalman Filter Naming & Noise Smoothing Tests
-# ============================================================================
-
-
-# ============================================================================
 # 4. RFC 5545 / RFC 5546 iTIP Exception Synchronization Tests
 # ============================================================================
 
@@ -128,7 +123,8 @@ def test_calendar_sync_rfc5545_exception_generation():
         new_faculty="Dr. T. Pavani",
         new_room="NB-602",
         sequence=2,
-        reason="Medical emergency cover"
+        reason="Medical emergency cover",
+        timezone_name="Asia/Kolkata",
     )
 
     assert "BEGIN:VCALENDAR" in ics
@@ -183,6 +179,45 @@ async def test_calendar_sync_exception_rest_endpoints():
 @pytest.mark.asyncio
 async def test_lazy_cell_explanation_endpoint():
     """Validates on-demand cell rationale calculation (/api/v1/timetable/entries/{id}/explain)."""
+    from datetime import date, time
+    from app.core.database import AsyncSessionLocal
+    from app.models.academic_year import AcademicYear
+    from app.models.branch import Branch
+    from app.models.department import Department
+    from app.models.faculty import Faculty
+    from app.models.institution import Institution
+    from app.models.room import Room
+    from app.models.section import Section
+    from app.models.subject import Subject
+    from app.models.time_slot import TimeSlot
+    from app.models.timetable import TimetableEntry, TimetableVersion
+    from app.services.wizard_generation_provenance import build_period_config_snapshot
+
+    async with AsyncSessionLocal() as db:
+        if await db.get(Institution, 1) is None:
+            db.add(Institution(id=1, name="Explain Test Inst", code="ETI", working_days=["MON", "TUE", "WED", "THU", "FRI", "SAT"], daily_periods=8))
+            await db.flush()
+        snap = build_period_config_snapshot(
+            institution_id=1, academic_year_id=1, shift_code="REGULAR",
+            calendar_status="ACTIVE",
+            teaching_slots=[{"id": 1, "day": "MON", "period": 1, "slot_name": "P1", "start_time": "08:00", "end_time": "08:50", "duration_minutes": 50, "coordinate_span": 1, "is_blocked": False}],
+            blocked_intervals=[],
+        )
+        db.add_all([
+            AcademicYear(id=1, institution_id=1, year=2025, semester=1, label="2025-26", is_current=True),
+            Department(id=1, institution_id=1, code="CSE", name="CSE"),
+            Branch(id=1, institution_id=1, dept_id=1, code="AIML", name="AIML"),
+            Section(id=1, institution_id=1, branch_id=1, year_level=2, label="A", name="II AIML-A", strength=60, academic_year_id=1),
+            Subject(id=1, institution_id=1, dept_id=1, code="DS", name="Data Structures", subject_type="L"),
+            Faculty(id=1, institution_id=1, dept_id=1, employee_id="EXP01", name="Dr. Explain", designation="Professor", cadre="PROFESSOR", max_hours_per_week=16),
+            Room(id=1, institution_id=1, dept_id=1, code="601", room_type="CLASSROOM", capacity=60, block="A"),
+            TimeSlot(id=1, institution_id=1, academic_year_id=1, shift_code="REGULAR", day="MON", period=1, slot_label="P1", start_time=time(8, 0), end_time=time(8, 50), coordinate_span=1, is_blocked=False),
+            TimetableVersion(id=1, institution_id=1, academic_year_id=1, version_label="v1-explain", is_current=True, source="WIZARD", valid_from=date.today(), period_config_snapshot=snap),
+        ])
+        await db.flush()
+        db.add(TimetableEntry(id=1, institution_id=1, timetable_version_id=1, section_id=1, subject_id=1, room_id=1, time_slot_id=1, faculty_ids=[1], entry_type="L", span_periods=1))
+        await db.commit()
+
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         resp = await client.get("/api/v1/timetable/entries/1/explain")
@@ -193,11 +228,10 @@ async def test_lazy_cell_explanation_endpoint():
         assert "room_rationale" in data
         assert "temporal_rationale" in data
         assert "faculty_rationale" in data
-        assert "hard_constraints_satisfied" in data
-        assert len(data["hard_constraints_satisfied"]) >= 5
-        assert "alternative_venues" in data
-        assert "explanation" in data
-        assert len(data["explanation"]) > 20
+        assert data["verification_status"] == "NOT_EVALUATED"
+        assert isinstance(data["hard_constraints_satisfied"], list)
+        assert isinstance(data["alternative_venues"], list)
+        assert "not evaluated" in data["explanation"].lower()
 
 
 # ============================================================================
