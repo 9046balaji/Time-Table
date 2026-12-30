@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "generated_at": "2026-12-30T11:32:11.296908+00:00",
+  "generated_at": "2026-12-30T12:16:07.701682+00:00",
   "repository": "Time_Table (Smart Timetable Management SaaS)",
   "summary": {
     "compose_services": 12,
@@ -13,7 +13,7 @@
     "solver_modules": 51,
     "task_modules": 8,
     "parser_modules": 6,
-    "workflows": 8,
+    "workflows": 5,
     "local_ai_models": 1
   },
   "runtime": {
@@ -2896,11 +2896,6 @@
   ],
   "ci_cd": [
     {
-      "file": "advanced-quality.yml",
-      "name": "Timetable Advanced Code Quality Diagnostics",
-      "path": ".github/workflows/advanced-quality.yml"
-    },
-    {
       "file": "architecture-docs.yml",
       "name": "Timetable Architecture Documentation Check",
       "path": ".github/workflows/architecture-docs.yml"
@@ -2919,16 +2914,6 @@
       "file": "ghcr-cleanup.yml",
       "name": "Timetable GHCR Cleanup",
       "path": ".github/workflows/ghcr-cleanup.yml"
-    },
-    {
-      "file": "nightly-security.yml",
-      "name": "Timetable Nightly Security, API Fuzzing & Benchmarks",
-      "path": ".github/workflows/nightly-security.yml"
-    },
-    {
-      "file": "release-verify.yml",
-      "name": "Timetable Release Verification, Software Bill of Materials & Signing",
-      "path": ".github/workflows/release-verify.yml"
     },
     {
       "file": "security-scan.yml",

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -67,6 +68,26 @@ def _check_relative_links(md_path: Path, errors: list[str]) -> int:
     return checked
 
 
+def _count_tracked_workflows(wf_dir: Path) -> int:
+    """Count Git-tracked workflows when in a Git repo, else fall back to disk (for test fixtures)."""
+    if not wf_dir.exists():
+        return 0
+    if (REPO_ROOT / ".git").exists():
+        try:
+            out = subprocess.check_output(
+                ["git", "ls-files", "--", ".github/workflows/*.yml"],
+                cwd=REPO_ROOT,
+                text=True,
+                stderr=subprocess.DEVNULL,
+            )
+            tracked = [line for line in out.splitlines() if line.strip() and (REPO_ROOT / line).exists()]
+            if tracked:
+                return len(tracked)
+        except Exception:
+            pass
+    return sum(1 for _ in wf_dir.glob("*.yml"))
+
+
 def main() -> int:
     errors: list[str] = []
 
@@ -109,7 +130,7 @@ def main() -> int:
         "parser_modules": sum(
             1 for p in (REPO_ROOT / "backend" / "parser").glob("*.py") if p.name != "__init__.py"
         ),
-        "workflows": sum(1 for _ in (REPO_ROOT / ".github" / "workflows").glob("*.yml")),
+        "workflows": _count_tracked_workflows(REPO_ROOT / ".github" / "workflows"),
     }
     for key, actual in live_counts.items():
         recorded = summary.get(key)

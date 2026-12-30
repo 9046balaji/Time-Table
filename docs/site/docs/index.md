@@ -29,9 +29,9 @@ Configurable, multi-institution SaaS timetable platform built with **FastAPI `0.
 | Database tables (PG16 isolated catalog) | 80 total (78 forced RLS, 82 policies, 226 PG FKs) | `scripts/bootstrap_fresh_db.py` → `20261229_solver_execution` |
 | Alembic migration files | 66 | Single head: `20261229_solver_execution` |
 | OpenAPI 3.1.0 paths / ops / tags | 413 / 552 / 33 | Offline export (`Redocly` & `Spectral`: `0` errors) |
-| GitHub Actions workflows | 8 | `.github/workflows/*.yml` |
+| GitHub Actions workflows | 5 | `.github/workflows/*.yml` |
 | Backend test files | 436 | `backend/tests/**/test_*.py` |
 
 - **Tracked site config:** `docs/zensical.toml` (`docs/site/docs/` → gitignored `docs/site_build/`)
 - **Tracked tooling configs & lockfiles:** `config/docs/` (`requirements-docs.lock.txt`, `package.json`, `package-lock.json`, `cspell.json`, `.markdownlint-cli2.jsonc`, `.vale.ini`, `spectral.yaml`)
-- **Automated drift gate:** `python scripts/verify_docs.py` (negative-tested via `scripts/tests/test_verify_docs.py`, `8/8` passing)
+- **Automated drift gate:** `python scripts/verify_docs.py` (negative-tested via `scripts/tests/test_verify_docs.py`, `9/9` passing)

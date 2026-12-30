@@ -109,8 +109,23 @@ def _extract_frontend_routes(app_dir: Path) -> list[dict[str, Any]]:
 def _extract_workflows(wf_dir: Path) -> list[dict[str, Any]]:
     if not wf_dir.exists():
         return []
+    paths: list[Path] = []
+    if (REPO_ROOT / ".git").exists():
+        import subprocess
+        try:
+            out = subprocess.check_output(
+                ["git", "ls-files", "--", ".github/workflows/*.yml"],
+                cwd=REPO_ROOT,
+                text=True,
+                stderr=subprocess.DEVNULL,
+            )
+            paths = sorted(REPO_ROOT / line for line in out.splitlines() if line.strip() and (REPO_ROOT / line).exists())
+        except Exception:
+            paths = []
+    if not paths:
+        paths = sorted(wf_dir.glob("*.yml"))
     items: list[dict[str, Any]] = []
-    for path in sorted(wf_dir.glob("*.yml")):
+    for path in paths:
         text = path.read_text(encoding="utf-8", errors="ignore")
         m_name = re.search(r"^name:\s*(.+)$", text, re.MULTILINE)
         items.append({

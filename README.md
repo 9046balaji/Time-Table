@@ -88,7 +88,7 @@ The platform separates edge routing, stateless ASGI request handling, asynchrono
 | Database tables (PG16 isolated catalog) | 80 total (78 forced RLS, 82 policies, 226 PG FKs) | `scripts/bootstrap_fresh_db.py` |
 | OpenAPI 3.1.0 paths / operations / tags | 413 / 552 / 33 | Offline export from `backend/main.py` |
 | Docker Compose services | 12 (`10` named containers + `2` profile-gated tasks) | `docker-compose.yml` |
-| GitHub Actions workflows | 8 | `.github/workflows/*.yml` |
+| GitHub Actions workflows | 5 | `.github/workflows/*.yml` |
 | Backend pytest files | 436 | `backend/tests/**/test_*.py` |
 
 ### Technology Stack (Pinned Manifest Versions)
@@ -171,12 +171,13 @@ Additional profile-gated Compose tasks run under `profiles: ["migration"]` and `
 
 ### CI/CD & Security Scanners (`.github/workflows/`)
 
-Eight workflows automate quality, security, builds, and documentation (actions pinned by commit SHA or immutable digest):
+Five tracked workflows automate quality, security, builds, and documentation (actions pinned by commit SHA or immutable digest):
 
 - **`ci.yml`** — `actionlint`, `zizmor --offline`, `hadolint`, `gitleaks`, lockfile audits, `ruff==0.6.9`, `mypy==1.11.0`, `bandit==1.9.4`, sharded offline `pytest`, PG/Redis crash-recovery tests.
 - **`security-scan.yml`** — `trufflehog:3.99.8`, `bandit==1.9.4`, `pip-audit==2.10.1` (blocking on `backend/requirements.txt` with documented `CVE-2026-137940` exception and on `requirements-laya-patched.txt`).
 - **`architecture-docs.yml`** — Runs `verify_docs.py` (first, before extraction), `test_verify_docs.py`, `validate_diagrams.py`, `test_architecture_validation.py`, Zensical build, `markdownlint-cli2`, `cspell`, and pinned Structurizr `validate`/`inspect`.
-- **`advanced-quality.yml`**, **`docker-build-and-publish.yml`**, **`ghcr-cleanup.yml`**, **`nightly-security.yml`**, **`release-verify.yml`**.
+- **`docker-build-and-publish.yml`** — Builds, scans, and publishes container images with SBOM/attestations.
+- **`ghcr-cleanup.yml`** — Cleans up old GHCR image tags.
 
 ### Health & Observability Endpoints
 
@@ -321,7 +322,7 @@ Time_Table/
 │   ├── architecture/            # Structurizr DSL, Draw.io, Mermaid, D2, PlantUML, DOT, ERD
 │   └── review1_evidence/        # Benchmarks, screenshots, and audit evidence
 ├── scripts/                     # Bootstrap, architecture, OpenAPI, drift, quality scripts
-├── .github/workflows/           # 8 SHA-pinned CI/CD, security, and docs workflows
+├── .github/workflows/           # 5 SHA-pinned CI/CD, security, and docs workflows
 ├── docker-compose.yml           # Local/self-hosted multi-service topology
 ├── docker-compose.prod.yml      # Production Compose manifest (explicit secrets required)
 └── RELEASE_CHECKLIST.md         # Pre-freeze, SBOM/Trivy, clone, and sign-off gates

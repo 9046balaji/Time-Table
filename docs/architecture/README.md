@@ -17,7 +17,7 @@ All diagrams in this directory are derived from actual repository source files (
 | Solver modules | 51 | `backend/solver/` |
 | Celery / task modules | 8 | `backend/tasks/` |
 | Parser / exporter modules | 6 | `backend/parser/` |
-| GitHub Actions workflows | 8 | `.github/workflows/` |
+| GitHub Actions workflows | 5 | `.github/workflows/` |
 | Local AI model directories | 1 (`laya-typed-decisions`) | `models/` |
 
 ## Directory Structure
