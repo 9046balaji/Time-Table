@@ -54,7 +54,7 @@ def _trusted_origins() -> list[str]:
 
 
 mcp_server = MCPServer(
-    name="VFSTR ACSE Timetable Agent Tools",
+    name="Timetable Agent Tools",
     version=settings.VERSION,
     description=(
         "Bounded timetable conflict inspection tools. Results are not a full "

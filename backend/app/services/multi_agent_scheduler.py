@@ -2,10 +2,13 @@ import time
 import re
 import asyncio
 import hashlib
+import logging
 from typing import List, Dict, Any, Optional, Tuple, Set
 from dataclasses import dataclass, field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+
+logger = logging.getLogger(__name__)
 
 
 def hash_schedule_state(entries: List[Dict[str, Any]]) -> str:
@@ -132,6 +135,8 @@ class SectionCurriculumAgent:
         *,
         minors_honors_scope_mode: Optional[str] = None,
         minors_honors_participating_sections: Optional[List[str] | Set[str]] = None,
+        year4_sl_parameters: Optional[Dict[str, Any]] = None,
+        section_years_by_id: Optional[Dict[int, int]] = None,
     ) -> List[AgentCritique]:
         critiques = []
         scope_mode = (minors_honors_scope_mode or "global").strip().lower()
@@ -205,7 +210,22 @@ class SectionCurriculumAgent:
 
             # Senior SL/EL check (extended to PG and BS(DS) via Rule G9 & G8)
             is_senior = is_4th or ConstraintRules.is_blank_morning_cohort(sec)
-            if is_senior and not ConstraintRules.check_4th_year_slel_slot_protection(day, period, code, is_4th_year=is_4th, section_name=sec):
+            valid_sl = not is_senior or ConstraintRules.check_4th_year_slel_slot_protection(
+                day, period, code, is_4th_year=is_4th, section_name=sec)
+            if is_senior and year4_sl_parameters and year4_sl_parameters.get("applicable") is False:
+                # Explicit non-applicability releases the morning reservation, but forbids SL.
+                is_sl = ConstraintRules.normalize_string(code) == "EL" or any(
+                    ConstraintRules.is_sl_subject(code, str(s.get(field) or ""))
+                    for field in ("subject_type", "activity_type", "entry_type")
+                )
+                # Non-target years retain their own SL window. Unknown years fail closed.
+                sid = str(s.get("section_id") or "")
+                year = (section_years_by_id or {}).get(int(sid)) if sid.isdecimal() else None
+                targets = year4_sl_parameters.get("target_years") or [4]
+                valid_sl = not is_sl or (
+                    year is not None and year not in {int(y) for y in targets} and valid_sl
+                )
+            if not valid_sl:
                 critiques.append(AgentCritique(
                     agent_name=cls.AGENT_NAME,
                     rule_id="HC-10_SL_EL",
@@ -308,9 +328,13 @@ class SectionCurriculumAgent:
         *,
         minors_honors_scope_mode: Optional[str] = None,
         minors_honors_participating_sections: Optional[List[str] | Set[str]] = None,
+        year4_sl_parameters: Optional[Dict[str, Any]] = None,
+        section_years_by_id: Optional[Dict[int, int]] = None,
     ) -> AgentVote:
         critiques = cls.audit(
             slots,
+            year4_sl_parameters=year4_sl_parameters,
+            section_years_by_id=section_years_by_id,
             minors_honors_scope_mode=minors_honors_scope_mode,
             minors_honors_participating_sections=minors_honors_participating_sections,
         )
@@ -409,34 +433,85 @@ class FacultyWorkloadAgent:
             for (d, p) in p_set:
                 faculty_daily_hours[(f_key, d)] = faculty_daily_hours.get((f_key, d), 0) + 1
 
-        # Audit Double Bookings (HC-02)
+        # Audit Double Bookings (HC-02): evaluate actual overlapping temporal intervals
+        # when start_time/end_time are available; never assume distinct shift codes
+        # guarantee temporal separation.
         from backend.solver.combined_cohorts import is_authorized_combined_cohort
-        for (day, period, f_key), slot_tuples in faculty_time_slots.items():
+
+        def _parse_minutes(val: Any) -> Optional[int]:
+            if val is None:
+                return None
+            if hasattr(val, "hour") and hasattr(val, "minute"):
+                return int(val.hour) * 60 + int(val.minute)
+            raw = str(val).strip()
+            if ":" in raw:
+                parts = raw.split(":")
+                try:
+                    return int(parts[0]) * 60 + int(parts[1])
+                except (TypeError, ValueError):
+                    return None
+            return None
+
+        faculty_day_slots: Dict[Tuple[str, str], List[Tuple[int, str, Optional[int], Optional[int], str, str, str]]] = {}
+        for s in slots:
+            day = str(s.get("day", "")).upper()
+            period = int(s.get("period", 1))
+            shift_code = str(s.get("shift_code") or s.get("shift_id") or s.get("shift") or "").strip().upper()
+            s_start = _parse_minutes(s.get("start_time"))
+            s_end = _parse_minutes(s.get("end_time"))
+            sec = str(s.get("section", ""))
+            subj = str(s.get("subject") or s.get("subjectCode") or "").strip()
+            room = str(s.get("room") or s.get("roomCode") or "").strip().upper()
+            facs = s.get("faculty") or s.get("facultyNames") or []
+            fac_list = [f.strip() for f in facs.split(",") if f.strip()] if isinstance(facs, str) else [str(f).strip() for f in facs if str(f).strip()]
+            for fac in fac_list:
+                f_key = faculty_identity_key(fac)
+                if f_key:
+                    faculty_day_slots.setdefault((day, f_key), []).append((period, shift_code, s_start, s_end, sec, subj, room))
+
+        def _slots_overlap(a: Tuple[int, str, Optional[int], Optional[int], str, str, str],
+                           b: Tuple[int, str, Optional[int], Optional[int], str, str, str]) -> bool:
+            p_a, sh_a, st_a, en_a, *_ = a
+            p_b, sh_b, st_b, en_b, *_ = b
+            # Actual configured wall-clock intervals are the authoritative conflict check.
+            if st_a is not None and en_a is not None and st_b is not None and en_b is not None:
+                return st_a < en_b and st_b < en_a
+            # Without clock intervals, same period overlaps unless both carry distinct shift codes.
+            if p_a != p_b:
+                return False
+            if sh_a and sh_b and sh_a != sh_b:
+                return False
+            return True
+
+        reported_pairs: Set[Tuple[str, str, int, Tuple[str, ...]]] = set()
+        for (day, f_key), slot_tuples in faculty_day_slots.items():
             if len(slot_tuples) <= 1:
                 continue
-            distinct_secs = {t[0] for t in slot_tuples}
-            if len(distinct_secs) > 1:
-                is_all_auth = True
-                t_list = list(slot_tuples)
-                for i in range(len(t_list)):
-                    for j in range(i + 1, len(t_list)):
-                        sec_i, sub_i, rm_i = t_list[i]
-                        sec_j, sub_j, rm_j = t_list[j]
-                        canon_ri = ConstraintRules.canonical_room_code(rm_i)
-                        canon_rj = ConstraintRules.canonical_room_code(rm_j)
-                        is_virt = bool(canon_ri and ("VIRTUAL" in canon_ri.upper() or canon_ri in ConstraintRules.IGNORED_ROOM_CODES))
-                        if not (canon_ri == canon_rj and (is_virt or is_authorized_combined_cohort(sec_i, sec_j, sub_i, sub_j, room=canon_ri))):
-                            is_all_auth = False
-                            break
-                    if not is_all_auth:
-                        break
-
-                if not is_all_auth:
+            for i in range(len(slot_tuples)):
+                for j in range(i + 1, len(slot_tuples)):
+                    a, b = slot_tuples[i], slot_tuples[j]
+                    if not _slots_overlap(a, b):
+                        continue
+                    sec_i, sub_i, rm_i = a[4], a[5], a[6]
+                    sec_j, sub_j, rm_j = b[4], b[5], b[6]
+                    if sec_i == sec_j:
+                        continue
+                    canon_ri = ConstraintRules.canonical_room_code(rm_i)
+                    canon_rj = ConstraintRules.canonical_room_code(rm_j)
+                    is_virt = bool(canon_ri and ("VIRTUAL" in canon_ri.upper() or canon_ri in ConstraintRules.IGNORED_ROOM_CODES))
+                    if canon_ri == canon_rj and (is_virt or is_authorized_combined_cohort(sec_i, sec_j, sub_i, sub_j, room=canon_ri)):
+                        continue
+                    secs = tuple(sorted({sec_i, sec_j}))
+                    dedup_key = (day, f_key, min(a[0], b[0]), secs)
+                    if dedup_key in reported_pairs:
+                        continue
+                    reported_pairs.add(dedup_key)
+                    shift_label = f" [{a[1]}]" if a[1] and a[1] == b[1] else (f" [{a[1]}/{b[1]}]" if a[1] or b[1] else "")
                     critiques.append(AgentCritique(
                         agent_name=cls.AGENT_NAME,
                         rule_id="HC-02_DOUBLE_BOOKING",
                         severity="HARD_VETO",
-                        message=f"Faculty {f_key} double-booked on {day} P{period} across unauthorized sections: {', '.join(sorted(distinct_secs))}.",
+                        message=f"Faculty {f_key} double-booked on {day} P{a[0]}{shift_label} across unauthorized sections: {', '.join(secs)}.",
                         suggested_action="Re-assign one section to an alternate time or co-faculty."
                     ))
 
@@ -531,8 +606,10 @@ class FacultyWorkloadAgent:
                     suggested_action="Consolidate subject allocations to reduce cognitive preparation load."
                 ))
 
-        # Enhanced: Circadian Turnaround Audit (Evening P8 -> Morning P1 next day)
-        day_sequence = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
+        # Enhanced: Circadian Turnaround Audit (Late period -> Morning P1 next active day)
+        canonical_week = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
+        observed_day_set = {d for (_, d) in faculty_daily_periods.keys()}
+        day_sequence = [d for d in canonical_week if d in observed_day_set]
         for i in range(len(day_sequence) - 1):
             d_curr, d_next = day_sequence[i], day_sequence[i + 1]
             for f_key in faculty_weekly_hours:
@@ -544,7 +621,7 @@ class FacultyWorkloadAgent:
                         rule_id="RULE_ENH_CIRCADIAN_FATIGUE",
                         severity="SOFT_PENALTY",
                         message=f"Faculty {f_key} scheduled late on {d_curr} P8 followed by early morning on {d_next} P1 (circadian turnaround < 11h).",
-                        suggested_action="Shift {d_next} P1 lecture to a later period to guarantee adequate nocturnal rest."
+                        suggested_action=f"Shift {d_next} P1 lecture to a later period to guarantee adequate nocturnal rest."
                     ))
 
         # Audit Consecutive Lectures in One Day (Rule F-11 & HC-10)
@@ -641,7 +718,7 @@ class VenueBlockAgent:
     @classmethod
     def audit(cls, slots: List[Dict[str, Any]]) -> List[AgentCritique]:
         critiques = []
-        room_time_map: Dict[Tuple[str, int, str], List[str]] = {}
+        room_time_map: Dict[Tuple[str, int, str], List[Tuple[str, str]]] = {}
 
         for s in slots:
             day = str(s.get("day", "")).upper()
@@ -655,9 +732,17 @@ class VenueBlockAgent:
             if room and room not in ConstraintRules.IGNORED_ROOM_CODES:
                 room_time_map.setdefault((day, period, room), []).append((sec, subj))
 
-                # Room Type Match (HC-06)
+                # Room Type Match (HC-06): rely on configured lab_rooms or generic LAB token;
+                # legacy VFSTR room prefixes require explicit opt-in via legacy_compat.
+                from solver.legacy_compat import is_legacy_room_aliases_enabled
                 lab_rooms = ConstraintRules.get_lab_rooms()
-                is_lab_venue = (room in lab_rooms) or any(k in room for k in ["AFTF", "AFF", "NBL", "LAB", "604", "605", "606", "611", "612", "615", "616", "617"])
+                _legacy_rm_tokens = ("AFTF", "AFF", "NBL", "604", "605", "606", "611", "612", "615", "616", "617")
+                is_lab_venue = (
+                    (room in lab_rooms)
+                    or ("LAB" in room)
+                    or (str(s.get("room_type") or "").strip().lower() in {"lab", "computer_lab", "gpu_lab", "laboratory"})
+                    or (is_legacy_room_aliases_enabled() and any(k in room for k in _legacy_rm_tokens))
+                )
                 if is_lab and not is_lab_venue:
                     critiques.append(AgentCritique(
                         agent_name=cls.AGENT_NAME,
@@ -667,16 +752,16 @@ class VenueBlockAgent:
                         suggested_action="Move to a designated computer lab or GPU lab."
                     ))
 
-                # GPU Lab Priority Check
-                is_gpu_subj = any(g in subj.upper() for g in ConstraintRules.GPU_PRIORITY_SUBJECTS)
+                # GPU Lab Priority Check (DB-backed gpu_rooms only; no hardcoded room prefix)
+                is_gpu_subj = bool(s.get("gpu_required", False))
                 gpu_rooms = ConstraintRules.get_gpu_lab_rooms()
-                if is_gpu_subj and room not in gpu_rooms and "AFTF" not in room:
+                if is_gpu_subj and gpu_rooms and room not in gpu_rooms:
                     critiques.append(AgentCritique(
                         agent_name=cls.AGENT_NAME,
                         rule_id="SC-06_GPU_PRIORITY",
                         severity="SOFT_PENALTY",
-                        message=f"Compute-intensive subject {subj} in {sec} allocated to standard lab {room} instead of high-capacity GPU lab (AFTF).",
-                        suggested_action="Prioritize high-capacity GPU labs (AFTF-12..14) for Deep Learning / Computer Vision."
+                        message=f"Compute-intensive subject {subj} in {sec} allocated to standard lab {room} instead of a GPU-capable lab.",
+                        suggested_action="Prioritize configured GPU-capable labs for GPU-required courses."
                     ))
 
         # Room Collision (HC-01) - Fix F04: Only officially authorized joint cohorts or virtual rooms may share a physical venue
@@ -728,11 +813,12 @@ class VenueBlockAgent:
             if rm and rm not in ConstraintRules.IGNORED_ROOM_CODES:
                 sec_day_movements.setdefault((sec, d), []).append((p, rm))
 
+        from solver.campus_spatial_matrix import get_campus_spatial_matrix
+        _csm = get_campus_spatial_matrix()
         def _get_block(r: str) -> str:
-            if any(k in r for k in ["AFTF", "AFF", "APPLIED"]):
-                return "APPLIED_FACILITIES"
-            if any(k in r for k in ["NB", "60", "61", "50", "NEW"]):
-                return "NEW_BLOCK"
+            blk = _csm.get_block(r)
+            if blk and blk != "UNKNOWN":
+                return blk
             return "MAIN_BLOCK"
 
         for (sec, d), moves in sec_day_movements.items():
@@ -933,12 +1019,13 @@ class LabTechInfraAgent:
     @classmethod
     def audit(cls, slots: List[Dict[str, Any]]) -> List[AgentCritique]:
         critiques = []
-        # Check GPU lab utilization in AFTF-12/13/14
+        # Check GPU lab utilization against configured DB GPU-capable rooms
+        gpu_rooms = ConstraintRules.get_gpu_lab_rooms()
         for s in slots:
             room = str(s.get("room") or s.get("roomCode") or "").upper()
             day = str(s.get("day", "")).upper()
             p = int(s.get("period", 1))
-            if "AFTF" in room:
+            if gpu_rooms and room in gpu_rooms:
                 # Protect Saturday afternoon maintenance window (SAT P7-P8)
                 if day in ("SAT", "SATURDAY") and p in (7, 8):
                     critiques.append(AgentCritique(
@@ -977,13 +1064,14 @@ class ValidatorAgent:
         checker = ConflictChecker(time_slots=time_slots)
         report = checker.detect(slots)
         critiques = []
-        if report.total_hard_violations > 0:
+        if not slots or not report.is_valid:
             critiques.append(AgentCritique(
                 agent_name=cls.AGENT_NAME,
                 rule_id="HC-00_MATHEMATICAL_INTEGRITY",
                 severity="HARD_VETO",
                 message=(
-                    f"ConflictChecker detected {report.total_hard_violations} hard clashes "
+                    f"ConflictChecker evaluated {len(slots)} entries with {report.total_hard_violations} hard clashes, "
+                    f"{report.candidate_coordinate_unevaluated_items + report.custom_rule_unevaluated_items} unchecked items "
                     f"({report.physical_room_clashes} physical room, {report.faculty_clashes} faculty, "
                     f"{report.student_clashes} section; {report.room_clashes} total room-overlap pairs)."
                 ),
@@ -998,13 +1086,16 @@ class ValidatorAgent:
     ) -> AgentVote:
         checker = ConflictChecker(time_slots=time_slots)
         report = checker.detect(slots)
-        passed = (report.total_hard_violations == 0)
+        passed = bool(slots) and report.is_valid
         return AgentVote(
             agent_name=cls.AGENT_NAME,
             vote="APPROVE" if passed else "REJECT",
             has_veto_power=True,
             violations_detected=report.total_hard_violations,
-            rationale=f"Ground truth verified: {report.total_hard_violations} hard clashes." if passed else f"VETO: {report.total_hard_violations} hard clashes detected.",
+            rationale="Conflict screen passed." if passed else (
+                f"VETO: {len(slots)} entries, {report.total_hard_violations} hard clashes, "
+                f"{report.candidate_coordinate_unevaluated_items + report.custom_rule_unevaluated_items} unchecked items."
+            ),
             metrics={
                 "room_overlap_pairs": report.room_clashes,
                 "physical_room_clashes": report.physical_room_clashes,
@@ -1013,7 +1104,7 @@ class ValidatorAgent:
                 "room_clashes": report.room_clashes,
                 "faculty_clashes": report.faculty_clashes,
                 "student_clashes": report.student_clashes,
-                "clock_validation_failures": report.candidate_coordinate_unevaluated_items,
+                "clock_validation_failures": getattr(report, "candidate_coordinate_unevaluated_items", 0),
             }
         )
 
@@ -1119,6 +1210,11 @@ class MasterArbiterAgent:
         negotiation_success = False
         final_votes: List[AgentVote] = []
         seen_schedule_hashes: Dict[str, int] = {}
+
+        from app.services.repair_inputs import load_repair_inputs
+        rooms = await ToolRegistry.get_rooms(self.db)
+        inputs = await load_repair_inputs(self.db, target_version_id, all_entries, rooms,
+                                          deadline=time.monotonic() + 4.0)
 
         def _safe_audit(agent_cls, entries: List[Dict[str, Any]]) -> List[AgentCritique]:
             try:
@@ -1232,12 +1328,12 @@ class MasterArbiterAgent:
                     pass
 
                 self._log_event(self.AGENT_NAME, "VenueBlockAgent", "DISPUTE_RESOLUTION", f"Resolving {len(hard_vetoes)} hard conflicts via root-cause triage & targeted repair.")
-                rooms = await ToolRegistry.get_rooms(self.db)
+                # Reuse the same version-bound inventory throughout this attempt.
                 solver = CPSATSolver()
 
                 # Root-Cause Dispute Triage (Enhancement 3: Structural Priority Weighting Engine)
                 # LayaCPSATIntegrator priority map: HC-01_ROOM_CLASH=100, HC-02=90, HC-08=80...
-                # Reduces multi-agent negotiation rounds from 4-5 to 1-2 (Neuro_Symbolic §3)
+                # Reduces multi-agent negotiation rounds from 4-5 to 1-2 (Neuro_Symbolic Ã‚Â§3)
                 if ConflictPriorityRanker:
                     sorted_vetoes = ConflictPriorityRanker.rank_critiques(hard_vetoes)
                 else:
@@ -1266,13 +1362,8 @@ class MasterArbiterAgent:
                 if unfrozen_slot_ids:
                     try:
                         from backend.solver.lns_repair_solver import LearnedLNSRepairSolver
-                        lns_res = LearnedLNSRepairSolver.solve_bounded_local_repair(
-                            all_entries=candidate_entries,
-                            unfrozen_slot_ids=unfrozen_slot_ids,
-                            available_rooms=rooms,
-                            timeout_seconds=4.0
-                        )
-                        if lns_res.get("status") in ("OPTIMAL", "FEASIBLE") and lns_res.get("moved_count", 0) > 0:
+                        lns_res = inputs.propose(all_entries, unfrozen_slot_ids, rooms) if inputs else {}
+                        if LearnedLNSRepairSolver.is_accepted_repair(lns_res) and lns_res.get("moved_count", 0) > 0:
                             repair_result = lns_res
                     except Exception:
                         pass
@@ -1292,20 +1383,24 @@ class MasterArbiterAgent:
                             if rm_m:
                                 disrupted_room = rm_m.group(1)
                         if not disrupted_fac and msg:
-                            fac_m = re.search(r'Faculty\s+([A-Za-z\.\s]+?)(?:→|has|is|\.|$)', msg)
+                            fac_m = re.search(r'Faculty\s+([A-Za-z\.\s]+?)(?:Ã¢â€ â€™|has|is|\.|$)', msg)
                             if fac_m:
                                 disrupted_fac = fac_m.group(1).strip()
 
                     repair_result = solver.solve_local_repair(
-                        current_entries=candidate_entries,
+                        current_entries=all_entries,
+                        time_slots=inputs.time_slots if inputs else None,
+                        validation_context=inputs.acceptance_context if inputs else None,
                         available_rooms=rooms,
                         disrupted_room_code=disrupted_room,
                         disrupted_faculty_name=disrupted_fac,
                         priority_level="P1_CRITICAL"
                     )
 
-                if repair_result and repair_result.get("entries"):
-                    candidate_entries = repair_result["entries"]
+                if (inputs and repair_result and repair_result.get("entries")
+                        and inputs.check(all_entries, repair_result["entries"])["status"] == "VALIDATED"):
+                    selected_ids = {e.get("id") for e in candidate_entries}
+                    candidate_entries = [e for e in repair_result["entries"] if e.get("id") in selected_ids]
                     self._log_event("VenueBlockAgent", self.AGENT_NAME, "REPAIR_COMPLETE", f"Executed local repair; adjusted {repair_result.get('moved_count', 0)} slots.")
                 else:
                     if SolverConflictExplainer is not None:
@@ -1351,7 +1446,8 @@ class MasterArbiterAgent:
             vote_curriculum, vote_faculty, vote_venue, vote_temporal,
             vote_welfare, vote_infra, vote_validator
         ]
-        unanimous = all(v.vote == "APPROVE" for v in final_votes)
+        verification = inputs.check(all_entries, candidate_entries) if inputs else {"status": "NOT_EVALUATED"}
+        unanimous = all(v.vote == "APPROVE" for v in final_votes) and verification["status"] == "VALIDATED"
         elapsed_sec = round(time.time() - start_time, 2)
 
         summary = (
@@ -1439,6 +1535,7 @@ class MasterArbiterAgent:
         return {
             "status": "APPROVED" if unanimous else "HELD",
             "unanimous_consensus": unanimous,
+            "validation_status": verification["status"],
             "runtime_seconds": elapsed_sec,
             "total_slots": len(candidate_entries),
             "votes": [{
@@ -1490,5 +1587,6 @@ class MasterArbiterAgent:
             }
         )
 
-        return got_summary.model_dump()
+        return {**got_summary.model_dump(), "preview_only": True, "accepted": False,
+                "validation_status": "NOT_EVALUATED", "persistence_status": "NOT_ATTEMPTED"}
 

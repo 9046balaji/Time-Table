@@ -45,7 +45,6 @@ class ToolRegistry:
         shift_code: Optional[str],
     ):
         """Resolve saved slots for the requested shift; ambiguity is an error, never a flat fallback."""
-        from app.models.timetable import TimetableVersion
         from app.services.version_calendar_slots import resolve_version_calendar_time_slots
 
         snapshot = await db.scalar(select(TimetableVersion.period_config_snapshot).where(
@@ -229,23 +228,33 @@ class ToolRegistry:
     @staticmethod
     async def get_sections(db: AsyncSession) -> List[Dict[str, Any]]:
         """Fetch list of all department academic sections."""
+        from app.models.branch import Branch
         institution_id = ToolRegistry._reader_institution_id(db)
-        statement = select(Section)
+        statement = (
+            select(Section, Branch.code, Branch.name)
+            .outerjoin(
+                Branch,
+                (Branch.id == Section.branch_id) & (Branch.institution_id == Section.institution_id),
+            )
+        )
         if institution_id is not None:
             statement = statement.where(Section.institution_id == institution_id)
         res = await db.execute(statement)
-        secs = res.scalars().all()
-        if not secs and institution_id is None:
+        rows = res.all()
+        if not rows and institution_id is None:
             from app.core.seed_cache import get_seed_data
             return get_seed_data().get("sections", [])
         return [
             {
                 "id": s.id,
                 "name": s.name,
-                "student_count": getattr(s, "strength", getattr(s, "student_count", 60)),
-                "year_level": s.year_level
+                "student_count": getattr(s, "strength", getattr(s, "student_count", None)),
+                "year_level": s.year_level,
+                "branch_id": s.branch_id,
+                "branch_code": str(branch_code).strip() if branch_code else None,
+                "branch_name": str(branch_name).strip() if branch_name else None,
             }
-            for s in secs
+            for s, branch_code, branch_name in rows
         ]
 
     @staticmethod
@@ -663,6 +672,7 @@ class ToolRegistry:
         rooms: List[Dict[str, Any]],
         room_code: str,
         affected_sections: Optional[List[str]] = None,
+        deadline_monotonic: Optional[float] = None,
     ) -> Optional[Dict[str, Any]]:
         """Try MCTS only for one theory entry, then require canonical acceptance.
 
@@ -735,6 +745,7 @@ class ToolRegistry:
             disrupted_slots=[target],
             available_rooms=eligible_rooms,
             iterations=30,
+            deadline_monotonic=deadline_monotonic,
             allow_period_moves=False,
         )
         candidate = proposed.get("repaired_schedule")
@@ -954,6 +965,10 @@ class ToolRegistry:
         original_entries = tt_data.get("entries", [])
         rooms = await ToolRegistry.get_rooms(db)
 
+        from app.services.repair_inputs import load_repair_inputs
+        inputs = await load_repair_inputs(db, resolved_vid, original_entries, rooms,
+                                          deadline=time.monotonic() + 4.0,
+                                          unavailable_rooms=[room_code] if room_code and not disruption_options else ())
         repair_res = None
         if room_code and disruption_options and "scope" in disruption_options:
             from app.services.studio_room_relocation import relocate_rooms
@@ -981,16 +996,20 @@ class ToolRegistry:
                     all_entries=original_entries,
                     max_unfrozen=6
                 )
-                lns_out = LearnedLNSRepairSolver.solve_bounded_local_repair(
-                    all_entries=original_entries,
-                    unfrozen_slot_ids=unfrozen_ids,
-                    available_rooms=rooms,
-                    timeout_seconds=4.0
+                # In preview-only sessions let the native solver report its
+                # missing-input decision. Never infer a calendar from entries.
+                lns_out = inputs.propose(original_entries, unfrozen_ids, rooms) if inputs else (
+                    LearnedLNSRepairSolver.solve_bounded_local_repair(
+                        all_entries=original_entries, unfrozen_slot_ids=unfrozen_ids,
+                        available_rooms=rooms, time_slots=None, required_demand=None,
+                        acceptance_context=None, timeout_seconds=4.0,
+                    )
                 )
-                if lns_out.get("status") in ("OPTIMAL", "FEASIBLE") and lns_out.get("moved_count", 0) > 0:
+                if LearnedLNSRepairSolver.is_accepted_repair(lns_out) and lns_out.get("moved_count", 0) > 0:
                     repair_res = lns_out
-        except Exception:
-            pass
+        except (ValueError, TypeError):
+            import logging
+            logging.getLogger(__name__).exception("Repair proposal failed")
 
         if repair_res is None and room_code and not faculty_name:
             repair_res = await ToolRegistry._try_mcts_single_room_outage_repair(
@@ -999,6 +1018,7 @@ class ToolRegistry:
                 original_entries=original_entries,
                 rooms=rooms,
                 room_code=room_code,
+                deadline_monotonic=inputs.acceptance_context.get("deadline_monotonic") if inputs else None,
                 affected_sections=affected_sections,
             )
 
@@ -1007,6 +1027,8 @@ class ToolRegistry:
             solver = CPSATSolver()
             repair_res = solver.solve_local_repair(
                 current_entries=original_entries,
+                time_slots=inputs.time_slots if inputs else None,
+                validation_context=inputs.acceptance_context if inputs else None,
                 available_rooms=rooms,
                 disrupted_room_code=room_code,
                 disrupted_faculty_name=faculty_name,
@@ -1018,9 +1040,36 @@ class ToolRegistry:
         metrics = await ToolRegistry.calculate_disruption_metrics(original_entries, repaired_entries, target_room_code=room_code)
         quality = await ToolRegistry.calculate_schedule_quality(repaired_entries)
 
+        # Mandatory production RepairAcceptanceGate backed by standalone independent validator (NEW-59/60).
+        from backend.solver.repair_pipeline import RepairAcceptanceGate
+        acceptance = RepairAcceptanceGate.evaluate(
+            original_entries=original_entries,
+            candidate_entries=repaired_entries,
+            sections=await ToolRegistry.get_sections(db),
+            rooms=inputs.acceptance_context.get("rooms", rooms) if inputs else rooms,
+            time_slots=(inputs.time_slots or ()) if inputs else (),
+            locked_entry_ids=inputs.acceptance_context.get("locked_entry_ids", ()) if inputs else (),
+        ).to_dict() if repaired_entries else {"accepted": False, "status": "REJECTED", "reason": "EMPTY_CANDIDATE"}
+
+        # Keep the independent preview screen separate from full authorization.
+        gate = inputs.check(original_entries, repaired_entries) if inputs and inputs.time_slots and acceptance["accepted"] else {
+            "status": "NOT_EVALUATED" if acceptance["accepted"] else "REJECTED",
+            "reason": "Authoritative repair context unavailable" if acceptance["accepted"] else acceptance["reason"],
+        }
+
+        # Neither an operator's own claim nor the independent check alone
+        # authorizes a repair. Preserve both decisions for the caller.
+        checks_passed = (
+            acceptance["accepted"] is True
+            and validation["has_clashes"] is False
+            and validation["hard_violations"] == 0
+        )
         elapsed_ms = int((time.time() - start_time) * 1000)
         result = {
-            "status": repair_res.get("status", "OPTIMAL"),
+            "status": repair_res.get("status", "UNKNOWN") if checks_passed and gate["status"] != "REJECTED" else "REJECTED",
+            "validation_status": gate["status"] if checks_passed else "REJECTED",
+            "repair_validation": gate,
+            "acceptance": acceptance,
             "version_id": resolved_vid,
             "moved_count": metrics["moved_entries"],
             "displaced_sections": metrics["displaced_sections"],
@@ -1034,10 +1083,10 @@ class ToolRegistry:
             "class_coverage_status": repair_res.get("class_coverage_status", "NOT_EVALUATED"),
             "demand_report": repair_res.get("demand_report"),
             "algorithm": repair_res.get("algorithm"),
-            "is_validated": bool(repair_res.get("is_validated", False)),
-            "accepted": bool(repair_res.get("accepted", False)),
-            "persistence_status": repair_res.get("persistence_status", "NOT_ATTEMPTED"),
-            "publication_status": repair_res.get("publication_status", "NOT_APPLICABLE"),
+            "is_validated": checks_passed and gate["status"] == "VALIDATED" and repair_res.get("is_validated") is True,
+            "accepted": checks_passed and gate["status"] == "VALIDATED" and repair_res.get("accepted") is True,
+            "persistence_status": "NOT_ATTEMPTED",
+            "publication_status": "NOT_APPLICABLE",
             "entries": repaired_entries,
             "original_entries": original_entries,
             "execution_time_ms": elapsed_ms
@@ -1201,7 +1250,14 @@ class ToolRegistry:
             "forecasts": [f.model_dump() for f in forecasts],
             "ghost_predicted_count": len([f for f in forecasts if f.status == "GHOST_PREDICTED"]),
             "overcrowded_count": len([f for f in forecasts if f.status == "OVERCROWDED"]),
-            "reclaimable_rooms": [f.room_code for f in forecasts if f.status in ("GHOST_PREDICTED", "UNDERUTILIZED")]
+            "unobserved_count": len(CampusDigitalTwinService.CAMPUS_NODES) - len(forecasts),
+            "review_rooms": [f.room_code for f in forecasts if f.status in ("GHOST_PREDICTED", "UNDERUTILIZED")],
+            "reclaimable_rooms": [
+                f.room_code for f in forecasts
+                if f.status == "UNDERUTILIZED" and f.current_headcount == 0
+                and scheduled_enrollments.get(f.room_code) == 0
+            ],
+            "advisory_only": True,
         }
         elapsed_ms = int((time.time() - start) * 1000)
         await ToolRegistry.log_action(

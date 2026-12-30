@@ -146,7 +146,11 @@ class AgentService:
                 scenario, target = "faculty_absence", str(matched_faculty["name"])
             elif laya_action == "REPAIR_ROOM_FAILURE" and matched_room:
                 code = str(matched_room["code"])
-                is_gpu = "gpu" in text or code.upper().startswith("AFTF")
+                is_gpu = (
+                    "gpu" in text
+                    or bool(matched_room.get("gpu_capable"))
+                    or "gpu" in str(matched_room.get("room_type") or "").lower()
+                )
                 scenario = "gpu_lab_failure" if is_gpu else "room_failure"
                 target = code
             elif laya_action == "RECLAIM_GHOST_ROOM" and matched_room:
@@ -165,7 +169,11 @@ class AgentService:
                 scenario, target = "capacity_surge", str(matched_room["code"])
             elif matched_room and (wants_room or not wants_faculty):
                 code = str(matched_room["code"])
-                is_gpu = "gpu" in text or code.upper().startswith("AFTF")
+                is_gpu = (
+                    "gpu" in text
+                    or bool(matched_room.get("gpu_capable"))
+                    or "gpu" in str(matched_room.get("room_type") or "").lower()
+                )
                 scenario = "gpu_lab_failure" if is_gpu else "room_failure"
                 target = code
             elif wants_faculty and not matched_faculty:

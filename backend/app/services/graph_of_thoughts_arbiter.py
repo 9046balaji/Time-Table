@@ -47,7 +47,13 @@ class ThoughtEdge(BaseModel):
     description: str
 
 
-class GoTExecutionSummary(BaseModel):
+from backend.solver.dispatch_outcome import RepairOutcome, measured
+
+class GoTExecutionSummary(RepairOutcome):
+    preview_only: bool = True
+    accepted: bool = False
+    validation_status: str = "NOT_EVALUATED"
+    persistence_status: str = "NOT_ATTEMPTED"
     best_vertex_id: str
     optimal_fitness: float
     total_vertices: int
@@ -357,11 +363,13 @@ class GraphOfThoughtsArbiter:
         ))
         return refined_vertex
 
+    @measured("GOT")
     def search_optimal_got_schedule(
         self,
         initial_schedule: List[Dict[str, Any]],
         disruptions: List[Dict[str, Any]],
         available_rooms: List[Dict[str, Any]],
+        *, time_slots=None, required_demand=None, acceptance_context=None,
     ) -> GoTExecutionSummary:
         """
         Executes end-to-end Graph of Thoughts exploration:
@@ -372,6 +380,18 @@ class GraphOfThoughtsArbiter:
         5. Return optimal clash-free state.
         """
         root = self.create_root_vertex(initial_schedule)
+        if time_slots and required_demand and (acceptance_context or {}).get("unavailable_rooms"):
+            from backend.solver.repair_pipeline import RepairInputs
+            repair = RepairInputs(time_slots,required_demand,acceptance_context).outage(initial_schedule,available_rooms)
+            if repair is not None:
+                valid = bool(repair.get("accepted"))
+                vertex = self.create_root_vertex(repair["entries"]) if valid else root
+                return GoTExecutionSummary(best_vertex_id=vertex.vertex_id,optimal_fitness=vertex.fitness_score,
+                    total_vertices=len(self.vertices),total_edges=len(self.edges),hard_violations=vertex.hard_violations,
+                    resolved=valid,accepted=valid,preview_only=not valid,repaired_schedule=repair["entries"],
+                    validation_status=repair.get("validation_status","NOT_EVALUATED"),
+                    actual_executed_solver=repair.get("actual_executed_solver"),fallback_reason="ROOM_OUTAGE",
+                    dag_path=[vertex.vertex_id])
         best_vertex = root
 
         # Generate candidate branches for each disruption

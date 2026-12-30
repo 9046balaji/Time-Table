@@ -159,7 +159,10 @@ class MCPTimetableServer:
             handler = getattr(cls, handler_name, None)
             if not callable(handler):
                 return cls._rpc_error(req.id, -32601, f"Method/Tool '{tool_name}' not found")
-            return await handler(req.id, arguments, db)
+            # Explicit fail-closed tenant policy scope for MCP execution outside HTTP middleware (NEW-55).
+            from solver.legacy_compat import legacy_policy_scope
+            with legacy_policy_scope({"enable_legacy_vfstr_room_aliases": False, "enable_legacy_vfstr_subject_aliases": False}):
+                return await handler(req.id, arguments, db)
         else:
             return {
                 "jsonrpc": "2.0",

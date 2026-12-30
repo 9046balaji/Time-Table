@@ -19,6 +19,7 @@ class AgentWorkflowState(BaseModel):
     audit_results: Dict[str, Any] = Field(default_factory=dict)
     repair_candidate: Optional[List[Dict[str, Any]]] = None
     consensus_status: str = "PENDING"
+    publication_authorized: bool = False
 
 
 class EnhancedAgentService:
@@ -50,7 +51,11 @@ class EnhancedAgentService:
             "multi_agent_audit",
             lambda state: "consensus_vote" if state.audit_results.get("passed", False) else "cp_sat_repair"
         )
-        workflow.add_edge("cp_sat_repair", "multi_agent_audit")
+        # A missing solver input cannot be repaired by repeating the same audit.
+        workflow.add_conditional_edges(
+            "cp_sat_repair",
+            lambda state: "multi_agent_audit" if state.consensus_status == "PENDING" else END,
+        )
         workflow.add_edge("consensus_vote", END)
 
         return workflow.compile()
@@ -102,24 +107,30 @@ class EnhancedAgentService:
 
     @classmethod
     async def _audit_node(cls, state: AgentWorkflowState) -> Dict[str, Any]:
-        """Runs multi-agent domain audit."""
-        return {
-            "audit_results": {
-                "passed": True,
-                "total_vetoes": 0,
-                "audited_by": ["SectionCurriculumAgent", "FacultyWorkloadAgent", "VenueBlockAgent"]
-            }
-        }
+        """Reuse the scheduler's veto screen without claiming a full agent vote."""
+        if not state.repair_candidate:
+            return {"audit_results": {"passed": False, "status": "NO_CANDIDATE", "audited_by": []}}
+        from app.services.multi_agent_scheduler import ValidatorAgent
+
+        vote = ValidatorAgent.cast_vote(state.repair_candidate)
+        return {"audit_results": {
+            "passed": vote.vote == "APPROVE",
+            "status": "CONFLICT_SCREEN",
+            "audited_by": [ValidatorAgent.AGENT_NAME],
+            "total_vetoes": int(vote.vote != "APPROVE"),
+        }}
 
     @classmethod
     async def _repair_node(cls, state: AgentWorkflowState) -> Dict[str, Any]:
-        """Triggers local CP-SAT repair."""
-        return {"repair_candidate": []}
+        """Preserve the candidate until scoped solver inputs are available."""
+        return {"consensus_status": "REPAIR_REQUIRED" if state.repair_candidate else "NOT_EVALUATED"}
 
     @classmethod
     async def _consensus_node(cls, state: AgentWorkflowState) -> Dict[str, Any]:
-        """Multi-agent consensus voting."""
-        return {"consensus_status": "APPROVED"}
+        """A single conflict screen cannot establish consensus."""
+        ready = bool(state.repair_candidate) and state.audit_results.get("passed") is True
+        return {"consensus_status": "REVIEW_REQUIRED" if ready else "NOT_EVALUATED",
+                "publication_authorized": False}
 
     @classmethod
     async def execute_intent_graph(cls, session_id: str, user_intent: str) -> Dict[str, Any]:
@@ -130,11 +141,12 @@ class EnhancedAgentService:
             result = await compiled.ainvoke(initial_state)
             return dict(result)
 
-        # Fallback simulation if langgraph unavailable
+        # Keep the intent simulation clearly separate from approval evidence.
         return {
             "session_id": session_id,
             "user_intent": user_intent,
             "parsed_action": {"type": "RELOCATE", "engine": "simulation"},
-            "audit_results": {"passed": True},
-            "consensus_status": "APPROVED"
+            "audit_results": {"passed": False, "status": "NO_CANDIDATE", "audited_by": []},
+            "consensus_status": "NOT_EVALUATED",
+            "publication_authorized": False,
         }

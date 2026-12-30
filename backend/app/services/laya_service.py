@@ -29,192 +29,31 @@ logger = logging.getLogger(__name__)
 
 
 class RemoteLayaRouter:
-    """Proxies Laya inference requests to a dedicated high-throughput GPU microservice."""
+    """Proxies Laya inference requests to a dedicated inference microservice via httpx."""
     def __init__(self, service_url: str):
         self.service_url = service_url.rstrip("/")
         self.device = "cuda"
         self.gpu_name = "GPU"
         self.context_window = 1024
-        self._session = None
-        try:
-            import requests
-            self._session = requests.Session()
-        except Exception:
-            self._session = None
 
     def predict(self, text: str, questions: Dict[str, Any]) -> Dict[str, Any]:
-        if self._session is not None:
-            try:
-                resp = self._session.post(
-                    f"{self.service_url}/predict",
+        from urllib.parse import urlparse
+        import httpx
+
+        parsed_url = urlparse(f"{self.service_url.rstrip('/')}/predict")
+        if parsed_url.scheme not in ("http", "https") or not parsed_url.netloc:
+            raise ValueError(f"Unsupported Laya service URL scheme: {parsed_url.scheme!r}")
+        try:
+            with httpx.Client(timeout=1.5, follow_redirects=False) as client:
+                resp = client.post(
+                    parsed_url.geturl(),
                     json={"text": text, "questions": questions},
-                    timeout=(0.5, 1.5),
                 )
                 resp.raise_for_status()
                 return resp.json()
-            except Exception as net_err:
-                logger.warning("[RemoteLayaRouter] Microservice error (%s): %s", self.service_url, net_err)
-                raise ConnectionError(f"Remote Laya GPU microservice error: {net_err}") from net_err
-
-        import json
-        import urllib.request
-        import urllib.error
-        payload = json.dumps({"text": text, "questions": questions}).encode("utf-8")
-        req = urllib.request.Request(
-            f"{self.service_url}/predict",
-            data=payload,
-            headers={"Content-Type": "application/json"},
-            method="POST"
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=1.5) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, ConnectionResetError, OSError) as net_err:
+        except (httpx.HTTPError, ValueError) as net_err:
             logger.warning("[RemoteLayaRouter] Microservice error (%s): %s", self.service_url, net_err)
             raise ConnectionError(f"Remote Laya GPU microservice error: {net_err}") from net_err
-
-
-class VonDecisionRouter:
-    """
-    Direct in-process System 1 Decision Engine powered by Von 1.3 (ModernBERT-large 395M).
-
-    Features:
-      - Bidirectional encoder + Option-Marker scoring head.
-      - 8,192 token context window (supports up to 64-80 candidates in a single forward pass).
-      - Zero token generation overhead (~20-35ms GPU latency on CUDA).
-      - Calibrated probability distributions over arbitrary dynamic options.
-    """
-
-    def __init__(self, checkpoint_dir: str, device: Optional[str] = None):
-        self.checkpoint_dir = os.path.abspath(checkpoint_dir)
-        os.environ["VON_CHECKPOINT_DIR"] = self.checkpoint_dir
-
-        self._ensure_modernbert_mask_adapter()
-
-        import torch
-
-        if device is None:
-            device_env = os.getenv("VON_DEVICE") or os.getenv("LAYA_DEVICE")
-            if device_env:
-                self.device = device_env.strip().lower()
-            else:
-                self.device = "cuda" if torch.cuda.is_available() else "cpu"
-        else:
-            self.device = device.strip().lower()
-
-        if self.device.startswith("cuda") and torch.cuda.is_available():
-            self.gpu_name = torch.cuda.get_device_name(0)
-        else:
-            self.gpu_name = "CPU"
-
-        self.context_window = 8192
-        self.model = "von-1.3"
-
-        from von.engine import VonEngine
-
-        self._engine = VonEngine(backend_name="von-1.3", device=self.device)
-        logger.info(
-            "VonDecisionRouter initialized from %s [device=%s, gpu=%s, context=%d tokens]",
-            self.checkpoint_dir,
-            self.device,
-            self.gpu_name,
-            self.context_window,
-        )
-
-    @staticmethod
-    def _ensure_modernbert_mask_adapter() -> None:
-        """Adapts transformers ModernBertModel to accept custom 4D option attention masks."""
-        try:
-            import torch
-            import torch.nn as nn
-            from transformers.models.modernbert.modeling_modernbert import ModernBertModel
-
-            if getattr(ModernBertModel, "_von_mask_patched", False):
-                return
-            orig_update = ModernBertModel._update_attention_mask
-
-            def patched_update(self, attention_mask, output_attentions=False):
-                if isinstance(attention_mask, dict):
-                    full_mask = attention_mask.get("full_attention")
-                    sliding_mask = attention_mask.get("sliding_attention")
-                    if full_mask is not None and sliding_mask is not None:
-                        dtype = self.dtype
-                        min_val = torch.finfo(dtype).min
-                        global_mask = torch.where(
-                            full_mask,
-                            torch.tensor(0.0, dtype=dtype, device=full_mask.device),
-                            torch.tensor(min_val, dtype=dtype, device=full_mask.device),
-                        )
-                        slide_mask = torch.where(
-                            sliding_mask,
-                            torch.tensor(0.0, dtype=dtype, device=sliding_mask.device),
-                            torch.tensor(min_val, dtype=dtype, device=sliding_mask.device),
-                        )
-                        return global_mask, slide_mask
-                return orig_update(self, attention_mask, output_attentions)
-
-            ModernBertModel._update_attention_mask = patched_update
-            ModernBertModel._von_mask_patched = True
-        except Exception as e:
-            logger.warning("Could not apply ModernBERT mask adapter: %s", e)
-
-    def predict(self, text: str, questions: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Runs non-autoregressive decision inference via local OptionMarkerModel.
-        """
-        adapted_questions = {}
-        for q_id, q_data in questions.items():
-            qd = dict(q_data)
-            if qd.get("type") == "choice" and "options" in qd and "criteria" not in qd:
-                qd["criteria"] = qd.pop("options")
-            adapted_questions[q_id] = qd
-
-        res = self._engine.evaluate(state=text, questions=adapted_questions)
-        out_answers = {}
-        for q_id, ans in res.answers.items():
-            q_def = questions.get(q_id, {})
-            q_type = q_def.get("type", "choice")
-            ans_probs = getattr(ans, "probabilities", {}) or {}
-            ans_conf = getattr(ans, "confidence", 1.0)
-            if q_type == "choice":
-                choice_val = getattr(ans, "choice", None)
-                p = (
-                    ans_probs.get(choice_val, ans_conf)
-                    if ans_probs
-                    else ans_conf
-                )
-                out_answers[q_id] = {
-                    "type": "choice",
-                    "choice": choice_val,
-                    "probability": p,
-                    "confidence": ans_conf,
-                    "probabilities": ans_probs,
-                }
-            elif q_type == "noul":
-                noul_val = getattr(ans, "noul", 0.0)
-                out_answers[q_id] = {
-                    "type": "noul",
-                    "noul": noul_val,
-                    "probability": noul_val,
-                    "confidence": noul_val,
-                    "noul_raw": getattr(ans, "noul_raw", noul_val),
-                }
-            elif q_type == "score":
-                crit = q_def.get("criteria", [])
-                score_val = getattr(ans, "score", 0.0)
-                score_label = score_val
-                if isinstance(crit, list) and crit and isinstance(score_val, (int, float)):
-                    idx = max(0, min(round(score_val), len(crit) - 1))
-                    score_label = crit[idx]
-                out_answers[q_id] = {
-                    "type": "score",
-                    "score": score_label,
-                    "score_raw": score_val,
-                    "confidence": ans_conf,
-                    "probabilities": ans_probs,
-                }
-
-        return {"answers": out_answers, "model": res.model}
 
 
 class LayaDecisionEngine:
@@ -269,12 +108,10 @@ class LayaDecisionEngine:
         Initializes the System 1 Decision Router.
 
         Selection strategy (via DECISION_ENGINE_BACKEND / LAYA_BACKEND env var):
-          0. "von": Local wfzyx/von 1.3 weights (ModernBERT-large 395M, 8192 context window).
           1. "laya_gpu": Connects to dedicated high-throughput PyTorch GPU microservice.
           2. "laya_local": Loads local safetensors via `laya.load(...)`.
           3. "auto" (default):
-             - Checks for local Von 1.3 weights in models/von first (gold-standard local model).
-             - Probes dedicated GPU microservice (http://laya_gpu:8001) next.
+             - Probes dedicated GPU microservice (http://laya_gpu:8001) first.
              - Attempts local safetensors in models/laya-typed-decisions.
              - Falls back gracefully to deterministic rule engine if none available.
         """
@@ -286,46 +123,6 @@ class LayaDecisionEngine:
             os.getenv("LAYA_BACKEND") or
             "auto"
         ).strip().lower()
-
-        # -------------------------------------------------------------
-        # 0. Von 1.3 Local Weights (ModernBERT-large 395M, 8192 Context Window)
-        # -------------------------------------------------------------
-        if backend_preference in ("von", "von_local", "auto"):
-            von_candidates = [
-                os.getenv("VON_MODEL_DIR"),
-                os.getenv("VON_CHECKPOINT_DIR"),
-                "/app/models/von",
-                os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../models/von")),
-                os.path.abspath(os.path.join(os.path.dirname(__file__), "../../models/von")),
-                os.path.abspath("models/von"),
-                os.path.abspath("../models/von"),
-            ]
-            von_weights_dir = next(
-                (c for c in von_candidates if c and os.path.exists(os.path.join(c, "option_marker.pt"))),
-                None
-            )
-            if von_weights_dir:
-                if importlib.util.find_spec("von") is None:
-                    logger.info(
-                        "Von checkpoint found at %s, but the optional 'von' package is not installed; trying the next configured engine.",
-                        von_weights_dir,
-                    )
-                else:
-                    try:
-                        logger.info("Initializing Von 1.3 System 1 engine from %s...", von_weights_dir)
-                        device_target = os.getenv("VON_DEVICE") or os.getenv("LAYA_DEVICE")
-                        router = VonDecisionRouter(checkpoint_dir=von_weights_dir, device=device_target)
-                        self._router = router
-                        load_ms = round(max(0.0, time.perf_counter() - start_time) * 1000)
-                        logger.info(
-                            "System 1 Decision Engine loaded Von 1.3 (ModernBERT 395M) in %dms [Context: 8192, Device: %s].",
-                            load_ms, router.device
-                        )
-                        return
-                    except Exception:
-                        logger.exception("Failed to initialize Von 1.3 engine from %s", von_weights_dir)
-                        if backend_preference in ("von", "von_local"):
-                            raise
 
         # -------------------------------------------------------------
         # 1. Remote GPU inference microservice (vfstr_laya_gpu)
@@ -350,11 +147,16 @@ class LayaDecisionEngine:
                 if not url:
                     continue
                 try:
-                    import json
-                    import urllib.request
+                    from urllib.parse import urlparse
+                    import httpx
+                    parsed_health = urlparse(f"{url.rstrip('/')}/health")
+                    if parsed_health.scheme not in ("http", "https") or not parsed_health.netloc:
+                        continue
                     probe_timeout = 1.5 if url == service_url else 0.25
-                    with urllib.request.urlopen(f"{url.rstrip('/')}/health", timeout=probe_timeout) as resp:
-                        health = json.loads(resp.read().decode("utf-8"))
+                    with httpx.Client(timeout=probe_timeout, follow_redirects=False) as client:
+                        resp = client.get(parsed_health.geturl())
+                        resp.raise_for_status()
+                        health = resp.json()
                     if health.get("status") == "healthy" and health.get("ready"):
                         router = RemoteLayaRouter(url)
                         router.device = health.get("device", "cuda")
@@ -562,9 +364,7 @@ class LayaDecisionEngine:
                 action, confidence, urgency, elapsed_ms,
             )
             engine_name = "laya_system_1"
-            if getattr(self._router, "model", None) == "von-1.3":
-                engine_name = f"von_1.3 ({getattr(self._router, 'device', 'cuda')})"
-            elif hasattr(self._router, "device"):
+            if hasattr(self._router, "device"):
                 engine_name = f"laya_system_1 ({getattr(self._router, 'device', 'cpu')})"
 
             out = {
@@ -715,9 +515,9 @@ class LayaDecisionEngine:
             }
 
         # Determine candidate budget based on active router capacity:
-        # Von 1.3 Option-Marker head supports 8,192-token context window (up to 64-80 options in 1 pass).
-        # Legacy Laya 421M is bounded by 256-token head budget (16 options, 60 chars).
-        is_extended_router = isinstance(self._router, VonDecisionRouter) or getattr(self._router, "context_window", 1024) > 1024
+        # Extended routers with >1024 context window can evaluate up to 64 options in 1 pass;
+        # standard Laya 421M is bounded by 256-token head budget (16 options, 60 chars).
+        is_extended_router = getattr(self._router, "context_window", 1024) > 1024
         max_candidates = 64 if is_extended_router else 16
         max_desc_len = 140 if is_extended_router else 60
 

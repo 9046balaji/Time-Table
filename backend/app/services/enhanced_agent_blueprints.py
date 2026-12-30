@@ -140,9 +140,13 @@ class EnhancedFacultyWorkloadAgent:
     and monitors Subject Preparation Diversity burnout (>3 distinct courses).
     """
 
-    def __init__(self, profiles: Optional[Dict[str, FacultyProfile]] = None):
+    def __init__(
+        self,
+        profiles: Optional[Dict[str, FacultyProfile]] = None,
+        day_order: Optional[List[str]] = None,
+    ):
         self.profiles = profiles or {}
-        self.day_order = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
+        self.day_order = [d.strip().upper() for d in day_order if str(d).strip()] if day_order else ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
 
     def audit_faculty_welfare(self, entries: List[Dict[str, Any]]) -> Dict[str, Any]:
         violations = []
@@ -291,28 +295,34 @@ class EnhancedVenueBlockAgent:
 
 import os
 
-from app.core.seed_loader import load_curriculum_policies_seed
+def _load_heavy_theory_courses(policy_courses: Optional[Set[str]] = None) -> Set[str]:
+    """Return explicitly configured heavy-theory course tags (no global seed bleed)."""
+    if policy_courses is not None:
+        return {str(c).strip().upper() for c in policy_courses if str(c).strip()}
+    return set()
 
-def _load_heavy_theory_courses() -> Set[str]:
-    data = load_curriculum_policies_seed()
-    courses = data.get("heavy_theory_courses", [])
-    if courses:
-        return set(courses)
-    return {"ML", "DL", "DMS", "QALR", "CNS", "TOC", "FLAT", "CD", "AI"}
 
-HEAVY_THEORY_COURSES = _load_heavy_theory_courses()
+HEAVY_THEORY_COURSES: Set[str] = set()
 
 
 class EnhancedTemporalFlowAgent:
     """
     Enhanced Temporal Flow Agent:
-    Mitigates post-lunch cognitive slump (prevents heavy quantitative theory in Period 6)
+    Mitigates post-lunch cognitive slump (prevents heavy quantitative theory in configured post-lunch period)
     and validates Ebbinghaus spaced repetition.
     """
 
-    def audit_pedagogical_flow(self, entries: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def audit_pedagogical_flow(
+        self,
+        entries: List[Dict[str, Any]],
+        *,
+        heavy_theory_courses: Optional[Set[str]] = None,
+        post_lunch_period: Optional[int] = None,
+    ) -> Dict[str, Any]:
         violations = []
         soft_penalties = 0
+        active_heavy = _load_heavy_theory_courses(heavy_theory_courses)
+        target_post_lunch = post_lunch_period if post_lunch_period is not None else 6
 
         subject_days: Dict[str, Dict[str, List[str]]] = {}
         for e in entries:
@@ -323,8 +333,8 @@ class EnhancedTemporalFlowAgent:
 
             subject_days.setdefault(sec, {}).setdefault(subj, []).append(day)
 
-            # Post-lunch cognitive slump audit (Period 6 immediately after 12:40-13:40 lunch)
-            if per == 6 and any(h in subj for h in HEAVY_THEORY_COURSES):
+            # Post-lunch cognitive slump audit only when heavy theory courses are explicitly configured
+            if active_heavy and per == target_post_lunch and any(h in subj for h in active_heavy):
                 soft_penalties += 20
                 violations.append({
                     "type": "SOFT_PENALTY",
@@ -352,9 +362,16 @@ class EnhancedStudentWelfareAgent:
     Tracks continuous cognitive load stretches and prevents uninterrupted >=4-hour mental marathons.
     """
 
-    def audit_mental_wellbeing(self, entries: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def audit_mental_wellbeing(
+        self,
+        entries: List[Dict[str, Any]],
+        *,
+        break_after_periods: Optional[Set[int]] = None,
+        max_consecutive_threshold: int = 4,
+    ) -> Dict[str, Any]:
         violations = []
         soft_penalties = 0
+        eff_breaks = set(break_after_periods) if break_after_periods is not None else set()
 
         daily_slots: Dict[str, Dict[str, List[int]]] = {}
         for e in entries:
@@ -369,8 +386,7 @@ class EnhancedStudentWelfareAgent:
                 stretch = 1
                 max_stretch = 1
                 for i in range(len(periods) - 1):
-                    # Period 2 is followed by 09:55 morning break; Period 5 is followed by 12:40 lunch
-                    if periods[i + 1] == periods[i] + 1 and periods[i] not in {2, 5}:
+                    if periods[i + 1] == periods[i] + 1 and periods[i] not in eff_breaks:
                         stretch += 1
                         max_stretch = max(max_stretch, stretch)
                     else:

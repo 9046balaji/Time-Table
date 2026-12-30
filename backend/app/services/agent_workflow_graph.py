@@ -81,7 +81,8 @@ class TimetableAgentWorkflowGraph:
 
     _checkpoints: Dict[str, WorkflowState] = {}
 
-    def __init__(self, memory_buffer: Optional[EpisodicMemoryBuffer] = None):
+    def __init__(self, memory_buffer: Optional[EpisodicMemoryBuffer] = None, *, repair_inputs=None):
+        self.repair_inputs = repair_inputs
         self.checker = ConflictChecker()
         self.memory = memory_buffer or get_episodic_memory_buffer()
         self.react_agent = ReActTimetableAgent(memory_buffer=self.memory)
@@ -134,11 +135,13 @@ class TimetableAgentWorkflowGraph:
             disrupted_slot=state.disrupted_slot,
             current_schedule=state.current_schedule,
             available_rooms=state.available_rooms,
-            max_steps=5
+            max_steps=5,
+            **(self.repair_inputs.kwargs() if self.repair_inputs else {}),
         )
         state.audit_logs.append(f"[REACT_SOLVE] ReAct finished with status: {trace.status}. Final violations: {trace.final_violations}")
 
-        if trace.status == "RESOLVED" and trace.final_violations == 0:
+        if (trace.status == "RESOLVED" and trace.final_violations == 0
+                and self._validated(state, trace.repaired_entries)):
             state.repaired_schedule = trace.repaired_entries
             state.hard_violations = 0
             state.phase = WorkflowPhase.CONSENSUS_AUDIT
@@ -146,6 +149,10 @@ class TimetableAgentWorkflowGraph:
             # Escalate to Graph of Thoughts DAG arbitration
             state.phase = WorkflowPhase.GOT_ARBITRATE
         return state
+
+    def _validated(self, state, candidate):
+        return bool(self.repair_inputs and candidate and self.repair_inputs.check(
+            state.current_schedule, candidate)["status"] == "VALIDATED")
 
     def step_got_arbitrate(self, state: WorkflowState) -> WorkflowState:
         """Node 4: Graph of Thoughts multi-branch exploration & aggregation."""
@@ -158,7 +165,7 @@ class TimetableAgentWorkflowGraph:
             f"[GOT_ARBITRATE] Explored {summary.total_vertices} states. Resolved: {summary.resolved}, Fitness: {summary.optimal_fitness:.1f}"
         )
 
-        if summary.resolved:
+        if summary.resolved and self._validated(state, summary.repaired_schedule):
             state.repaired_schedule = summary.repaired_schedule
             state.hard_violations = 0
             state.phase = WorkflowPhase.CONSENSUS_AUDIT
@@ -171,19 +178,20 @@ class TimetableAgentWorkflowGraph:
         res = self.rl_alns.optimize_schedule(
             initial_schedule=state.current_schedule,
             available_rooms=state.available_rooms,
-            max_iterations=6
+            max_iterations=6,
+            **(self.repair_inputs.kwargs() if self.repair_inputs else {}),
         )
         state.audit_logs.append(
             f"[RL_ALNS_OPTIMIZE] Completed {res['iterations_executed']} iterations. Resolved: {res['resolved']}"
         )
 
-        if res["resolved"]:
+        if res["resolved"] and self._validated(state, res["repaired_schedule"]):
             state.repaired_schedule = res["repaired_schedule"]
             state.hard_violations = 0
             state.phase = WorkflowPhase.CONSENSUS_AUDIT
         else:
             state.phase = WorkflowPhase.FAILED
-            state.completion_status = "FAILED_INFEASIBLE"
+            state.completion_status = "REJECTED" if self.repair_inputs else "NOT_EVALUATED"
         return state
 
     def step_consensus_audit(self, state: WorkflowState) -> WorkflowState:
@@ -251,8 +259,19 @@ class TimetableAgentWorkflowGraph:
 
     def step_final_validation(self, state: WorkflowState) -> WorkflowState:
         """Node 8: validate the candidate; this in-process graph does not persist it."""
+        if self.repair_inputs is None:
+            state.phase = WorkflowPhase.FAILED
+            state.persistence_status = "NOT_ATTEMPTED"
+            state.completion_status = "NOT_EVALUATED"
+            return state
+        gate = self.repair_inputs.check(state.current_schedule, state.repaired_schedule)
+        if gate["status"] != "VALIDATED":
+            state.phase = WorkflowPhase.FAILED
+            state.persistence_status = "BLOCKED_VALIDATION_FAILED"
+            state.completion_status = gate["status"]
+            return state
         final_check = self.checker.detect(state.repaired_schedule)
-        if final_check.total_hard_violations == 0:
+        if state.repaired_schedule and final_check.is_valid:
             state.phase = WorkflowPhase.COMPLETED
             state.completion_status = "VALIDATED_NOT_PERSISTED"
             state.persistence_status = "NOT_ATTEMPTED"
@@ -267,7 +286,9 @@ class TimetableAgentWorkflowGraph:
             state.persistence_status = "BLOCKED_VALIDATION_FAILED"
             state.hard_violations = final_check.total_hard_violations
             state.audit_logs.append(
-                f"[VALIDATE] Candidate rejected: {final_check.total_hard_violations} lingering hard clashes."
+                f"[VALIDATE] Candidate rejected with {len(state.repaired_schedule)} entries, "
+                f"{final_check.total_hard_violations} hard clashes and "
+                f"{final_check.candidate_coordinate_unevaluated_items + final_check.custom_rule_unevaluated_items} unchecked items."
             )
         return state
 

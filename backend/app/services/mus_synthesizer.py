@@ -30,13 +30,13 @@ class MUSSynthesizer:
         "HC-03": "Section Exclusivity: A student cohort cannot attend two sessions concurrently.",
         "HC-05": "Room Capacity: Student section enrollment exceeds physical room seating capacity.",
         "HC-06": "Venue Type: Laboratory courses must be assigned to approved lab rooms.",
-        "HC-07": "Institutional Breaks: Classes cannot be scheduled during 09:55 Tea Break or 12:40 Lunch Break.",
-        "HC-08": "Lab Consecutiveness & Lunch Guard: 3-hour labs cannot cross the lunch break (12:40-13:40).",
-        "HC-09": "Minors & Honors Protection: Locked to Wednesday & Thursday Periods 7-8.",
-        "HC-10": "4th Year SL/EL Protection: 4th year self-learning locked to Periods 1-2.",
-        "HC-11": "Leadership Morning Exclusion: Deans, HoDs, and Senior Professors cannot teach in P1-P2.",
-        "HC-12": "Section Weekly Quota: Target weekly hours breached (Yr 2: 36h, Yr 3: 45h, Yr 4: 39h).",
-        "HC-15": "Wednesday Counselling Lock: Wednesday Period 5 locked for Student Mentoring.",
+        "HC-07": "Institutional Breaks: Classes cannot be scheduled during configured break or lunch intervals.",
+        "HC-08": "Lab Consecutiveness & Break Guard: Continuous practical blocks cannot cross configured breaks.",
+        "HC-09": "Minors & Honors Protection: Placed strictly inside approved institutional windows.",
+        "HC-10": "Self-Learning / Experiential Protection: Placed strictly inside approved institutional windows.",
+        "HC-11": "Leadership Window Exclusion: Leadership cadres follow configured restricted periods.",
+        "HC-12": "Section Weekly Quota: Target weekly hours breached against approved policy.",
+        "HC-15": "Counselling / Mentoring Lock: Placed strictly inside approved institutional windows.",
     }
 
     @classmethod
@@ -49,19 +49,35 @@ class MUSSynthesizer:
         Synthesizes a single clash event into a comprehensive ConflictExplanation.
         """
         clash_type = str(clash.get("type") or clash.get("conflict_type") or "UNKNOWN").upper()
-        day = clash.get("day") or (clash.get("coordinate", [None])[0] if isinstance(clash.get("coordinate"), (list, tuple)) else "UNKNOWN")
-        period = clash.get("period") or (clash.get("coordinate", [None, None])[1] if isinstance(clash.get("coordinate"), (list, tuple)) else 0)
+        raw = clash.get("coordinate")
+        coord = list(raw[:3]) if isinstance(raw, (list, tuple)) else []
+        coord.extend([None] * (3 - len(coord)))
+        day = clash.get("day") or coord[0] or "UNKNOWN"
+        period = clash.get("period") or coord[1]
         time_coord = {"day": str(day).upper(), "period": int(period) if period else 0}
 
         remedies = []
         rule = "HC-01"
         human_text = ""
 
-        if "ROOM" in clash_type:
+        sec1 = clash.get("sec1") or clash.get("section1") or clash.get("section") or "Section A"
+        sec2 = clash.get("sec2") or clash.get("section2") or clash.get("other_section") or "Section B"
+        if clash_type in {"HC-09", "HC-10", "ROOM_TYPE", "FACULTY_CONSECUTIVE_LIMIT"}:
+            remedies = {
+                "HC-09": "Check Minors/Honors enrollment and the approved reservation window.",
+                "HC-10": "Check the section year and approved SL/EL placement window.",
+                "ROOM_TYPE": "Check the activity type and assign a compatible room.",
+                "FACULTY_CONSECUTIVE_LIMIT": "Check teaching intervals and move a session to respect the consecutive limit.",
+            }
+            return ConflictExplanation(
+                conflict_type=clash_type, primary_entity=str(clash.get("section") or clash.get("entity") or "Unknown"),
+                time_coordinate=time_coord, violated_rule=clash_type,
+                human_explanation=clash.get("message") or remedies[clash_type],
+                actionable_remedies=[remedies[clash_type]],
+            )
+        if "ROOM" in clash_type and "CAPACITY" not in clash_type and "OVERCROWD" not in clash_type:
             rule = "HC-01"
-            room = clash.get("room") or (clash.get("coordinate", [None, None, None])[2] if isinstance(clash.get("coordinate"), (list, tuple)) else "Unknown Room")
-            sec1 = clash.get("sec1") or clash.get("section1") or "Section A"
-            sec2 = clash.get("sec2") or clash.get("section2") or "Section B"
+            room = clash.get("room") or coord[2] or "Unknown Room"
             human_text = (
                 f"Room Overlap in {room}: Both {sec1} and {sec2} are scheduled simultaneously on {time_coord['day']} "
                 f"Period {time_coord['period']}. A physical classroom cannot be double-booked."
@@ -84,9 +100,7 @@ class MUSSynthesizer:
 
         elif "FACULTY" in clash_type:
             rule = "HC-02"
-            fac = clash.get("faculty") or (clash.get("coordinate", [None, None, None])[2] if isinstance(clash.get("coordinate"), (list, tuple)) else "Unknown Faculty")
-            sec1 = clash.get("sec1") or clash.get("section1") or "Section A"
-            sec2 = clash.get("sec2") or clash.get("section2") or "Section B"
+            fac = clash.get("faculty") or coord[2] or "Unknown Faculty"
             human_text = (
                 f"Faculty Double-Booking: Instructor {fac} is simultaneously assigned to {sec1} and {sec2} "
                 f"on {time_coord['day']} Period {time_coord['period']}."
@@ -109,17 +123,24 @@ class MUSSynthesizer:
 
         elif "CAPACITY" in clash_type or "OVERCROWD" in clash_type:
             rule = "HC-05"
-            room = clash.get("room", "Unknown Room")
-            capacity = clash.get("capacity", 0)
-            enrollment = clash.get("enrollment", 0)
+            room = clash.get("room") or coord[2] or "Unknown Room"
+            capacity = clash.get("capacity")
+            enrollment = clash.get("enrollment")
             sec = clash.get("section", "Target Section")
+            if capacity is None or enrollment is None:
+                return ConflictExplanation(
+                    conflict_type="CAPACITY_BREACH", severity="HIGH", primary_entity=str(sec),
+                    conflicting_entity=str(room), time_coordinate=time_coord, violated_rule="HC-05",
+                    human_explanation=clash.get("message") or "Room capacity conflict reported with incomplete counts.",
+                    actionable_remedies=["Verify enrollment and the room's usable seating capacity before reallocating."],
+                )
             human_text = (
                 f"Room Capacity Exceeded: Section {sec} with enrollment {enrollment} exceeds seating capacity "
                 f"of {room} (capacity: {capacity}) on {time_coord['day']} Period {time_coord['period']}."
             )
             remedies = [
-                f"Reallocate {sec} to a larger lecture hall (e.g., NB601, NB602, or NB604).",
-                f"Split {sec} into two lab/tutorial batches if this is a practical course."
+                f"Reallocate {sec} to a room with seating capacity >= {enrollment}.",
+                f"Split {sec} into smaller lab/tutorial batches if this is a practical course."
             ]
             return ConflictExplanation(
                 conflict_type="CAPACITY_BREACH",
@@ -136,12 +157,12 @@ class MUSSynthesizer:
             rule = "HC-08"
             sec = clash.get("section", "Target Section")
             human_text = (
-                f"Lab Lunch Break Violation: A 3-hour laboratory session for {sec} was scheduled starting at "
-                f"Period {time_coord['period']}, which illegally intersects the 12:40-13:40 institutional lunch break."
+                f"Lab Break Violation: A multi-period laboratory session for {sec} was scheduled starting at "
+                f"Period {time_coord['period']}, which crosses a configured non-teaching break interval."
             )
             remedies = [
-                "Shift the 3-hour lab start period strictly to Period 3 (10:10-12:40) or Period 6 (1:40-4:05).",
-                "Do not start 3-hour labs at Period 4 or Period 5."
+                "Shift the continuous lab start period into an unbroken window from the institution calendar.",
+                "Verify approved LAB_SPAN policy and configured break intervals."
             ]
             return ConflictExplanation(
                 conflict_type="LAB_LUNCH_GUARD_VIOLATION",
@@ -188,7 +209,9 @@ class MUSSynthesizer:
         )
 
         return {
-            "status": "UNSAT_CORE_DIAGNOSED" if explanations else "SAT_CLEAN",
+            "status": "CONFLICT_EXPLANATION_SYNTHESIZED" if explanations else "SAT_CLEAN",
+            "diagnostic_kind": "CONFLICT_EXPLANATION_TEMPLATE",
+            "is_minimal_unsat_core": False,
             "summary": summary,
             "total_conflicts": len(explanations),
             "critical_count": len(critical),

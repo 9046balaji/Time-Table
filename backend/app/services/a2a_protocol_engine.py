@@ -56,7 +56,7 @@ class A2AProtocolEngine:
             base_cost: Nominal base cost of the venue
             iot_telemetry: Optional sensor telemetry dict containing:
                 - 'is_ghost_booking': bool (room reserved on paper but sensor detected < 5 students)
-                - 'headcount': float (Kalman-filtered real headcount)
+                - 'headcount': float (observed real headcount)
                 - 'capacity': int (physical seating limit)
                 - 'occupancy_ratio': float (headcount / capacity)
             

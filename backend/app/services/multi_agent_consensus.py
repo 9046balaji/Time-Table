@@ -30,11 +30,10 @@ class MultiAgentConsensusEngine:
         if session is None:
             raise ValueError(f"Session {session_id} not found")
 
-        # The candidate schedule is the agent's own working memory, not something
-        # the caller supplies. Trusting the request body meant POSTing an empty body
-        # produced a unanimous 3/3 APPROVE over zero entries, which silently bypassed
-        # the VALIDATOR veto that is supposed to gate every publish.
+        # Callers may preview arbitrary entries. A preview must never advance
+        # the stored repair candidate or supply its approval evidence.
         context = session.context or {}
+        preview = bool(timetable_entries)
         if not timetable_entries:
             timetable_entries = context.get("candidate_entries") or []
 
@@ -60,7 +59,7 @@ class MultiAgentConsensusEngine:
         # 1. VALIDATOR Sub-Agent (Ground-Truth Hard Conflict Analysis & VETO Power)
         checker = ConflictChecker()
         report = checker.detect(timetable_entries)
-        validator_passed = (report.total_hard_violations == 0)
+        validator_passed = report.is_valid
         validator_vote = {
             "role": "VALIDATOR",
             "vote": "APPROVE" if validator_passed else "REJECT",
@@ -70,7 +69,11 @@ class MultiAgentConsensusEngine:
             "joint_section_slots": report.joint_section_slots,
             "faculty_clashes": report.faculty_clashes,
             "student_clashes": report.student_clashes,
-            "rationale": "Zero hard constraint violations detected. Ground truth verified." if validator_passed else f"VETO: {report.total_hard_violations} hard violation(s) detected ({report.physical_room_clashes} room, {report.faculty_clashes} faculty, {report.student_clashes} student). {report.joint_section_slots} joint-section share(s) ignored as legitimate."
+            "rationale": "Conflict screen passed." if validator_passed else (
+                f"VETO: {report.total_hard_violations} hard violations, "
+                f"{report.candidate_coordinate_unevaluated_items} unevaluated coordinates, "
+                f"{report.custom_rule_unevaluated_items} unevaluated custom rules."
+            ),
         }
 
         # 2. ARCHITECT Sub-Agent (Dynamic Database Room Queries & Type Compatibility)
@@ -84,45 +87,61 @@ class MultiAgentConsensusEngine:
             subj_text = str(e.get("subject", "")).strip()
             e_type = str(e.get("entry_type") or "").upper()
             is_lab_subject = (
-                "(P)" in subj_text or "(P)" in subj_text.upper() or
+                "(P)" in subj_text.upper() or
                 "LAB" in subj_text.upper() or "PRACTICAL" in subj_text.upper() or
                 e_type in ("P", "T&P")
             )
 
             if room_code and room_code in room_map:
                 r_info = room_map[room_code]
-                cap = int(r_info.get("capacity", 60))
+                cap = int(r_info.get("capacity", 0) or 0)
+                enrollment = int(e.get("enrollment") or e.get("student_count") or 0)
                 r_type = str(r_info.get("room_type", "classroom")).lower()
 
-                if cap < 30:
+                if enrollment > 0 and cap > 0 and cap < enrollment:
                     capacity_issues += 1
-                if is_lab_subject and "lab" not in r_type and room_code not in ['604', '605', '606', '611', '612', '615', '616', '617', 'AFTF-12', 'AFTF-13', 'AFTF-14']:
+                if is_lab_subject and "lab" not in r_type and not bool(r_info.get("gpu_capable", False)):
                     lab_type_mismatches += 1
 
-        architect_passed = (capacity_issues <= 2 and lab_type_mismatches == 0)
+        architect_passed = (capacity_issues == 0 and lab_type_mismatches == 0)
         architect_vote = {
             "role": "ARCHITECT",
             "vote": "APPROVE" if architect_passed else "REJECT",
             "has_veto_power": False,
             "capacity_issues": capacity_issues,
             "lab_type_mismatches": lab_type_mismatches,
-            "rationale": "Dynamic room capacities and lab venue assignments are architecturally valid." if architect_passed else f"Architectural mismatch: {lab_type_mismatches} lab venue mismatch(es), {capacity_issues} capacity alert(s)."
+            "rationale": "Dynamic room capacities and lab venue assignments are valid." if architect_passed else f"Architectural mismatch: {lab_type_mismatches} lab venue mismatch(es), {capacity_issues} capacity deficit(s)."
         }
 
-        # 3. SOLVER Sub-Agent (Soft Constraint SC-07 Afternoon Slot Compactness)
-        p78_slots = sum(1 for e in timetable_entries if int(e.get("period", 1)) in (7, 8))
-        total_slots = max(len(timetable_entries), 1)
-        late_ratio = round((p78_slots / total_slots) * 100.0, 1)
-
-        # VFSTR Policy SC-07: Afternoon slot (P7-P8) ratio should remain under 40% per section
-        solver_passed = (late_ratio <= 40.0)
+        # 3. SOLVER Sub-Agent (Configurable late-period distribution check; never hardcodes P7-P8)
+        configured_late_periods = context.get("late_periods")
+        configured_late_cap_pct = context.get("late_slot_cap_pct")
+        if configured_late_periods and configured_late_cap_pct is not None:
+            late_set = {int(p) for p in configured_late_periods}
+            late_slots = sum(1 for e in timetable_entries if int(e.get("period", 1)) in late_set)
+            total_slots = max(len(timetable_entries), 1)
+            late_ratio = round((late_slots / total_slots) * 100.0, 1)
+            cap_pct = float(configured_late_cap_pct)
+            solver_passed = (late_ratio <= cap_pct)
+            solver_rationale = (
+                f"Configured late-period ratio ({late_ratio}% <= {cap_pct}% cap) satisfied."
+                if solver_passed
+                else f"Configured late-period ratio exceeded ({late_ratio}% > {cap_pct}% cap)."
+            )
+            solver_status_note = "EVALUATED"
+        else:
+            late_ratio = None
+            solver_passed = True
+            solver_rationale = "No late-period cap configured in institutional policy; check skipped (neutral)."
+            solver_status_note = "NOT_CONFIGURED"
         solver_vote = {
             "role": "SOLVER",
             "vote": "APPROVE" if solver_passed else "REJECT",
             "has_veto_power": False,
             "late_slot_pct": late_ratio,
+            "evaluation_status": solver_status_note,
             "policy_rule": "SC-07",
-            "rationale": f"SC-07 Soft Constraint satisfied ({late_ratio}% late P7-P8 slots <= 40% policy threshold)." if solver_passed else f"SC-07 Soft Constraint threshold exceeded ({late_ratio}% late P7-P8 slots > 40% cap)."
+            "rationale": solver_rationale,
         }
 
         # Overall Consensus Protocol (VALIDATOR Veto + Unanimous/Majority Rule)
@@ -144,6 +163,8 @@ class MultiAgentConsensusEngine:
             # Always state what was actually verified, so an approval can never
             # look authoritative without disclosing its evidence base.
             "entries_verified": len(timetable_entries),
+            "candidate_source": "preview" if preview else "session",
+            "publication_authorized": False,
             "votes": [validator_vote, architect_vote, solver_vote],
             "execution_time_ms": elapsed_ms,
             "summary": summary
@@ -153,8 +174,10 @@ class MultiAgentConsensusEngine:
         decision = AgentDecision(
             session_id=session.id,
             decision_type="MULTI_AGENT_CONSENSUS",
-            reason_code="PRE_PUBLICATION_VERIFICATION",
-            selected_option="APPROVE_PUBLICATION" if consensus_passed else "HOLD_PUBLICATION",
+            reason_code="CANDIDATE_PREVIEW" if preview else "PRE_PUBLICATION_VERIFICATION",
+            selected_option=("PREVIEW_PASSED" if consensus_passed else "PREVIEW_HELD") if preview else (
+                "APPROVE_PUBLICATION" if consensus_passed else "HOLD_PUBLICATION"
+            ),
             risk_level="low" if consensus_passed else "high",
             rationale=summary,
             payload=result_payload
@@ -171,13 +194,11 @@ class MultiAgentConsensusEngine:
         )
         db.add(event)
 
-        session.current_step = "publish" if consensus_passed else "repair"
-        session.status = "active" if consensus_passed else "blocked"
-        session.summary = summary
-        session.context = {
-            **(session.context or {}),
-            "last_consensus": result_payload
-        }
+        if not preview:
+            session.current_step = "publish" if consensus_passed else "repair"
+            session.status = "active" if consensus_passed else "blocked"
+            session.summary = summary
+            session.context = {**context, "last_consensus": result_payload}
         await db.commit()
 
         return result_payload

@@ -16,7 +16,10 @@ Head Token Budget Rule (rl_agent_config.json):
 """
 
 import logging
+import os
+import re
 import time
+from contextvars import ContextVar
 from typing import Any, Dict, List, Optional
 
 try:
@@ -27,11 +30,26 @@ except ImportError:
 logger = logging.getLogger(__name__)
 
 
+class _HintSource:
+    """Preserve class-level reads while isolating concurrent solve diagnostics."""
+
+    def __init__(self) -> None:
+        self.value = ContextVar("warm_start_source", default="none")
+
+    def __get__(self, instance, owner) -> str:
+        return self.value.get()
+
+
+_hint_source = _HintSource()
+
+
 class LayaCPSATIntegrator:
     """
     Orchestrates Laya-guided warm starting, bottleneck arbitration,
     and neighborhood search for the VFSTR CP-SAT solver.
     """
+
+    last_hint_source = _hint_source
 
     # -----------------------------------------------------------------
     # Structural priority weights for root-cause bottleneck triage
@@ -55,9 +73,9 @@ class LayaCPSATIntegrator:
         "LIBRARY_RULE": 30,
     }
 
-    # Lab rooms that require GPU or specialized hardware
-    GPU_ROOM_PREFIXES = ("AFTF",)
-    KNOWN_COMP_LAB_CODES = {"604", "605", "606", "610", "611", "612", "617"}
+    # Lab rooms are classified exclusively from persisted room_type/gpu_capable metadata
+    GPU_ROOM_PREFIXES: tuple[str, ...] = ()
+    KNOWN_COMP_LAB_CODES: set[str] = set()
 
     # -----------------------------------------------------------------
     # 1. Warm-Start Hint Generator (Neuro_Symbolic §2)
@@ -71,9 +89,11 @@ class LayaCPSATIntegrator:
         rooms: List[Dict[str, Any]],
         time_slots: List[Dict[str, Any]],
         laya_router: Any = None,
+        run_id: Optional[str] = None,
+        caller: str = "unknown",
     ) -> List[Dict[str, Any]]:
         """
-        Generates high-probability CP-SAT model.AddHint() variable assignments in ~50ms.
+        Generate optional model hints and record their source for this solve.
 
         Anchors:
           - Lab/Practical subjects → GPU room (AFTF-12..14) or comp lab (604-617)
@@ -81,40 +101,54 @@ class LayaCPSATIntegrator:
           - Minor/Honors subjects → WED/THU P7-P8 (HC-09 hard constraint).
           - Theory subjects → mid-morning P3-P5 (SC-09 diurnal alignment).
 
-        Impact: CP-SAT validates hints against constraints, skips the initial
-        combinatorial search phase → solves in ~15s vs ~94s cold start.
-
         Returns:
           List of {section_id, subject_id, room_id, time_slot_id} dicts.
         """
-        start_t = time.time()
+        start_t = time.perf_counter()
         hints: List[Dict[str, Any]] = []
-        cls.last_hint_source = "none"
+        _hint_source.value.set("none")
+
+        def finish(result: List[Dict[str, Any]], source: str) -> List[Dict[str, Any]]:
+            elapsed_ms = round((time.perf_counter() - start_t) * 1000, 1)
+            _hint_source.value.set(source)
+            safe_run_id = re.sub(r"[^A-Za-z0-9_.:-]", "_", str(run_id or ""))[:80] or "untracked"
+            safe_caller = re.sub(r"[^A-Za-z0-9_.:-]", "_", str(caller or "unknown"))[:40] or "unknown"
+            logger.info(
+                "solver_warm_start run_id=%s caller=%s source=%s hint_count=%d duration_ms=%.1f",
+                safe_run_id,
+                safe_caller,
+                source,
+                len(result),
+                elapsed_ms,
+            )
+            return result
 
         if not sections or not rooms or not time_slots:
-            return hints
+            return finish(hints, "none")
 
-        # --- ML4CO §3.1: Heterogeneous Graph Neural Network Warm-Start ---
-        try:
+        # --- ML4CO §3.1: Heterogeneous Graph Neural Network Warm-Start (lazy opt-in only) ---
+        # Avoid instantiating disabled GNN warm-starter on every generation call (UE-14).
+        _gnn_enabled = os.getenv("GNN_REMOTE_WARM_START_ENABLED", "false").strip().lower() == "true"
+        _gnn_ckpt = os.getenv("GNN_REMOTE_CHECKPOINT_PATH", "").strip()
+        if _gnn_enabled or _gnn_ckpt:
             try:
-                from backend.solver.neural_warm_start import HeterogeneousGNNWarmStarter
-            except ImportError:
-                from solver.neural_warm_start import HeterogeneousGNNWarmStarter
-            gnn = HeterogeneousGNNWarmStarter()
-            gnn_hints = gnn.generate_warm_start_hints(sections, section_subjects, rooms, time_slots)
-            if gnn_hints:
-                cls.last_hint_source = (
-                    "gnn_verified_checkpoint"
-                    if getattr(gnn, "_inference_enabled", False)
-                    else "deterministic_rule_based"
-                )
-                logger.info(
-                    "LayaCPSATIntegrator: Heterogeneous GNN (%s) produced %d warm-start hints.",
-                    cls.last_hint_source, len(gnn_hints),
-                )
-                return gnn_hints
-        except Exception as exc:
-            logger.debug("LayaCPSATIntegrator: GNN hints fallback to heuristic rotation (%s)", exc)
+                try:
+                    from backend.solver.neural_warm_start import HeterogeneousGNNWarmStarter
+                except ImportError:
+                    from solver.neural_warm_start import HeterogeneousGNNWarmStarter
+                gnn = HeterogeneousGNNWarmStarter()
+                gnn_hints = gnn.generate_warm_start_hints(sections, section_subjects, rooms, time_slots)
+                if gnn_hints:
+                    source = (
+                        "gnn_verified_checkpoint"
+                        if getattr(gnn, "_inference_enabled", False)
+                        else "remote_deterministic_rule_based"
+                        if getattr(gnn, "_remote_hints_used", False)
+                        else "deterministic_rule_based"
+                    )
+                    return finish(gnn_hints, source)
+            except Exception as exc:
+                logger.debug("LayaCPSATIntegrator: GNN hints fallback to heuristic rotation (%s)", exc)
 
         # --- Build index maps ---
         rooms_by_code: Dict[str, Any] = {}
@@ -216,7 +250,7 @@ class LayaCPSATIntegrator:
                 if sub_type in ("P", "LAB", "PRACTICAL") or "(P)" in sub_code:
                     d, p = lab_rotation[(lab_idx + sec_i * 2) % len(lab_rotation)]
                     lab_idx += 1
-                    is_dl = any(k in sub_code for k in ("DL", "CV", "GENAI", "MLOP", "GPU"))
+                    is_dl = bool(ss.get("requires_gpu") or ss.get("gpu_required"))
                     target_rm = gpu_room_ids[(sec_i + lab_idx) % len(gpu_room_ids)] if is_dl and gpu_room_ids else (
                         comp_lab_room_ids[(sec_i + lab_idx) % len(comp_lab_room_ids)] if comp_lab_room_ids else default_lab_id
                     )
@@ -267,13 +301,7 @@ class LayaCPSATIntegrator:
                             "period": t_slot_key[1],
                         })
 
-        cls.last_hint_source = "heuristic_rotation" if hints else "none"
-        elapsed_ms = round((time.time() - start_t) * 1000, 1)
-        logger.info(
-            "LayaCPSATIntegrator: Generated %d CP-SAT warm-start hints (%s) in %sms.",
-            len(hints), cls.last_hint_source, elapsed_ms,
-        )
-        return hints
+        return finish(hints, "heuristic_rotation" if hints else "none")
 
     # -----------------------------------------------------------------
     # 2. Root-Cause Bottleneck Conflict Selector (Neuro_Symbolic §3)
@@ -315,7 +343,7 @@ class LayaCPSATIntegrator:
 
         if laya_router:
             try:
-                # Dynamic candidate capacity: 64 for extended routers (e.g. Von 1.3 with 8,192 context), 16 for legacy Laya
+                # Dynamic candidate capacity: 64 for extended-context routers (>1024 tokens), 16 for standard Laya
                 is_extended = getattr(laya_router, "context_window", 1024) > 1024
                 inner = getattr(laya_router, "_router", None)
                 if inner and getattr(inner, "context_window", 1024) > 1024:

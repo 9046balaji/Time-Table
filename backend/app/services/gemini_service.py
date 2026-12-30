@@ -27,7 +27,7 @@ class GeminiSystem2Service:
     """
     Tier 3: Deep System 2 LLM Cognitive Engine.
     Handles ambiguous multi-step disruption commands, complex constraint triage,
-    and multi-agent arbitration when fast System 1 (Laya/Von) confidence is below threshold.
+    and multi-agent arbitration when fast System 1 (Laya) confidence is below threshold.
     """
 
     def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None):
@@ -52,27 +52,39 @@ class GeminiSystem2Service:
         Sends an asynchronous generation request to Google Gemini API with automatic model cascade.
         Guarded by TokenSpendGovernor cost circuit breaker.
         """
-        # --- Token Spend Governor Pre-Flight Check ---
+        # --- Resolve tenant-scoped budget bucket (never lump all tenants together implicitly) ---
+        sid = session_id
+        if not sid:
+            try:
+                from app.core.tenant_context import current_institution_id
+                tid = current_institution_id()
+                sid = f"tenant:{tid}" if isinstance(tid, int) and tid > 0 else "global_session"
+            except Exception:
+                sid = "global_session"
+
+        est_tokens = max(100, len(prompt) // 3 + 128)
+        gov = None
+        # --- Token Spend Governor Pre-Flight Check with atomic reservation (fail closed) ---
         try:
-            from app.services.token_governor import token_governor
-            sid = session_id or "global_session"
-            can_exec, trip_msg = token_governor.check_can_execute(
-                sid, estimated_tokens=max(100, len(prompt.split()) * 2)
-            )
+            from app.services.token_governor import token_governor as gov
+            can_exec, trip_msg = gov.check_can_execute(sid, estimated_tokens=est_tokens, reserve=True)
             if not can_exec:
-                logger.warning(f"[GeminiService] Blocked by TokenSpendGovernor: {trip_msg}")
+                logger.warning("[GeminiService] Blocked by TokenSpendGovernor (%s): %s", sid, trip_msg)
                 return {
                     "error": trip_msg,
                     "status": "CIRCUIT_BREAKER_TRIPPED",
-                    "fallback": "FALLBACK_TO_LAYA_SYSTEM1"
+                    "fallback": "FALLBACK_TO_LAYA_SYSTEM1",
                 }
-        except Exception:
-            pass
+        except Exception as gov_exc:
+            logger.error("[GeminiService] TokenSpendGovernor error; failing closed (%s)", gov_exc)
+            return {
+                "error": f"TokenSpendGovernor unavailable: {type(gov_exc).__name__}",
+                "status": "CIRCUIT_BREAKER_UNAVAILABLE",
+                "fallback": "FALLBACK_TO_LAYA_SYSTEM1",
+            }
 
-        # Apply the spend limit before availability handling: an unavailable
-        # provider must not bypass the circuit breaker contract or hide that
-        # the request was rejected for exceeding its budget.
         if not self.is_available:
+            gov.release_failed_attempt(sid, reserved_tokens=est_tokens, reason="API key not configured")
             return {"error": "Gemini API key is not configured"}
 
         models = [self.primary_model] + [m for m in MODEL_CASCADE if m != self.primary_model]
@@ -97,13 +109,26 @@ class GeminiSystem2Service:
         }
 
         last_error = ""
+        first_attempt = True
         for model in models:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={self.api_key}"
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            headers = {"x-goog-api-key": self.api_key}
             for attempt in range(2):
+                if not first_attempt:
+                    # Every retry/cascade HTTP attempt must re-check & reserve call budget!
+                    can_retry, retry_msg = gov.check_can_execute(sid, estimated_tokens=est_tokens, reserve=True)
+                    if not can_retry:
+                        last_error = retry_msg or "Retry blocked by TokenSpendGovernor"
+                        return {
+                            "error": last_error,
+                            "status": "CIRCUIT_BREAKER_TRIPPED",
+                            "fallback": "FALLBACK_TO_LAYA_SYSTEM1",
+                        }
+                first_attempt = False
                 t0 = time.perf_counter()
                 try:
                     async with httpx.AsyncClient(timeout=timeout) as client:
-                        response = await client.post(url, json=payload)
+                        response = await client.post(url, json=payload, headers=headers)
                         latency_ms = (time.perf_counter() - t0) * 1000
 
                         if response.status_code == 200:
@@ -116,7 +141,6 @@ class GeminiSystem2Service:
                                     usage = data.get("usageMetadata", {})
                                     total_tokens = usage.get("totalTokenCount", len(text_output.split()))
 
-                                    # Record live telemetry & settle token governor
                                     try:
                                         from app.services.telemetry_service import agent_runtime_counters
                                         agent_runtime_counters.record_gemini_call(tokens=total_tokens, latency_ms=latency_ms)
@@ -124,47 +148,53 @@ class GeminiSystem2Service:
                                         pass
 
                                     try:
-                                        from app.services.token_governor import token_governor
                                         p_tok = usage.get("promptTokenCount", len(prompt.split()))
                                         c_tok = usage.get("candidatesTokenCount", len(text_output.split()))
-                                        token_governor.record_usage(
-                                            session_id or "global_session",
+                                        gov.record_usage(
+                                            sid,
                                             prompt_tokens=p_tok,
                                             completion_tokens=c_tok,
-                                            model_name=model
+                                            model_name=model,
+                                            reserved_tokens=est_tokens,
+                                            count_call=False,  # Already counted atomically at reserve time.
                                         )
-                                    except Exception:
-                                        pass
+                                    except Exception as settle_exc:
+                                        logger.error("[GeminiService] Failed to settle token usage for %s: %s", sid, settle_exc)
 
                                     return {
                                         "text": text_output,
                                         "model": model,
                                         "latency_ms": round(latency_ms, 2),
                                         "tokens": total_tokens,
-                                        "status": "SUCCESS"
+                                        "status": "SUCCESS",
                                     }
+                            gov.release_failed_attempt(sid, reserved_tokens=est_tokens, reason="Malformed 200 payload")
                         elif response.status_code in (429, 500, 502, 503, 504):
                             err_text = response.text[:200]
                             last_error = f"{model} returned {response.status_code}: {err_text}"
-                            logger.warning(f"[GeminiService] {last_error} (attempt {attempt + 1})")
+                            gov.release_failed_attempt(sid, reserved_tokens=est_tokens, reason=last_error)
+                            logger.warning("[GeminiService] %s (attempt %d)", last_error, attempt + 1)
                             await asyncio.sleep(0.5)
                         else:
                             err_text = response.text[:200]
                             last_error = f"{model} returned {response.status_code}: {err_text}"
-                            logger.warning(f"[GeminiService] {last_error}")
+                            gov.release_failed_attempt(sid, reserved_tokens=est_tokens, reason=last_error)
+                            logger.warning("[GeminiService] %s", last_error)
                             break
                 except (httpx.NetworkError, httpx.TimeoutException, OSError) as ex:
                     last_error = f"{model} network error: {str(ex)}"
-                    logger.warning(f"[GeminiService] {last_error} (attempt {attempt + 1})")
+                    gov.release_failed_attempt(sid, reserved_tokens=est_tokens, reason=last_error)
+                    logger.warning("[GeminiService] %s (attempt %d)", last_error, attempt + 1)
                     await asyncio.sleep(0.5)
                 except Exception as ex:
                     last_error = f"{model} exception: {str(ex)}"
-                    logger.warning(f"[GeminiService] {last_error}")
+                    gov.release_failed_attempt(sid, reserved_tokens=est_tokens, reason=last_error)
+                    logger.warning("[GeminiService] %s", last_error)
                     break
 
         return {
             "error": last_error or "All models in cascade failed",
-            "status": "FAILED"
+            "status": "FAILED",
         }
 
     async def reason_disruption(
@@ -177,7 +207,7 @@ class GeminiSystem2Service:
         Extracts entities, affected constraints (HC-01 to HC-15), and recommended repair strategy.
         """
         sys_prompt = (
-            "You are the VFSTR ACSE Timetable Deep Cognitive Arbiter (System 2).\n"
+            "You are the Timetable Deep Cognitive Arbiter (System 2).\n"
             "Analyze administrative schedule disruption commands and return a valid JSON object with:\n"
             "- 'root_cause': string\n"
             "- 'action_type': one of ['RELOCATE_ROOM', 'DISPATCH_SUBSTITUTE', 'SWAP_SLOTS', 'REPAIR_SCHEDULE']\n"
@@ -208,36 +238,39 @@ class GeminiSystem2Service:
             except Exception as e:
                 logger.warning(f"Failed to parse Gemini JSON output: {e}")
 
-        # Fallback heuristic if API failed or network is offline
+        # Fallback heuristic if API failed or network is offline (no hardcoded room names).
         cmd_lower = command_or_event.lower()
-        if any(w in cmd_lower for w in ["room", "nb-", "aftf", "lab", "double"]):
+        if any(w in cmd_lower for w in ["room", "lab", "venue", "double"]):
             return {
+                "status": "DEGRADED_UNAVAILABLE",
                 "root_cause": "Room collision / double booking detected",
                 "action_type": "RELOCATE_ROOM",
-                "target_entity": "NB-604" if "nb-604" in cmd_lower else "VENUE",
+                "target_entity": "VENUE",
                 "constraint_codes": ["HC-01"],
-                "reasoning": "Cognitive triage identified room exclusivity collision (HC-01).",
-                "confidence": 0.88,
-                "recommended_parameters": {}
+                "reasoning": "Deterministic fallback triage identified room exclusivity collision (HC-01); LLM unavailable.",
+                "confidence": 0.50,
+                "recommended_parameters": {},
             }
         elif any(w in cmd_lower for w in ["leave", "sick", "substitute", "faculty"]):
             return {
+                "status": "DEGRADED_UNAVAILABLE",
                 "root_cause": "Faculty unavailability / emergency leave",
                 "action_type": "DISPATCH_SUBSTITUTE",
                 "target_entity": "FACULTY",
                 "constraint_codes": ["HC-02"],
-                "reasoning": "Cognitive triage identified faculty exclusivity and coverage requirement (HC-02).",
-                "confidence": 0.85,
-                "recommended_parameters": {}
+                "reasoning": "Deterministic fallback triage identified faculty exclusivity and coverage requirement (HC-02); LLM unavailable.",
+                "confidence": 0.50,
+                "recommended_parameters": {},
             }
         return {
+            "status": "DEGRADED_UNAVAILABLE",
             "root_cause": "Unspecified schedule conflict",
             "action_type": "REPAIR_SCHEDULE",
             "target_entity": "GENERAL",
             "constraint_codes": ["HC-01"],
-            "reasoning": "Fallback rule-based triage applied.",
-            "confidence": 0.70,
-            "recommended_parameters": {}
+            "reasoning": "Deterministic fallback triage applied; LLM unavailable.",
+            "confidence": 0.40,
+            "recommended_parameters": {},
         }
 
     async def audit_schedule_clashes(

@@ -402,13 +402,43 @@ async def get_checkpoint(
 
 
 async def _validate_approval_candidate(db: AsyncSession, snapshot: AgentWorkflowCandidateSnapshot) -> None:
+    from time import monotonic
+    from app.services.repair_inputs import load_repair_inputs
+    from app.services.tool_registry import ToolRegistry
+    from backend.solver.lns_repair_solver import LearnedLNSRepairSolver
     candidate = snapshot.candidate_entries
-    report = ConflictChecker().detect(candidate)
+    version = snapshot.base_timetable_version_id
+    source = await ToolRegistry.get_current_timetable(db, version_id=version)
+    try:
+        inputs = await load_repair_inputs(db, version, source["entries"], await ToolRegistry.get_rooms(db),
+                                          deadline=monotonic() + 30)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail="Version calendar or repair evidence is stale.") from exc
+    if inputs is None or not inputs.time_slots:
+        raise HTTPException(status_code=409, detail="Missing version calendar or approved repair context.")
+    ctx = dict(inputs.acceptance_context, time_slots=inputs.time_slots)
+    policy = ctx.get("approved_policy_snapshot")
+    if (not policy or not policy.get("YEAR4_SL") or not policy.get("MINORS")
+            or not ctx.get("section_years_by_id") or not ctx.get("faculty_daily_caps")):
+        raise HTTPException(status_code=409, detail="Incomplete policy or faculty context for approval.")
+    if inputs.check(source["entries"], candidate)["status"] != "VALIDATED":
+        raise HTTPException(status_code=409, detail="Candidate failed version-bound repair validation.")
+    # Only audit copies receive canonical DB identities. Keep signed snapshot bytes unchanged.
+    audit = LearnedLNSRepairSolver._expanded_for_audit(inputs.occupied_rows(candidate), context=ctx)
+    if not audit:
+        raise HTTPException(status_code=409, detail="Candidate cannot be expanded for approval.")
+    for row in audit:
+        code = ctx["subject_codes"].get(row.get("subject_id"))
+        if not code:
+            raise HTTPException(status_code=409, detail="Unknown curriculum subject for approval.")
+        row.update(subject=code, subject_code=code, subjectCode=code, type=row["entry_type"])
+    report = ConflictChecker(time_slots=inputs.time_slots, allow_dynamic_calendar=True).detect(
+        audit, context=ctx, check_extended_rules=True)
     if report.total_hard_violations != 0 or report.candidate_coordinate_unevaluated_items:
         raise HTTPException(status_code=409, detail="Candidate failed independent hard-rule/coordinate validation.")
     from app.api.v1.agent import _evaluate_multi_agent_entries, _validate_builder_candidate_coverage
     await _validate_builder_candidate_coverage(db, snapshot.base_timetable_version_id, candidate)
-    result = _evaluate_multi_agent_entries(candidate)
+    result = _evaluate_multi_agent_entries(audit, context=ctx)
     if not result.get("unanimous"):
         raise HTTPException(status_code=409, detail="All seven agents and the validator must approve this exact candidate.")
 
@@ -630,7 +660,19 @@ async def resume_checkpoint(
     state = WorkflowState.model_validate(checkpoint.state_json)
     # Run outside the event loop; the workflow is already positioned at the
     # approval gate, so the resumed graph only consumes the decision and validates.
-    state = await asyncio.to_thread(TimetableAgentWorkflowGraph().run, state)
+    from app.services.repair_inputs import load_repair_inputs
+    from app.services.tool_registry import ToolRegistry
+    from time import monotonic
+    source = await ToolRegistry.get_current_timetable(db, version_id=snapshot.base_timetable_version_id)
+    state.current_schedule = source["entries"]
+    try:
+        inputs = await load_repair_inputs(db, snapshot.base_timetable_version_id, state.current_schedule,
+                                          await ToolRegistry.get_rooms(db), deadline=monotonic() + 30.0)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail="Version calendar or repair evidence is stale.") from exc
+    if inputs is None:
+        raise HTTPException(status_code=409, detail="Repair evidence unavailable for this version")
+    state = await asyncio.to_thread(TimetableAgentWorkflowGraph(repair_inputs=inputs).run, state)
     status = "validation_failed"
     mutation_result: Optional[Dict[str, Any]] = None
     if state.completion_status == "VALIDATED_NOT_PERSISTED":
