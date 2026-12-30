@@ -8,6 +8,7 @@ from app.models.timetable import TimetableVersion, TimetableEntry
 from app.models.timetable_entry_faculty import TimetableEntryFaculty
 from app.models.section import Section
 from app.models.faculty import Faculty
+from app.models.time_slot import TimeSlot
 from app.core.redis_cache import RedisCacheManager
 from app.core.datetime_utils import format_indian_12h
 
@@ -125,7 +126,7 @@ class TimetableService:
     @staticmethod
     async def get_version_timetable(
         db: Optional[AsyncSession],
-        version_id: int = 5,
+        version_id: Optional[int] = None,
         section_name: Optional[str] = None,
         bypass_cache: bool = False
     ) -> Dict[str, Any]:
@@ -158,7 +159,7 @@ class TimetableService:
                 return False
             if tenant_id is None:
                 return payload.get("session_contract_snapshot") is None and payload.get("roomless_class_placement_snapshot") is None
-            if payload.get("institution_id") != tenant_id:
+            if payload.get("institution_id") != tenant_id or "academic_year_id" not in payload:
                 return False
             if payload.get("session_contract_snapshot") is not None:
                 return payload.get("session_contract_status") == "VERIFIED" and payload.get("canonical_sessions") is not None
@@ -267,9 +268,13 @@ class TimetableService:
                     faculty_names_by_id = {f.id: f.name for f in fac_res.scalars().all()}
 
                 for e in entries:
-                    sec_name = e.section.name if e.section else "II AIML-A"
-                    day_val = e.time_slot.day if e.time_slot else "MON"
-                    period_val = e.time_slot.period if e.time_slot else 1
+                    if not e.section or not e.section.name:
+                        raise ValueError(f"Timetable entry {e.id} is missing its linked section record.")
+                    if not e.time_slot or not e.time_slot.day or e.time_slot.period is None:
+                        raise ValueError(f"Timetable entry {e.id} is missing its linked time_slot record.")
+                    sec_name = e.section.name
+                    day_val = e.time_slot.day
+                    period_val = e.time_slot.period
                     room_val = e.room.code if e.room else (e.raw_room_text or "")
                     
                     fac_names = [fa.faculty.name for fa in e.faculty_assignments if fa.faculty]
@@ -287,23 +292,33 @@ class TimetableService:
                     elif (e.entry_type == "P" or getattr(e.subject, "is_lab", False)) and raw_txt:
                         subj_code = raw_txt if raw_txt.endswith("(P)") else f"{raw_txt}(P)"
                     else:
-                        subj_code = e.subject.code if e.subject else (raw_txt or "DS")
+                        if not e.subject and not raw_txt:
+                            raise ValueError(f"Timetable entry {e.id} is missing both subject relation and raw_subject_text.")
+                        subj_code = e.subject.code if e.subject else raw_txt
                     subj_name = (getattr(e.subject, "full_name", None) or getattr(e.subject, "name", None)) if e.subject else subj_code
+                    canonical_subj_code = (getattr(e.subject, "code", None) or subj_code) if e.subject else subj_code
+                    start_time_val = e.time_slot.start_time.strftime("%H:%M:%S") if getattr(e.time_slot, "start_time", None) else ""
+                    end_time_val = e.time_slot.end_time.strftime("%H:%M:%S") if getattr(e.time_slot, "end_time", None) else ""
                     primary_fac = fac_names[0] if fac_names else ""
 
                     result.append({
                         "id": e.id,
                         "institution_id": e.institution_id,
                         "section_id": e.section_id,
+                        "slot_shift_code": e.time_slot.shift_code,
+                        "slot_academic_year_id": e.time_slot.academic_year_id,
                         "subject_id": e.subject_id,
                         "room_id": e.room_id,
                         "time_slot_id": e.time_slot_id,
                         "section": sec_name,
                         "day": day_val,
                         "period": period_val,
+                        "start_time": start_time_val,
+                        "end_time": end_time_val,
                         "subject": subj_name or subj_code,
                         "subjectCode": subj_code,
-                        "subject_code": subj_code,
+                        "subject_code": canonical_subj_code,
+                        "canonical_subject_code": canonical_subj_code,
                         "subjectName": subj_name or subj_code,
                         "subject_name": subj_name or subj_code,
                         "room": room_val,
@@ -321,6 +336,8 @@ class TimetableService:
                         "is_global_sync": bool(e.is_global_sync),
                         "created_at_ist": c_ist
                     })
+            except ValueError:
+                raise
             except Exception as ex:
                 logger.exception("get_version_timetable DB read failed for version %s: %s", target_vid, ex)
 
@@ -333,8 +350,23 @@ class TimetableService:
             seed = get_seed_data()
             result = list(seed.get("entries", []))
 
+        from app.core.datetime_utils import format_institution_12h
+        inst_timezone = "UTC"
+        if db is not None and tenant_id is not None:
+            try:
+                from app.models.institution import Institution
+                tz_res = await db.execute(
+                    select(Institution.timezone).where(Institution.id == tenant_id)
+                )
+                tz_val = tz_res.scalar_one_or_none()
+                if tz_val and str(tz_val).strip():
+                    inst_timezone = str(tz_val).strip()
+            except Exception:
+                inst_timezone = "UTC"
         created_at_ist = format_indian_12h(getattr(v_obj, "created_at", None)) if v_obj else None
         updated_at_ist = format_indian_12h(getattr(v_obj, "updated_at", None)) if v_obj else None
+        created_at_local = format_institution_12h(getattr(v_obj, "created_at", None), inst_timezone, include_tz=True) if v_obj else None
+        updated_at_local = format_institution_12h(getattr(v_obj, "updated_at", None), inst_timezone, include_tz=True) if v_obj else None
         version_label = getattr(v_obj, "version_label", f"V{target_vid}")
         session_snapshot = getattr(v_obj, "session_contract_snapshot", None) if v_obj else None
         canonical_sessions = None
@@ -369,8 +401,12 @@ class TimetableService:
                 "institution_id": tenant_id,
                 "version_id": target_vid,
                 "version_label": version_label,
+                "academic_year_id": getattr(v_obj, "academic_year_id", None),
+                "institution_timezone": inst_timezone,
                 "created_at_ist": created_at_ist,
                 "updated_at_ist": updated_at_ist,
+                "created_at_local": created_at_local,
+                "updated_at_local": updated_at_local,
                 "section_timestamps": section_timestamps,
                 "hard_violations": hard_violations,
                 "count": len(result),
@@ -433,8 +469,12 @@ class TimetableService:
             "institution_id": tenant_id,
             "version_id": target_vid,
             "version_label": version_label,
+            "academic_year_id": getattr(v_obj, "academic_year_id", None),
+            "institution_timezone": inst_timezone,
             "created_at_ist": created_at_ist,
             "updated_at_ist": updated_at_ist,
+            "created_at_local": created_at_local,
+            "updated_at_local": updated_at_local,
             "section_timestamps": section_timestamps,
             "hard_violations": hard_violations,
             "count": len(sliced_result),
@@ -455,7 +495,7 @@ class TimetableService:
         db: Optional[AsyncSession],
         faculty_id: Optional[int] = None,
         faculty_name: Optional[str] = None,
-        version_id: Optional[int] = 5
+        version_id: Optional[int] = None
     ) -> Dict[str, Any]:
         """Fetch weekly teaching schedule specifically for a single faculty member."""
         from app.core.tenant_context import current_institution_id
@@ -478,9 +518,9 @@ class TimetableService:
         def empty_result() -> Dict[str, Any]:
             return {
                 "faculty_id": faculty_id,
-                "faculty_name": faculty_name or "Faculty Member",
-                "designation": "Assistant Professor",
-                "max_hours_per_week": 16,
+                "faculty_name": faculty_name or None,
+                "designation": None,
+                "max_hours_per_week": None,
                 "assigned_hours": 0,
                 "count": 0,
                 "entries": [],
@@ -581,11 +621,11 @@ class TimetableService:
                     result.append(e)
 
             if result:
-                max_hours = fac_obj.max_hours_per_week if fac_obj else 16
+                max_hours = fac_obj.max_hours_per_week if fac_obj else None
                 return {
                     "faculty_id": faculty_id,
-                    "faculty_name": target_name or (fac_obj.name if fac_obj else "Faculty Member"),
-                    "designation": fac_obj.designation if fac_obj else "Assistant Professor",
+                    "faculty_name": target_name or (fac_obj.name if fac_obj else None),
+                    "designation": fac_obj.designation if fac_obj else None,
                     "max_hours_per_week": max_hours,
                     "assigned_hours": TimetableService.count_occupied_periods(result, period_rows=True),
                     "count": len(result),
@@ -643,18 +683,25 @@ class TimetableService:
                     ))
 
                     if match_id or match_assign or match_name:
-                        subj_code = e.subject.code if e.subject else (e.raw_subject_text or "DS")
+                        if e.section is None:
+                            raise ValueError(f"Timetable entry {e.id} is missing its linked section record.")
+                        if e.time_slot is None:
+                            raise ValueError(f"Timetable entry {e.id} is missing its linked time_slot record.")
+                        raw_subj_txt = (e.raw_subject_text or "").strip()
+                        if not e.subject and not raw_subj_txt:
+                            raise ValueError(f"Timetable entry {e.id} is missing both subject relation and raw_subject_text.")
+                        subj_code = e.subject.code if e.subject else raw_subj_txt
                         subj_name = (getattr(e.subject, "full_name", None) or getattr(e.subject, "name", None)) if e.subject else subj_code
                         room_val = e.room.code if e.room else (e.raw_room_text or "")
                         primary_fac = fac_names[0] if fac_names else (target_name or "")
-                        sec_name = e.section.name if e.section else ""
+                        sec_name = e.section.name
                         c_ist = format_indian_12h(getattr(e, "created_at", None))
 
                         result.append({
                             "id": e.id,
                             "section": sec_name,
-                            "day": e.time_slot.day if e.time_slot else "MON",
-                            "period": e.time_slot.period if e.time_slot else 1,
+                            "day": e.time_slot.day,
+                            "period": e.time_slot.period,
                             "subject": subj_code,
                             "subjectCode": subj_code,
                             "subjectName": subj_name or subj_code,
@@ -668,6 +715,8 @@ class TimetableService:
                             "span_periods": e.span_periods or 1,
                             "created_at_ist": c_ist
                         })
+            except ValueError:
+                raise
             except Exception as ex:
                 logger.exception("get_faculty_timetable DB read failed for faculty %s: %s", faculty_id or target_name, ex)
 
@@ -691,13 +740,13 @@ class TimetableService:
                 if target_name and any(is_fac_match(target_name, str(f)) for f in fac_list):
                     result.append(e)
 
-        max_hours = fac_obj.max_hours_per_week if fac_obj else 16
+        max_hours = fac_obj.max_hours_per_week if fac_obj else None
         assigned_hours = TimetableService.count_occupied_periods(result, period_rows=not using_seed_rows)
 
         return {
             "faculty_id": faculty_id,
-            "faculty_name": target_name or "Faculty Member",
-            "designation": fac_obj.designation if fac_obj else "Assistant Professor",
+            "faculty_name": target_name or (fac_obj.name if fac_obj else None),
+            "designation": fac_obj.designation if fac_obj else None,
             "max_hours_per_week": max_hours,
             "assigned_hours": assigned_hours,
             "count": len(result),
@@ -706,11 +755,19 @@ class TimetableService:
         }
 
     @staticmethod
-    async def get_room_timetable(db: Any = None, room_code: str = "601", version_id: int = 5) -> Dict[str, Any]:
+    async def get_room_timetable(
+        db: Any = None,
+        room_code: str = "",
+        version_id: Optional[int] = None,
+        academic_year_id: Optional[int] = None,
+        shift_code: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """Fetch weekly occupancy schedule for a specific venue/room code using indexed DB query."""
+        norm_code = str(room_code or "").strip().upper()
+        if not norm_code:
+            raise ValueError("room_code is required for room timetable lookup.")
         all_tt = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
         entries = all_tt.get("entries", [])
-        norm_code = room_code.strip().upper()
         accepted_codes = {norm_code}
         if db is not None:
             try:
@@ -754,12 +811,32 @@ class TimetableService:
             if is_room_match(norm_code, str(e.get("room", "") or e.get("roomCode", "")))
         ]
         occupied_periods = TimetableService.count_occupied_periods(matched, period_rows=db is not None)
+        total_weekly_slots: Optional[int] = None
+        if db is not None:
+            try:
+                from sqlalchemy import func as sa_func
+                from app.core.tenant_context import current_institution_id
+                from app.models.time_slot import TimeSlot
+                ts_stmt = select(sa_func.count(TimeSlot.id)).where(TimeSlot.is_blocked.is_(False))
+                tenant_id = db.info.get("institution_id") or current_institution_id()
+                if tenant_id is not None:
+                    ts_stmt = ts_stmt.where(TimeSlot.institution_id == tenant_id)
+                if academic_year_id is not None:
+                    ts_stmt = ts_stmt.where(TimeSlot.academic_year_id == academic_year_id)
+                if shift_code and str(shift_code).strip():
+                    ts_stmt = ts_stmt.where(TimeSlot.shift_code == str(shift_code).strip().upper())
+                counted = (await db.execute(ts_stmt)).scalar()
+                if counted is not None and int(counted) > 0:
+                    total_weekly_slots = int(counted)
+            except Exception as _ex:
+                logger.warning("Unable to compute dynamic room slot count for %s: %s", room_code, _ex)
+                total_weekly_slots = None
         return {
             "room_code": room_code,
             "occupied_slots": occupied_periods,
             "session_count": len(matched),
-            "total_weekly_slots": 48,
-            "utilization_pct": round((occupied_periods / 48.0) * 100, 1),
+            "total_weekly_slots": total_weekly_slots,
+            "utilization_pct": round((occupied_periods / float(total_weekly_slots)) * 100, 1) if total_weekly_slots else None,
             "entries": matched,
             "slots": matched
         }
@@ -812,6 +889,9 @@ class TimetableService:
         if new_room_id:
             entry.room_id = new_room_id
 
+        # Ensure the proposed move is visible to validation queries when autoflush=False.
+        await db.flush()
+
         # Validate with ConflictChecker inside transaction (bypass cache to avoid stale reads)
         all_tt = await TimetableService.get_version_timetable(
             db, version_id=entry.timetable_version_id, section_name="ALL", bypass_cache=True
@@ -841,23 +921,31 @@ class TimetableService:
             from app.services.notifications.targeted_notification_agent import (
                 TargetedTimetableNotificationAgent,
             )
-            TargetedTimetableNotificationAgent.spawn_background_task(
-                version_id=entry.timetable_version_id,
-                before_entries=[{
-                    "section": getattr(entry.section, "name", "Section") if entry.section else "Section",
-                    "day": "MON",
-                    "period": orig_slot,
-                    "room": str(orig_room or ""),
-                }],
-                after_entries=[{
-                    "section": getattr(entry.section, "name", "Section") if entry.section else "Section",
-                    "day": "MON",
-                    "period": new_time_slot_id,
-                    "room": str(new_room_id or orig_room or ""),
-                }],
-                trigger_source="manual_slot_update",
-                db=db,
-            )
+            slot_rows = (await db.execute(
+                select(TimeSlot).where(TimeSlot.id.in_([orig_slot, new_time_slot_id]))
+            )).scalars().all()
+            slot_by_id = {int(ts.id): ts for ts in slot_rows}
+            orig_ts = slot_by_id.get(int(orig_slot)) if orig_slot is not None else None
+            new_ts = slot_by_id.get(int(new_time_slot_id)) if new_time_slot_id is not None else None
+            sec_label = getattr(entry.section, "name", None) if entry.section else None
+            if sec_label and orig_ts is not None and new_ts is not None:
+                TargetedTimetableNotificationAgent.spawn_background_task(
+                    version_id=entry.timetable_version_id,
+                    before_entries=[{
+                        "section": sec_label,
+                        "day": orig_ts.day,
+                        "period": orig_ts.period,
+                        "room": str(orig_room or ""),
+                    }],
+                    after_entries=[{
+                        "section": sec_label,
+                        "day": new_ts.day,
+                        "period": new_ts.period,
+                        "room": str(new_room_id or orig_room or ""),
+                    }],
+                    trigger_source="manual_slot_update",
+                    db=db,
+                )
         except Exception as _ex:
             logger.warning("Targeted notification spawn skipped: %s", _ex)
 

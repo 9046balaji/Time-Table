@@ -53,10 +53,10 @@ class FastBulkIngester:
                 raise ValueError("Bulk publish version has no valid shift calendars")
             selected_shifts = sorted(str(code).strip().upper() for code in shift_calendars)
         else:
-            selected_shifts = [
-                str(snapshot.get("shift_code") or "REGULAR").strip().upper()
-                if isinstance(snapshot, dict) else "REGULAR"
-            ]
+            raw_shift = str(snapshot.get("shift_code") or "").strip().upper() if isinstance(snapshot, dict) else ""
+            if not raw_shift:
+                raise ValueError("Bulk publish version has no explicit shift_code in period_config_snapshot")
+            selected_shifts = [raw_shift]
 
         allowed_slot_map: Dict[Tuple[str, str, int], int] = {}
         for shift in selected_shifts:
@@ -101,8 +101,9 @@ class FastBulkIngester:
                 SectionProfile.section_id.in_(section_ids),
             ))).scalars().all()
             section_shift_by_id = {
-                int(row.section_id): str(row.shift_code or "REGULAR").strip().upper()
+                int(row.section_id): str(row.shift_code or "").strip().upper()
                 for row in profile_rows
+                if str(row.shift_code or "").strip()
             }
 
         normalized_section_map = {

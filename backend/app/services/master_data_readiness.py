@@ -2,6 +2,7 @@
 import hashlib
 import json
 from collections import defaultdict
+from typing import Any
 from sqlalchemy import and_, select
 from app.core.tenant_context import current_institution_id
 from app.models.academic_policy import AcademicPolicyEvent, AcademicPolicyVersion
@@ -50,7 +51,7 @@ def _weekly_quota_scope_applies(scope, section) -> bool:
     return True
 
 
-async def _readiness_policy_heads(db, institution_id, academic_year_ids):
+async def _readiness_policy_heads(db, institution_id, academic_year_ids) -> list[dict[str, Any]]:
     """Load integrity-checked quota and Library policy heads for readiness.
 
     Seed-placeholder values may be displayed as configured comparisons, but
@@ -94,7 +95,7 @@ async def _readiness_policy_heads(db, institution_id, academic_year_ids):
             latest_by_scope[key] = version
 
     verifier = AcademicPolicyService(db, {"institution_id": institution_id, "sub": "readiness"})
-    heads = []
+    heads: list[dict[str, Any]] = []
     for version in latest_by_scope.values():
         history = histories.get(version.id, [])
         try:
@@ -135,10 +136,12 @@ async def master_data_readiness(db):
             raise RuntimeError("Institution context is required for master-data readiness")
         return list((await db.execute(stmt)).scalars().all())
 
-    sections, subjects, faculty, rooms_list, mappings, cohorts, locks = [
+    sections, subjects, faculty, rooms_list, mappings, cohorts, _locks = [
         await rows(model)
         for model in (Section, Subject, Faculty, Room, SectionSubject, CombinedCohort, InstitutionalSlotLock)
     ]
+    from app.services.config_package_service import load_faculty_exempt_activity_codes
+    faculty_exempt_codes = await load_faculty_exempt_activity_codes(db, inst_id)
     readiness_policy_heads = await _readiness_policy_heads(
         db,
         inst_id,
@@ -146,6 +149,7 @@ async def master_data_readiness(db):
     )
     weekly_quota_heads = [head for head in readiness_policy_heads if head["version"].topic == "WEEKLY_QUOTAS"]
     library_policy_heads = [head for head in readiness_policy_heads if head["version"].topic == "LIBRARY"]
+    year4_sl_policy_heads = [head for head in readiness_policy_heads if head["version"].topic == "YEAR4_SL"]
     people = {row.id for row in faculty}
     courses = {row.id for row in subjects}
     course_by_id = {row.id: row for row in subjects}
@@ -315,6 +319,18 @@ async def master_data_readiness(db):
             if verified_library_policy is not None else None
         )
         library_is_empty_by_policy = type(library_required_periods) is int and library_required_periods == 0
+        applicable_year4_sl = [
+            head for head in year4_sl_policy_heads
+            if head["version"].academic_year_id == getattr(section, "academic_year_id", None)
+            and _weekly_quota_scope_applies(head["scope"], section)
+        ]
+        year4_sl_head = applicable_year4_sl[0] if len(applicable_year4_sl) == 1 else None
+        year4_sl_params = getattr(year4_sl_head["version"], "parameters", None) if year4_sl_head is not None else None
+        year4_sl_explicit_applicable = (
+            year4_sl_params.get("applicable")
+            if isinstance(year4_sl_params, dict) and "applicable" in year4_sl_params
+            else None
+        )
         for row in curriculum:
             invalid_components = invalid_assignment_demand_components(row)
             row_demand = sum(
@@ -335,14 +351,17 @@ async def master_data_readiness(db):
             if section.year_level == 4 and course is not None and ConstraintRules.is_sl_subject(
                 course.code, course.slot_type, course.full_name
             ):
-                # Match DemandLedger's replacement normalization: source SL
-                # demand is replaced by the fixed 12 individual P1/P2 cells.
                 year4_slel_source_demand += row_demand
-                continue
+                if year4_sl_explicit_applicable is True or (year4_sl_explicit_applicable is None):
+                    continue
             course_demand += row_demand
-        year4_sl_periods = 12 if section.year_level == 4 else 0
-        # DemandLedger already injects this same Year-4 invariant into solver
-        # demand: two SL periods in P1-P2 on each of six teaching days.
+        if section.year_level == 4 and year4_sl_explicit_applicable is True:
+            slots_cfg = year4_sl_params.get("allowed_slots") if isinstance(year4_sl_params, dict) else None
+            year4_sl_periods = len(slots_cfg) if isinstance(slots_cfg, list) and slots_cfg else 12
+        elif section.year_level == 4 and year4_sl_explicit_applicable is None and year4_slel_source_demand > 0:
+            year4_sl_periods = 12
+        else:
+            year4_sl_periods = 0
         total_demand = course_demand + year4_sl_periods
         quota_candidates = []
         for head in weekly_quota_heads:
@@ -392,7 +411,7 @@ async def master_data_readiness(db):
         else:
             head = quota_candidates[0]
             raw_quota = head["values"][str(section.id)]
-            if type(raw_quota) is not int or not 0 <= raw_quota <= 48:
+            if type(raw_quota) is not int or raw_quota < 0:
                 issue(
                     "INVALID_WEEKLY_QUOTA",
                     f"{section.name} has an invalid persisted weekly quota value.",
@@ -446,6 +465,18 @@ async def master_data_readiness(db):
                     reference_ids={"section_subjects": sorted(row.id for row in curriculum if getattr(row, "id", None) is not None)},
                     proposed_action="Review the section demand against its stored weekly quota and verify policy provenance.",
                 )
+        applicable_year4_sl = [
+            head for head in year4_sl_policy_heads
+            if head["version"].academic_year_id == getattr(section, "academic_year_id", None)
+            and _weekly_quota_scope_applies(head["scope"], section)
+        ]
+        year4_sl_head = applicable_year4_sl[0] if len(applicable_year4_sl) == 1 else None
+        year4_sl_params = getattr(year4_sl_head["version"], "parameters", None) if year4_sl_head is not None else None
+        year4_sl_explicit_applicable = (
+            year4_sl_params.get("applicable")
+            if isinstance(year4_sl_params, dict) and "applicable" in year4_sl_params
+            else None
+        )
         for row in curriculum:
             override = getattr(row, "lab_consecutive_override", None)
             if override is not None and (type(override) is not int or override < 1 or override > 2):
@@ -462,8 +493,12 @@ async def master_data_readiness(db):
                 ("lab", row.lab_slots_needed, row.lab_lead_faculty_id),
             ):
                 course = course_by_id.get(row.subject_id)
-                self_directed = course is not None and ConstraintRules.is_self_directed_subject(course.slot_type, course.code)
-                if type(comp_demand) is int and comp_demand > 0 and faculty_id not in people and not self_directed:
+                slot_type_key = str(getattr(course, "slot_type", "") or "").strip().upper().replace(" ", "_") if course is not None else ""
+                faculty_exempt = course is not None and (
+                    ConstraintRules.is_self_directed_subject(course.slot_type, course.code)
+                    or slot_type_key in faculty_exempt_codes
+                )
+                if type(comp_demand) is int and comp_demand > 0 and faculty_id not in people and not faculty_exempt:
                     issue("MISSING_INSTRUCTOR", f"{section.name}, course #{row.subject_id}: {label} demand has no valid lead instructor.", "assignments", getattr(row, "id", None), "error", current_values={"component": label, "demand": comp_demand, "faculty_id": faculty_id}, target_section_id=section.id, target_course_id=row.subject_id, target_field=f"{label}_faculty_id", reference_ids={"section_subjects": [getattr(row, "id", None)]}, proposed_action="Assign an approved qualified instructor or record an approved exception.")
                 if type(comp_demand) is int and comp_demand > 0 and faculty_id in people:
                     assignments_by_faculty.setdefault(faculty_id, 0)
@@ -526,17 +561,11 @@ async def master_data_readiness(db):
         if room is None or not room.is_available or room.capacity < required_capacity:
             issue("COHORT_VENUE", f"{cohort.code} needs an available venue for at least {required_capacity} students.", "institution", cohort.id, "error", current_values={"required_capacity": required_capacity, "room_capacity": getattr(room, "capacity", None)}, reference_ids={"cohorts": [cohort.id], "rooms": [room.id] if room else []}, proposed_action="Review cohort membership and designated venue.")
 
-    active = {(row.lock_type.upper(), row.day.upper(), row.period, row.target_year_level) for row in locks if row.is_active}
-    for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT"):
-        for period in (1, 2):
-            if not any((kind, day, period, 4) in active for kind in ("SELF_LEARNING", "SL_EL")):
-                issue("MISSING_PROTECTION", f"Year 4 {day} P{period} Self-Learning / Experiential Learning protection is missing.", "institution", severity="error", current_values={"lock_exists": False}, expected_values={"lock_type": "SELF_LEARNING or SL_EL", "day": day, "period": period, "target_year_level": 4}, required_lock={"lock_type": "SELF_LEARNING or SL_EL", "day": day, "period": period, "target_year_level": 4})
-    if ("COUNSELLING", "WED", 5, None) not in active:
-        issue("MISSING_PROTECTION", "Universal Wednesday P5 counselling protection is missing.", "institution", severity="error", current_values={"lock_exists": False}, expected_values={"lock_type": "COUNSELLING", "day": "WED", "period": 5, "target_year_level": None}, required_lock={"lock_type": "COUNSELLING", "day": "WED", "period": 5, "target_year_level": None})
-    for day in ("WED", "THU"):
-        for period in (7, 8):
-            if not any(kind == "MINORS_HONORS" and lock_day == day and lock_period == period for kind, lock_day, lock_period, _year in active):
-                issue("MISSING_PROTECTION", f"{day} P{period} Minors/Honors protection is missing.", "institution", severity="error", current_values={"lock_exists": False}, expected_values={"lock_type": "MINORS_HONORS", "day": day, "period": period}, required_lock={"lock_type": "MINORS_HONORS", "day": day, "period": period})
+    # Do not require VFSTR-specific locks (Year-4 P1/P2, Wednesday P5, or
+    # Wednesday/Thursday P7/P8) for every institution. Approved policy topics
+    # are the scheduling authority and are enforced by policy compilation and
+    # the independent conflict checker. This readiness report only reports
+    # persisted master-data defects; it must not invent a tenant's policy.
     return {
         "counts": {
             "sections": len(sections),

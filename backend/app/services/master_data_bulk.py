@@ -42,6 +42,23 @@ async def bulk_master_state(db, payload: BulkMasterStateRequest):
             setattr(row, field, by_id[row.id].value)
 
         if payload.entity_type == "rooms":
+            from app.models.self_service import SelfServiceSubmission
+            from app.models.audit_log import AuditLog
+            if type(inst_id) is int and inst_id > 0:
+                locked_subs = (await db.execute(
+                    select(SelfServiceSubmission).where(
+                        SelfServiceSubmission.institution_id == inst_id,
+                        SelfServiceSubmission.entity_type == "ROOM",
+                        SelfServiceSubmission.entity_id.in_([r.id for r in rows]),
+                        SelfServiceSubmission.status.in_(("LOCKED", "UNLOCK_REQUESTED")),
+                    )
+                )).scalars().all()
+                if locked_subs:
+                    locked_ids = [s.entity_id for s in locked_subs]
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Bulk update blocked: room(s) {locked_ids} are locked by self-service approval. Unlock before modifying.",
+                    )
             deactivated_ids = {row.id for row in rows if not row.is_available}
             deactivated_codes = {str(row.code or "").strip().upper() for row in rows if not row.is_available}
             if deactivated_ids:
@@ -60,7 +77,7 @@ async def bulk_master_state(db, payload: BulkMasterStateRequest):
                         raise HTTPException(status_code=409, detail=f"Cannot deactivate venue while designated for active combined cohort {cohort.code}.")
 
         if payload.entity_type == "sections":
-            service = ConfigureService(db)
+            service = ConfigureService(db, actor_user_id=str(db.info.get("master_data_actor") or "") or None)
             for row in rows:
                 if row.is_active:
                     await service._validated_section_anchor({}, row)

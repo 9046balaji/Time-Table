@@ -47,7 +47,7 @@ class ExecutiveTimetableSynthesizer:
             
             if r_code and r_code not in ("--", "VIRTUAL_LIBRARY", "VIRTUAL", "NONE", ""):
                 physical_rooms_used.add(r_code)
-            if "AFTF" in r_code:
+            if bool(s.get("gpu_capable")) or str(s.get("room_type") or "").strip().lower() == "gpu_lab" or "GPU" in r_code:
                 gpu_lab_hours += 1
                 
             if fac:

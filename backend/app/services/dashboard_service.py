@@ -10,7 +10,7 @@ import asyncio
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.faculty import Faculty
@@ -25,6 +25,30 @@ from backend.solver.demand_ledger import CurriculumDemandLedger
 
 
 class DashboardService:
+    @staticmethod
+    async def inventory(db: AsyncSession, institution_id: int) -> dict:
+        """Institution-wide records, independent of version and infrastructure telemetry."""
+        def count(model):
+            return select(func.count(model.id)).where(model.institution_id == institution_id).scalar_subquery()
+
+        students = select(func.coalesce(func.sum(Section.strength), 0)).where(
+            Section.institution_id == institution_id, Section.is_active.is_(True),
+        ).scalar_subquery()
+        totals = select(
+            count(Section).label("total_sections"), count(Faculty).label("total_faculty"),
+            count(Subject).label("total_subjects"), students.label("total_students"),
+        ).subquery()
+        rooms = select(Room.room_type, func.count(Room.id).label("quantity")).where(
+            Room.institution_id == institution_id,
+        ).group_by(Room.room_type).subquery()
+        stmt = select(totals, rooms).select_from(totals.outerjoin(rooms, true()))
+        rows = (await db.execute(stmt)).mappings().all()
+        by_type = {row["room_type"]: row["quantity"] for row in rows if row["room_type"] is not None}
+        return {
+            **{key: rows[0][key] for key in totals.c.keys()},
+            "rooms_by_type": by_type, "total_rooms": sum(by_type.values()),
+        }
+
     @staticmethod
     def _booked_room_periods(entry_rows, calendar_coordinates) -> int:
         """Count physical room coordinates, expanding only unprojected spans."""
@@ -127,6 +151,7 @@ class DashboardService:
         # only when its sibling coordinate is absent.
         calendar_metrics_status = "MEASURED"
         calendar_metrics_detail = None
+        booked_count: int | None = None
         if version is not None and not version.period_config_snapshot:
             # Legacy versions predate immutable calendar snapshots. Their entry
             # and curriculum evidence can still be summarized, but today's
@@ -141,20 +166,26 @@ class DashboardService:
             )
         elif version is not None:
             from app.services.version_calendar_scope import resolve_all_version_calendar_slots
-            calendar_slots = await resolve_all_version_calendar_slots(
-                db, institution_id=institution_id, version_id=int(version.id)
-            )
-            calendar_rows = [
-                (str(slot.shift_code or "REGULAR").strip().upper(), slot.day, slot.period)
-                for slot in calendar_slots if slot.period is not None
-            ]
+            try:
+                calendar_slots = await resolve_all_version_calendar_slots(
+                    db, institution_id=institution_id, version_id=int(version.id)
+                )
+            except ValueError:
+                # An immutable snapshot may outlive its persisted slot identities.
+                # Keep independent evidence visible and fail publication closed.
+                calendar_rows = []
+                calendar_metrics_status = "INCOMPATIBLE_SNAPSHOT"
+                calendar_metrics_detail = (
+                    "The saved calendar could not be matched to this version's persisted teaching slots. "
+                    "Review the academic period and shifts before generating a new version."
+                )
+            else:
+                calendar_rows = [
+                    (str(slot.shift_code).strip().upper(), slot.day, slot.period)
+                    for slot in calendar_slots if slot.period is not None
+                ]
         else:
-            calendar_rows = (await db.execute(select(TimeSlot.day, TimeSlot.period).where(
-                TimeSlot.institution_id == institution_id,
-                TimeSlot.academic_year_id.is_(None),
-                TimeSlot.shift_code == "REGULAR",
-                TimeSlot.period.is_not(None),
-            ))).all()
+            calendar_rows = []
             booked_count = None
             calendar_metrics_status = "NOT_MEASURED"
             calendar_metrics_detail = "No timetable version is selected."
@@ -191,6 +222,8 @@ class DashboardService:
                 blank_faculty_count=0,
             )
             publish_block_reasons = list(classification["publish_block_reasons"])
+            if calendar_metrics_status != "MEASURED":
+                publish_block_reasons.append(calendar_metrics_detail)
             if curriculum["status"] != "MEASURED":
                 publish_block_reasons.append("Exact curriculum demand could not be evaluated.")
             elif not curriculum["is_complete"]:

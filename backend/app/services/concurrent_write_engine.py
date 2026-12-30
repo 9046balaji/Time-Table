@@ -8,6 +8,7 @@ import time
 import logging
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 from app.models.timetable import TimetableEntry, TimetableVersion
 from app.models.timetable_entry_faculty import TimetableEntryFaculty
 from backend.solver.conflict_checker import ConflictChecker
@@ -137,6 +138,7 @@ class ConcurrentWriteEngine:
         # Step 3: Single atomic batch lock acquisition in sorted order
         lock_stmt = (
             select(TimetableEntry)
+            .options(selectinload(TimetableEntry.time_slot))
             .where(TimetableEntry.id.in_(target_ids))
             .where(TimetableEntry.timetable_version_id == version_id)
             .order_by(TimetableEntry.id.asc())
@@ -164,9 +166,17 @@ class ConcurrentWriteEngine:
                     f"Conflict on entry {row.id}: expected version {client_version} but found {getattr(row, 'version_token', 1)}."
                 )
 
-            # Apply slot updates
-            day = str(mut.get("day", row.time_slot.day if row.time_slot else "MON")).upper()[:3]
-            period = int(mut.get("period", row.time_slot.period if row.time_slot else 1))
+            # Apply slot updates without eager lazy-load or fabricated MON/1 defaults
+            raw_day = mut.get("day")
+            if raw_day is None and row.time_slot is not None:
+                raw_day = row.time_slot.day
+            raw_period = mut.get("period")
+            if raw_period is None and row.time_slot is not None:
+                raw_period = row.time_slot.period
+            if raw_day is None or raw_period is None:
+                raise ValueError(f"Entry {row.id} is missing required day/period coordinate.")
+            day = str(raw_day).upper()[:3]
+            period = int(raw_period)
             slot_id = maps["slots"].get((day, period))
             if slot_id:
                 row.time_slot_id = slot_id
@@ -206,7 +216,7 @@ class ConcurrentWriteEngine:
                         institution_id=getattr(row, "institution_id", None),
                         timetable_entry_id=row.id,
                         faculty_id=fid,
-                        role="LEAD" if f_idx == 0 else "CO_FACULTY",
+                        role_type="LEAD" if f_idx == 0 else "CO_INSTRUCTOR",
                     ))
 
             # Increment OCC version token

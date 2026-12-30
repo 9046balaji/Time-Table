@@ -334,15 +334,14 @@ class CollegeWorkbookImportService:
                 detail=f"Institution {short_name!r} already exists without this import fingerprint; refusing an unreviewed merge.",
             )
 
-        from app.models.campus import CalendarShift
         from app.models.timetable import TimetableEntry, TimetableVersion
 
         source_rows = _records(package)
         institution_payload = InstitutionCreateRequest(
             name=inst_name,
             short_name=short_name,
-            country="India",
-            timezone="Asia/Kolkata",
+            country=None,
+            timezone="UTC",
             academic_year_start_month=7,
             preset_key="CUSTOM",
             working_days=[day for day, _ in _WEEKDAYS],
@@ -1109,8 +1108,28 @@ class CollegeWorkbookImportService:
         return batch, institution_id
 
     @staticmethod
+    def _cse4_review_metadata(record: CollegeWorkbookImportRecord) -> Dict[str, Any]:
+        generated_values = record.generated_values
+        if generated_values is None:
+            generated_values = {}
+        if not isinstance(generated_values, dict):
+            raise HTTPException(status_code=409, detail="Stored approval review metadata is malformed.")
+        review = generated_values.get("cse4_approval_review")
+        if review is None:
+            return {}
+        if not isinstance(review, dict):
+            raise HTTPException(status_code=409, detail="Stored approval review metadata is malformed.")
+        approved_values = review.get("approved_values")
+        history = review.get("history")
+        if (approved_values is not None and not isinstance(approved_values, dict)) or (
+            history is not None and not isinstance(history, list)
+        ):
+            raise HTTPException(status_code=409, detail="Stored approval review metadata is malformed.")
+        return review
+
+    @staticmethod
     def _cse4_review_record(record: CollegeWorkbookImportRecord) -> Dict[str, Any]:
-        review = (record.generated_values or {}).get("cse4_approval_review") or {}
+        review = CollegeWorkbookImportService._cse4_review_metadata(record)
         return {
             "id": int(record.id),
             "batch_id": int(record.batch_id),
@@ -1300,18 +1319,29 @@ class CollegeWorkbookImportService:
                     raise HTTPException(status_code=422, detail="Calendar approval times must use valid HH:MM values.") from exc
                 if end_time <= start_time:
                     raise HTTPException(status_code=422, detail="Calendar approval end must be later than its start.")
-            source_occurrence = str((record.payload or {}).get("Occurrence") or "").strip().casefold()
-            if (
-                record.worksheet == "Room Assignments"
-                and source_occurrence == "sec14!h5"
-                and str(clean_values.get("approved_room", "")).strip().upper() == "N-506"
-            ):
-                raise HTTPException(status_code=409, detail="N-506 is recorded as overlapping this occurrence; resolve the collision before approval.")
+            payload_obj = record.payload if isinstance(record.payload, dict) else {}
+            recorded_conflicts = set()
+            for conflict_key in ("overlapping_rooms", "collision_rooms", "conflict_rooms", "conflicting_rooms", "overlap_evidence", "Overlap Evidence"):
+                raw_conflicts = payload_obj.get(conflict_key)
+                if isinstance(raw_conflicts, str):
+                    for part in raw_conflicts.replace(";", ",").split(","):
+                        room_tok = part.split(":", 1)[0].strip().upper()
+                        if room_tok:
+                            recorded_conflicts.add(room_tok)
+                elif isinstance(raw_conflicts, (list, tuple, set)):
+                    recorded_conflicts.update(str(part).split(":", 1)[0].strip().upper() for part in raw_conflicts if str(part).strip())
+            if record.worksheet == "Room Assignments":
+                approved_room_norm = str(clean_values.get("approved_room", "")).strip().upper()
+                if approved_room_norm and approved_room_norm in recorded_conflicts:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"{approved_room_norm} is recorded as overlapping this occurrence; resolve the collision before approval.",
+                    )
         elif clean_values:
             raise HTTPException(status_code=422, detail="Only APPROVED decisions may include approved_values.")
 
+        prior = CollegeWorkbookImportService._cse4_review_metadata(record)
         generated_values = dict(record.generated_values or {})
-        prior = dict(generated_values.get("cse4_approval_review") or {})
         if prior.get("decision") in {"APPROVED", "REJECTED"} and not revision:
             raise HTTPException(status_code=409, detail="This row already has a final decision; set revision=true to record a replacement decision.")
         now = datetime.now(timezone.utc).isoformat()
@@ -1328,7 +1358,7 @@ class CollegeWorkbookImportService:
         generated_values["cse4_approval_review"] = review
         record.generated_values = generated_values
 
-        scope = dict(batch.scope or {})
+        scope: Dict[str, Any] = dict(batch.scope or {})
         scope["review_status"] = "IN_REVIEW"
         scope["operational_configuration_applied"] = False
         batch.scope = scope
@@ -1433,7 +1463,7 @@ class CollegeWorkbookImportService:
             or stored_persisted_counts != db_counts
         ):
             batch.status = final_status
-            updated_counts = dict(batch.counts)
+            updated_counts: Dict[str, Any] = dict(batch.counts)
             updated_counts["field_diff_total"] = field_diff_total
             updated_counts["persisted_counts"] = dict(db_counts)
             batch.counts = updated_counts

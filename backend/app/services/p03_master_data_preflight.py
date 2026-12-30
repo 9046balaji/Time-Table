@@ -779,9 +779,10 @@ async def compare_snapshot_with_database(
         SectionSubject.institution_id == institution_id,
         SectionSubject.section_id.in_(section_ids) if section_ids else SectionSubject.id == -1,
     ))).scalars().all())
+    assignment_ids = [row.id for row in assignments]
     multi_faculty_assignments = list((await db.execute(select(MultiFacultyAssignment).where(
         MultiFacultyAssignment.institution_id == institution_id,
-        MultiFacultyAssignment.section_id.in_(section_ids) if section_ids else MultiFacultyAssignment.id == -1,
+        MultiFacultyAssignment.section_subject_id.in_(assignment_ids) if assignment_ids else MultiFacultyAssignment.id == -1,
     ))).scalars().all())
     cohort_codes = sorted({str(row.get("code", "")).strip() for row in cohort_rows if row.get("code")})
     cohorts = list((await db.execute(select(CombinedCohort).where(

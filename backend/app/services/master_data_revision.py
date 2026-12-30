@@ -36,10 +36,20 @@ def normalized(value):
     return value.astimezone(timezone.utc)
 
 
+_PG_INT32_MAX = 2_147_483_647
+
+
+def _is_pg_int32(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= _PG_INT32_MAX
+
+
 async def check_master_revision(request, db):
     if request.method not in {"PUT", "POST"} or "application/json" not in request.headers.get("content-type", ""):
         return
-    body = await request.json()
+    try:
+        body = await request.json()
+    except (ValueError, TypeError):
+        return  # Let FastAPI's JSON parser emit the standard 422 response.
     expected = body.get("expected_updated_at") if isinstance(body, dict) else None
     if expected is None:
         return  # Existing automation clients retain their documented contracts.
@@ -48,19 +58,26 @@ async def check_master_revision(request, db):
     has_inst = isinstance(inst_id, int) and not isinstance(inst_id, bool) and inst_id >= 1
     record = None
     if request.method == "PUT" and len(parts) >= 2 and parts[-2] in MODELS and parts[-1].isdigit():
+        target_id = int(parts[-1])
+        if not _is_pg_int32(target_id):
+            return  # Let route/DB validation handle out-of-range identifiers safely.
         model = MODELS[parts[-2]]
-        stmt = select(model).where(model.id == int(parts[-1]))
+        stmt = select(model).where(model.id == target_id)
         if has_inst and hasattr(model, "institution_id"):
             stmt = stmt.where(model.institution_id == inst_id)
         record = (await db.execute(stmt.with_for_update())).scalar_one_or_none()
     elif request.method == "POST" and parts[-1] == "assignments":
-        sec_stmt = select(Section).where(Section.id == body.get("section_id"))
+        section_id = body.get("section_id")
+        subject_id = body.get("subject_id")
+        if not (_is_pg_int32(section_id) and _is_pg_int32(subject_id)):
+            return  # Let Pydantic validation emit 422 instead of querying Postgres with invalid types/bounds.
+        sec_stmt = select(Section).where(Section.id == section_id)
         if has_inst:
             sec_stmt = sec_stmt.where(Section.institution_id == inst_id)
         await db.execute(sec_stmt.with_for_update())
         sub_stmt = select(SectionSubject).where(
-            SectionSubject.section_id == body.get("section_id"),
-            SectionSubject.subject_id == body.get("subject_id"),
+            SectionSubject.section_id == section_id,
+            SectionSubject.subject_id == subject_id,
         )
         if has_inst:
             sub_stmt = sub_stmt.where(SectionSubject.institution_id == inst_id)

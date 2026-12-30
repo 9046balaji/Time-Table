@@ -80,10 +80,25 @@ class AnalyticsService:
             return None
         if version_id is None:
             from app.models.time_slot import TimeSlot
+            distinct_shifts = {
+                str(s).strip().upper()
+                for s in (await db.execute(select(TimeSlot.shift_code).where(
+                    TimeSlot.institution_id == tenant_id,
+                    TimeSlot.academic_year_id.is_(None),
+                ).distinct())).scalars().all()
+                if s and str(s).strip()
+            }
+            target_shift = (
+                next(iter(distinct_shifts))
+                if len(distinct_shifts) == 1
+                else ("REGULAR" if "REGULAR" in distinct_shifts else None)
+            )
+            if target_shift is None:
+                return []
             rows = (await db.execute(select(TimeSlot.id).where(
                 TimeSlot.institution_id == tenant_id,
                 TimeSlot.academic_year_id.is_(None),
-                TimeSlot.shift_code == "REGULAR",
+                TimeSlot.shift_code == target_shift,
             ))).scalars().all()
             return [int(value) for value in rows]
         version = (await db.execute(select(TimetableVersion.period_config_snapshot).where(
@@ -862,7 +877,7 @@ class AnalyticsService:
             {
                 "code": "HC-07",
                 "name": "Lunch & Tea Break Block",
-                "window": "09:55-10:10 & 12:40-13:40",
+                "window": "Configured break & lunch intervals",
                 "status": "NOT_EVALUATED",
                 "satisfied": None,
                 "definition_status": "PROPOSED_UNAPPROVED",
@@ -1078,13 +1093,20 @@ class AnalyticsService:
         revision_trajectory = []
         for v_id, v_label, v_source, solver_id in versions:
             c_info = clash_by_v.get(v_id)
-            recorded = c_info is not None
+            if c_info is None:
+                room_clashes = faculty_clashes = total_clashes = None
+                audit_status = "NOT_RECORDED"
+            else:
+                room_clashes = c_info.get("ROOM")
+                faculty_clashes = c_info.get("FACULTY")
+                total_clashes = sum(c_info.values())
+                audit_status = "RECORDED_ROWS_UNVERIFIED_COMPLETENESS"
             revision_trajectory.append({
                 "version": v_label,
-                "room_clashes": c_info.get("ROOM") if recorded else None,
-                "faculty_clashes": c_info.get("FACULTY") if recorded else None,
-                "total": sum(c_info.values()) if recorded else None,
-                "audit_status": "RECORDED_ROWS_UNVERIFIED_COMPLETENESS" if recorded else "NOT_RECORDED",
+                "room_clashes": room_clashes,
+                "faculty_clashes": faculty_clashes,
+                "total": total_clashes,
+                "audit_status": audit_status,
             })
 
         # Keep the most relevant historical versions if more than 6 exist
