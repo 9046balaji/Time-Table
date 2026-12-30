@@ -1,4 +1,5 @@
 @import '../design-system/tokens.css';
+@import '../components/onboarding/desktop.css';
 @import '../components/agent/studio.css';
 @import '../components/sections/institution-tools.css';
 @import '../components/sections/curriculum-assignments.css';

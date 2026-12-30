@@ -17,7 +17,7 @@
   --color-border:         #E3E8EE;
   --color-border-subtle:  #EEF2F7;
   --color-text-primary:   #0D253D;
-  --color-text-muted:     #64738B;   /* 4.55:1 on the default page surface */
+  --color-text-muted:     #475569;   /* >=7:1 on light surface (WCAG AAA) */
   --color-outcome-surface: var(--color-surface);
   --color-outcome-border:  var(--color-border);
   --color-outcome-text:    var(--color-text-primary);
@@ -68,12 +68,13 @@
 
 [data-theme="dark"],
 .dark {
+  color-scheme: dark;
   --color-surface:        #07080A;
   --color-card:           #0F1011;
   --color-border:         #23252A;
   --color-border-subtle:  #18191B;
   --color-text-primary:   #F7F8F8;
-  --color-text-muted:     #8A8F98;
+  --color-text-muted:     #A1A7B3;   /* >=7:1 on dark surface (WCAG AAA) */
   --color-danger-text:    #F87171;   /* Text-safe danger red on dark surfaces */
   --color-outcome-surface: var(--color-surface);
   --color-outcome-border:  var(--color-border);
@@ -90,6 +91,44 @@
   --slot-lunch:       #1E1B4B;
   --slot-clash:       #450A0A;
   --slot-empty:       #0E1626;
+}
+
+/* Dark-mode accessibility safeguards: ensure unmapped bg-background inputs,
+   brand text-primary, and muted slate foregrounds maintain >=4.5:1 contrast. */
+[data-theme="dark"] .bg-background,
+.dark .bg-background {
+  background-color: var(--color-card);
+  color: var(--color-text-primary);
+}
+
+[data-theme="dark"] .text-primary,
+.dark .text-primary {
+  color: #93C5FD;
+}
+
+[data-theme="dark"] .text-slate-600,
+.dark .text-slate-600 {
+  color: #CBD5E1;
+}
+
+[data-theme="dark"] .text-slate-500,
+.dark .text-slate-500 {
+  color: #94A3B8;
+}
+
+[data-theme="dark"] select,
+[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+[data-theme="dark"] textarea,
+.dark select,
+.dark input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+.dark textarea {
+  color-scheme: dark;
+}
+
+[data-theme="dark"] select option,
+.dark select option {
+  background-color: var(--color-card);
+  color: var(--color-text-primary);
 }
 
 .tt-outcome-unverified {

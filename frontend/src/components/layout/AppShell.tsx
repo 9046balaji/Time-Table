@@ -107,7 +107,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           />
           <div className="relative z-10 w-72 max-w-full bg-white dark:bg-slate-900 h-full shadow-2xl flex flex-col">
             <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-              <span className="font-bold text-sm text-slate-900 dark:text-slate-100">VFSTR Navigation</span>
+              <span className="font-bold text-sm text-slate-900 dark:text-slate-100">Institution Navigation</span>
               <button
                 onClick={() => setIsMobileMenuOpen(false)}
                 className="p-1 text-slate-500 hover:text-slate-600 dark:text-slate-400 dark:hover:text-slate-200 rounded-md"

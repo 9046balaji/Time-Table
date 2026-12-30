@@ -53,7 +53,12 @@ export function NotificationDrawer({
     setLoading(true);
     setError(null);
     try {
-      const res = await authenticatedFetch(`${getApiBaseUrl()}/api/v1/telemetry/events`);
+      const res = await authenticatedFetch(`${getApiBaseUrl()}/api/v1/notifications`);
+      if (res.status === 403) {
+        setNotifications([]);
+        setError('Notifications are unavailable for your current role.');
+        return;
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data: NotificationItem[] = await res.json();
       const readIds = getReadNotificationIds();

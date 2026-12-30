@@ -1,62 +1,109 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { getActiveInstitutionMeta, INSTITUTION_CHANGE_EVENT } from '@/lib/institutionsApi';
+import { AUTH_STATE_EVENT } from '@/lib/auth';
 
 interface VfstrLogoProps {
   className?: string;
   size?: number;
+  ariaLabel?: string;
+  label?: string;
 }
 
-export function VfstrLogo({ className = 'w-10 h-10', size = 40 }: VfstrLogoProps) {
+function deriveMonogram(shortName?: string | null, fullName?: string | null): string {
+  const raw = (shortName || fullName || 'TS').trim();
+  const parts = raw.split(/[\s\-_]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0] || ''}${parts[1][0] || ''}`.toUpperCase();
+  }
+  return raw.slice(0, 2).toUpperCase() || 'TS';
+}
+
+function isSafeLogoUrl(url?: string | null): url is string {
+  if (!url) return false;
+  const trimmed = url.trim();
+  return trimmed.startsWith('https://') || trimmed.startsWith('http://') || trimmed.startsWith('/');
+}
+
+export function VfstrLogo({
+  className = 'w-10 h-10',
+  size = 40,
+  ariaLabel = 'Institution Emblem',
+  label,
+}: VfstrLogoProps) {
+  const [monogram, setMonogram] = useState<string>(label ? deriveMonogram(label) : 'TS');
+  const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const [logoFailed, setLogoFailed] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (label) {
+      setMonogram(deriveMonogram(label));
+      setLogoUrl(null);
+      setLogoFailed(false);
+      return;
+    }
+    const sync = () => {
+      const meta = getActiveInstitutionMeta();
+      setMonogram(deriveMonogram(meta?.short_name, meta?.name));
+      const nextUrl = isSafeLogoUrl(meta?.logo_url) ? meta.logo_url.trim() : null;
+      setLogoUrl(nextUrl);
+      setLogoFailed(false);
+    };
+    sync();
+    window.addEventListener(INSTITUTION_CHANGE_EVENT, sync);
+    window.addEventListener(AUTH_STATE_EVENT, sync);
+    return () => {
+      window.removeEventListener(INSTITUTION_CHANGE_EVENT, sync);
+      window.removeEventListener(AUTH_STATE_EVENT, sync);
+    };
+  }, [label]);
+
+  if (logoUrl && !logoFailed) {
+    return (
+      /* eslint-disable-next-line @next/next/no-img-element */
+      <img
+        src={logoUrl}
+        alt={ariaLabel}
+        width={size}
+        height={size}
+        onError={() => setLogoFailed(true)}
+        className={`shrink-0 rounded-xl object-contain ${className}`}
+      />
+    );
+  }
+
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 200 200"
+      viewBox="0 0 100 100"
       width={size}
       height={size}
       className={`shrink-0 ${className}`}
-      aria-label="VFSTR Official Emblem"
+      aria-label={ariaLabel}
+      role="img"
     >
       <defs>
-        <clipPath id="vfstrCircleClip">
-          <circle cx="100" cy="100" r="96" />
-        </clipPath>
+        <linearGradient id="tenantEmblemGrad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#4f46e5" />
+          <stop offset="100%" stopColor="#0f766e" />
+        </linearGradient>
       </defs>
-
-      <g clipPath="url(#vfstrCircleClip)">
-        {/* Purple Background */}
-        <rect width="200" height="200" fill="#715498" />
-
-        {/* 5 White Underlay Bars */}
-        <g stroke="#FFFFFF" strokeWidth="36" strokeLinecap="butt">
-          <line x1="100" y1="100" x2="100" y2="205" />
-          <line x1="100" y1="100" x2="-5" y2="134" />
-          <line x1="100" y1="100" x2="35" y2="-10" />
-          <line x1="100" y1="100" x2="165" y2="-10" />
-          <line x1="100" y1="100" x2="205" y2="134" />
-        </g>
-
-        {/* 5 Royal Blue Spokes */}
-        <g stroke="#004F9E" strokeWidth="22" strokeLinecap="butt">
-          <line x1="100" y1="100" x2="100" y2="205" />
-          <line x1="100" y1="100" x2="-5" y2="134" />
-          <line x1="100" y1="100" x2="35" y2="-10" />
-          <line x1="100" y1="100" x2="165" y2="-10" />
-          <line x1="100" y1="100" x2="205" y2="134" />
-        </g>
-
-        {/* Center Blue Outer Hub Ring */}
-        <circle cx="100" cy="100" r="28" fill="#004F9E" />
-
-        {/* Center White Hub Disc */}
-        <circle cx="100" cy="100" r="20" fill="#FFFFFF" />
-
-        {/* Center Sky-Blue Star */}
-        <polygon
-          points="100,84.5 103.64,95 114.74,95.2 105.9,101.9 109.11,112.5 100,106.2 90.89,112.5 94.1,101.9 85.26,95.2 96.36,95"
-          fill="#00A0E9"
-        />
-      </g>
+      <rect x="4" y="4" width="92" height="92" rx="22" fill="url(#tenantEmblemGrad)" />
+      <rect x="10" y="10" width="80" height="80" rx="17" fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth="2.5" />
+      <text
+        x="50"
+        y="53"
+        textAnchor="middle"
+        dominantBaseline="middle"
+        fill="#FFFFFF"
+        fontSize="36"
+        fontWeight="800"
+        fontFamily="system-ui, -apple-system, sans-serif"
+        letterSpacing="1"
+      >
+        {monogram}
+      </text>
     </svg>
   );
 }

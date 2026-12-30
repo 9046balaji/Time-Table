@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Search,
@@ -13,20 +13,28 @@ import {
   User,
   Building,
   BookOpen,
-  X,
-  Bot,
   Activity,
-  Layers,
   ArrowRight,
   ShieldCheck,
   Zap,
   Clock,
   Sun,
-  Moon,
-  CheckCircle,
   BarChart3,
+  Bot,
+  GraduationCap,
+  Users,
+  FileText,
+  Layers,
+  Columns,
+  AlertTriangle,
+  Repeat,
+  Scale,
+  Sliders,
+  Trash2,
 } from 'lucide-react';
 import { timetableApi } from '@/lib/api';
+import { AUTH_STATE_EVENT } from '@/lib/auth';
+import { getActiveVersion, getSavedState, GLOBAL_VERSION_LABEL_KEY } from '@/lib/persistence';
 import { toast } from '@/hooks/useToast';
 import { useTheme } from '@/hooks/useTheme';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
@@ -77,50 +85,126 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const router = useRouter();
   const { toggleTheme } = useTheme();
+  const listRef = useRef<HTMLDivElement>(null);
 
   // Dynamic Live DB entities
   const [sections, setSections] = useState<any[]>([]);
   const [faculty, setFaculty] = useState<any[]>([]);
   const [rooms, setRooms] = useState<any[]>([]);
   const [subjects, setSubjects] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loadingEntities, setLoadingEntities] = useState(false);
+  const [activeVersionId, setActiveVersionId] = useState<string>('');
+  const [activeVersionLabel, setActiveVersionLabel] = useState<string>('');
+
+  // Keep target timetable version synchronized with URL, localStorage, and TopBar changes
+  const syncActiveVersion = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const urlVid = new URLSearchParams(window.location.search).get('version_id');
+    const vid = (urlVid && urlVid.trim()) || getActiveVersion('') || '';
+    setActiveVersionId(vid);
+    const label = getSavedState(GLOBAL_VERSION_LABEL_KEY, undefined, '');
+    setActiveVersionLabel(label || (vid ? `V#${vid}` : ''));
+  }, []);
+
+  useEffect(() => {
+    if (isOpen) syncActiveVersion();
+  }, [isOpen, syncActiveVersion]);
+
+  useEffect(() => {
+    const onVersionChange = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ id?: string; label?: string } | null>).detail;
+      if (detail?.id) {
+        setActiveVersionId(String(detail.id));
+        setActiveVersionLabel(detail.label || `V#${detail.id}`);
+      } else {
+        syncActiveVersion();
+      }
+    };
+    window.addEventListener('vfstr-version-change', onVersionChange);
+    return () => window.removeEventListener('vfstr-version-change', onVersionChange);
+  }, [syncActiveVersion]);
+
+  const buildScheduleUrl = useCallback(
+    (params: Record<string, string>) => {
+      const sp = new URLSearchParams();
+      Object.entries(params).forEach(([k, v]) => {
+        if (v) sp.set(k, v);
+      });
+      if (activeVersionId && !sp.has('version_id')) {
+        sp.set('version_id', activeVersionId);
+      }
+      const qs = sp.toString();
+      return qs ? `/schedule?${qs}` : '/schedule';
+    },
+    [activeVersionId]
+  );
+
+  // Clear tenant-scoped live entities immediately on sign-out or tenant switch
+  useEffect(() => {
+    const clearTenantEntities = () => {
+      setSections([]);
+      setFaculty([]);
+      setRooms([]);
+      setSubjects([]);
+    };
+    window.addEventListener(AUTH_STATE_EVENT, clearTenantEntities);
+    return () => window.removeEventListener(AUTH_STATE_EVENT, clearTenantEntities);
+  }, []);
 
   // Load recent searches from localStorage
   useEffect(() => {
     try {
       const stored = localStorage.getItem('vfstr_recent_searches');
       if (stored) {
-        setRecentSearches(JSON.parse(stored).slice(0, 5));
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) setRecentSearches(parsed.filter((s): s is string => typeof s === 'string').slice(0, 6));
       }
-    } catch (e) {}
+    } catch {}
   }, []);
 
-  const saveRecentSearch = (term: string) => {
-    try {
-      const updated = [term, ...recentSearches.filter((s) => s.toLowerCase() !== term.toLowerCase())].slice(0, 5);
-      setRecentSearches(updated);
-      localStorage.setItem('vfstr_recent_searches', JSON.stringify(updated));
-    } catch (e) {}
-  };
+  const saveRecentSearch = useCallback((term: string) => {
+    const cleaned = term.trim();
+    if (!cleaned) return;
+    setRecentSearches((prev) => {
+      const updated = [cleaned, ...prev.filter((s) => s.toLowerCase() !== cleaned.toLowerCase())].slice(0, 6);
+      try {
+        localStorage.setItem('vfstr_recent_searches', JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
+  }, []);
 
-  // Fetch live PostgreSQL entities on open
+  const clearRecentSearches = useCallback(() => {
+    setRecentSearches([]);
+    try {
+      localStorage.removeItem('vfstr_recent_searches');
+    } catch {}
+  }, []);
+
+  // Fetch live DB entities on open
   useEffect(() => {
-    if (isOpen) {
-      setLoading(true);
-      Promise.all([
-        timetableApi.getSections().catch(() => ({ data: [] })),
-        timetableApi.getFaculty().catch(() => ({ data: [] })),
-        timetableApi.getRooms().catch(() => ({ data: [] })),
-        timetableApi.getSubjects().catch(() => ({ data: [] })),
-      ])
-        .then(([secRes, facRes, roomRes, subRes]) => {
-          setSections(Array.isArray(secRes.data) ? secRes.data : (secRes.data as any)?.items || []);
-          setFaculty(Array.isArray(facRes.data) ? facRes.data : (facRes.data as any)?.items || []);
-          setRooms(Array.isArray(roomRes.data) ? roomRes.data : (roomRes.data as any)?.items || []);
-          setSubjects(Array.isArray(subRes.data) ? subRes.data : (subRes.data as any)?.items || []);
-        })
-        .finally(() => setLoading(false));
-    }
+    if (!isOpen) return;
+    let active = true;
+    setLoadingEntities(true);
+    Promise.all([
+      timetableApi.getSections().catch(() => ({ data: [] })),
+      timetableApi.getFaculty().catch(() => ({ data: [] })),
+      timetableApi.getRooms().catch(() => ({ data: [] })),
+      timetableApi.getSubjects().catch(() => ({ data: [] })),
+    ])
+      .then(([secRes, facRes, roomRes, subRes]) => {
+        if (!active) return;
+        setSections(Array.isArray(secRes.data) ? secRes.data : (secRes.data as any)?.items || []);
+        setFaculty(Array.isArray(facRes.data) ? facRes.data : (facRes.data as any)?.items || []);
+        setRooms(Array.isArray(roomRes.data) ? roomRes.data : (roomRes.data as any)?.items || []);
+        setSubjects(Array.isArray(subRes.data) ? subRes.data : (subRes.data as any)?.items || []);
+      })
+      .finally(() => {
+        if (active) setLoadingEntities(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [isOpen]);
 
   const navigateTo = useCallback(
@@ -130,10 +214,10 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
       toast.info(`Navigated to ${label}`);
       onClose();
     },
-    [router, onClose, recentSearches]
+    [router, onClose, saveRecentSearch]
   );
 
-  // Static Navigation & AI Actions
+  // Static Navigation & Quick Actions covering every route & studio tab
   const staticItems: CommandItem[] = useMemo(
     () => [
       {
@@ -145,58 +229,162 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
         action: () => navigateTo('/', 'Dashboard'),
       },
       {
-        id: 'nav-analytics',
+        id: 'nav-onboarding',
         category: 'Navigation',
-        title: 'Institutional Analytics Observatory',
-        description: 'Explore multi-domain charts: space utilization, AICTE caps, welfare, and solver convergence',
-        icon: <BarChart3 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />,
-        action: () => navigateTo('/analytics', 'Analytics Observatory'),
-      },
-      {
-        id: 'nav-ai-scheduler',
-        category: 'AI Actions',
-        title: 'Autonomous AI Timetable Generator',
-        description: 'Run OR-Tools CP-SAT math solver to auto-generate 0-clash master schedules',
-        icon: <Sparkles className="w-4 h-4 text-purple-600 dark:text-purple-400" />,
-        action: () => navigateTo('/ai-scheduler', 'AI Auto-Scheduler'),
+        title: 'College Onboarding & Setup',
+        description: 'Create institutions, structure, calendars, resources, policies, and readiness review',
+        icon: <GraduationCap className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />,
+        action: () => navigateTo('/onboarding', 'College Onboarding'),
       },
       {
         id: 'nav-schedule',
         category: 'Navigation',
         title: 'Timetable Grid Workbench',
-        description: 'Interactive section grids, side-by-side comparison, and faculty view',
+        description: 'Interactive section grids, drag-and-drop editing, and clash inspection',
         icon: <Calendar className="w-4 h-4 text-blue-600 dark:text-blue-400" />,
-        action: () => navigateTo('/schedule', 'Schedule Workbench'),
+        action: () => navigateTo(buildScheduleUrl({ mode: 'matrix' }), 'Schedule Workbench'),
       },
       {
-        id: 'nav-telemetry',
+        id: 'nav-schedule-compare',
         category: 'Navigation',
-        title: 'Live IoT Telemetry & Room Matrix',
-        description: 'Stream edge headcounts, Kalman filter data, and system metrics',
-        icon: <Activity className="w-4 h-4 text-teal-600 dark:text-teal-400" />,
-        action: () => navigateTo('/telemetry', 'Live Telemetry'),
+        title: 'Compare Sections',
+        description: 'Side-by-side section timetable comparison and overlap audit',
+        icon: <Columns className="w-4 h-4 text-purple-600 dark:text-purple-400" />,
+        action: () => navigateTo(buildScheduleUrl({ mode: 'compare' }), 'Compare Sections'),
+      },
+      {
+        id: 'nav-schedule-stack',
+        category: 'Navigation',
+        title: 'Cohort Stack Explorer',
+        description: 'Stack and sort all sections by year, branch, shift, slots, and clashes',
+        icon: <Layers className="w-4 h-4 text-amber-600 dark:text-amber-400" />,
+        action: () => navigateTo(buildScheduleUrl({ mode: 'stack' }), 'Cohort Stack'),
+      },
+      {
+        id: 'nav-schedule-venues',
+        category: 'Navigation',
+        title: 'Free Venue Inspector',
+        description: 'Check vacant rooms, labs, and weekly room utilization matrices',
+        icon: <Building className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
+        action: () => navigateTo(buildScheduleUrl({ mode: 'inspector' }), 'Venue Inspector'),
+      },
+      {
+        id: 'nav-agent',
+        category: 'AI Actions',
+        title: 'Autonomous Agent Studio',
+        description: 'Multi-agent timetable builder, disruption repair, substitutes, exams, and quality',
+        icon: <Bot className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />,
+        action: () => navigateTo('/agent', 'Agent Studio'),
+      },
+      {
+        id: 'nav-agent-disruptions',
+        category: 'AI Actions',
+        title: 'Disruptions & Incident Repair',
+        description: 'Handle room outages, faculty absences, and pedagogical policy audits',
+        icon: <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400" />,
+        action: () => navigateTo('/agent?tab=disruptions', 'Disruptions'),
+      },
+      {
+        id: 'nav-agent-substitute',
+        category: 'AI Actions',
+        title: 'Faculty Substitutions',
+        description: 'Find eligible cover faculty and track WhatsApp replacement offers',
+        icon: <Repeat className="w-4 h-4 text-teal-600 dark:text-teal-400" />,
+        action: () => navigateTo('/agent?tab=substitute', 'Faculty Substitutions'),
+      },
+      {
+        id: 'nav-agent-exam',
+        category: 'AI Actions',
+        title: 'Examination Planning',
+        description: 'Configure branch/section exam timings, seating plans, and invigilation duties',
+        icon: <FileText className="w-4 h-4 text-blue-600 dark:text-blue-400" />,
+        action: () => navigateTo('/agent?tab=exam', 'Examination Planning'),
+      },
+      {
+        id: 'nav-agent-quality',
+        category: 'AI Actions',
+        title: 'Quality & Pareto Explorer',
+        description: 'Inspect quality tradeoffs across generated timetable candidates',
+        icon: <Scale className="w-4 h-4 text-purple-600 dark:text-purple-400" />,
+        action: () => navigateTo('/agent?tab=quality', 'Quality Explorer'),
+      },
+      {
+        id: 'nav-ai-scheduler',
+        category: 'AI Actions',
+        title: 'AI Draft Generator',
+        description: 'Run OR-Tools CP-SAT solver wizard to generate validated timetable candidates',
+        icon: <Sparkles className="w-4 h-4 text-purple-600 dark:text-purple-400" />,
+        action: () => navigateTo('/ai-scheduler', 'AI Draft Generator'),
+      },
+      {
+        id: 'nav-academic-policies',
+        category: 'Navigation',
+        title: 'Academic Policy Approvals',
+        description: 'Manage regulation drafts, approval requests, and policy history',
+        icon: <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
+        action: () => navigateTo('/academic-policies', 'Academic Policy Approvals'),
+      },
+      {
+        id: 'nav-self-service',
+        category: 'Navigation',
+        title: 'Self-Service & Approvals',
+        description: 'Faculty availability preferences, room manager requests, and review queue',
+        icon: <Users className="w-4 h-4 text-sky-600 dark:text-sky-400" />,
+        action: () => navigateTo('/self-service', 'Self-Service & Approvals'),
       },
       {
         id: 'nav-constraints',
         category: 'Navigation',
         title: 'Rules & Constraints Engine',
-        description: 'Manage 64 baseline hard/soft rules, locking, weights, and custom constraint definitions',
+        description: 'Configure hard and soft scheduling rules, weights, and custom definitions',
         icon: <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
         action: () => navigateTo('/constraints', 'Rules & Constraints Engine'),
       },
       {
         id: 'nav-configure',
         category: 'Navigation',
-        title: 'Master Data Profiler Hub',
-        description: 'Manage Faculty Dossiers, Venue Specifications, and Curriculum Subjects',
+        title: 'Data Management Hub',
+        description: 'Manage departments, faculty, rooms, courses, sections, and teaching assignments',
         icon: <Settings className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
         action: () => navigateTo('/configure', 'Data Management'),
+      },
+      {
+        id: 'nav-analytics',
+        category: 'Navigation',
+        title: 'Analytics Observatory',
+        description: 'Explore space utilization, workload balance, and solver quality metrics',
+        icon: <BarChart3 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />,
+        action: () => navigateTo('/analytics', 'Analytics Observatory'),
+      },
+      {
+        id: 'nav-analytics-reports',
+        category: 'Navigation',
+        title: 'Scheduled Analytics Reports',
+        description: 'Configure recurring weekly or monthly email reports for stakeholders',
+        icon: <FileText className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />,
+        action: () => navigateTo('/analytics/reports', 'Scheduled Reports'),
+      },
+      {
+        id: 'nav-analytics-scenarios',
+        category: 'Navigation',
+        title: 'What-If Scenarios',
+        description: 'Compare hypothetical scheduling changes and capacity impacts',
+        icon: <BarChart3 className="w-4 h-4 text-purple-600 dark:text-purple-400" />,
+        action: () => navigateTo('/analytics/scenarios', 'What-If Scenarios'),
+      },
+      {
+        id: 'nav-telemetry',
+        category: 'Navigation',
+        title: 'Live Telemetry & Health',
+        description: 'Inspect backend status, database metrics, worker probes, and system logs',
+        icon: <Activity className="w-4 h-4 text-teal-600 dark:text-teal-400" />,
+        action: () => navigateTo('/telemetry', 'Live Telemetry'),
       },
       {
         id: 'nav-import',
         category: 'Navigation',
         title: 'Excel Import Wizard',
-        description: 'Upload new Excel revisions or audit V5 baseline dataset (51 clashes)',
+        description: 'Upload and reconcile institutional Excel/CSV workbooks before saving',
         icon: <Upload className="w-4 h-4 text-amber-600 dark:text-amber-400" />,
         action: () => navigateTo('/import', 'Import Wizard'),
       },
@@ -204,9 +392,17 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
         id: 'nav-export',
         category: 'Navigation',
         title: 'Multi-Format Export Hub',
-        description: 'Generate section PDFs, faculty iCal (.ics) feeds, and Excel workbooks',
+        description: 'Download section PDFs, faculty iCal (.ics) feeds, and Excel workbooks',
         icon: <Download className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />,
         action: () => navigateTo('/export', 'Export Hub'),
+      },
+      {
+        id: 'nav-settings',
+        category: 'Navigation',
+        title: 'System Settings',
+        description: 'Configure institution preferences, WhatsApp gateway, and operational settings',
+        icon: <Sliders className="w-4 h-4 text-slate-600 dark:text-slate-400" />,
+        action: () => navigateTo('/settings', 'System Settings'),
       },
       {
         id: 'action-solver',
@@ -229,84 +425,121 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
         },
       },
     ],
-    [navigateTo, toggleTheme, onClose]
+    [navigateTo, buildScheduleUrl, toggleTheme, onClose]
   );
 
-  // Dynamic Section items (All sections searchable)
+  // Dynamic Section items (All sections searchable, opens section timetable in selected version)
   const sectionItems: CommandItem[] = useMemo(() => {
+    const verSuffix = activeVersionLabel ? ` • ${activeVersionLabel}` : '';
     return sections.map((s: any, idx: number) => {
       const sName = typeof s === 'string' ? s : s.name || s.section_name || `Section ${idx + 1}`;
       return {
         id: `sec-${idx}`,
         category: 'Sections',
-        title: `Section ${sName} Schedule`,
-        description: `Jump directly to ${sName} weekly timetable matrix`,
+        title: `Section ${sName} Timetable`,
+        description: `Jump directly to ${sName} weekly timetable matrix${verSuffix}`,
         icon: <BookOpen className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />,
-        action: () => navigateTo(`/schedule?section=${encodeURIComponent(sName)}`, `Section ${sName}`),
+        action: () =>
+          navigateTo(buildScheduleUrl({ mode: 'matrix', section: sName }), `Section ${sName}`),
       };
     });
-  }, [sections, navigateTo]);
+  }, [sections, navigateTo, buildScheduleUrl, activeVersionLabel]);
 
-  // Dynamic Faculty items (All faculty searchable, jumps to Faculty Schedule View)
+  // Dynamic Faculty items (All faculty searchable, jumps to Faculty Schedule View in selected version)
   const facultyItems: CommandItem[] = useMemo(() => {
+    const verSuffix = activeVersionLabel ? ` • ${activeVersionLabel}` : '';
     return faculty.map((f: any) => ({
       id: `fac-${f.id}`,
       category: 'Faculty',
       title: `Faculty: ${f.name}`,
-      description: `${f.designation || 'Instructor'} • ${f.employee_id || `VF-${f.id}`} • ${f.phone || 'ACSE Dept'}`,
+      description: `${f.designation || 'Instructor'} • ${f.employee_id || `ID-${f.id}`} • Weekly timetable${verSuffix}`,
       icon: <User className="w-4 h-4 text-violet-600 dark:text-violet-400" />,
       action: () =>
-        navigateTo(`/schedule?mode=faculty&faculty_id=${f.id}`, `Faculty ${f.name} Schedule`),
+        navigateTo(
+          buildScheduleUrl({ mode: 'faculty', faculty_id: String(f.id) }),
+          `Faculty ${f.name} Schedule`
+        ),
     }));
-  }, [faculty, navigateTo]);
+  }, [faculty, navigateTo, buildScheduleUrl, activeVersionLabel]);
 
-  // Dynamic Room items (All rooms searchable)
+  // Dynamic Room items (All rooms searchable, jumps directly to Weekly Room Matrix in selected version)
   const roomItems: CommandItem[] = useMemo(() => {
+    const verSuffix = activeVersionLabel ? ` • ${activeVersionLabel}` : '';
     return rooms.map((r: any) => ({
       id: `room-${r.id}`,
       category: 'Venues & Labs',
       title: `Venue: Room ${r.code}`,
-      description: `${r.type || r.room_type || 'Classroom'} • Capacity ${r.capacity || 60} Seats • Floor ${r.floor || 6}`,
+      description: `${r.type || r.room_type || 'Classroom'} • ${r.capacity || 60} Seats • Weekly room timetable${verSuffix}`,
       icon: <Building className="w-4 h-4 text-rose-600 dark:text-rose-400" />,
       action: () =>
-        navigateTo(`/configure?tab=rooms&search=${encodeURIComponent(r.code)}`, `Venue ${r.code}`),
+        navigateTo(
+          buildScheduleUrl({ mode: 'inspector', room_code: String(r.code) }),
+          `Venue ${r.code} Timetable`
+        ),
     }));
-  }, [rooms, navigateTo]);
+  }, [rooms, navigateTo, buildScheduleUrl, activeVersionLabel]);
 
-  // Dynamic Subject items (All subjects searchable)
+  // Dynamic Subject items (All subjects searchable, jumps to Cohort Stack filtered by course code in selected version)
   const subjectItems: CommandItem[] = useMemo(() => {
+    const verSuffix = activeVersionLabel ? ` • ${activeVersionLabel}` : '';
     return subjects.map((sub: any) => ({
       id: `sub-${sub.id}`,
       category: 'Curriculum',
       title: `Course: ${sub.code}`,
-      description: `${sub.full_name || 'Subject Course'} • L:${sub.lecture_hours || 3} T:${sub.tutorial_hours || 0} P:${sub.lab_hours || 0}`,
+      description: `${sub.full_name || 'Subject Course'} • L:${sub.lecture_hours || 3} T:${sub.tutorial_hours || 0} P:${sub.lab_hours || 0} • Find in timetable${verSuffix}`,
       icon: <BookOpen className="w-4 h-4 text-amber-600 dark:text-amber-400" />,
       action: () =>
-        navigateTo(`/configure?tab=subjects&search=${encodeURIComponent(sub.code)}`, `Subject ${sub.code}`),
+        navigateTo(
+          buildScheduleUrl({ mode: 'stack', search: String(sub.code) }),
+          `Course ${sub.code} Timetable`
+        ),
     }));
-  }, [subjects, navigateTo]);
+  }, [subjects, navigateTo, buildScheduleUrl, activeVersionLabel]);
 
   // Combine all searchable command items
   const allItems = useMemo(() => {
     return [...staticItems, ...sectionItems, ...facultyItems, ...roomItems, ...subjectItems];
   }, [staticItems, sectionItems, facultyItems, roomItems, subjectItems]);
 
-  // Filter items by category and query
+  const categoryCounts = useMemo(() => {
+    const counts: Record<CategoryType, number> = {
+      All: allItems.length,
+      Navigation: 0,
+      Sections: 0,
+      Faculty: 0,
+      'Venues & Labs': 0,
+      Curriculum: 0,
+      'AI Actions': 0,
+    };
+    for (const item of allItems) counts[item.category] += 1;
+    return counts;
+  }, [allItems]);
+
+  // Filter items by category and query (multi-word matching)
   const filteredItems = useMemo(() => {
     let items = allItems;
     if (activeCategory !== 'All') {
       items = items.filter((item) => item.category === activeCategory);
     }
 
-    if (!query.trim()) return items.slice(0, 15);
-    const q = query.toLowerCase();
-    return items.filter(
-      (item) =>
-        item.title.toLowerCase().includes(q) ||
-        item.description.toLowerCase().includes(q) ||
-        item.category.toLowerCase().includes(q)
-    ).slice(0, 50);
+    if (!query.trim()) return items.slice(0, 20);
+    const terms = query.toLowerCase().trim().split(/\s+/);
+    return items
+      .filter((item) => {
+        const hay = `${item.title} ${item.description} ${item.category}`.toLowerCase();
+        return terms.every((term) => hay.includes(term));
+      })
+      .slice(0, 50);
   }, [allItems, activeCategory, query]);
+
+  // Keep selected item scrolled into view during arrow-key navigation
+  useEffect(() => {
+    if (!isOpen || !listRef.current) return;
+    const activeEl = listRef.current.querySelector(`[data-cmd-index="${selectedIndex}"]`);
+    if (activeEl instanceof HTMLElement) {
+      activeEl.scrollIntoView({ block: 'nearest' });
+    }
+  }, [selectedIndex, isOpen]);
 
   // Keyboard Navigation Listener
   useEffect(() => {
@@ -369,7 +602,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
         aria-label="Command Palette"
         onClick={(e) => e.stopPropagation()}
         tabIndex={-1}
-        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl max-w-2xl w-full overflow-hidden flex flex-col max-h-[85vh] animate-in fade-in zoom-in-95 duration-150 focus:outline-none"
+        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl max-w-3xl w-full overflow-hidden flex flex-col max-h-[85vh] animate-in fade-in zoom-in-95 duration-150 focus:outline-none"
       >
         {/* Input Header */}
         <div className="flex items-center px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 gap-3">
@@ -378,7 +611,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Type command or search sections (II AIML-A), faculty (Dr. Rao), room (604)..."
+            placeholder="Type command or search sections, faculty, or rooms..."
             className="w-full bg-transparent text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none font-medium"
             autoFocus
           />
@@ -399,20 +632,25 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
         </div>
 
         {/* Category Tabs */}
-        <div className="flex items-center gap-1.5 px-4 py-2 border-b border-slate-100 dark:border-slate-800/80 overflow-x-auto text-[11px] bg-slate-50/70 dark:bg-slate-950/50">
+        <div className="flex flex-wrap items-center gap-1.5 px-4 py-2 border-b border-slate-100 dark:border-slate-800/80 text-[11px] bg-slate-50/70 dark:bg-slate-950/50">
           {categories.map((cat) => {
             const isActive = activeCategory === cat;
             return (
               <button
                 key={cat}
+                type="button"
+                aria-pressed={isActive}
                 onClick={() => setActiveCategory(cat)}
-                className={`px-2.5 py-1 rounded-lg font-bold shrink-0 transition-colors cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg font-bold shrink-0 transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
                   isActive
-                    ? 'bg-blue-600 text-white shadow-xs'
+                    ? 'bg-primary text-primary-foreground shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800'
                 }`}
               >
-                {cat}
+                <span>{cat}</span>
+                <span className={`text-[10px] font-mono tabular-nums ${isActive ? 'text-primary-foreground/90' : 'text-slate-600 dark:text-slate-400'}`}>
+                  {categoryCounts[cat]}
+                </span>
               </button>
             );
           })}
@@ -426,17 +664,32 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
             {recentSearches.map((term, i) => (
               <button
                 key={i}
+                type="button"
                 onClick={() => setQuery(term)}
                 className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-blue-400 shrink-0 cursor-pointer"
               >
                 {term}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={clearRecentSearches}
+              aria-label="Clear recent searches"
+              className="ml-auto px-1.5 py-0.5 rounded text-[10.5px] font-semibold text-slate-500 hover:text-rose-600 inline-flex items-center gap-1 shrink-0 cursor-pointer"
+            >
+              <Trash2 className="w-3 h-3" />
+              Clear
+            </button>
           </div>
         )}
 
         {/* Results Body */}
-        <div className="flex-1 overflow-y-auto p-3 space-y-1">
+        <div ref={listRef} className="flex-1 overflow-y-auto p-3 space-y-1">
+          {loadingEntities && query.trim().length > 0 && (
+            <div className="px-3 py-1 text-[11px] text-slate-500 dark:text-slate-400">
+              Loading live sections, faculty, rooms, and courses…
+            </div>
+          )}
           {filteredItems.length === 0 ? (
             <div className="py-12 text-center text-xs text-slate-500 dark:text-slate-400 space-y-1">
               <p className="font-semibold text-slate-700 dark:text-slate-300">
@@ -450,6 +703,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
               return (
                 <button
                   key={item.id}
+                  data-cmd-index={idx}
                   onClick={item.action}
                   onMouseEnter={() => setSelectedIndex(idx)}
                   className={`w-full flex items-center justify-between p-3 rounded-2xl text-left transition-all cursor-pointer border ${
@@ -470,11 +724,11 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <h5 className="text-xs font-extrabold text-slate-900 dark:text-slate-100 truncate">
+                        <p className="text-xs font-extrabold text-slate-900 dark:text-slate-100 truncate">
                           <HighlightedText text={item.title} query={query} />
-                        </h5>
+                        </p>
                       </div>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5 font-medium">
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate mt-0.5 font-medium">
                         <HighlightedText text={item.description} query={query} />
                       </p>
                     </div>
@@ -493,7 +747,7 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
         </div>
 
         {/* Footer info bar */}
-        <div className="px-5 py-2.5 bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+        <div className="px-5 py-2.5 bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
           <div className="flex items-center gap-3 text-[11px]">
             <span>
               Press{' '}
@@ -512,8 +766,8 @@ export function CommandPalette({ isOpen, onClose }: CommandPaletteProps) {
               to select
             </span>
           </div>
-          <span className="font-bold text-blue-600 dark:text-blue-400 text-[11px]">
-            VFSTR ACSE Engine
+          <span className="font-semibold text-blue-700 dark:text-blue-300 text-[11px] shrink-0">
+            {activeVersionLabel ? `Target: ${activeVersionLabel}` : 'Timetable Engine'}
           </span>
         </div>
       </div>

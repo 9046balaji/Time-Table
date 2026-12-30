@@ -1,7 +1,7 @@
 'use client';
 import { authenticatedFetch } from '@/lib/auth';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Sparkles,
   PanelLeftClose,
@@ -24,8 +24,8 @@ import {
 import { useTheme } from '@/hooks/useTheme';
 import { NotificationDrawer } from '@/components/ui/NotificationDrawer';
 import { toast } from '@/hooks/useToast';
-import { getApiBaseUrl } from '@/lib/api';
-import { AUTH_STATE_EVENT, signOut } from '@/lib/auth';
+import { getApiBaseUrl, timetableApi } from '@/lib/api';
+import { AUTH_STATE_EVENT, fetchCurrentUser, getAuthToken, signOut } from '@/lib/auth';
 import {
   GLOBAL_VERSION_STORAGE_KEY,
   GLOBAL_VERSION_LABEL_KEY,
@@ -116,6 +116,29 @@ export function TopBar({
   const [versionMeta, setVersionMeta] = useState<{ id: string; label: string; ts: string }>({ id: '', label: '', ts: '' });
   const [availableVersions, setAvailableVersions] = useState<TimetableVersionInfo[]>([]);
   const [isVersionDropdownOpen, setIsVersionDropdownOpen] = useState(false);
+  const unreadRequestGeneration = useRef(0);
+  const tenantLoadGeneration = useRef(0);
+
+  const refreshUnreadCount = () => {
+    const requestGeneration = ++unreadRequestGeneration.current;
+    const requestToken = getAuthToken();
+    if (!requestToken) {
+      setUnreadCount(0);
+      return Promise.resolve();
+    }
+    return authenticatedFetch(`${getApiBaseUrl()}/api/v1/notifications`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (requestGeneration !== unreadRequestGeneration.current || getAuthToken() !== requestToken) return;
+        if (Array.isArray(data)) {
+          const readIds = getReadNotificationIds();
+          setUnreadCount(data.filter((notification: any) => !notification.read && !readIds.has(notification.id)).length);
+        }
+      })
+      .catch(() => {
+        // Keep the last count when telemetry is unavailable; failed reads are not empty notification lists.
+      });
+  };
 
   useEffect(() => {
     const readMeta = () => {
@@ -164,18 +187,10 @@ export function TopBar({
       if (storedRole && ROLES.some((r) => r.id === storedRole)) {
         setActiveRole(storedRole);
       }
-    } catch (e) {}
+    } catch {}
 
-    // Fetch initial unread telemetry events from API taking into account persisted read IDs
-    authenticatedFetch(`${getApiBaseUrl()}/api/v1/telemetry/events`)
-      .then(res => res.json())
-      .then(data => {
-        if (Array.isArray(data)) {
-          const readIds = getReadNotificationIds();
-          setUnreadCount(data.filter((n: any) => !n.read && !readIds.has(n.id)).length);
-        }
-      })
-      .catch(() => {});
+    // Fetch initial unread telemetry events from API taking into account persisted read IDs.
+    void refreshUnreadCount();
 
     // Listen for notification read state updates across components
     const onNotificationsRead = (e: Event) => {
@@ -193,15 +208,18 @@ export function TopBar({
   useEffect(() => {
     let active = true;
     const loadTenantState = async () => {
+      const requestGeneration = ++tenantLoadGeneration.current;
+      const isCurrentRequest = () => active && tenantLoadGeneration.current === requestGeneration;
       try {
         const stored = getActiveInstitutionMeta();
-        if (stored && active) setActiveInst(stored);
-        const meRes = await authenticatedFetch(`${getApiBaseUrl()}/api/v1/auth/me`);
-        if (!meRes.ok || !active) return;
-        const meData = await meRes.json();
+        if (stored && isCurrentRequest()) setActiveInst(stored);
+        const meRes = await fetchCurrentUser(getApiBaseUrl());
+        if (!meRes.ok || !isCurrentRequest()) return;
+        const meData = meRes.data;
+        if (!isCurrentRequest()) return;
         setAuthRole(String(meData?.role || '').toUpperCase());
         const listRes = await institutionsApi.list();
-        if (!active || !Array.isArray(listRes.data)) return;
+        if (!isCurrentRequest() || !Array.isArray(listRes.data)) return;
         setInstitutions(listRes.data);
         const match = listRes.data.find((item) => item.id === Number(meData?.institution_id)) || listRes.data[0] || null;
         if (match) {
@@ -210,9 +228,10 @@ export function TopBar({
         }
         // Reconcile active timetable version metadata against backend DB list without overriding user choice
         try {
-          const verRes = await authenticatedFetch(`${getApiBaseUrl()}/api/v1/timetable/versions`);
-          if (verRes.ok && active) {
-            const rawVersions = await verRes.json();
+          const verRes = await timetableApi.getVersions();
+          if (isCurrentRequest()) {
+            const rawVersions = verRes.data;
+            if (!isCurrentRequest()) return;
             if (Array.isArray(rawVersions) && rawVersions.length > 0 && typeof rawVersions[0]?.id === 'number') {
               const sorted = sortVersionsByOrder(rawVersions as TimetableVersionInfo[]);
               setAvailableVersions(sorted);
@@ -243,10 +262,22 @@ export function TopBar({
       if (detail && detail.id) {
         setActiveInst(detail);
       } else {
+        setActiveInst(null);
+        setInstitutions([]);
+        setAvailableVersions([]);
         loadTenantState();
       }
     };
     const onAuthChange = () => {
+      tenantLoadGeneration.current += 1;
+      unreadRequestGeneration.current += 1;
+      setActiveInst(null);
+      setInstitutions([]);
+      setAvailableVersions([]);
+      setVersionMeta({ id: '', label: '', ts: '' });
+      setAuthRole('');
+      setUnreadCount(0);
+      void refreshUnreadCount();
       loadTenantState();
     };
     window.addEventListener(INSTITUTION_CHANGE_EVENT, onInstChange);
@@ -281,7 +312,7 @@ export function TopBar({
     setIsRoleDropdownOpen(false);
     try {
       localStorage.setItem('vfstr_active_role', role);
-    } catch (e) {}
+    } catch {}
     const roleObj = ROLES.find((r) => r.id === role);
     toast.info(`Switched view persona to: ${roleObj?.label}`);
   };
@@ -450,11 +481,11 @@ export function TopBar({
           {/* Command Palette Trigger */}
           <button
             onClick={onOpenCommandPalette}
-            className="hidden sm:flex items-center gap-2 whitespace-nowrap shrink-0 text-xs text-slate-500 dark:text-slate-400 bg-slate-100/90 dark:bg-slate-800/90 hover:bg-slate-200/90 dark:hover:bg-slate-700/90 px-2.5 lg:px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+            className="hidden sm:flex items-center gap-2 whitespace-nowrap shrink-0 text-xs text-slate-600 dark:text-slate-300 bg-slate-100/90 dark:bg-slate-800/90 hover:bg-slate-200/90 dark:hover:bg-slate-700/90 px-2.5 lg:px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
             title="Search & Quick Actions (Ctrl + K)"
             aria-label="Search and quick actions, Ctrl+K"
           >
-            <Search className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
+            <Search className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300 shrink-0" />
             <span className="hidden lg:inline font-medium">Quick Search…</span>
             <kbd className="hidden lg:inline px-1.5 py-0.5 font-mono text-[10px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded text-slate-600 dark:text-slate-300 font-semibold">
               Ctrl+K
@@ -527,7 +558,7 @@ export function TopBar({
                   <span className="truncate max-w-[140px]">{currentRole.label}</span>
                   <ChevronDown className="w-3 h-3 text-slate-500 dark:text-slate-400 shrink-0" />
                 </div>
-                <div className="text-slate-500 dark:text-slate-400 text-[10px] font-medium">
+                <div className="text-slate-600 dark:text-slate-300 text-[10px] font-medium">
                   {currentRole.sub}
                 </div>
               </div>

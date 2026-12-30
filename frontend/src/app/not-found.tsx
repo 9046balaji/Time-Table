@@ -40,8 +40,8 @@ export default function NotFound() {
       icon: <Sparkles className="w-5 h-5 text-purple-600 dark:text-purple-400" />,
     },
     {
-      title: 'Live IoT Telemetry',
-      description: 'Stream edge headcounts, Kalman filter data, and system metrics',
+      title: 'System Telemetry',
+      description: 'Monitor solver execution health and system metrics',
       href: '/telemetry',
       icon: <Activity className="w-5 h-5 text-teal-600 dark:text-teal-400" />,
     },
@@ -80,7 +80,7 @@ export default function NotFound() {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search section (II AIML-A), faculty (Dr. Rao), room (604)..."
+            placeholder="Search section, faculty, or room..."
             className="w-full pl-10 pr-24 py-2.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 shadow-xs"
           />
           <button

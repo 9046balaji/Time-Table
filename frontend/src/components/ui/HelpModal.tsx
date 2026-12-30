@@ -10,8 +10,6 @@ import {
   ShieldAlert,
   Cpu,
   Compass,
-  Zap,
-  BookOpen,
 } from 'lucide-react';
 
 interface HelpModalProps {
@@ -44,7 +42,7 @@ export function HelpModal({ isOpen, onClose }: HelpModalProps) {
             <div className="p-2 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800/80">
               <HelpCircle className="w-4 h-4" />
             </div>
-            <span id="help-modal-title">VFSTR Scheduler — Power Shortcuts & Guide</span>
+            <span id="help-modal-title">Timetable Scheduler — Power Shortcuts & Guide</span>
           </div>
           <button
             onClick={onClose}
@@ -172,7 +170,7 @@ export function HelpModal({ isOpen, onClose }: HelpModalProps) {
 
         {/* Footer */}
         <div className="px-6 py-3 bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">
-          <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">VFSTR ACSE Timetable Platform</span>
+          <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">Campus Timetable Platform</span>
           <button
             onClick={onClose}
             className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs rounded-xl shadow-xs transition-colors cursor-pointer"

@@ -20,33 +20,30 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: 'VFSTR ACSE Timetable Scheduler',
-    template: '%s | VFSTR ACSE Timetable Scheduler',
+    default: 'Institution Timetable Scheduler',
+    template: '%s | Institution Timetable Scheduler',
   },
-  description:
-    'Automated Constraint-Solving Timetable Generation & Conflict Resolution Engine for Vignan University Department of ACSE.',
+  description: 'Multi-institution timetable configuration, scheduling, and conflict resolution platform.',
   keywords: [
-    'VFSTR',
     'Timetable',
     'Scheduler',
     'Constraint Solver',
     'CP-SAT',
     'Genetic Algorithm',
-    'ACSE Department',
+    'Institution Configuration',
   ],
-  authors: [{ name: 'VFSTR ACSE Team' }],
+  authors: [{ name: 'Timetable Platform Team' }],
   icons: {
     icon: '/vfstr-logo.svg',
     shortcut: '/vfstr-logo.svg',
     apple: '/vfstr-logo.svg',
   },
   openGraph: {
-    title: 'VFSTR ACSE Timetable Scheduler',
-    description:
-      'Automated Constraint-Solving Timetable Generation System for VFSTR University',
+    title: 'Institution Timetable Scheduler',
+    description: 'Multi-institution timetable configuration and scheduling platform.',
     type: 'website',
     locale: 'en_US',
-    siteName: 'VFSTR ACSE Timetable Scheduler',
+    siteName: 'Institution Timetable Scheduler',
   },
 };
 

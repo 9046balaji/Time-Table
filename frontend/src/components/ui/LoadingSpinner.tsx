@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { Loader2, Sparkles, Cpu } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 
 interface LoadingSpinnerProps {
   size?: 'sm' | 'md' | 'lg';
@@ -15,7 +15,6 @@ const DEFAULT_MESSAGES = [
   'Analyzing venue suitability & GPU lab availability...',
   'Checking faculty daily teaching fatigue caps...',
   'Optimizing 44 student section quotas...',
-  'Filtering IoT room telemetry with 1D Kalman filter...',
   'Resolving baseline physical room clashes...',
 ];
 

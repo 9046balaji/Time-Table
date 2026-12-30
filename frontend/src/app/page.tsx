@@ -1,18 +1,20 @@
 'use client';
-import { authenticatedFetch } from '@/lib/auth';
+import { authenticatedFetch, fetchCurrentUser } from '@/lib/auth';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { animate, motion, useReducedMotion } from 'motion/react';
 import {
-  Area,
-  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
   Cell,
   Pie,
   PieChart,
   ResponsiveContainer,
   Tooltip as RechartsTooltip,
   XAxis,
+  YAxis,
 } from 'recharts';
 import {
   AlertTriangle,
@@ -21,7 +23,6 @@ import {
   Building2,
   Calendar,
   CheckCircle2,
-  Clock,
   GraduationCap,
   LoaderCircle,
   Radio,
@@ -34,13 +35,23 @@ import { getApiBaseUrl, timetableApi } from '@/lib/api';
 import { formatApiResponseError, formatVersionCalendarError } from '@/lib/api-errors';
 import { sortVersionsByOrder, pickDefaultVersion } from '@/lib/versionSort';
 import { VfstrLogo } from '@/components/ui/VfstrLogo';
-import { MasterReadinessCounts } from '@/components/dashboard/MasterReadinessCounts';
 import { getActiveVersion, saveActiveVersion } from '@/lib/persistence';
-import { motionTokens, springs, staggerContainer, staggerItem } from '@/lib/motion-tokens';
-import type { MasterReadiness, Room, Section } from '@/lib/types';
+import { motionTokens, staggerContainer, staggerItem } from '@/lib/motion-tokens';
+import { periodConfigsFromHistoricalSnapshot, type PeriodCalendarSnapshot } from '@/lib/historicalCalendar';
+import type { MasterReadiness, PeriodConfigSlot, Room, Section } from '@/lib/types';
 
-const STRIPE_CARD =
-  'rounded-2xl border border-[#e3e8ee] bg-white shadow-[0_13px_27px_-5px_rgba(50,50,93,0.08),0_8px_16px_-8px_rgba(0,0,0,0.05)] dark:border-[#23252a] dark:bg-[#0f1011]';
+const DASH_CARD =
+  'rounded-xl border border-zinc-200/85 bg-white dark:border-white/[0.08] dark:bg-[#0c0e12]';
+const STRIPE_CARD = DASH_CARD;
+const MONO_ICON_TILE =
+  'flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-zinc-200/80 bg-zinc-100/80 text-zinc-700 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-zinc-300';
+
+type DashboardScheduleSource = {
+  entries: ScheduleEntry[];
+  sections: DashboardSection[];
+  rooms: Room[];
+  calendars: DashboardCalendar[];
+};
 
 type VersionRecord = {
   id: number;
@@ -70,6 +81,8 @@ type ValidationReport = {
 };
 
 type ScheduleEntry = {
+  slot_shift_code?: string | null;
+  slot_academic_year_id?: number | null;
   section_id?: number;
   section?: string;
   day: string;
@@ -85,6 +98,22 @@ type ScheduleEntry = {
   faculty?: string[] | string | null;
   faculty_ids?: Array<number | string> | null;
   span_periods?: number;
+};
+
+type DashboardSection = Section;
+
+type DashboardCalendar = {
+  shiftCode: string;
+  academicYearId: number;
+  rows: PeriodConfigSlot[];
+};
+
+type ShiftUsageGrid = {
+  days: string[];
+  periodsByDay: Record<string, number[]>;
+  counts: Record<string, Record<number, number>>;
+  coordinateCount: number;
+  bookedRoomPeriods: number;
 };
 
 type RoomLoad = {
@@ -104,7 +133,7 @@ type ScheduleOverview = {
   bookedRoomPeriods: number;
   physicalRooms: number;
   excludedGridEntries: number;
-  heatmap: Record<string, number[]>;
+  heatmapsByShift: Record<string, ShiftUsageGrid>;
   busiestRooms: RoomLoad[];
 };
 
@@ -121,6 +150,7 @@ type SystemEvent = {
 type LoadState = 'loading' | 'ready' | 'error';
 
 type DashboardSummary = {
+  schedule?: { calendar_metrics_status?: string; calendar_metrics_detail?: string };
   version: { id: number; publication_status: string; can_publish: boolean; publish_block_reasons: string[] } | null;
   curriculum: { status: string; required_periods?: number; valid_covered_periods?: number; missing_periods?: number; unmapped_periods?: number; incomplete_sections?: number; section_findings?: Array<{ section_name: string; missing_periods: number }> };
   source_as_of: string | null;
@@ -243,10 +273,67 @@ function normalizeRoomKey(code: string): string {
   return code.trim().toUpperCase().replace(/[\s-]+/g, '');
 }
 
-function calculateScheduleOverview(entries: ScheduleEntry[], sections: Section[], rooms: Room[]): ScheduleOverview {
+function clockMinutes(value: string | null | undefined): number | undefined {
+  if (typeof value !== 'string') return undefined;
+  const match = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(value.trim());
+  if (!match) return undefined;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 23 || minutes > 59) return undefined;
+  return hours * 60 + minutes;
+}
+
+export function calculateScheduleOverview(
+  entries: ScheduleEntry[],
+  sections: DashboardSection[],
+  rooms: Room[],
+  calendars: DashboardCalendar[],
+): ScheduleOverview {
   const activeSections = sections.filter((section) => section.is_active !== false);
   const sectionById = new Map(activeSections.map((section) => [section.id, section]));
-  const sectionByName = new Map(activeSections.map((section) => [section.name.trim().toUpperCase(), section]));
+  const sectionNameCounts = new Map<string, number>();
+  for (const section of activeSections) {
+    const name = section.name.trim().toUpperCase();
+    sectionNameCounts.set(name, (sectionNameCounts.get(name) || 0) + 1);
+  }
+  const sectionByName = new Map(activeSections
+    .filter((section) => sectionNameCounts.get(section.name.trim().toUpperCase()) === 1)
+    .map((section) => [section.name.trim().toUpperCase(), section]));
+  const calendarByShift = new Map(calendars.map((calendar) => [calendar.shiftCode.trim().toUpperCase(), calendar]));
+  const gridByShift = new Map<string, ShiftUsageGrid>();
+  const coordinatesByShift = new Map<string, Set<string>>();
+  const rowsByShiftAndCoordinate = new Map<string, Map<string, PeriodConfigSlot>>();
+  for (const calendar of calendars) {
+    const shiftCode = calendar.shiftCode.trim().toUpperCase();
+    const allTeachingRows = calendar.rows.filter((row) => !row.is_blocked
+      && typeof row.day === 'string'
+      && Number.isInteger(row.period) && row.period > 0);
+    const coordinateCounts = new Map<string, number>();
+    for (const row of allTeachingRows) {
+      const key = `${row.day.trim().toUpperCase()}:${row.period}`;
+      coordinateCounts.set(key, (coordinateCounts.get(key) || 0) + 1);
+    }
+    const teachingRows = allTeachingRows.filter((row) => coordinateCounts.get(`${row.day.trim().toUpperCase()}:${row.period}`) === 1);
+    const periodsByDay: Record<string, number[]> = {};
+    for (const row of teachingRows) {
+      const day = row.day.trim().toUpperCase();
+      if (!day) continue;
+      periodsByDay[day] ||= [];
+      if (!periodsByDay[day].includes(row.period)) periodsByDay[day].push(row.period);
+    }
+    for (const periods of Object.values(periodsByDay)) periods.sort((left, right) => left - right);
+    const days = Object.keys(periodsByDay);
+    const coordinates = new Set(teachingRows.map((row) => `${row.day.trim().toUpperCase()}:${row.period}`));
+    rowsByShiftAndCoordinate.set(shiftCode, new Map(teachingRows.map((row) => [`${row.day.trim().toUpperCase()}:${row.period}`, row])));
+    gridByShift.set(shiftCode, {
+      days,
+      periodsByDay,
+      counts: Object.fromEntries(days.map((day) => [day, Object.fromEntries(periodsByDay[day].map((period) => [period, 0]))])),
+      coordinateCount: coordinates.size,
+      bookedRoomPeriods: 0,
+    });
+    coordinatesByShift.set(shiftCode, coordinates);
+  }
   const roomByCode = new Map<string, Room>();
   for (const room of rooms) {
     roomByCode.set(room.code.trim().toUpperCase(), room);
@@ -259,7 +346,7 @@ function calculateScheduleOverview(entries: ScheduleEntry[], sections: Section[]
   const represented = new Set<number>();
   const roomSlots = new Set<string>();
   const slotsByRoom = new Map<string, Set<string>>();
-  const slotRoomsByDay = new Map<string, Set<string>>();
+  const slotRoomsByShift = new Map<string, Set<string>>();
   let missingRooms = 0;
   let missingFaculty = 0;
   let unknownRooms = 0;
@@ -269,7 +356,7 @@ function calculateScheduleOverview(entries: ScheduleEntry[], sections: Section[]
   const explicitCoordinates = new Set(entries.map((entry) => {
     const sectionKey = String(entry.section_id ?? entry.section ?? '').trim().toUpperCase();
     const subjectKey = String(entry.subject_code ?? entry.subjectCode ?? entry.subject ?? '').trim().toUpperCase();
-    return `${sectionKey}|${subjectKey}|${entry.day.trim().slice(0, 3).toUpperCase()}|${entry.period}`;
+    return `${sectionKey}|${subjectKey}|${entry.day.trim().toUpperCase()}|${entry.period}`;
   }));
 
   for (const entry of entries) {
@@ -291,11 +378,17 @@ function calculateScheduleOverview(entries: ScheduleEntry[], sections: Section[]
     if (room?.is_available === false && !(room.room_type || room.type || '').toLowerCase().includes('virtual')) unavailableRooms += 1;
     if (!room || !physicalRoomCodes.has(normRoomCode)) continue;
 
-    const day = entry.day.trim().slice(0, 3).toUpperCase();
+    const day = entry.day.trim().toUpperCase();
     const firstPeriod = entry.period;
     const span = entry.span_periods ?? 1;
-    if (!['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'].includes(day)
-      || firstPeriod > 8 || !Number.isInteger(span) || span < 1 || span > 2) {
+    // The persisted booking owns its shift. A current profile can change after generation.
+    const shiftCode = String(entry.slot_shift_code ?? section?.shift_code ?? '').trim().toUpperCase();
+    const calendar = calendarByShift.get(shiftCode);
+    const allowedCoordinates = coordinatesByShift.get(shiftCode);
+    if (!section || !calendar || Number(section.academic_year_id) !== calendar.academicYearId
+      || (entry.slot_academic_year_id !== undefined && entry.slot_academic_year_id !== calendar.academicYearId)
+      || !allowedCoordinates?.has(`${day}:${firstPeriod}`)
+      || !Number.isInteger(span) || span < 1 || span > 2) {
       excludedGridEntries += 1;
       continue;
     }
@@ -303,28 +396,45 @@ function calculateScheduleOverview(entries: ScheduleEntry[], sections: Section[]
     const subjectKey = String(entry.subject_code ?? entry.subjectCode ?? entry.subject ?? '').trim().toUpperCase();
     const hasProjectedSibling = span === 2 && subjectKey.length > 0 && [firstPeriod - 1, firstPeriod + 1]
       .some((period) => explicitCoordinates.has(`${sectionKey}|${subjectKey}|${day}|${period}`));
-    if (!hasProjectedSibling && firstPeriod + span - 1 > 8) {
+    const periodsToCount = hasProjectedSibling ? [firstPeriod] : Array.from({ length: span }, (_, index) => firstPeriod + index);
+    if (periodsToCount.some((period) => !allowedCoordinates.has(`${day}:${period}`))) {
       excludedGridEntries += 1;
       continue;
     }
+    if (periodsToCount.length > 1) {
+      const coordinateRows = rowsByShiftAndCoordinate.get(shiftCode);
+      const isContinuous = periodsToCount.slice(1).every((period, index) => {
+        const previous = coordinateRows?.get(`${day}:${periodsToCount[index]}`);
+        const next = coordinateRows?.get(`${day}:${period}`);
+        const previousEnd = clockMinutes(previous?.end_time);
+        const nextStart = clockMinutes(next?.start_time);
+        return previousEnd !== undefined && previousEnd === nextStart;
+      });
+      if (!isContinuous) {
+        excludedGridEntries += 1;
+        continue;
+      }
+    }
     const roomKey = room.code.trim().toUpperCase();
-    for (let period = firstPeriod; period < firstPeriod + (hasProjectedSibling ? 1 : span); period += 1) {
+    const grid = gridByShift.get(shiftCode);
+    if (!grid) {
+      excludedGridEntries += 1;
+      continue;
+    }
+    for (const period of periodsToCount) {
       const timeKey = `${day}-${period}`;
-      const roomSlotKey = `${roomKey}-${timeKey}`;
+      const roomSlotKey = `${shiftCode}-${roomKey}-${timeKey}`;
+      if (!roomSlots.has(roomSlotKey)) grid.bookedRoomPeriods += 1;
       roomSlots.add(roomSlotKey);
       const roomTimes = slotsByRoom.get(roomKey) || new Set<string>();
-      roomTimes.add(timeKey);
+      roomTimes.add(roomSlotKey);
       slotsByRoom.set(roomKey, roomTimes);
-      const bookedRooms = slotRoomsByDay.get(timeKey) || new Set<string>();
+      const shiftTimeKey = `${shiftCode}|${timeKey}`;
+      const bookedRooms = slotRoomsByShift.get(shiftTimeKey) || new Set<string>();
       bookedRooms.add(roomKey);
-      slotRoomsByDay.set(timeKey, bookedRooms);
+      slotRoomsByShift.set(shiftTimeKey, bookedRooms);
+      grid.counts[day][period] = bookedRooms.size;
     }
-  }
-
-  const days = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
-  const heatmap: Record<string, number[]> = {};
-  for (const day of days) {
-    heatmap[day] = Array.from({ length: 8 }, (_, index) => slotRoomsByDay.get(`${day}-${index + 1}`)?.size || 0);
   }
 
   const busiestRooms = Array.from(slotsByRoom.entries())
@@ -344,7 +454,7 @@ function calculateScheduleOverview(entries: ScheduleEntry[], sections: Section[]
     bookedRoomPeriods: roomSlots.size,
     physicalRooms: physicalRooms.length,
     excludedGridEntries,
-    heatmap,
+    heatmapsByShift: Object.fromEntries(gridByShift),
     busiestRooms,
   };
 }
@@ -390,10 +500,6 @@ function AnimatedNumber({ value }: { value: number }) {
 
 export default function DashboardPage() {
   const reduceMotion = useReducedMotion();
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => {
-    setMounted(true);
-  }, []);
   const [versions, setVersions] = useState<VersionRecord[]>([]);
   const [versionsState, setVersionsState] = useState<LoadState>('loading');
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
@@ -401,8 +507,10 @@ export default function DashboardPage() {
   const [metricsState, setMetricsState] = useState<LoadState>('loading');
   const [validation, setValidation] = useState<ValidationReport | null>(null);
   const [validationState, setValidationState] = useState<LoadState>('loading');
-  const [scheduleOverview, setScheduleOverview] = useState<ScheduleOverview | null>(null);
+  const [scheduleOverviewSource, setScheduleOverviewSource] = useState<DashboardScheduleSource | null>(null);
   const [scheduleOverviewState, setScheduleOverviewState] = useState<LoadState>('loading');
+  const [overviewLoadError, setScheduleOverviewError] = useState<string | null>(null);
+  const [selectedCalendarShift, setSelectedCalendarShift] = useState<string | null>(null);
   const [pendingSubstitutions, setPendingSubstitutions] = useState<number | null>(null);
   const [pendingSubstitutionsState, setPendingSubstitutionsState] = useState<LoadState>('loading');
   const [systemEvents, setSystemEvents] = useState<SystemEvent[]>([]);
@@ -422,6 +530,40 @@ export default function DashboardPage() {
   const [recentJobs, setRecentJobs] = useState<RecentJob[]>([]);
   const [jobsState, setJobsState] = useState<LoadState>('loading');
   const [jobsRetry, setJobsRetry] = useState(0);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [isInstitutionAdmin, setIsInstitutionAdmin] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchCurrentUser(getApiBaseUrl())
+      .then((result) => {
+        if (cancelled) return;
+        const role = String(result.data?.role || '').toUpperCase();
+        setIsInstitutionAdmin(result.ok && ['ADMIN', 'INSTITUTION_ADMIN', 'SUPER_ADMIN'].includes(role));
+        setAuthChecked(true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setIsInstitutionAdmin(false);
+          setAuthChecked(true);
+        }
+      });
+    return () => { cancelled = true; };
+  }, []);
+  const scheduleOverviewError = overviewLoadError || (
+    summary?.version?.id === selectedVersion && summary?.schedule?.calendar_metrics_status === 'INCOMPATIBLE_SNAPSHOT'
+      ? summary.schedule.calendar_metrics_detail || 'Saved calendar and teaching slots disagree.'
+      : null
+  );
+
+  const scheduleOverview = useMemo(() => scheduleOverviewSource
+    ? calculateScheduleOverview(
+        scheduleOverviewSource.entries,
+        scheduleOverviewSource.sections,
+        scheduleOverviewSource.rooms,
+        scheduleOverviewSource.calendars,
+      )
+    : null, [scheduleOverviewSource]);
 
   useEffect(() => {
     let cancelled = false;
@@ -504,21 +646,26 @@ export default function DashboardPage() {
   }, [readinessRetry]);
 
   useEffect(() => {
+    if (!authChecked) return;
+    if (!isInstitutionAdmin) {
+      setMetrics(null);
+      setMetricsState('error');
+      return;
+    }
     let cancelled = false;
     const apiBase = getApiBaseUrl();
 
     setMetricsState('loading');
-    authenticatedFetch(`${apiBase}/api/v1/telemetry/metrics`)
-      .then(async (response) => {
-        if (!response.ok) throw new Error('Unable to load dashboard metrics');
-        return response.json() as Promise<unknown>;
+    setMetrics(null);
+    authenticatedFetch(`${apiBase}/api/v1/dashboard/inventory`)
+      .then((res) => {
+        if (!res.ok) throw new Error('Inventory unavailable');
+        return res.json();
       })
       .then((payload: unknown) => {
         if (cancelled) return;
-        if (!payload || typeof payload !== 'object') throw new Error('Dashboard metrics are unavailable');
-        const data = payload as { database?: unknown };
-        if (!isDashboardMetrics(data.database)) throw new Error('Dashboard metrics are unavailable');
-        setMetrics(data.database);
+        if (!isDashboardMetrics(payload)) throw new Error('Dashboard metrics are unavailable');
+        setMetrics(payload);
         setMetricsState('ready');
       })
       .catch(() => {
@@ -528,7 +675,7 @@ export default function DashboardPage() {
     return () => {
       cancelled = true;
     };
-  }, [metricsRetry]);
+  }, [authChecked, isInstitutionAdmin, metricsRetry]);
 
   useEffect(() => {
     let cancelled = false;
@@ -537,9 +684,10 @@ export default function DashboardPage() {
     timetableApi.getVersions()
       .then((response) => {
         if (cancelled) return;
-        const records: VersionRecord[] = sortVersionsByOrder(
-          Array.isArray(response.data) ? response.data.filter(isVersionRecord) : []
-        );
+        if (!Array.isArray(response.data) || !response.data.every(isVersionRecord)) {
+          throw new Error('The timetable versions response has an unexpected format.');
+        }
+        const records: VersionRecord[] = sortVersionsByOrder(response.data);
         setVersions(records);
         setVersionsState('ready');
 
@@ -559,14 +707,21 @@ export default function DashboardPage() {
           setSelectedVersion(null);
           setValidation(null);
           setValidationState('ready');
-          setScheduleOverview(null);
+          setScheduleOverviewSource(null);
+          setScheduleOverviewError(null);
+          setSelectedCalendarShift(null);
           setScheduleOverviewState('ready');
         }
       })
       .catch(() => {
         if (!cancelled) {
+          setVersions([]);
+          setSelectedVersion(null);
           setVersionsState('error');
+          setValidation(null);
           setValidationState('error');
+          setScheduleOverviewSource(null);
+          setScheduleOverviewError('Schedule versions could not be loaded. Retry to reload the selected version and its calendar.');
           setScheduleOverviewState('error');
         }
       });
@@ -579,18 +734,13 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!selectedVersion) return;
     let cancelled = false;
-    const apiBase = getApiBaseUrl();
-
     setValidation(null);
     setValidationState('loading');
-    authenticatedFetch(`${apiBase}/api/v1/validate/report/${selectedVersion}`)
-      .then(async (response) => {
-        if (!response.ok) throw new Error('Validation report could not be loaded');
-        return response.json() as Promise<unknown>;
-      })
+    timetableApi.getValidationReport(selectedVersion)
+      .then((res) => res.data as unknown)
       .then((data: unknown) => {
         if (cancelled) return;
-        if (!isValidationReport(data)) throw new Error('Validation report has an unexpected format');
+        if (!isValidationReport(data) || data.version_id !== selectedVersion) throw new Error('Validation report has an unexpected format');
         setValidation(data);
         setValidationState('ready');
       })
@@ -609,25 +759,32 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!selectedVersion) return;
     let cancelled = false;
-    setScheduleOverview(null);
+    setScheduleOverviewSource(null);
+    setScheduleOverviewError(null);
     setScheduleOverviewState('loading');
 
     Promise.all([
       timetableApi.getTimetable(selectedVersion, 'ALL'),
       timetableApi.getSections(selectedVersion),
       timetableApi.getRooms(selectedVersion),
+      timetableApi.getVersionCalendar(selectedVersion).catch(() => null),
     ])
-      .then(([timetableResponse, sectionsResponse, roomsResponse]) => {
+      .then(([timetableResponse, sectionsResponse, roomsResponse, calendarResponse]) => {
         if (cancelled) return;
         const timetablePayload: unknown = timetableResponse.data;
         const sectionsPayload: unknown = sectionsResponse.data;
         const roomsPayload: unknown = roomsResponse.data;
+        const calendarResult = calendarResponse?.data;
         if (!timetablePayload || typeof timetablePayload !== 'object'
           || !sectionsPayload || typeof sectionsPayload !== 'object'
           || !Array.isArray(roomsPayload)) {
           throw new Error('Schedule data is incomplete');
         }
-
+        const version = timetablePayload as { version_id?: unknown; academic_year_id?: unknown };
+        if (version.version_id !== selectedVersion || !Number.isInteger(version.academic_year_id)
+          || Number(version.academic_year_id) <= 0) {
+          throw new Error('Timetable identity or academic year is missing or inconsistent.');
+        }
         const rawEntries = (timetablePayload as { entries?: unknown }).entries;
         const rawSections = (sectionsPayload as { items?: unknown }).items;
         if (!Array.isArray(rawEntries) || !rawEntries.every(isScheduleEntry)
@@ -636,12 +793,64 @@ export default function DashboardPage() {
           throw new Error('Schedule data has an unexpected format');
         }
 
-        setScheduleOverview(calculateScheduleOverview(rawEntries, rawSections, roomsPayload));
+        const scopedSections = rawSections.filter((section) => section.academic_year_id === version.academic_year_id);
+        // Calendar failures must not discard independent assignment evidence.
+        setScheduleOverviewSource({ entries: rawEntries, sections: scopedSections, rooms: roomsPayload, calendars: [] });
+        setScheduleOverviewState('ready');
+        if (!calendarResult || calendarResult.version_id !== selectedVersion
+          || calendarResult.academic_year_id !== version.academic_year_id
+          || calendarResult.status !== 'VERIFIED' || !calendarResult.snapshot) {
+          setScheduleOverviewError(!calendarResult ? 'The saved calendar could not be loaded.'
+            : formatVersionCalendarError(
+              calendarResult.status === 'UNAVAILABLE_LEGACY'
+                ? 'This historical version has no calendar snapshot. Configure a calendar and generate a new version.'
+                : 'The saved calendar failed verification or does not belong to this version and academic year.',
+              'weekly room usage',
+            ));
+          return;
+        }
+        const snapshot = calendarResult.snapshot;
+        const rawShiftCalendars = snapshot.schema_version === 2
+          ? snapshot.shift_calendars
+          : snapshot.shift_code
+            ? { [snapshot.shift_code]: { teaching_slots: snapshot.teaching_slots, blocked_intervals: snapshot.blocked_intervals } }
+            : undefined;
+        const normalizedSnapshot: PeriodCalendarSnapshot = rawShiftCalendars
+          ? {
+              ...snapshot,
+              schema_version: 2,
+              shift_calendars: Object.fromEntries(Object.entries(rawShiftCalendars)
+                .map(([code, calendar]) => [code.trim().toUpperCase(), calendar])),
+            }
+          : snapshot;
+        const shiftsInSnapshot = Object.keys(normalizedSnapshot.shift_calendars || {});
+        const calendars: DashboardCalendar[] = shiftsInSnapshot
+          .map((shiftCode) => {
+            const calendar = periodConfigsFromHistoricalSnapshot(
+              normalizedSnapshot,
+              shiftCode,
+              calendarResult.academic_year_id,
+            );
+            return calendar ? { shiftCode: calendar.shiftId, academicYearId: calendarResult.academic_year_id, rows: calendar.rows } : null;
+          })
+          .filter((calendar): calendar is DashboardCalendar => Boolean(calendar));
+        if (!calendars.length || calendars.length !== shiftsInSnapshot.length) {
+          setScheduleOverviewError('The saved calendar has incomplete teaching intervals. Review calendar configuration before generating a new version.');
+          return;
+        }
+
+        setScheduleOverviewSource({ entries: rawEntries, sections: scopedSections, rooms: roomsPayload, calendars });
+        setSelectedCalendarShift((current) => calendars.some((calendar) => calendar.shiftCode === current)
+          ? current
+          : calendars[0].shiftCode);
         setScheduleOverviewState('ready');
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (!cancelled) {
-          setScheduleOverview(null);
+          setScheduleOverviewSource(null);
+          setScheduleOverviewError(error instanceof Error
+            ? error.message
+            : 'Room usage data could not be loaded.');
           setScheduleOverviewState('error');
         }
       });
@@ -673,6 +882,20 @@ export default function DashboardPage() {
         if (!cancelled) setPendingSubstitutionsState('error');
       });
 
+    if (!authChecked) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (!isInstitutionAdmin) {
+      setSystemEvents([]);
+      setSystemEventsState('ready');
+      return () => {
+        cancelled = true;
+      };
+    }
+
     authenticatedFetch(`${apiBase}/api/v1/telemetry/events`)
       .then(async (response) => {
         if (!response.ok) throw new Error('Activity feed could not be loaded');
@@ -694,7 +917,7 @@ export default function DashboardPage() {
     return () => {
       cancelled = true;
     };
-  }, [eventsRetry]);
+  }, [authChecked, isInstitutionAdmin, eventsRetry]);
 
   const roomTypes = metrics?.rooms_by_type || {};
   const virtualRooms = roomTypes.virtual_room || 0;
@@ -706,6 +929,8 @@ export default function DashboardPage() {
   const otherRooms = Math.max((metrics?.total_rooms || 0) - knownRoomCount, 0);
   const physicalRoomRecords = Math.max((metrics?.total_rooms || 0) - virtualRooms, 0);
   const selectedVersionRecord = versions.find((version) => version.id === selectedVersion);
+  const noVersions = versionsState === 'ready' && versions.length === 0;
+  const emptySections = metricsState === 'ready' && metrics?.total_sections === 0;
   const selectedLabel = selectedVersionRecord ? versionLabel(selectedVersionRecord) : 'No version selected';
   const noClashes = validation?.hard_violations === 0
     && validation?.room_clashes === 0
@@ -720,93 +945,109 @@ export default function DashboardPage() {
     }
   }
 
+  function retryOverview() {
+    setScheduleOverviewState('loading');
+    setScheduleOverviewRetry((attempt) => attempt + 1);
+  }
+
   const hasRoomOrFacultyClashes = (validation?.room_clashes ?? 0) > 0 || (validation?.faculty_clashes ?? 0) > 0;
   const hasHardViolationsOnly = !hasRoomOrFacultyClashes && (validation?.hard_violations ?? 0) > 0;
 
   return (
-    <div className="w-full min-w-0 max-w-full space-y-5 pb-10">
-      {/* Stripe-Inspired Command Header with Atmospheric Gradient Mesh */}
+    <div className="operations-dashboard w-full min-w-0 max-w-[1440px] mx-auto space-y-5 pb-10">
+      {/* Header row — consistent with Onboarding Operate shell */}
       <motion.header
-        initial={reduceMotion ? false : { opacity: 0, y: 10 }}
+        initial={reduceMotion ? false : { opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: motionTokens.duration.normal, ease: motionTokens.easing.smooth }}
-        className="relative overflow-hidden rounded-2xl border border-[#e3e8ee] bg-white p-4 shadow-[0_13px_27px_-5px_rgba(50,50,93,0.08),0_8px_16px_-8px_rgba(0,0,0,0.06)] dark:border-slate-800 dark:bg-slate-900 sm:p-5 lg:flex lg:items-center lg:justify-between lg:gap-4"
+        className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-200/80 pb-4 dark:border-white/[0.07]"
       >
-        <div
-          className="pointer-events-none absolute inset-0 opacity-75 dark:opacity-25"
-          style={{
-            background:
-              'radial-gradient(600px circle at 0% 0%, rgba(83, 58, 253, 0.10), transparent 60%), radial-gradient(480px circle at 85% 20%, rgba(0, 212, 182, 0.10), transparent 55%), radial-gradient(400px circle at 50% 100%, rgba(249, 107, 238, 0.08), transparent 60%)',
-          }}
-          aria-hidden="true"
-        />
-        <div className="relative z-10 flex min-w-0 items-start gap-3.5">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#0d253d] p-1.5 shadow-sm ring-1 ring-[#533afd]/20">
-            <VfstrLogo className="h-7 w-7" />
+        <div className="flex min-w-0 items-center gap-3.5">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-zinc-950 p-1.5 ring-1 ring-zinc-950/10 dark:bg-zinc-900 dark:ring-white/10">
+            <VfstrLogo className="h-6 w-6" />
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold tracking-tight text-[#0d253d] dark:text-white sm:text-2xl">
-                Department Operations Overview
-              </h1>
-              <span className="relative flex h-2.5 w-2.5 shrink-0" title="Live operations telemetry">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#00d4b6] opacity-75" />
-                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#00d4b6]" />
-              </span>
-            </div>
-            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#64748d] dark:text-slate-400">
-              <span><strong className="font-semibold tabular-nums text-[#0d253d] dark:text-slate-200">{metricValue(metricsState, metrics?.total_students)}</strong> students</span>
-              <span aria-hidden="true">·</span>
-              <span><strong className="font-semibold tabular-nums text-[#0d253d] dark:text-slate-200">{metricValue(metricsState, metrics?.total_faculty)}</strong> faculty</span>
-              <span aria-hidden="true">·</span>
-              <span><strong className="font-semibold tabular-nums text-[#0d253d] dark:text-slate-200">{metricValue(metricsState, metrics?.total_sections)}</strong> sections</span>
-              <span aria-hidden="true">·</span>
-              <span><strong className="font-semibold tabular-nums text-[#0d253d] dark:text-slate-200">{metricValue(metricsState, physicalRoomRecords)}</strong> physical rooms</span>
+            <h1 className="text-[22px] font-semibold tracking-[-0.025em] text-zinc-950 dark:text-zinc-50 leading-tight">
+              Timetable overview
+            </h1>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[13px] text-zinc-600 dark:text-zinc-400">
+              <span><strong className="font-semibold tabular-nums text-zinc-950 dark:text-zinc-100">{metricValue(metricsState, metrics?.total_students)}</strong> students</span>
+              <span className="text-zinc-300 dark:text-zinc-700" aria-hidden="true">·</span>
+              <span><strong className="font-semibold tabular-nums text-zinc-950 dark:text-zinc-100">{metricValue(metricsState, metrics?.total_faculty)}</strong> faculty</span>
+              <span className="text-zinc-300 dark:text-zinc-700" aria-hidden="true">·</span>
+              <span><strong className="font-semibold tabular-nums text-zinc-950 dark:text-zinc-100">{metricValue(metricsState, metrics?.total_sections)}</strong> sections</span>
+              <span className="text-zinc-300 dark:text-zinc-700" aria-hidden="true">·</span>
+              <span><strong className="font-semibold tabular-nums text-zinc-950 dark:text-zinc-100">{metricValue(metricsState, physicalRoomRecords)}</strong> physical rooms</span>
             </div>
           </div>
         </div>
 
-        <div className="relative z-10 mt-4 flex flex-wrap items-center gap-2 lg:mt-0 lg:shrink-0">
-          <label htmlFor="dashboard-version" className="sr-only">Schedule version</label>
-          <select
-            id="dashboard-version"
-            name="version_id"
-            value={selectedVersion ?? ''}
-            onChange={(event) => chooseVersion(Number(event.target.value))}
-            disabled={versions.length === 0}
-            className="h-9 min-w-0 rounded-full border border-[#e3e8ee] bg-white px-3.5 text-xs font-semibold text-[#0d253d] shadow-sm outline-none transition focus-visible:ring-2 focus-visible:ring-[#533afd] disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 sm:min-w-56"
-          >
-            {versions.length === 0 && (
-              <option value="">
-                {versionsState === 'loading' ? 'Loading versions…' : versionsState === 'error' ? 'Could not load versions' : 'No versions available'}
-              </option>
-            )}
-            {versions.map((version) => {
-              const date = version.created_at_ist || version.effective_date;
-              const active = version.is_active || version.is_current;
-              return (
-                <option key={version.id} value={version.id}>
-                  {versionLabel(version)}{active ? ' · Active' : ''}{date ? ` · ${date}` : ''}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {!noVersions && <>
+            <label htmlFor="dashboard-version" className="sr-only">Schedule version</label>
+            <select
+              id="dashboard-version"
+              name="version_id"
+              value={selectedVersion ?? ''}
+              onChange={(event) => chooseVersion(Number(event.target.value))}
+              disabled={versions.length === 0}
+              className="h-9 min-w-0 rounded-lg border border-zinc-200 bg-white px-3 text-[13px] font-medium text-zinc-900 outline-none transition hover:border-zinc-300 focus-visible:border-zinc-900 focus-visible:ring-2 focus-visible:ring-zinc-900/15 disabled:opacity-60 dark:border-white/[0.1] dark:bg-[#12151b] dark:text-zinc-100 dark:hover:border-white/20 sm:min-w-56"
+            >
+              {versions.length === 0 && (
+                <option value="">
+                  {versionsState === 'loading' ? 'Loading versions…' : versionsState === 'error' ? 'Could not load versions' : 'No versions available'}
                 </option>
-              );
-            })}
-          </select>
-          <Link
-            href={selectedVersion ? `/schedule?version_id=${selectedVersion}` : '/schedule'}
-            className="inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-[#e3e8ee] bg-white px-4 text-xs font-semibold text-[#533afd] shadow-sm transition-all hover:border-[#533afd]/40 hover:bg-[#f6f9fc] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:border-slate-700 dark:bg-slate-800 dark:text-indigo-300 dark:hover:bg-slate-700"
-          >
-            Open Workbench <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
-          </Link>
+              )}
+              {versions.map((version) => {
+                const date = version.created_at_ist || version.effective_date;
+                const active = version.is_active || version.is_current;
+                return (
+                  <option key={version.id} value={version.id}>
+                    {versionLabel(version)}{active ? ' · Active' : ''}{date ? ` · ${date}` : ''}
+                  </option>
+                );
+              })}
+            </select>
+            <Link
+              href={selectedVersion ? `/schedule?version_id=${selectedVersion}` : '/schedule'}
+              className="inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-3.5 text-[13px] font-medium text-zinc-700 transition-colors hover:bg-zinc-50 hover:text-zinc-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/20 dark:border-white/[0.1] dark:bg-[#12151b] dark:text-zinc-200 dark:hover:bg-white/[0.06]"
+            >
+              Open Workbench <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
+            </Link>
+          </>}
           <Link
             href="/ai-scheduler"
-            className="inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-[#533afd] px-4 text-xs font-semibold text-white shadow-sm shadow-[#533afd]/30 transition-all hover:bg-[#4434d4] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"
+            className="inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-zinc-950 px-3.5 text-[13px] font-medium text-white transition-all hover:bg-zinc-800 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900 focus-visible:ring-offset-2 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
           >
             <Sparkles aria-hidden="true" className="h-3.5 w-3.5" /> Generate Schedule
           </Link>
         </div>
       </motion.header>
 
-      {/* 5-Metric KPI Strip */}
+      {noVersions ? (
+        <section className="schedule-start" aria-labelledby="first-schedule">
+          <div>
+            <h2 id="first-schedule">No timetable versions yet</h2>
+            <p>{emptySections
+              ? 'Add academic periods, teaching hours and student sections before scheduling.'
+              : 'Review the calendar and teaching assignments, then run pre-flight before generating the first version.'}</p>
+          </div>
+          <Link href="/onboarding">Review college setup <ArrowRight aria-hidden="true" size={16} /></Link>
+        </section>
+      ) : scheduleOverviewState === 'error' ? (
+        <section aria-label="Selected timetable metrics" role="region"
+          className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-5 py-3.5 text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100">
+          <AlertTriangle aria-hidden="true" className="h-5 w-5 shrink-0" />
+          <div className="min-w-0 flex-1" role="status">
+            <h2 className="text-sm font-semibold">Schedule metrics unavailable{selectedVersion ? ` for ${selectedLabel}` : ''}</h2>
+            <p className="mt-0.5 text-xs leading-5">{scheduleOverviewError || 'Reload the schedule to check its assignments and room use.'}</p>
+          </div>
+          <button type="button" onClick={retryOverview}
+            className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-950 transition-colors hover:bg-amber-100 focus-visible:ring-2 focus-visible:ring-amber-700">
+            <RefreshCw aria-hidden="true" className="size-3.5" /> Retry metrics
+          </button>
+        </section>
+      ) : (
       <motion.section
         aria-label="Selected timetable metrics"
         variants={staggerContainer}
@@ -818,246 +1059,233 @@ export default function DashboardPage() {
           label="Schedule rows"
           value={scheduleMetric(scheduleOverviewState, scheduleOverview?.assignments)}
           numericValue={scheduleOverviewState === 'ready' ? scheduleOverview?.assignments : undefined}
-          detail={selectedVersion ? `Assignments in ${selectedLabel}` : 'Selected timetable assignments'}
+          detail={selectedVersion ? selectedLabel : 'Selected version'}
           accent="blue"
-          icon={<Calendar aria-hidden="true" className="h-4 w-4 text-blue-600 dark:text-blue-400" />}
+          icon={<Calendar aria-hidden="true" className="h-3.5 w-3.5" />}
         />
         <StatCard
-          label="Sections represented"
+          label="Sections covered"
           value={scheduleOverviewState === 'ready' && scheduleOverview
             ? `${scheduleOverview.representedSections} / ${scheduleOverview.activeSections}`
             : scheduleOverviewState === 'loading' ? '…' : '—'}
-          detail="At least one scheduled assignment"
+          detail="Active sections"
           accent="indigo"
-          icon={<Users aria-hidden="true" className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />}
+          icon={<Users aria-hidden="true" className="h-3.5 w-3.5" />}
         />
         <StatCard
-          label="Missing room"
+          label="Missing rooms"
           value={scheduleMetric(scheduleOverviewState, scheduleOverview?.missingRooms)}
           numericValue={scheduleOverviewState === 'ready' ? scheduleOverview?.missingRooms : undefined}
-          detail="Teaching rows without a room"
+          detail={(scheduleOverview?.missingRooms ?? 0) > 0 ? 'Unassigned' : 'All assigned'}
           accent="amber"
           tone={(scheduleOverview?.missingRooms ?? 0) > 0 ? 'warning' : 'neutral'}
-          icon={<Building2 aria-hidden="true" className="h-4 w-4 text-amber-600 dark:text-amber-400" />}
+          icon={<Building2 aria-hidden="true" className="h-3.5 w-3.5" />}
         />
         <StatCard
           label="Missing faculty"
           value={scheduleMetric(scheduleOverviewState, scheduleOverview?.missingFaculty)}
           numericValue={scheduleOverviewState === 'ready' ? scheduleOverview?.missingFaculty : undefined}
-          detail="Teaching rows without faculty"
+          detail={(scheduleOverview?.missingFaculty ?? 0) > 0 ? 'Needs review' : 'All assigned'}
           accent="rose"
           tone={(scheduleOverview?.missingFaculty ?? 0) > 0 ? 'danger' : 'neutral'}
-          icon={<GraduationCap aria-hidden="true" className="h-4 w-4 text-rose-600 dark:text-rose-400" />}
+          icon={<GraduationCap aria-hidden="true" className="h-3.5 w-3.5" />}
         />
         <StatCard
-          label="Booked room-periods"
-          value={scheduleOverviewState === 'ready' && scheduleOverview
+          label="Room-periods"
+          value={scheduleOverviewError ? 'Unavailable' : scheduleOverviewState === 'ready' && scheduleOverview
             ? scheduleOverview.bookedRoomPeriods.toLocaleString()
             : scheduleOverviewState === 'loading' ? '…' : '—'}
-          numericValue={scheduleOverviewState === 'ready' ? scheduleOverview?.bookedRoomPeriods : undefined}
-          detail="Physical-room slots in weekly grid"
+          numericValue={scheduleOverviewState === 'ready' && !scheduleOverviewError ? scheduleOverview?.bookedRoomPeriods : undefined}
+          detail={scheduleOverviewError ? 'Calendar error' : scheduleOverview?.excludedGridEntries
+            ? `${scheduleOverview.excludedGridEntries} excluded` : 'Weekly grid'}
           accent="emerald"
-          icon={<Building2 aria-hidden="true" className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />}
+          icon={<Building2 aria-hidden="true" className="h-3.5 w-3.5" />}
         />
       </motion.section>
+      )}
 
-      {/* Row 1: Stripe Dark Focal Release Card (60%) + Needs Attention & Venues (40%) */}
+      {/* Classic balanced layout with restrained monochrome palette */}
       <motion.div
-        initial={reduceMotion ? false : { opacity: 0, y: 14 }}
+        initial={reduceMotion ? false : { opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.36, delay: 0.08, ease: motionTokens.easing.smooth }}
+        transition={{ duration: 0.32, ease: motionTokens.easing.smooth }}
         className="grid gap-4 lg:grid-cols-12"
       >
-        <section
-          aria-labelledby="dashboard-coverage-title"
-          className="flex flex-col justify-between overflow-hidden rounded-2xl border border-[#e3e8ee] bg-white shadow-[0_13px_27px_-5px_rgba(50,50,93,0.10),0_8px_16px_-8px_rgba(0,0,0,0.06)] dark:border-slate-800 dark:bg-slate-900 lg:col-span-7"
-        >
-          {/* Top Half: Stripe Deep-Navy Focal Curriculum Coverage + Radial Donut */}
-          <div className="relative overflow-hidden bg-gradient-to-br from-[#0d253d] via-[#1c1e54] to-[#2e2b8c] p-5 text-white">
-            <div
-              className="pointer-events-none absolute -right-12 -top-12 h-48 w-48 rounded-full bg-[#533afd]/30 blur-3xl"
-              aria-hidden="true"
-            />
-            <div className="relative z-10 flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2 id="dashboard-coverage-title" className="text-sm font-bold tracking-tight text-white">Curriculum coverage</h2>
-                <p className="mt-0.5 text-xs text-slate-300">Exact required periods matched to {selectedLabel}.</p>
-              </div>
-              {summary?.version && (
-                <span
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold backdrop-blur-sm ${
-                    summary.version.can_publish
-                      ? 'border-[#00d4b6]/40 bg-[#00d4b6]/15 text-[#7efce8]'
-                      : 'border-amber-400/40 bg-amber-400/15 text-amber-200'
-                  }`}
-                >
-                  {summary.version.can_publish
-                    ? <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 text-[#00d4b6]" />
-                    : <ShieldAlert aria-hidden="true" className="h-3.5 w-3.5 text-amber-300" />}
-                  {summary.version.can_publish ? 'Prechecks passed' : 'Publication blocked'}
-                </span>
-              )}
-            </div>
-
-            {summaryState === 'loading' ? (
-              <div className="relative z-10 mt-5 flex items-center gap-5" aria-live="polite" aria-label="Checking coverage">
-                <div className="h-24 w-24 shrink-0 animate-pulse rounded-full bg-white/10" />
-                <div className="flex-1 space-y-2.5">
-                  <div className="h-6 w-48 animate-pulse rounded-md bg-white/10" />
-                  <div className="h-3 w-full animate-pulse rounded-full bg-white/10" />
-                </div>
-              </div>
-            ) : summaryState === 'error' ? (
-              <div className="relative z-10 mt-4">
-                <p role="alert" className="text-xs font-medium text-rose-200">{summaryError || 'Coverage could not be loaded.'}</p>
-                <button type="button" onClick={() => setSummaryRetry((value) => value + 1)} className="mt-2 rounded-md text-xs font-bold text-[#7efce8] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">Retry coverage</button>
-              </div>
-            ) : summary?.curriculum.status === 'MEASURED' ? (
-              (() => {
-                const required = Math.max(summary.curriculum.required_periods ?? 0, 1);
-                const covered = summary.curriculum.valid_covered_periods ?? 0;
-                const missing = summary.curriculum.missing_periods ?? 0;
-                const unmapped = summary.curriculum.unmapped_periods ?? 0;
-                const pct = Math.min(100, Math.round((covered / required) * 1000) / 10);
-                const pieData = [
-                  { name: 'Covered', value: covered, color: '#00d4b6' },
-                  { name: 'Missing', value: missing, color: '#f5a623' },
-                  { name: 'Unmapped', value: unmapped, color: '#ea2261' },
-                ].filter((d) => d.value > 0);
-                if (pieData.length === 0) pieData.push({ name: 'Empty', value: 1, color: '#334155' });
-
-                return (
-                  <div className="relative z-10 mt-4 flex flex-col gap-4 sm:flex-row sm:items-center">
-                    {/* Radial Donut Ring */}
-                    <div className="relative h-24 w-24 shrink-0">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <PieChart>
-                          <Pie
-                            data={pieData}
-                            dataKey="value"
-                            innerRadius={31}
-                            outerRadius={42}
-                            startAngle={90}
-                            endAngle={-270}
-                            stroke="none"
-                            isAnimationActive={!reduceMotion}
-                          >
-                            {pieData.map((entry) => (
-                              <Cell key={entry.name} fill={entry.color} />
-                            ))}
-                          </Pie>
-                        </PieChart>
-                      </ResponsiveContainer>
-                      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-                        <span className="font-mono text-sm font-extrabold tabular-nums text-white">{pct}%</span>
-                      </div>
+        {!noVersions && (
+          <section
+            aria-labelledby="dashboard-coverage-title"
+            className={`${DASH_CARD} flex flex-col overflow-hidden lg:col-span-7`}
+          >
+            <div className="flex h-full flex-col">
+              <div className="p-5 sm:p-6 space-y-5 flex-1">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className={MONO_ICON_TILE}>
+                      <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
                     </div>
+                    <h2 id="dashboard-coverage-title" className="text-[15px] font-semibold tracking-tight text-zinc-950 dark:text-zinc-50">
+                      Curriculum coverage
+                    </h2>
+                  </div>
+                  {summary?.version && (
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap ${
+                        summary.version.can_publish
+                          ? 'border-zinc-300 bg-zinc-100 text-zinc-900 dark:border-white/15 dark:bg-white/[0.06] dark:text-zinc-100'
+                          : 'border-rose-200/90 bg-rose-50/80 text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`h-1.5 w-1.5 rounded-full ${summary.version.can_publish ? 'bg-zinc-900 dark:bg-zinc-100' : 'bg-rose-600 dark:bg-rose-400'}`}
+                      />
+                      {summary.version.can_publish ? 'Publishable' : 'Blocked'}
+                    </span>
+                  )}
+                </div>
 
-                    <div className="min-w-0 flex-1 space-y-2.5">
-                      <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1.5 text-xs">
-                        <p>
-                          <strong className="text-xl font-bold tracking-tight tabular-nums text-white">
-                            <AnimatedNumber value={covered} /> / {(summary.curriculum.required_periods ?? 0).toLocaleString()}
-                          </strong>
-                          <span className="ml-1.5 text-slate-300">periods covered</span>
-                        </p>
-                        <p>
-                          <strong className="font-bold tabular-nums text-amber-300">{missing.toLocaleString()}</strong>
-                          <span className="ml-1 text-slate-300">missing</span>
-                        </p>
-                        <p>
-                          <strong className="font-bold tabular-nums text-rose-300">{unmapped.toLocaleString()}</strong>
-                          <span className="ml-1 text-slate-300">unmapped</span>
-                        </p>
-                        <p>
-                          <strong className="font-bold tabular-nums text-white">{summary.curriculum.incomplete_sections}</strong>
-                          <span className="ml-1 text-slate-300">incomplete sections</span>
-                        </p>
-                      </div>
-                      <div className="h-2 w-full overflow-hidden rounded-full bg-white/10" aria-hidden="true">
-                        <motion.div
-                          className="relative h-full origin-left overflow-hidden rounded-full bg-gradient-to-r from-[#00d4b6] via-[#533afd] to-[#f96bee]"
-                          initial={reduceMotion ? false : { scaleX: 0 }}
-                          animate={{ scaleX: Math.max(pct / 100, 0.01) }}
-                          transition={{ duration: motionTokens.duration.slow, ease: motionTokens.easing.smooth }}
-                        >
-                          {!reduceMotion && pct < 99.9 && (
-                            <motion.div
-                              className="absolute inset-0 bg-gradient-to-r from-transparent via-white/35 to-transparent"
-                              initial={{ x: '-100%' }}
-                              animate={{ x: '100%' }}
-                              transition={{ repeat: Infinity, duration: 2.2, ease: 'linear', repeatDelay: 1.4 }}
-                            />
-                          )}
-                        </motion.div>
-                      </div>
+                {summaryState === 'loading' ? (
+                  <div role="status" className="flex items-center gap-5" aria-live="polite" aria-label="Checking coverage">
+                    <div className="h-28 w-28 shrink-0 animate-pulse rounded-full bg-zinc-100 dark:bg-white/[0.05]" />
+                    <div className="flex-1 space-y-2.5">
+                      <div className="h-7 w-48 animate-pulse rounded-md bg-zinc-100 dark:bg-white/[0.05]" />
+                      <div className="h-4 w-full animate-pulse rounded-md bg-zinc-100 dark:bg-white/[0.05]" />
                     </div>
                   </div>
-                );
-              })()
-            ) : (
-              <p className="relative z-10 mt-4 text-xs text-slate-300">
-                {selectedVersion ? 'Exact coverage is not measured for this version.' : 'Select or create a timetable version to check coverage.'}
-              </p>
-            )}
+                ) : summaryState === 'error' ? (
+                  <div>
+                    <p role="alert" className="text-xs font-medium text-rose-700 dark:text-rose-300">{summaryError || 'Coverage could not be loaded.'}</p>
+                    <button type="button" onClick={() => setSummaryRetry((value) => value + 1)} className="mt-2 rounded-md text-xs font-semibold text-zinc-900 underline underline-offset-2 dark:text-zinc-100">Retry coverage</button>
+                  </div>
+                ) : summary?.curriculum.status === 'MEASURED' ? (
+                  (() => {
+                    const required = Math.max(summary.curriculum.required_periods ?? 0, 1);
+                    const covered = summary.curriculum.valid_covered_periods ?? 0;
+                    const missing = summary.curriculum.missing_periods ?? 0;
+                    const unmapped = summary.curriculum.unmapped_periods ?? 0;
+                    const pct = Math.min(100, Math.round((covered / required) * 1000) / 10);
+                    const pieData = [
+                      { name: 'Covered', value: covered, color: '#4f46e5' },
+                      { name: 'Missing', value: missing, color: '#a1a1aa' },
+                      { name: 'Unmapped', value: unmapped, color: '#e11d48' },
+                    ].filter((d) => d.value > 0);
+                    if (pieData.length === 0) pieData.push({ name: 'Empty', value: 1, color: '#d4d4d8' });
 
-            {summaryState === 'ready' && summary?.version && !summary.version.can_publish && (
-              <div className="relative z-10 mt-4 flex flex-col justify-between gap-2.5 rounded-xl border border-amber-400/30 bg-amber-400/10 px-3.5 py-2.5 text-xs text-amber-100 backdrop-blur-sm sm:flex-row sm:items-center">
-                <p className="leading-relaxed">
-                  <strong className="font-bold text-amber-200">Publication blocked:</strong>{' '}
-                  {summary.version.publish_block_reasons.join(' ') || 'Readiness checks are incomplete.'}
-                </p>
-                <Link
-                  href="/configure"
-                  className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-white px-3 py-1.5 font-bold text-[#0d253d] shadow-sm transition-colors hover:bg-amber-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                >
-                  Fix master data <ArrowRight aria-hidden="true" className="h-3 w-3" />
-                </Link>
+                    return (
+                      <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
+                        <div
+                          className="relative h-28 w-28 shrink-0"
+                          aria-hidden="true"
+                          ref={(el) => {
+                            if (el) {
+                              el.setAttribute('inert', '');
+                              el.querySelectorAll('[tabindex]').forEach((node) => node.setAttribute('tabindex', '-1'));
+                            }
+                          }}
+                        >
+                          <PieChart width={112} height={112} accessibilityLayer={false}>
+                            <Pie
+                              data={pieData}
+                              dataKey="value"
+                              cx={56}
+                              cy={56}
+                              innerRadius={39}
+                              outerRadius={50}
+                              startAngle={90}
+                              endAngle={-270}
+                              stroke="none"
+                              paddingAngle={pieData.length > 1 ? 2 : 0}
+                              isAnimationActive={!reduceMotion}
+                            >
+                              {pieData.map((entry) => (
+                                <Cell key={entry.name} fill={entry.color} />
+                              ))}
+                            </Pie>
+                          </PieChart>
+                          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                            <span className="font-mono text-[15px] font-semibold tabular-nums text-zinc-950 dark:text-white">{pct}%</span>
+                            <span className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400">covered</span>
+                          </div>
+                        </div>
+
+                        <div className="min-w-0 flex-1 space-y-3">
+                          <div className="flex flex-wrap items-baseline gap-2">
+                            <strong className="text-2xl font-semibold tracking-tight tabular-nums text-zinc-950 dark:text-white">
+                              <AnimatedNumber value={covered} />
+                              <span className="text-base font-normal text-zinc-500 dark:text-zinc-400"> / {(summary.curriculum.required_periods ?? 0).toLocaleString()}</span>
+                            </strong>
+                            <span className="text-xs text-zinc-500 dark:text-zinc-400">periods · {summary.curriculum.incomplete_sections} incomplete</span>
+                          </div>
+                          <div className="grid grid-cols-3 gap-2 text-xs">
+                            <div className="rounded-lg border border-zinc-200/80 bg-zinc-50/70 px-3 py-2 dark:border-white/[0.07] dark:bg-white/[0.025]">
+                              <div className="flex items-center gap-1.5 text-zinc-600 dark:text-zinc-400 font-medium">
+                                <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 dark:bg-indigo-400 shrink-0" aria-hidden="true" /> Covered
+                              </div>
+                              <div className="mt-0.5 text-sm font-semibold tabular-nums text-zinc-950 dark:text-white">{covered.toLocaleString()}</div>
+                            </div>
+                            <div className="rounded-lg border border-zinc-200/80 bg-zinc-50/70 px-3 py-2 dark:border-white/[0.07] dark:bg-white/[0.025]">
+                              <div className="flex items-center gap-1.5 text-zinc-600 dark:text-zinc-400 font-medium">
+                                <span className="w-1.5 h-1.5 rounded-full bg-zinc-400 shrink-0" aria-hidden="true" /> Missing
+                              </div>
+                              <div className="mt-0.5 text-sm font-semibold tabular-nums text-zinc-950 dark:text-white">{missing.toLocaleString()}</div>
+                            </div>
+                            <div className="rounded-lg border border-zinc-200/80 bg-zinc-50/70 px-3 py-2 dark:border-white/[0.07] dark:bg-white/[0.025]">
+                              <div className="flex items-center gap-1.5 text-zinc-600 dark:text-zinc-400 font-medium">
+                                <span className="w-1.5 h-1.5 rounded-full bg-rose-600 dark:bg-rose-400 shrink-0" aria-hidden="true" /> Unmapped
+                              </div>
+                              <div className="mt-0.5 text-sm font-semibold tabular-nums text-rose-700 dark:text-rose-400">{unmapped.toLocaleString()}</div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()
+                ) : (
+                  <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                    {selectedVersion ? 'Exact coverage is not measured for this version.' : 'Select or create a timetable version to check coverage.'}
+                  </p>
+                )}
+
+                {summaryState === 'ready' && summary?.version && !summary.version.can_publish && (
+                  <div className="flex items-center justify-between gap-3 rounded-lg border border-zinc-200/90 bg-zinc-50/80 px-3.5 py-2 text-xs text-zinc-800 dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-zinc-200">
+                    <details className="min-w-0 flex-1">
+                      <summary className="cursor-pointer font-medium">
+                        Publication blocked · {summary.version.publish_block_reasons.length} reason{summary.version.publish_block_reasons.length === 1 ? '' : 's'}
+                      </summary>
+                      <p className="mt-1 text-[11px] leading-relaxed text-zinc-600 dark:text-zinc-400">
+                        {summary.version.publish_block_reasons.join(' ') || 'Readiness checks are incomplete.'}
+                      </p>
+                    </details>
+                    <Link
+                      href="/configure"
+                      className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-900 transition-colors hover:bg-zinc-100 dark:border-white/10 dark:bg-white/[0.06] dark:text-zinc-100"
+                    >
+                      Fix <ArrowRight aria-hidden="true" className="h-3 w-3" />
+                    </Link>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
 
-          {/* Bottom Half: Schedule Validation */}
-          <div className="border-t border-slate-100 p-4 dark:border-slate-800 sm:p-5">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Schedule validation</h3>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">Room, faculty &amp; hard constraints</span>
-            </div>
-
-            <div aria-live="polite" aria-busy={validationState === 'loading' || versionsState === 'loading'}>
-              <div className={`flex items-start gap-3 rounded-xl border p-3 ${
-                validationState === 'ready' && !emptySchedule && noClashes
-                  ? 'border-emerald-200 bg-emerald-50/70 text-emerald-950 dark:border-emerald-900/70 dark:bg-emerald-950/40 dark:text-emerald-100'
-                  : validationState === 'ready' && !emptySchedule
-                    ? 'border-amber-200 bg-amber-50/70 text-amber-950 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-100'
-                    : 'border-slate-200 bg-slate-50 text-slate-800 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-100'
-              }`}>
-                <ValidationIcon
-                  state={selectedVersion ? validationState : versionsState === 'loading' ? 'loading' : 'error'}
-                  hasClashes={!noClashes}
-                  empty={emptySchedule}
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold">
-                    {!selectedVersion && versionsState === 'loading' && 'Loading schedule versions…'}
-                    {!selectedVersion && versionsState === 'error' && 'Schedule versions unavailable'}
-                    {!selectedVersion && versionsState === 'ready' && 'No schedule versions found'}
-                    {selectedVersion && validationState === 'loading' && 'Loading validation report…'}
-                    {selectedVersion && validationState === 'error' && 'Validation report unavailable'}
-                    {validationState === 'ready' && emptySchedule && 'No timetable entries to validate'}
-                    {validationState === 'ready' && !emptySchedule && noClashes && 'No room, faculty, or hard-constraint violations'}
-                    {validationState === 'ready' && !emptySchedule && hasRoomOrFacultyClashes && 'Room or faculty clashes found in this version'}
-                    {validationState === 'ready' && !emptySchedule && hasHardViolationsOnly && 'Hard constraint violations found (0 room/faculty clashes)'}
-                  </p>
-                  <p className="mt-0.5 text-[11px] opacity-80">
-                    {!selectedVersion && versionsState === 'loading' && 'Loading available timetable versions.'}
-                    {!selectedVersion && versionsState === 'error' && 'The version list could not be loaded.'}
-                    {!selectedVersion && versionsState === 'ready' && 'Create or import a timetable version to see its clash report.'}
-                    {selectedVersion && validationState === 'loading' && `Checking ${selectedLabel}.`}
-                    {selectedVersion && validationState === 'error' && `We could not load the report for ${selectedLabel}.`}
-                    {validationState === 'ready' && emptySchedule && `${selectedLabel} has no entries, so a zero-clash result cannot be confirmed.`}
-                    {validationState === 'ready' && !emptySchedule && `Report for ${validation?.version_label || selectedLabel}.`}
-                  </p>
+              <div className="border-t border-zinc-200/80 bg-zinc-50/60 px-5 py-4 dark:border-white/[0.07] dark:bg-white/[0.015]" aria-live="polite" aria-busy={validationState === 'loading' || versionsState === 'loading'}>
+                <div className="mb-2.5 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <ValidationIcon
+                      state={selectedVersion ? validationState : versionsState === 'loading' ? 'loading' : 'error'}
+                      hasClashes={!noClashes}
+                      empty={emptySchedule}
+                    />
+                    <h3 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                      {!selectedVersion && versionsState === 'loading' && 'Loading versions…'}
+                      {!selectedVersion && versionsState === 'error' && 'Versions unavailable'}
+                      {!selectedVersion && versionsState === 'ready' && 'No schedule versions'}
+                      {selectedVersion && validationState === 'loading' && 'Validating…'}
+                      {selectedVersion && validationState === 'error' && 'Validation unavailable'}
+                      {validationState === 'ready' && emptySchedule && 'Empty version'}
+                      {validationState === 'ready' && !emptySchedule && noClashes && 'Zero conflicts'}
+                      {validationState === 'ready' && !emptySchedule && hasRoomOrFacultyClashes && 'Clashes detected'}
+                      {validationState === 'ready' && !emptySchedule && hasHardViolationsOnly && 'Hard violations found'}
+                    </h3>
+                  </div>
                   {(!selectedVersion && versionsState === 'error' || selectedVersion && validationState === 'error') && (
                     <button
                       type="button"
@@ -1070,157 +1298,176 @@ export default function DashboardPage() {
                           setVersionsRetry((attempt) => attempt + 1);
                         }
                       }}
-                      className="mt-2 rounded-md text-xs font-bold underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                      className="text-xs font-semibold text-zinc-900 underline dark:text-zinc-100"
                     >
-                      {selectedVersion ? 'Retry report' : 'Retry versions'}
+                      Retry
                     </button>
                   )}
                 </div>
-              </div>
-
-              <div className="mt-3 grid grid-cols-3 gap-2.5">
-                <ClashMetric label="Hard violations" value={validationState === 'ready' && !emptySchedule ? validation?.hard_violations : undefined} />
-                <ClashMetric label="Room clashes" value={validationState === 'ready' && !emptySchedule ? validation?.room_clashes : undefined} />
-                <ClashMetric label="Faculty clashes" value={validationState === 'ready' && !emptySchedule ? validation?.faculty_clashes : undefined} />
+                <div className="grid grid-cols-3 gap-2">
+                  <ClashMetric label="Hard violations" value={validationState === 'ready' && !emptySchedule ? validation?.hard_violations : undefined} />
+                  <ClashMetric label="Room clashes" value={validationState === 'ready' && !emptySchedule ? validation?.room_clashes : undefined} />
+                  <ClashMetric label="Faculty clashes" value={validationState === 'ready' && !emptySchedule ? validation?.faculty_clashes : undefined} />
+                </div>
               </div>
             </div>
-          </div>
-        </section>
+          </section>
+        )}
 
-        {/* Right (40%): Needs Attention + Venue Inventory */}
-        <div className="flex flex-col gap-4 lg:col-span-5">
-          <NeedsAttentionCard
-            state={scheduleOverviewState}
-            overview={scheduleOverview}
-            pendingState={pendingSubstitutionsState}
-            pendingSubstitutions={pendingSubstitutions}
-            versionId={selectedVersion}
-            onRetry={() => {
-              setScheduleOverviewState('loading');
-              setScheduleOverviewRetry((attempt) => attempt + 1);
-            }}
-          />
+        {/* Right (5 cols): Needs Attention + Venue Inventory */}
+        <div className={noVersions ? 'grid gap-4 lg:col-span-12 lg:grid-cols-2' : 'flex flex-col gap-4 lg:col-span-5'}>
+          {noVersions ? (
+            <MasterReadinessCard state={readinessState} report={readiness} emptySections={emptySections}
+              onRetry={() => setReadinessRetry(attempt => attempt + 1)} />
+          ) : (
+            <NeedsAttentionCard
+              state={scheduleOverviewState}
+              overview={scheduleOverview}
+              pendingState={pendingSubstitutionsState}
+              pendingSubstitutions={pendingSubstitutions}
+              versionId={selectedVersion}
+              onRetry={retryOverview}
+            />
+          )}
 
           <section className={`${STRIPE_CARD} p-4 sm:p-5`}>
-            <div className="mb-3 flex items-center justify-between gap-2 border-b border-[#e3e8ee] pb-2.5 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#533afd]/10 text-[#533afd] dark:bg-indigo-950/60 dark:text-indigo-300">
+            <div className="mb-3 flex items-center justify-between gap-2 border-b border-zinc-200/80 pb-2.5 dark:border-white/[0.07]">
+              <div className="flex items-center gap-2.5">
+                <div className={MONO_ICON_TILE}>
                   <Building2 aria-hidden="true" className="h-3.5 w-3.5" />
                 </div>
-                <h3 className="text-sm font-bold tracking-tight text-[#0d253d] dark:text-white">Venue inventory</h3>
+                <h3 className="text-sm font-semibold tracking-tight text-zinc-950 dark:text-white">Venue inventory</h3>
               </div>
-              <Link href="/analytics?tab=space" className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold text-[#533afd] transition-colors hover:bg-[#533afd]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:text-indigo-300">
+              <Link href="/analytics?tab=space" className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-white/[0.06] dark:hover:text-white">
                 Space analytics <ArrowRight aria-hidden="true" className="h-3 w-3" />
               </Link>
             </div>
             {metricsState === 'loading' ? (
               <div className="grid grid-cols-2 gap-2">
-                {[0, 1, 2, 3].map((i) => <div key={i} className="h-5 animate-pulse rounded bg-slate-100 dark:bg-slate-800" />)}
+                {[0, 1, 2, 3].map((i) => <div key={i} className="h-5 animate-pulse rounded bg-zinc-100 dark:bg-white/[0.05]" />)}
               </div>
             ) : metricsState === 'error' ? (
               <div>
                 <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">Venue inventory could not be loaded.</p>
-                <button
-                  type="button"
-                  onClick={() => setMetricsRetry((attempt) => attempt + 1)}
-                  className="mt-1.5 rounded-md text-xs font-bold text-[#533afd] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:text-indigo-300"
-                >
+                <button type="button" onClick={() => setMetricsRetry((attempt) => attempt + 1)} className="mt-1.5 rounded-md text-xs font-semibold text-zinc-900 underline dark:text-zinc-100">
                   Retry inventory
                 </button>
               </div>
             ) : (
-              <dl className="grid grid-cols-2 gap-x-6 gap-y-2.5">
-                <InventoryRow label="Classrooms" value={roomTypes.classroom || 0} dot="bg-[#533afd]" />
-                <InventoryRow label="Computer labs" value={roomTypes.computer_lab || 0} dot="bg-[#00d4b6]" />
-                <InventoryRow label="GPU labs" value={roomTypes.gpu_lab || 0} dot="bg-[#f96bee]" />
-                <InventoryRow label="Project rooms" value={roomTypes.project_room || 0} dot="bg-[#f5a623]" />
-                {otherRooms > 0 && <InventoryRow label="Other rooms" value={otherRooms} dot="bg-indigo-400" />}
-                <InventoryRow label="Virtual rooms" value={virtualRooms} dot="bg-slate-400" />
-              </dl>
+              (() => {
+                const venueItems = [
+                  { label: 'Classrooms', value: roomTypes.classroom || 0, color: '#18181b', dot: 'bg-zinc-900 dark:bg-zinc-100' },
+                  { label: 'Computer labs', value: roomTypes.computer_lab || 0, color: '#4f46e5', dot: 'bg-indigo-600 dark:bg-indigo-400' },
+                  { label: 'GPU labs', value: roomTypes.gpu_lab || 0, color: '#52525b', dot: 'bg-zinc-600 dark:bg-zinc-400' },
+                  { label: 'Project rooms', value: roomTypes.project_room || 0, color: '#71717a', dot: 'bg-zinc-500' },
+                  ...(otherRooms > 0 ? [{ label: 'Other rooms', value: otherRooms, color: '#a1a1aa', dot: 'bg-zinc-400' }] : []),
+                  { label: 'Virtual rooms', value: virtualRooms, color: '#d4d4d8', dot: 'bg-zinc-300 dark:bg-zinc-600' },
+                ];
+                const totalVenues = Math.max(1, venueItems.reduce((sum, item) => sum + item.value, 0));
+                return (
+                  <div className="space-y-3.5">
+                    <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-zinc-100 dark:bg-white/[0.06] gap-0.5" aria-hidden="true">
+                      {venueItems.filter((i) => i.value > 0).map((item) => (
+                        <div
+                          key={item.label}
+                          title={`${item.label}: ${item.value}`}
+                          style={{ width: `${(item.value / totalVenues) * 100}%`, backgroundColor: item.color }}
+                          className="h-full first:rounded-l-full last:rounded-r-full transition-all duration-500"
+                        />
+                      ))}
+                    </div>
+                    <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 gap-x-4 gap-y-2.5">
+                      {venueItems.map((item) => (
+                        <InventoryRow key={item.label} label={item.label} value={item.value} dot={item.dot} />
+                      ))}
+                    </dl>
+                  </div>
+                );
+              })()
             )}
           </section>
         </div>
       </motion.div>
 
       {/* Row 2: Weekly Room Schedule + Master Data Readiness */}
-      <motion.section
+      {!noVersions && <motion.section
         aria-label="Weekly room use and master data readiness"
-        initial={reduceMotion ? false : { opacity: 0, y: 14 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.36, delay: 0.14, ease: motionTokens.easing.smooth }}
-        className="grid gap-4 xl:grid-cols-2"
+        className="grid grid-cols-1 gap-4 xl:grid-cols-2"
       >
-        <RoomUsageCard state={scheduleOverviewState} overview={scheduleOverview} versionId={selectedVersion} />
+        <RoomUsageCard
+          state={scheduleOverviewError ? 'error' : scheduleOverviewState}
+          overview={scheduleOverview}
+          versionId={selectedVersion}
+          error={scheduleOverviewError}
+          selectedShiftCode={selectedCalendarShift}
+          onSelectShift={setSelectedCalendarShift}
+          onRetry={retryOverview}
+        />
         <MasterReadinessCard
+          emptySections={emptySections}
           state={readinessState}
           report={readiness}
           onRetry={() => setReadinessRetry((attempt) => attempt + 1)}
         />
-      </motion.section>
+      </motion.section>}
 
       {/* Row 3: Recent Generation Jobs + Recent Platform Activity */}
       <motion.div
-        initial={reduceMotion ? false : { opacity: 0, y: 14 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.36, delay: 0.20, ease: motionTokens.easing.smooth }}
-        className="grid gap-4 xl:grid-cols-2"
+        className="grid grid-cols-1 gap-4 xl:grid-cols-2"
       >
         <section aria-labelledby="dashboard-jobs-title" className={`${STRIPE_CARD} p-4 sm:p-5`}>
-          <div className="flex items-center justify-between gap-3 border-b border-[#e3e8ee] pb-3 dark:border-slate-800">
-            <div>
-              <h2 id="dashboard-jobs-title" className="text-sm font-bold tracking-tight text-[#0d253d] dark:text-white">Recent generation jobs</h2>
-              <p className="mt-0.5 text-xs text-[#64748d] dark:text-slate-400">Active work first, followed by recent results.</p>
+          <div className="flex items-center justify-between gap-3 border-b border-zinc-200/80 pb-3 dark:border-white/[0.07]">
+            <div className="flex items-center gap-2.5">
+              <div className={MONO_ICON_TILE}>
+                <Sparkles aria-hidden="true" className="h-3.5 w-3.5" />
+              </div>
+              <h2 id="dashboard-jobs-title" className="text-sm font-semibold tracking-tight text-zinc-950 dark:text-white">Recent jobs</h2>
             </div>
             <button
               type="button"
               onClick={() => setJobsRetry((value) => value + 1)}
               disabled={jobsState === 'loading'}
-              className="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-[#e3e8ee] bg-[#f6f9fc] px-3 py-1 text-xs font-semibold text-[#533afd] transition-all hover:border-[#533afd]/40 hover:bg-[#533afd]/10 active:scale-[0.98] disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:border-slate-700 dark:bg-slate-800 dark:text-indigo-300"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/20 dark:border-white/[0.09] dark:bg-white/[0.04] dark:text-zinc-200 dark:hover:bg-white/[0.08]"
             >
               <RefreshCw aria-hidden="true" className={`h-3 w-3 ${jobsState === 'loading' ? 'animate-spin' : ''}`} />
               Refresh
             </button>
           </div>
           {jobsState === 'loading' && recentJobs.length === 0 ? (
-            <div className="mt-3 space-y-2" aria-live="polite" aria-label="Loading jobs">
+            <div role="status" className="mt-3 space-y-2" aria-live="polite" aria-label="Loading jobs">
               {[0, 1, 2].map((row) => (
-                <div key={row} className="h-11 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
+                <div key={row} className="h-11 animate-pulse rounded-xl bg-zinc-100 dark:bg-white/[0.04]" />
               ))}
             </div>
           ) : jobsState === 'error' && recentJobs.length === 0 ? (
             <p role="alert" className="mt-4 text-xs font-medium text-rose-700 dark:text-rose-300">Generation jobs are unavailable.</p>
           ) : recentJobs.length === 0 ? (
-            <p className="mt-4 text-xs text-[#64748d] dark:text-slate-400">No recent generation jobs.</p>
+            <p className="mt-4 text-xs text-zinc-500 dark:text-zinc-400">No recent generation jobs.</p>
           ) : (
-            <ul className="mt-2 divide-y divide-[#e3e8ee]/70 dark:divide-slate-800">
+            <ul className="mt-2 divide-y divide-zinc-200/70 dark:divide-white/[0.06]">
               {recentJobs.map((job) => {
                 const title = job.request_kind === 'wizard' ? 'Wizard generation' : job.request_kind === 'solve_config' ? 'Configured solve' : 'Generation';
                 const statusTone = jobStatusTone(job.status);
                 const content = (
-                  <div className="flex flex-wrap items-center justify-between gap-3 py-2.5">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#533afd]" aria-hidden="true" />
-                        <span className="text-xs font-bold text-[#0d253d] dark:text-white">{title}</span>
-                        {job.committed_version_id && (
-                          <span className="rounded-full bg-[#533afd]/10 px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-[#533afd] dark:bg-indigo-950/60 dark:text-indigo-300">
-                            #{job.committed_version_id}
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-0.5 flex items-center gap-1.5 pl-3.5 text-[11px] tabular-nums text-[#64748d] dark:text-slate-400">
-                        <Clock aria-hidden="true" className="h-3 w-3 shrink-0" />
-                        <span>{formatJobTimestamp(job.created_at)}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{job.dispatch_status.replaceAll('_', ' ').toLowerCase()}</span>
-                      </p>
+                  <div className="flex items-center justify-between gap-3 py-2.5">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${job.status.toLowerCase() === 'failed' ? 'bg-rose-600 dark:bg-rose-400' : 'bg-zinc-400 dark:bg-zinc-500'}`} aria-hidden="true" />
+                      <span className="text-xs font-medium text-zinc-900 dark:text-zinc-100 truncate">{title}</span>
+                      {job.committed_version_id && (
+                        <span className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-zinc-600 dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-300">
+                          #{job.committed_version_id}
+                        </span>
+                      )}
+                      <span className="hidden sm:inline text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
+                        {formatJobTimestamp(job.created_at)}
+                      </span>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <span className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${statusTone}`}>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium capitalize ${statusTone}`}>
                         {job.status.replaceAll('_', ' ')}
                       </span>
                       {job.committed_version_id && (
-                        <ArrowRight aria-hidden="true" className="h-3.5 w-3.5 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-[#533afd]" />
+                        <ArrowRight aria-hidden="true" className="h-3.5 w-3.5 text-zinc-400 transition-transform group-hover:translate-x-0.5 group-hover:text-zinc-900 dark:group-hover:text-white" />
                       )}
                     </div>
                   </div>
@@ -1231,12 +1478,12 @@ export default function DashboardPage() {
                     {job.committed_version_id ? (
                       <Link
                         href={`/schedule?version_id=${job.committed_version_id}`}
-                        className="group block rounded-xl px-2.5 transition-colors hover:bg-[#f6f9fc] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:hover:bg-slate-800/50"
+                        className="group block rounded-lg px-2 transition-colors hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/20 dark:hover:bg-white/[0.04]"
                       >
                         {content}
                       </Link>
                     ) : (
-                      <div className="px-2.5">{content}</div>
+                      <div className="px-2">{content}</div>
                     )}
                   </li>
                 );
@@ -1255,11 +1502,12 @@ export default function DashboardPage() {
         />
       </motion.div>
 
-      <footer aria-label="Additional dashboard links" className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-[#e3e8ee] pt-3 text-xs font-semibold text-[#64748d] dark:border-slate-800 dark:text-slate-400">
+      <footer aria-label="Additional dashboard links" className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-[#e3e8ee] pt-3 text-xs font-semibold text-[#475569] dark:border-slate-800 dark:text-slate-400">
         <span className="font-bold text-[#0d253d] dark:text-slate-200">Quick links:</span>
         <Link href="/analytics" className="inline-flex items-center gap-1.5 transition-colors hover:text-[#533afd] dark:hover:text-indigo-300"><BookOpen aria-hidden="true" className="h-3.5 w-3.5" /> Analytics</Link>
         <Link href="/export" className="inline-flex items-center gap-1.5 transition-colors hover:text-[#533afd] dark:hover:text-indigo-300"><ArrowRight aria-hidden="true" className="h-3.5 w-3.5" /> Exports</Link>
         <Link href="/telemetry" className="inline-flex items-center gap-1.5 transition-colors hover:text-[#533afd] dark:hover:text-indigo-300"><Radio aria-hidden="true" className="h-3.5 w-3.5" /> System telemetry</Link>
+        <Link href="/onboarding" className="inline-flex items-center gap-1.5 transition-colors hover:text-[#533afd] dark:hover:text-indigo-300"><Building2 aria-hidden="true" className="h-3.5 w-3.5" /> College onboarding</Link>
       </footer>
     </div>
   );
@@ -1279,29 +1527,19 @@ function scheduleMetric(state: LoadState, value: number | undefined): string {
 
 const STAT_ACCENTS = {
   blue: {
-    bar: 'from-blue-500 to-indigo-500',
-    wash: 'from-blue-50/60 via-white to-white dark:from-blue-950/20 dark:via-slate-900 dark:to-slate-900',
-    icon: 'border-blue-100 bg-blue-50/90 dark:border-blue-900/60 dark:bg-blue-950/50',
+    icon: 'border border-zinc-200/80 bg-zinc-100/80 text-zinc-700 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-zinc-300',
   },
   indigo: {
-    bar: 'from-indigo-500 to-violet-500',
-    wash: 'from-indigo-50/60 via-white to-white dark:from-indigo-950/20 dark:via-slate-900 dark:to-slate-900',
-    icon: 'border-indigo-100 bg-indigo-50/90 dark:border-indigo-900/60 dark:bg-indigo-950/50',
+    icon: 'border border-zinc-200/80 bg-zinc-100/80 text-zinc-700 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-zinc-300',
   },
   amber: {
-    bar: 'from-amber-400 to-orange-500',
-    wash: 'from-amber-50/60 via-white to-white dark:from-amber-950/20 dark:via-slate-900 dark:to-slate-900',
-    icon: 'border-amber-100 bg-amber-50/90 dark:border-amber-900/60 dark:bg-amber-950/50',
+    icon: 'border border-zinc-200/80 bg-zinc-100/80 text-zinc-700 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-zinc-300',
   },
   rose: {
-    bar: 'from-rose-500 to-pink-500',
-    wash: 'from-rose-50/60 via-white to-white dark:from-rose-950/20 dark:via-slate-900 dark:to-slate-900',
-    icon: 'border-rose-100 bg-rose-50/90 dark:border-rose-900/60 dark:bg-rose-950/50',
+    icon: 'border border-zinc-200/80 bg-zinc-100/80 text-zinc-700 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-zinc-300',
   },
   emerald: {
-    bar: 'from-emerald-500 to-teal-500',
-    wash: 'from-emerald-50/60 via-white to-white dark:from-emerald-950/20 dark:via-slate-900 dark:to-slate-900',
-    icon: 'border-emerald-100 bg-emerald-50/90 dark:border-emerald-900/60 dark:bg-emerald-950/50',
+    icon: 'border border-zinc-200/80 bg-zinc-100/80 text-zinc-700 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-zinc-300',
   },
 } as const;
 
@@ -1324,75 +1562,123 @@ function StatCard({
 }) {
   const palette = STAT_ACCENTS[accent];
   const borderAccent = tone === 'danger'
-    ? 'border-rose-200/90 dark:border-rose-900/60'
-    : tone === 'warning'
-      ? 'border-amber-200/90 dark:border-amber-900/60'
-      : 'border-slate-200 dark:border-slate-800';
+    ? 'border-rose-200/90 dark:border-rose-500/30'
+    : 'border-zinc-200/85 dark:border-white/[0.08]';
   const valueTone = tone === 'danger'
-    ? 'text-rose-700 dark:text-rose-300'
-    : tone === 'warning'
-      ? 'text-amber-700 dark:text-amber-300'
-      : 'text-slate-900 dark:text-white';
+    ? 'text-rose-700 dark:text-rose-400'
+    : 'text-zinc-950 dark:text-zinc-50';
 
   return (
     <motion.article
       variants={staggerItem}
-      whileHover={{ y: -3, transition: springs.snappy }}
-      className={`relative min-w-0 overflow-hidden rounded-xl border bg-gradient-to-br p-3.5 shadow-sm transition-shadow hover:shadow-md ${palette.wash} ${borderAccent}`}
+      className={`min-w-0 rounded-xl border bg-white p-4 dark:bg-[#0c0e12] ${borderAccent}`}
     >
-      <div className={`absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r ${palette.bar}`} aria-hidden="true" />
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">{label}</h2>
-        <div className={`rounded-lg border p-1.5 ${palette.icon}`}>{icon}</div>
+        <h2 className="text-xs font-medium text-zinc-600 dark:text-zinc-400">{label}</h2>
+        <div className={`flex h-7 w-7 items-center justify-center rounded-lg ${palette.icon}`}>{icon}</div>
       </div>
       {value === '…' ? (
-        <div className="mt-1.5 h-7 w-20 animate-pulse rounded-md bg-slate-100 dark:bg-slate-800" aria-label={`Loading ${label}`} />
+        <div role="status" className="mt-2 h-7 w-20 animate-pulse rounded-md bg-zinc-100 dark:bg-white/[0.05]" aria-label={`Loading ${label}`} />
       ) : (
-        <div className={`mt-1 text-xl font-extrabold tracking-tight tabular-nums ${valueTone}`}>
+        <div className={`mt-2 text-2xl font-semibold tracking-tight tabular-nums ${valueTone}`}>
           {typeof numericValue === 'number' ? <AnimatedNumber value={numericValue} /> : value}
         </div>
       )}
-      <p className="mt-1 break-words text-xs font-medium text-slate-500 dark:text-slate-400">{detail}</p>
+      <p className="mt-1 flex items-center gap-1.5 break-words text-xs text-zinc-500 dark:text-zinc-400">
+        {tone === 'danger' && <span className="h-1.5 w-1.5 rounded-full bg-rose-600 dark:bg-rose-400 shrink-0" aria-hidden="true" />}
+        {detail}
+      </p>
     </motion.article>
   );
 }
 
-function RoomUsageCard({ state, overview, versionId }: { state: LoadState; overview: ScheduleOverview | null; versionId: number | null }) {
-  const days = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
-  const periods = [1, 2, 3, 4, 5, 6, 7, 8];
+function RoomUsageCard({
+  state,
+  overview,
+  versionId,
+  error,
+  selectedShiftCode,
+  onSelectShift,
+  onRetry,
+}: {
+  state: LoadState;
+  overview: ScheduleOverview | null;
+  versionId: number | null;
+  error: string | null;
+  selectedShiftCode: string | null;
+  onSelectShift: (shiftCode: string) => void;
+  onRetry: () => void;
+}) {
+  const shiftCodes = Object.keys(overview?.heatmapsByShift || {}).sort();
+  const activeShiftCode = selectedShiftCode && shiftCodes.includes(selectedShiftCode)
+    ? selectedShiftCode
+    : shiftCodes[0];
+  const shiftGrid = activeShiftCode ? overview?.heatmapsByShift[activeShiftCode] : undefined;
+  const days = shiftGrid?.days || [];
+  const periods = [...new Set(Object.values(shiftGrid?.periodsByDay || {}).flat())].sort((left, right) => left - right);
   const maxRooms = overview?.physicalRooms || 0;
   const workbenchHref = versionId ? `/schedule?version_id=${versionId}` : '/schedule';
 
   return (
     <article className={`min-w-0 p-4 sm:p-5 ${STRIPE_CARD}`}>
-      <div className="mb-3 flex flex-wrap items-start justify-between gap-2 border-b border-[#e3e8ee] pb-3 dark:border-slate-800">
-        <div>
-          <h2 className="text-sm font-bold tracking-tight text-[#0d253d] dark:text-white">Weekly room schedule</h2>
-          <p className="mt-0.5 text-xs text-[#64748d] dark:text-slate-400">Available physical rooms booked in each day and period.</p>
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-2 border-b border-zinc-200/80 pb-3 dark:border-white/[0.07]">
+        <div className="flex items-start gap-2.5">
+          <div className={`${MONO_ICON_TILE} mt-0.5`}>
+            <Calendar aria-hidden="true" className="h-3.5 w-3.5" />
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold tracking-tight text-zinc-950 dark:text-white">Weekly room load</h2>
+            {state === 'ready' && overview && shiftCodes.length > 1 && (
+              <select
+                aria-label="Calendar shift"
+                value={activeShiftCode || ''}
+                onChange={(event) => onSelectShift(event.target.value)}
+                className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs font-medium text-zinc-800 dark:border-white/10 dark:bg-[#12151b] dark:text-zinc-100"
+              >
+                {shiftCodes.map((shiftCode) => <option key={shiftCode} value={shiftCode}>{shiftCode}</option>)}
+              </select>
+            )}
+          </div>
         </div>
         {state === 'ready' && overview && (
-          <span className="rounded-full bg-[#533afd]/10 px-3 py-1 text-xs font-bold tabular-nums text-[#533afd] dark:bg-indigo-950/60 dark:text-indigo-300">
-            {overview.bookedRoomPeriods.toLocaleString()} booked room-periods
-          </span>
+          <div className="flex items-center gap-2">
+            {overview.excludedGridEntries > 0 && (
+              <span
+                title={`${overview.excludedGridEntries} room assignment rows have no matching section shift/calendar or contain an invalid period span.`}
+                className="rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-0.5 text-[11px] font-medium text-zinc-700 dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-300"
+              >
+                {overview.excludedGridEntries} excluded
+              </span>
+            )}
+            <span className="rounded-full border border-zinc-200 bg-zinc-100/80 px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-zinc-900 dark:border-white/10 dark:bg-white/[0.06] dark:text-zinc-100">
+              {overview.bookedRoomPeriods.toLocaleString()} booked
+            </span>
+          </div>
         )}
       </div>
 
       {state === 'loading' ? (
-        <div className="space-y-2 py-4" aria-live="polite" aria-label="Loading selected schedule">
+        <div role="status" className="space-y-2 py-4" aria-live="polite" aria-label="Loading selected schedule">
           {[0, 1, 2, 3].map((row) => <div key={row} className="h-7 animate-pulse rounded-md bg-slate-100 dark:bg-slate-800" />)}
         </div>
       ) : state === 'error' ? (
-        <p role="alert" className="py-8 text-center text-xs text-rose-700 dark:text-rose-300">Room schedule data is unavailable.</p>
+        <div className="py-6 text-center">
+          <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">{error || 'Room schedule data is unavailable.'}</p>
+          <Link href="/configure?tab=institution" className="mr-4 inline-block py-2 text-sm font-semibold text-blue-700 underline dark:text-blue-300">Review institution calendar</Link>
+          <button type="button" onClick={onRetry} className="mt-2 rounded-md text-xs font-bold underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">Retry calendar and schedule</button>
+        </div>
       ) : !overview ? (
-        <p className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">Select or generate a timetable version to view room bookings.</p>
+        <p className="py-8 text-center text-xs text-slate-600 dark:text-slate-400">Select or generate a timetable version to view room bookings.</p>
       ) : overview.physicalRooms === 0 ? (
-        <p className="py-8 text-center text-xs text-slate-500">No available physical rooms are registered.</p>
-      ) : overview.bookedRoomPeriods === 0 ? (
+        <p className="py-8 text-center text-xs text-slate-600">No available physical rooms are registered.</p>
+      ) : !shiftGrid || days.length === 0 || periods.length === 0 ? (
+        <p role="status" className="py-8 text-center text-xs text-slate-600 dark:text-slate-400">No verified teaching coordinates are available for this shift.</p>
+      ) : shiftGrid.bookedRoomPeriods === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/60 px-4 py-8 text-center dark:border-slate-700 dark:bg-slate-800/30">
           <Building2 aria-hidden="true" className="h-7 w-7 text-slate-400" />
-          <p className="mt-2.5 text-xs font-bold text-slate-800 dark:text-slate-200">No physical rooms assigned in this version yet</p>
-          <p className="mt-1 max-w-sm text-xs text-slate-500 dark:text-slate-400">
-            0 of {(maxRooms * 48).toLocaleString()} weekly room-periods are booked. Assign rooms in the workbench or run the solver to populate utilization.
+          <p className="mt-2.5 text-xs font-bold text-slate-800 dark:text-slate-200">No physical-room assignments for this shift yet</p>
+          <p className="mt-1 max-w-sm text-xs text-slate-600 dark:text-slate-400">
+            0 of {(maxRooms * shiftGrid.coordinateCount).toLocaleString()} weekly room-periods are booked in {activeShiftCode}. Assign rooms in the workbench or run the solver to populate utilization.
           </p>
           <Link
             href={workbenchHref}
@@ -1403,67 +1689,77 @@ function RoomUsageCard({ state, overview, versionId }: { state: LoadState; overv
         </div>
       ) : (
         <>
-          {overview.excludedGridEntries > 0 && <p role="status" className="mb-2 text-xs font-semibold text-amber-700 dark:text-amber-300">{overview.excludedGridEntries} room assignment rows fall outside this 6×8 view or have invalid spans; review the validation report.</p>}
-          <div className="mb-3 h-24 w-full">
+          {activeShiftCode && <p className="mb-2 text-[11px] font-medium text-slate-600 dark:text-slate-400 tabular-nums">{activeShiftCode} · {shiftGrid.coordinateCount} slots</p>}
+          <div className="mb-3 h-28 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart
+              <BarChart
                 data={days.map((day) => ({
                   day,
-                  booked: (overview.heatmap[day] || []).reduce((sum, n) => sum + n, 0),
+                  booked: Object.values(shiftGrid.counts[day] || {}).reduce((sum, n) => sum + n, 0),
                 }))}
-                margin={{ top: 6, right: 8, left: 8, bottom: 0 }}
+                margin={{ top: 6, right: 8, left: -18, bottom: 0 }}
+                accessibilityLayer={false}
               >
-                <defs>
-                  <linearGradient id="stripeRoomLoad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#533afd" stopOpacity={0.28} />
-                    <stop offset="100%" stopColor="#00d4b6" stopOpacity={0.02} />
-                  </linearGradient>
-                </defs>
-                <XAxis dataKey="day" tick={{ fontSize: 10, fill: '#64748d', fontWeight: 600 }} axisLine={false} tickLine={false} />
+                <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="rgba(148,163,184,0.22)" />
+                <XAxis
+                  dataKey="day"
+                  interval={0}
+                  tick={{ fontSize: 11, fill: '#64748b', fontWeight: 600 }}
+                  axisLine={false}
+                  tickLine={false}
+                />
+                <YAxis
+                  tick={{ fontSize: 10, fill: '#64748b' }}
+                  axisLine={false}
+                  tickLine={false}
+                  allowDecimals={false}
+                />
                 <RechartsTooltip
+                  cursor={{ fill: 'rgba(83, 58, 253, 0.08)' }}
                   contentStyle={{
-                    borderRadius: '10px',
-                    border: '1px solid #e3e8ee',
-                    fontSize: '11px',
-                    boxShadow: '0 8px 16px -4px rgba(13, 37, 61, 0.12)',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    fontSize: '12px',
+                    boxShadow: '0 6px 14px -4px rgba(15, 23, 42, 0.14)',
                   }}
                 />
-                <Area
-                  type="monotone"
+                <Bar
                   dataKey="booked"
-                  name="Booked periods"
-                  stroke="#533afd"
-                  strokeWidth={2}
-                  fill="url(#stripeRoomLoad)"
+                  name="Booked room-periods"
+                  fill="#4f46e5"
+                  radius={[4, 4, 0, 0]}
+                  maxBarSize={34}
+                  isAnimationActive
                 />
-              </AreaChart>
+              </BarChart>
             </ResponsiveContainer>
           </div>
           <div className="overflow-x-auto">
-          <div role="table" aria-label="Physical room bookings by weekday and period" className="min-w-[300px] space-y-1.5">
+          <div role="table" aria-label="Physical room bookings by configured day and teaching period" className="min-w-[300px] space-y-1.5">
             <div role="rowgroup">
-              <div role="row" className="grid grid-cols-[2.75rem_repeat(8,minmax(0,1fr))] gap-1.5">
-                <div role="columnheader" className="text-center text-[10px] font-bold text-slate-400">Day</div>
+              <div role="row" style={{ gridTemplateColumns: `2.75rem repeat(${periods.length}, minmax(0, 1fr))` }} className="grid gap-1.5">
+                <div role="columnheader" className="text-center text-[10px] font-bold text-slate-600 dark:text-slate-300">Day</div>
                 {periods.map((period) => (
-                  <div role="columnheader" key={period} className="py-1 text-center text-[10px] font-bold text-slate-500 dark:text-slate-400">P{period}</div>
+                  <div role="columnheader" key={period} className="py-1 text-center text-[10px] font-bold text-slate-600 dark:text-slate-400">P{period}</div>
                 ))}
               </div>
             </div>
             <div role="rowgroup" className="space-y-1.5">
               {days.map((day) => (
-                <div role="row" key={day} className="grid grid-cols-[2.75rem_repeat(8,minmax(0,1fr))] gap-1.5">
+                <div role="row" key={day} style={{ gridTemplateColumns: `2.75rem repeat(${periods.length}, minmax(0, 1fr))` }} className="grid gap-1.5">
                   <div role="rowheader" className="flex items-center text-[10px] font-extrabold text-slate-600 dark:text-slate-300">{day}</div>
-                  {periods.map((period, index) => {
-                const count = overview.heatmap[day]?.[index] || 0;
+                  {periods.map((period) => {
+                const configured = shiftGrid.periodsByDay[day]?.includes(period) || false;
+                const count = configured ? shiftGrid.counts[day]?.[period] || 0 : 0;
                 return (
                   <div
                     role="cell"
                     key={`${day}-${period}`}
-                    title={`${day} period ${period}: ${count} of ${maxRooms} available physical rooms booked`}
-                    aria-label={`${day}, period ${period}: ${count} of ${maxRooms} available physical rooms booked`}
-                    className={`flex min-h-8 items-center justify-center rounded-md border text-[10px] font-bold tabular-nums ${roomLoadClass(count, maxRooms)}`}
+                    title={configured ? `${day} period ${period}: ${count} of ${maxRooms} available physical rooms booked` : `${day} period ${period}: no teaching coordinate in this shift calendar`}
+                    aria-label={configured ? `${day}, period ${period}: ${count} of ${maxRooms} available physical rooms booked` : `${day}, period ${period}: not a configured teaching coordinate`}
+                    className={`flex min-h-8 items-center justify-center rounded-md border text-[10px] font-bold tabular-nums ${configured ? roomLoadClass(count, maxRooms) : 'border-transparent bg-transparent text-slate-400'}`}
                   >
-                    {count}
+                    {configured ? count : '—'}
                   </div>
                 );
                   })}
@@ -1472,27 +1768,27 @@ function RoomUsageCard({ state, overview, versionId }: { state: LoadState; overv
             </div>
           </div>
           </div>
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500 dark:text-slate-400">
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[10px] text-zinc-500 dark:text-zinc-400">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-blue-200 bg-blue-50 dark:border-blue-800 dark:bg-blue-950/60" />&lt;55%</span>
-              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/60" />55–79%</span>
-              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-rose-200 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/60" />80%+</span>
+              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-zinc-200 bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-800" />&lt;55%</span>
+              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-indigo-200 bg-indigo-100 dark:border-indigo-700 dark:bg-indigo-950/70" />55–79%</span>
+              <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-indigo-500/40 bg-indigo-600/90" />80%+</span>
             </div>
-            <span className="tabular-nums">{overview.bookedRoomPeriods.toLocaleString()} booked room-periods / {(maxRooms * 48).toLocaleString()} grid capacity</span>
+            <span className="tabular-nums">{shiftGrid.bookedRoomPeriods.toLocaleString()} booked room-periods / {(maxRooms * shiftGrid.coordinateCount).toLocaleString()} configured grid capacity</span>
           </div>
           <div className="mt-3 border-t border-slate-100 pt-3 dark:border-slate-800">
-            <h3 className="mb-2 text-[11px] font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400">Most scheduled rooms</h3>
+            <h3 className="mb-2 text-[11px] font-extrabold uppercase tracking-wide text-slate-600 dark:text-slate-400">Most scheduled rooms</h3>
             {overview.busiestRooms.length > 0 ? (
               <div className="flex flex-wrap gap-2">
                 {overview.busiestRooms.map((room) => (
                   <span key={room.code} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-800">
                     <span className="font-bold text-slate-800 dark:text-slate-100">{room.code}</span>
-                    <span className="text-slate-500 dark:text-slate-400">{room.periods} periods</span>
+                    <span className="text-slate-600 dark:text-slate-400">{room.periods} periods</span>
                   </span>
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-slate-500">No physical-room assignments in this version.</p>
+              <p className="text-xs text-slate-600">No physical-room assignments in this version.</p>
             )}
           </div>
         </>
@@ -1502,11 +1798,11 @@ function RoomUsageCard({ state, overview, versionId }: { state: LoadState; overv
 }
 
 function roomLoadClass(count: number, total: number): string {
-  if (count === 0) return 'border-slate-100 bg-slate-50 text-slate-400 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-500';
+  if (count === 0) return 'border-zinc-100 bg-zinc-50 text-zinc-400 dark:border-white/[0.04] dark:bg-white/[0.02] dark:text-zinc-500';
   const load = total > 0 ? count / total : 0;
-  if (load >= 0.8) return 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/50 dark:text-rose-200';
-  if (load >= 0.55) return 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/50 dark:text-amber-200';
-  return 'border-blue-100 bg-blue-50 text-blue-800 dark:border-blue-900/60 dark:bg-blue-950/50 dark:text-blue-200';
+  if (load >= 0.8) return 'border-indigo-700 bg-indigo-600 text-white dark:border-indigo-500/60 dark:bg-indigo-500/80 dark:text-white';
+  if (load >= 0.55) return 'border-indigo-200 bg-indigo-50 text-indigo-900 dark:border-indigo-500/30 dark:bg-indigo-500/20 dark:text-indigo-200';
+  return 'border-zinc-200/80 bg-zinc-100/75 text-zinc-700 dark:border-white/[0.07] dark:bg-white/[0.04] dark:text-zinc-300';
 }
 
 function NeedsAttentionCard({
@@ -1531,56 +1827,63 @@ function NeedsAttentionCard({
 
   return (
     <article className={`min-w-0 p-4 sm:p-5 ${STRIPE_CARD}`}>
-      <div className="mb-3 flex items-center gap-2.5 border-b border-[#e3e8ee] pb-3 dark:border-slate-800">
-        <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-50 text-amber-600 dark:bg-amber-950/50 dark:text-amber-400">
+      <div className="mb-3 flex items-center gap-2.5 border-b border-zinc-200/80 pb-3 dark:border-white/[0.07]">
+        <div className={MONO_ICON_TILE}>
           <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5" />
         </div>
-        <div>
-          <h2 className="text-sm font-bold tracking-tight text-[#0d253d] dark:text-white">Needs attention</h2>
-          <p className="text-xs text-[#64748d] dark:text-slate-400">Assignment and resource checks for this version.</p>
-        </div>
+        <h2 className="text-sm font-semibold tracking-tight text-zinc-950 dark:text-white">Needs attention</h2>
       </div>
 
       {state === 'loading' ? (
-        <p className="py-6 text-xs text-slate-500" aria-live="polite">Checking schedule assignments…</p>
+        <p className="py-6 text-xs text-slate-600" aria-live="polite">Checking schedule assignments…</p>
       ) : state === 'error' ? (
         <div className="py-4">
           <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">Schedule checks could not be loaded.</p>
           <button type="button" onClick={onRetry} className="mt-2 rounded-md text-xs font-bold text-blue-700 underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-blue-300">Retry schedule checks</button>
         </div>
       ) : !overview ? (
-        <p className="py-6 text-xs text-slate-500 dark:text-slate-400">No timetable version selected for assignment checks.</p>
+        <p className="py-6 text-xs text-slate-600 dark:text-slate-400">No timetable version selected for assignment checks.</p>
       ) : overview.assignments === 0 ? (
-        <p className="py-6 text-xs text-slate-500 dark:text-slate-400">This version has no schedule entries to check. Generate or import a timetable before reviewing assignment quality.</p>
+        <p className="py-6 text-xs text-slate-600 dark:text-slate-400">This version has no schedule entries to check. Generate or import a timetable before reviewing assignment quality.</p>
       ) : overview.assignments > 0 && issueCount === 0 && pendingState === 'ready' && pendingSubstitutions === 0 ? (
         <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-emerald-950 dark:border-emerald-900/70 dark:bg-emerald-950/40 dark:text-emerald-100">
           <CheckCircle2 aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
           <p className="text-xs font-semibold">No missing room or faculty assignments, room-catalog mismatches, unavailable-room assignments, or capacity warnings were found in the loaded schedule rows.</p>
         </div>
       ) : (
-        <ul className="space-y-1.5">
-          <IssueRow label="Assignments missing a room" count={overview.missingRooms} href={reviewHref} />
-          <IssueRow label="Assignments missing faculty" count={overview.missingFaculty} href={reviewHref} />
-          <IssueRow label="Room codes not in venue registry" count={overview.unknownRooms} href={reviewHref} />
-          <IssueRow label="Assignments in unavailable rooms" count={overview.unavailableRooms} href={reviewHref} />
-          <IssueRow label="Possible section-room capacity mismatches" count={overview.overCapacity} href={reviewHref} />
-          <li className="flex items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-xs hover:bg-slate-50 dark:hover:bg-slate-800/60">
-            <span className="text-slate-700 dark:text-slate-200">Pending substitution requests</span>
-            {pendingState === 'loading' ? (
-              <span className="text-slate-400">…</span>
-            ) : pendingState === 'error' || pendingSubstitutions === null ? (
-              <span className="font-bold text-slate-500">Unavailable</span>
-            ) : (
-              <Link href="/agent" className={`font-extrabold tabular-nums ${pendingSubstitutions > 0 ? 'text-amber-700 dark:text-amber-300' : 'text-slate-600 dark:text-slate-300'}`}>
-                {pendingSubstitutions} <span className="sr-only">pending substitution requests. Open agent operations.</span>
-              </Link>
-            )}
-          </li>
-        </ul>
+        (() => {
+          const checks = [
+            { label: 'Missing room', count: overview.missingRooms, href: reviewHref },
+            { label: 'Missing faculty', count: overview.missingFaculty, href: reviewHref },
+            { label: 'Unknown rooms', count: overview.unknownRooms, href: reviewHref },
+            { label: 'Unavailable rooms', count: overview.unavailableRooms, href: reviewHref },
+            { label: 'Capacity mismatches', count: overview.overCapacity, href: reviewHref },
+          ];
+          const activeChecks = checks.filter((c) => c.count > 0);
+          const clearCount = checks.length - activeChecks.length;
+          return (
+            <div className="space-y-2">
+              <ul className="space-y-1">
+                {activeChecks.map((item) => (
+                  <IssueRow key={item.label} label={item.label} count={item.count} href={item.href} />
+                ))}
+                {pendingState === 'ready' && pendingSubstitutions !== null && pendingSubstitutions > 0 && (
+                  <IssueRow label="Pending substitutions" count={pendingSubstitutions} href="/agent" />
+                )}
+              </ul>
+              <div className="flex items-center justify-between pt-2 border-t border-slate-200/70 dark:border-[#23262d] text-xs text-slate-600 dark:text-slate-400">
+                <span className="inline-flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  {clearCount} other check{clearCount === 1 ? '' : 's'} clear
+                </span>
+                <span className="tabular-nums">
+                  {pendingState === 'loading' ? '…' : pendingState === 'error' ? 'Queue n/a' : `${pendingSubstitutions ?? 0} substitutions`}
+                </span>
+              </div>
+            </div>
+          );
+        })()
       )}
-      <p className="mt-3 border-t border-slate-100 pt-2 text-[10px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
-        Capacity checks compare each section&apos;s recorded strength with its assigned room; combined cohorts may need review.
-      </p>
     </article>
   );
 }
@@ -1591,10 +1894,10 @@ function IssueRow({ label, count, href }: { label: string; count: number; href: 
       <Link href={href} className="group flex items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-xs transition-colors hover:bg-[#f6f9fc] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:hover:bg-slate-800/60">
         <span className="font-medium text-[#273951] group-hover:text-[#0d253d] dark:text-slate-200">{label}</span>
         <span
-          className={`rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ${
+          className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
             count > 0
-              ? 'border border-amber-200/80 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-300'
-              : 'bg-[#f6f9fc] text-[#64748d] dark:bg-slate-800 dark:text-slate-400'
+              ? 'border-rose-200/90 bg-rose-50 text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-200'
+              : 'border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-400'
           }`}
         >
           {count}
@@ -1604,9 +1907,18 @@ function IssueRow({ label, count, href }: { label: string; count: number; href: 
   );
 }
 
-const READINESS_FINDING_NAMES: Record<string, string> = {"CATALOG_ASSIGNMENT_DEMAND_MISMATCH": "Course hours and assigned periods need reconciliation", "MISSING_INSTRUCTOR": "Teaching assignments need a lead instructor", "MISSING_CO_INSTRUCTOR": "Practical co-instructor references need review", "POTENTIAL_FACULTY_CAP_EXCEEDED": "Faculty workload may exceed the configured limit", "COHORT_VENUE": "Joint cohorts need a suitable venue", "ANCHOR_VENUE": "Section anchor venues need review", "MISSING_PROTECTION": "Required institutional time locks are missing"};
+const READINESS_SHORT_LABELS: Record<string, string> = {
+  CATALOG_ASSIGNMENT_DEMAND_MISMATCH: 'Demand sync',
+  MISSING_INSTRUCTOR: 'No instructor',
+  MISSING_CO_INSTRUCTOR: 'Co-instructor',
+  POTENTIAL_FACULTY_CAP_EXCEEDED: 'Workload cap',
+  QUOTA_COMPARISON_UNVERIFIED: 'Quota check',
+  COHORT_VENUE: 'Cohort venue',
+  ANCHOR_VENUE: 'Anchor venue',
+  MISSING_PROTECTION: 'Time locks',
+};
 
-function MasterReadinessCard({ state, report, onRetry }: { state: LoadState; report: MasterReadiness | null; onRetry: () => void }) {
+function MasterReadinessCard({ state, report, onRetry, emptySections }: { state: LoadState; report: MasterReadiness | null; onRetry: () => void; emptySections: boolean }) {
   const errors = report?.issues.filter((issue) => issue.severity === 'error') ?? [];
   const issueGroups = Object.values((report?.issues ?? []).reduce<Record<string, { code: string; count: number; errorCount: number; example: string }>>((groups, issue) => {
     const group = groups[issue.code] ?? { code: issue.code, count: 0, errorCount: 0, example: issue.message };
@@ -1618,17 +1930,19 @@ function MasterReadinessCard({ state, report, onRetry }: { state: LoadState; rep
 
   return (
     <section className={`p-4 sm:p-5 ${STRIPE_CARD}`} aria-labelledby="dashboard-readiness-title">
-      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#e3e8ee] pb-3 dark:border-slate-800">
-        <div>
-          <h2 id="dashboard-readiness-title" className="text-sm font-bold tracking-tight text-[#0d253d] dark:text-white">Generation readiness · current master data</h2>
-          <p className="mt-0.5 text-xs text-[#64748d] dark:text-slate-400">Current section, curriculum, faculty, venue and institutional-lock checks; separate from the selected timetable.</p>
+      <div className="flex items-center justify-between gap-3 border-b border-zinc-200/80 pb-3 dark:border-white/[0.07]">
+        <div className="flex items-center gap-2.5 flex-1 min-w-0">
+          <div className={MONO_ICON_TILE}>
+            <ShieldAlert aria-hidden="true" className="h-3.5 w-3.5" />
+          </div>
+          <h2 id="dashboard-readiness-title" className="text-sm font-semibold tracking-tight text-zinc-950 dark:text-white truncate">Master data readiness</h2>
         </div>
-        <Link href="/configure" className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold text-[#533afd] transition-colors hover:bg-[#533afd]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:text-indigo-300">
-          Review master data <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
+        <Link href="/configure" className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-white/[0.06] dark:hover:text-white">
+          Review <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
         </Link>
       </div>
       {state === 'loading' ? (
-        <div className="mt-4 grid gap-2 md:grid-cols-2" aria-live="polite" aria-label="Checking master data">
+        <div role="status" className="mt-4 grid gap-2 md:grid-cols-2" aria-live="polite" aria-label="Checking master data">
           {[0, 1, 2, 3].map((item) => (
             <div key={item} className="h-20 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
           ))}
@@ -1638,57 +1952,88 @@ function MasterReadinessCard({ state, report, onRetry }: { state: LoadState; rep
           <p role="alert" className="text-xs font-medium text-rose-700 dark:text-rose-300">Master-data readiness could not be evaluated.</p>
           <button type="button" onClick={onRetry} className="mt-2 rounded-md text-xs font-bold text-blue-700 underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-blue-300">Retry readiness check</button>
         </div>
+      ) : report.issues.length === 0 && emptySections ? (
+        <p className="py-4 text-sm">No sections are registered. <Link className="font-semibold underline" href="/configure?tab=sections">Set up sections</Link> to check teaching assignments.</p>
       ) : report.issues.length === 0 ? (
         <p className="flex items-center gap-2 py-4 text-xs font-semibold text-emerald-800 dark:text-emerald-200">
           <CheckCircle2 aria-hidden="true" className="h-4 w-4" />
           No findings in this master-data check. Policy approval and solver feasibility remain separate checks.
         </p>
       ) : (
-        <div className="pt-3">
-          <MasterReadinessCounts report={report} />
-          <div className="mt-2.5 flex h-1.5 w-full overflow-hidden rounded-full bg-[#f6f9fc] dark:bg-slate-800" aria-hidden="true">
-            <div
-              className="h-full bg-[#ea2261]"
-              style={{ width: `${Math.round((errors.length / Math.max(report.issues.length, 1)) * 100)}%` }}
-            />
-            <div
-              className="h-full bg-[#f5a623]"
-              style={{ width: `${Math.round((Math.max(report.issues.length - errors.length, 0) / Math.max(report.issues.length, 1)) * 100)}%` }}
-            />
+        <div className="pt-3 space-y-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+            <span className="rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-0.5 font-medium text-zinc-800 dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-200">
+              {report.issues.length} findings
+            </span>
+            <span className="rounded-full border border-rose-200/90 bg-rose-50 px-2.5 py-0.5 font-medium text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-200">
+              {errors.length} errors
+            </span>
+            <span className="rounded-full border border-zinc-200 bg-zinc-100/80 px-2.5 py-0.5 font-medium text-zinc-700 dark:border-white/10 dark:bg-white/[0.05] dark:text-zinc-300">
+              {report.issues.filter((i) => i.decision_status === 'UNRESOLVED_SOURCE_APPROVAL_REQUIRED').length} approval req.
+            </span>
           </div>
-          <ul className="mt-2.5 divide-y divide-[#e3e8ee]/70 dark:divide-[#23252a]">
-            {issueGroups.slice(0, 4).map((group) => (
-              <li key={group.code}>
-                <Link
-                  href="/configure"
-                  title={`Rule: ${group.code}`}
-                  className="group flex items-start justify-between gap-3 rounded-lg px-2 py-2.5 transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:hover:bg-slate-800/50"
+          {issueGroups.length > 0 && (
+            <div
+              className="h-36 w-full rounded-lg border border-zinc-200/70 bg-zinc-50/50 px-2 py-2 dark:border-white/[0.07] dark:bg-white/[0.02]"
+              aria-hidden="true"
+              ref={(el) => {
+                if (el) {
+                  el.setAttribute('inert', '');
+                  el.querySelectorAll('[tabindex]').forEach((n) => n.setAttribute('tabindex', '-1'));
+                }
+              }}
+            >
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  layout="vertical"
+                  accessibilityLayer={false}
+                  data={issueGroups.slice(0, 5).map((g) => ({
+                    name: READINESS_SHORT_LABELS[g.code] || g.code.replaceAll('_', ' ').slice(0, 14),
+                    count: g.count,
+                    fill: g.errorCount > 0 ? '#e11d48' : '#71717a',
+                  }))}
+                  margin={{ top: 2, right: 20, left: 4, bottom: 2 }}
                 >
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-bold text-slate-900 group-hover:text-blue-700 dark:text-slate-100 dark:group-hover:text-blue-300">
-                      {READINESS_FINDING_NAMES[group.code] || group.code.replaceAll('_', ' ').toLowerCase()}
-                    </p>
-                    <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">{group.example}</p>
-                  </div>
-                  <span
-                    className={`shrink-0 rounded-md px-2 py-0.5 text-xs font-bold tabular-nums ${
-                      group.errorCount > 0
-                        ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-200'
-                        : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-200'
-                    }`}
-                  >
-                    {group.count}
-                  </span>
-                </Link>
-              </li>
+                  <XAxis type="number" hide />
+                  <YAxis type="category" dataKey="name" width={104} tick={{ fontSize: 11, fill: '#71717a' }} axisLine={false} tickLine={false} />
+                  <Bar dataKey="count" radius={[0, 4, 4, 0]} barSize={14} isAnimationActive>
+                    {issueGroups.slice(0, 5).map((g) => (
+                      <Cell key={g.code} fill={g.errorCount > 0 ? '#e11d48' : '#71717a'} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+          <div className="divide-y divide-zinc-200/70 dark:divide-white/[0.06] border-t border-zinc-200/70 dark:border-white/[0.06]">
+            {issueGroups.slice(0, 4).map((group) => (
+              <Link
+                key={group.code}
+                href="/configure"
+                title={group.example}
+                className="group flex items-center justify-between gap-3 py-2 text-xs transition-colors hover:text-zinc-950 dark:hover:text-white"
+              >
+                <span className="font-medium text-zinc-800 dark:text-zinc-200 truncate">
+                  {READINESS_SHORT_LABELS[group.code] || group.code.replaceAll('_', ' ').toLowerCase()}
+                </span>
+                <span
+                  className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium tabular-nums ${
+                    group.errorCount > 0
+                      ? 'border-rose-200/90 bg-rose-50 text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-200'
+                      : 'border-zinc-200 bg-zinc-50 text-zinc-700 dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-300'
+                  }`}
+                >
+                  {group.count}
+                </span>
+              </Link>
             ))}
-          </ul>
+          </div>
           {issueGroups.length > 4 && (
             <Link
               href="/configure"
-              className="mt-2.5 inline-flex items-center gap-1 rounded-md px-2 text-xs font-bold text-blue-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-blue-300"
+              className="inline-flex items-center gap-1 text-xs font-medium text-[#533afd] hover:underline dark:text-indigo-300"
             >
-              +{issueGroups.length - 4} more finding types in Master Data <ArrowRight aria-hidden="true" className="h-3 w-3" />
+              +{issueGroups.length - 4} more in Master Data <ArrowRight aria-hidden="true" className="h-3 w-3" />
             </Link>
           )}
         </div>
@@ -1700,15 +2045,17 @@ function MasterReadinessCard({ state, report, onRetry }: { state: LoadState; rep
 function RecentActivityCard({ state, events, onRetry }: { state: LoadState; events: SystemEvent[]; onRetry: () => void }) {
   return (
     <section className={`p-4 sm:p-5 ${STRIPE_CARD}`} aria-labelledby="dashboard-activity-title">
-      <div className="mb-2 flex items-center justify-between gap-3 border-b border-[#e3e8ee] pb-3 dark:border-slate-800">
-        <div>
-          <h2 id="dashboard-activity-title" className="text-sm font-bold tracking-tight text-[#0d253d] dark:text-white">Recent platform activity</h2>
-          <p className="mt-0.5 text-xs text-[#64748d] dark:text-slate-400">Latest recorded events across scheduling and operations.</p>
+      <div className="mb-2 flex items-center justify-between gap-3 border-b border-zinc-200/80 pb-3 dark:border-white/[0.07]">
+        <div className="flex items-center gap-2.5">
+          <div className={MONO_ICON_TILE}>
+            <Radio aria-hidden="true" className="h-3.5 w-3.5" />
+          </div>
+          <h2 id="dashboard-activity-title" className="text-sm font-semibold tracking-tight text-zinc-950 dark:text-white">Activity</h2>
         </div>
-        <Link href="/telemetry" className="whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold text-[#533afd] transition-colors hover:bg-[#533afd]/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:text-indigo-300">System logs <ArrowRight aria-hidden="true" className="inline h-3.5 w-3.5" /></Link>
+        <Link href="/telemetry" className="whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-medium text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-white/[0.06] dark:hover:text-white">Logs <ArrowRight aria-hidden="true" className="inline h-3.5 w-3.5" /></Link>
       </div>
       {state === 'loading' ? (
-        <div className="mt-3 space-y-2" aria-live="polite" aria-label="Loading activity">
+        <div role="status" className="mt-3 space-y-2" aria-live="polite" aria-label="Loading activity">
           {[0, 1, 2, 3].map((item) => (
             <div key={item} className="h-11 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
           ))}
@@ -1719,20 +2066,21 @@ function RecentActivityCard({ state, events, onRetry }: { state: LoadState; even
           <button type="button" onClick={onRetry} className="mt-2 rounded-md text-xs font-bold text-[#533afd] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:text-indigo-300">Retry activity</button>
         </div>
       ) : events.length === 0 ? (
-        <p className="py-4 text-xs text-[#64748d] dark:text-slate-400">No recent activity events were returned.</p>
+        <p className="py-4 text-xs text-[#475569] dark:text-slate-400">No recent activity events were returned.</p>
       ) : (
         <ul className="divide-y divide-[#e3e8ee]/70 dark:divide-slate-800">
           {events.map((event) => (
             <li key={event.id}>
-              <Link href={event.link} className="group flex items-start justify-between gap-3 rounded-xl px-2.5 py-2.5 transition-colors hover:bg-[#f6f9fc] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:hover:bg-slate-800/50">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${eventTone(event.type)}`}>{event.category}</span>
-                    <p className="truncate text-xs font-bold text-[#0d253d] group-hover:text-[#533afd] dark:text-slate-100 dark:group-hover:text-indigo-300">{event.title}</p>
-                  </div>
-                  <p className="mt-0.5 truncate text-[11px] text-[#64748d] dark:text-slate-400">{event.description}</p>
+              <Link
+                href={event.link}
+                title={event.description}
+                className="group flex items-center justify-between gap-3 rounded-lg px-2 py-2.5 transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:hover:bg-[#161920]"
+              >
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${eventTone(event.type)}`}>{event.category}</span>
+                  <p className="truncate text-xs font-medium text-slate-900 group-hover:text-[#533afd] dark:text-slate-100 dark:group-hover:text-indigo-300">{event.title}</p>
                 </div>
-                <time className="shrink-0 text-[11px] font-medium tabular-nums text-[#64748d] dark:text-slate-500">{event.timestamp}</time>
+                <time className="shrink-0 text-[11px] tabular-nums text-slate-500 dark:text-slate-400">{event.timestamp}</time>
               </Link>
             </li>
           ))}
@@ -1745,49 +2093,43 @@ function RecentActivityCard({ state, events, onRetry }: { state: LoadState; even
 function jobStatusTone(status: string): string {
   const normalized = status.toLowerCase();
   if (normalized === 'failed' || normalized === 'error') {
-    return 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/50 dark:text-rose-200';
+    return 'border-rose-200/90 bg-rose-50 text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-200';
   }
   if (normalized === 'published' || normalized === 'completed' || normalized === 'succeeded') {
-    return 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/70 dark:bg-emerald-950/50 dark:text-emerald-200';
+    return 'border-zinc-300 bg-zinc-900 text-white dark:border-white/15 dark:bg-white dark:text-zinc-950';
   }
   if (normalized === 'running' || normalized === 'queued' || normalized === 'validating') {
-    return 'border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900/70 dark:bg-blue-950/50 dark:text-blue-200';
+    return 'border-indigo-200 bg-indigo-50 text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-200';
   }
-  return 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200';
+  return 'border-zinc-200 bg-zinc-50 text-zinc-700 dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-300';
 }
 
 function eventTone(type: string): string {
-  if (type === 'critical' || type === 'warning') return 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-200';
-  if (type === 'success') return 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200';
-  return 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200';
+  if (type === 'critical') return 'border border-rose-200/90 bg-rose-50 text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-200';
+  return 'border border-zinc-200 bg-zinc-100/80 text-zinc-700 dark:border-white/10 dark:bg-white/[0.05] dark:text-zinc-300';
 }
 
 function ValidationIcon({ state, hasClashes, empty }: { state: LoadState; hasClashes: boolean; empty: boolean }) {
-  if (state === 'loading') return <LoaderCircle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-blue-600" />;
-  if (state === 'error') return <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />;
-  if (empty) return <Calendar aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />;
+  if (state === 'loading') return <LoaderCircle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-zinc-500" />;
+  if (state === 'error') return <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-zinc-500" />;
+  if (empty) return <Calendar aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-zinc-500" />;
   return hasClashes
-    ? <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-    : <CheckCircle2 aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />;
+    ? <AlertTriangle aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+    : <CheckCircle2 aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-zinc-900 dark:text-zinc-100" />;
 }
 
 function ClashMetric({ label, value }: { label: string; value?: number }) {
   const hasIssues = typeof value === 'number' && value > 0;
-  const isClean = typeof value === 'number' && value === 0;
   return (
     <div
-      className={`rounded-xl border px-3 py-2.5 transition-colors ${
+      className={`rounded-lg border px-3 py-2.5 transition-colors ${
         hasIssues
-          ? 'border-rose-200/90 bg-rose-50/70 dark:border-rose-900/60 dark:bg-rose-950/30'
-          : isClean
-            ? 'border-emerald-200/80 bg-emerald-50/50 dark:border-emerald-900/50 dark:bg-emerald-950/20'
-            : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
+          ? 'border-rose-200/90 bg-white dark:border-rose-500/30 dark:bg-[#0e1015]'
+          : 'border-zinc-200/80 bg-white dark:border-white/[0.08] dark:bg-[#0e1015]'
       }`}
     >
-      <p className={`text-[11px] font-bold ${hasIssues ? 'text-rose-700 dark:text-rose-300' : isClean ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-500 dark:text-slate-400'}`}>
-        {label}
-      </p>
-      <p className={`mt-0.5 text-lg font-black tabular-nums ${hasIssues ? 'text-rose-900 dark:text-rose-100' : isClean ? 'text-emerald-900 dark:text-emerald-100' : 'text-slate-900 dark:text-white'}`}>
+      <p className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400">{label}</p>
+      <p className={`mt-0.5 text-lg font-semibold tabular-nums ${hasIssues ? 'text-rose-700 dark:text-rose-400' : 'text-zinc-950 dark:text-white'}`}>
         {typeof value === 'number' ? <AnimatedNumber value={value} /> : '—'}
       </p>
     </div>

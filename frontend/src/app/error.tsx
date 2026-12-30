@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import {
   AlertTriangle,
   RefreshCw,
@@ -27,7 +28,7 @@ export default function ErrorBoundary({
   useEffect(() => {
     // Generate diagnostic tracking ID
     const randomHex = Math.random().toString(36).substring(2, 9).toUpperCase();
-    const id = error.digest || `VFSTR-ERR-${randomHex}`;
+    const id = error.digest || `ERR-${randomHex}`;
     setDigestId(id);
 
     // Self-healing: Detect Next.js ChunkLoadError after deployment updates
@@ -82,7 +83,7 @@ export default function ErrorBoundary({
 
       <div className="inline-flex items-center gap-2 px-3 py-1 bg-red-100/80 dark:bg-red-900/30 text-red-700 dark:text-red-300 text-xs font-mono font-bold rounded-full mb-3 border border-red-200 dark:border-red-800/60">
         <ShieldAlert className="w-3.5 h-3.5" />
-        <span>Incident Code: {digestId || 'VFSTR-ERR-LOG'}</span>
+        <span>Incident Code: {digestId || 'ERR-LOG'}</span>
       </div>
 
       <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
@@ -110,13 +111,13 @@ export default function ErrorBoundary({
           <span>Hard Refresh</span>
         </button>
 
-        <a
+        <Link
           href="/"
           className="flex items-center gap-2 px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-xs rounded-xl border border-slate-200 dark:border-slate-700 transition-colors"
         >
           <Home className="w-3.5 h-3.5" />
           <span>Dashboard</span>
-        </a>
+        </Link>
       </div>
 
       {/* Expandable Diagnostic Details */}

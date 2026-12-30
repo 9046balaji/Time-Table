@@ -2,7 +2,7 @@
 import { authenticatedFetch } from '@/lib/auth';
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { Wifi, WifiOff, RefreshCw, CheckCircle2 } from 'lucide-react';
+import { WifiOff, RefreshCw, CheckCircle2 } from 'lucide-react';
 
 export function NetworkStatusBar() {
   const [isOnline, setIsOnline] = useState<boolean>(true);

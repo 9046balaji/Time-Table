@@ -9,7 +9,6 @@ import {
   DatabaseZap,
   Sparkles,
   ArrowRight,
-  RefreshCw,
 } from 'lucide-react';
 
 export interface EmptyStateProps {
