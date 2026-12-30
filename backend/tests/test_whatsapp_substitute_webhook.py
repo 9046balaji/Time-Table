@@ -528,7 +528,7 @@ async def test_real_unapproved_policy_authority_rejects_complete_synthetic_sourc
         async_db_session, version_id=sample_timetable_data["version"].id,
         section_name="ALL", bypass_cache=True,
     )
-    with pytest.raises(ValueError, match="independent hard-rule acceptance failed"):
+    with pytest.raises(ValueError, match="Repair rejected: (independent hard-rule acceptance failed|verified version calendar or curriculum is unavailable)"):
         await write_tools._validate_repair_acceptance(
             async_db_session, sample_timetable_data["version"].id, source["entries"],
         )

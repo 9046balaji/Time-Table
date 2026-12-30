@@ -87,7 +87,8 @@ jobs:
         with:
           scan-type: 'config'
           scan-ref: '.'
-          format: 'table'
+          format: 'json'
+          output: 'trivy-config-report.json'
           exit-code: '0'
           severity: 'CRITICAL,HIGH'
 
@@ -102,5 +103,6 @@ jobs:
             pip-audit-report.json
             pip-audit-laya-cpu-report.json
             pip-audit-laya-legacy-report.json
+            trivy-config-report.json
           if-no-files-found: ignore
           retention-days: 30

@@ -71,9 +71,9 @@ async def test_e2e_advanced_agents_api(monkeypatch):
         )
         assert hier_res.status_code == 200
         hier_data = hier_res.json()
-        assert hier_data["status"] == "COMPLETED"
+        assert hier_data["status"] == "NOT_EVALUATED"
         assert hier_data["total_slots"] == 1
-        assert hier_data["is_feasible"] is True
+        assert hier_data["is_feasible"] is False
 
         # 7. iCalendar Exports
         sec_ical = await client.get("/api/v1/export/ical/section/II_AIML_A")

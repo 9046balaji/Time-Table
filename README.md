@@ -14,6 +14,10 @@
 [![Celery](https://img.shields.io/badge/Celery-5.4-37814A?style=for-the-badge&logo=celery&logoColor=white)](https://docs.celeryq.dev)
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://www.docker.com)
 
+[![Timetable CI](https://github.com/9046balaji/Time-Table/actions/workflows/ci.yml/badge.svg)](https://github.com/9046balaji/Time-Table/actions/workflows/ci.yml)
+[![Timetable Security](https://github.com/9046balaji/Time-Table/actions/workflows/security-scan.yml/badge.svg)](https://github.com/9046balaji/Time-Table/actions/workflows/security-scan.yml)
+[![Timetable Docker](https://github.com/9046balaji/Time-Table/actions/workflows/docker-build-and-publish.yml/badge.svg)](https://github.com/9046balaji/Time-Table/actions/workflows/docker-build-and-publish.yml)
+
 <p align="center">
   <b>Built for Vignan's Foundation for Science, Technology & Research (VFSTR)</b><br>
   <i>Department of Advanced Computer Science & Engineering (ACSE) · Vadlamudi, Guntur District, AP, India</i>

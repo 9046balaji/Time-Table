@@ -323,6 +323,7 @@ class TimetableService:
                         "subject_name": subj_name or subj_code,
                         "room": room_val,
                         "roomCode": room_val,
+                        "room_type": getattr(e.room, "room_type", None) if e.room else None,
                         "faculty": fac_names,
                         "facultyNames": fac_names,
                         "facultyName": primary_fac,

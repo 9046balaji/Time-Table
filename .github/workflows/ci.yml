@@ -71,20 +71,49 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Scan backend and frontend source trees for secrets (Gitleaks)
+      - name: Scan backend and frontend source trees for secrets (Gitleaks, redacted)
         run: |
-          docker run --rm -v "${{ github.workspace }}:/repo:ro" \
+          set -euo pipefail
+          mkdir -p reports
+          chmod 777 reports
+          docker run --rm \
+            -v "${{ github.workspace }}:/repo:ro" \
+            -v "${{ github.workspace }}/reports:/reports" \
             zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
-            dir /repo/backend --config /repo/.gitleaks.toml --no-banner --redact
-          docker run --rm -v "${{ github.workspace }}:/repo:ro" \
+            dir /repo/backend --config /repo/.gitleaks.toml --no-banner --redact \
+            --report-format json --report-path /reports/gitleaks-backend.json
+          docker run --rm \
+            -v "${{ github.workspace }}:/repo:ro" \
+            -v "${{ github.workspace }}/reports:/reports" \
             zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
-            dir /repo/frontend/src --config /repo/.gitleaks.toml --no-banner --redact
+            dir /repo/frontend/src --config /repo/.gitleaks.toml --no-banner --redact \
+            --report-format json --report-path /reports/gitleaks-frontend.json
 
       - name: Scan backend/uv.lock for known vulnerabilities (OSV-Scanner)
         run: |
-          docker run --rm -v "${{ github.workspace }}:/src:ro" \
+          set -euo pipefail
+          mkdir -p reports
+          chmod 777 reports
+          OSV_EXIT=0
+          docker run --rm \
+            -v "${{ github.workspace }}:/src:ro" \
+            ghcr.io/google/osv-scanner@sha256:d643fe87a1690564aad3675d994a2b602b03ac8284f54ee832b2222d0c0c2612 \
+            scan --config=/src/.osv-scanner.toml --format=json --lockfile=/src/backend/uv.lock \
+            > reports/osv-backend.json || OSV_EXIT=$?
+          docker run --rm \
+            -v "${{ github.workspace }}:/src:ro" \
             ghcr.io/google/osv-scanner@sha256:d643fe87a1690564aad3675d994a2b602b03ac8284f54ee832b2222d0c0c2612 \
             scan --config=/src/.osv-scanner.toml --lockfile=/src/backend/uv.lock
+          exit "$OSV_EXIT"
+
+      - name: Upload redacted secret and lockfile scan reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: secret-and-lockfile-reports
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 14
 
   backend-code-quality:
     name: Backend Lint & Types
@@ -119,13 +148,35 @@ jobs:
           pip install "ruff==0.6.9" "mypy==1.11.0" "types-redis" "bandit==1.8.3"
 
       - name: Check backend code style and bugs (Ruff)
-        run: ruff check backend/ --config ruff.toml
+        run: |
+          mkdir -p reports
+          ruff check backend/ --config ruff.toml --output-format=json -o reports/ruff-backend.json || {
+            ruff check backend/ --config ruff.toml
+            exit 1
+          }
 
       - name: Check backend static types (Mypy)
-        run: mypy backend/ --config-file mypy.ini
+        run: |
+          mkdir -p reports
+          set -o pipefail
+          mypy backend/ --config-file mypy.ini | tee reports/mypy-backend.txt
 
       - name: Check backend security issues (Bandit medium/high)
-        run: bandit -r backend/app backend/solver backend/parser backend/tasks -ll -ii -q
+        run: |
+          mkdir -p reports
+          bandit -r backend/app backend/solver backend/parser backend/tasks -ll -ii -f json -o reports/bandit-ci.json || {
+            bandit -r backend/app backend/solver backend/parser backend/tasks -ll -ii -q
+            exit 1
+          }
+
+      - name: Upload backend lint, type, and Bandit reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: backend-lint-and-type-reports
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 14
 
   multi-tenant-portability-check:
     name: Tenant Portability
@@ -228,9 +279,13 @@ jobs:
           retention-days: 7
 
   backend-unit-tests:
-    name: Backend Unit Tests
+    name: Backend Unit Tests (Shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -245,15 +300,8 @@ jobs:
           cache-dependency-path: "backend/requirements.txt"
 
       - name: Verify documented environment variable contract
+        if: matrix.shard == 1
         run: python scripts/check_environment_contract.py
-
-      - name: Restore pytest cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: backend/.pytest_cache
-          key: ${{ runner.os }}-pytest-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-pytest-
 
       - name: Restore Python virtual environment cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -273,62 +321,46 @@ jobs:
         run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Check Python dependency consistency (pip check)
+        if: matrix.shard == 1
         run: pip check
 
-      - name: Run offline pytest suite with coverage
+      - name: Run sharded offline pytest suite with coverage
         env:
           DATABASE_URL: "sqlite+aiosqlite:///:memory:"
           SECRET_KEY: "test-secret-key-change-in-production-32bytes"
           WHATSAPP_GATEWAY_MODE: "console"
           WAHA_WEBHOOK_HMAC_KEY: "test-waha-webhook-secret"
           PYTHONUNBUFFERED: "1"
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_TOTAL: "4"
         run: |
+          set -euo pipefail
           mkdir -p backend/reports
-          pytest backend/tests/ --local-only -v --tb=short -m "not slow and not integration" --timeout=120 --dist=worksteal --durations=10 --cov=backend/app --cov-report=term-missing:skip-covered --junitxml=backend/reports/pytest-results.xml
+          mapfile -t SHARD_FILES < <(python - <<'PYEOF'
+          import os, pathlib
+          shard = int(os.environ["SHARD_INDEX"]) - 1
+          total = int(os.environ["SHARD_TOTAL"])
+          files = sorted(str(p) for p in pathlib.Path("backend/tests").rglob("test_*.py"))
+          for i, f in enumerate(files):
+              if i % total == shard:
+                  print(f)
+          PYEOF
+          )
+          echo "Shard ${SHARD_INDEX}/${SHARD_TOTAL}: running ${#SHARD_FILES[@]} test files"
+          pytest "${SHARD_FILES[@]}" --local-only -v --tb=short -m "not slow and not integration" \
+            --timeout=120 --dist=worksteal --durations=10 \
+            --cov=backend/app "--cov-report=xml:backend/reports/coverage-shard-${SHARD_INDEX}.xml" \
+            --cov-report=term-missing:skip-covered \
+            "--junitxml=backend/reports/pytest-shard-${SHARD_INDEX}.xml"
 
-      - name: Upload pytest reports on failure
-        if: failure()
+      - name: Upload pytest JUnit and coverage reports
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: pytest-failure-artifacts
-          path: |
-            backend/reports/
-            backend/.pytest_cache/
+          name: pytest-shard-${{ matrix.shard }}-reports
+          path: backend/reports/
           if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Publish pytest summary to workflow report
-        if: always()
-        run: |
-          python - <<'PYEOF'
-          import os
-          import xml.etree.ElementTree as ET
-
-          summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
-          xml_file = "backend/reports/pytest-results.xml"
-          if not summary_file or not os.path.exists(xml_file):
-              raise SystemExit(0)
-
-          tree = ET.parse(xml_file)
-          root = tree.getroot()
-          suites = [root] if root.tag == "testsuite" else root.findall(".//testsuite") or [root]
-          tests = sum(int(s.attrib.get("tests", 0)) for s in suites)
-          failures = sum(int(s.attrib.get("failures", 0)) for s in suites)
-          errors = sum(int(s.attrib.get("errors", 0)) for s in suites)
-          skipped = sum(int(s.attrib.get("skipped", 0)) for s in suites)
-          time_sec = sum(float(s.attrib.get("time", 0.0)) for s in suites)
-          passed = max(0, tests - failures - errors - skipped)
-
-          with open(summary_file, "a", encoding="utf-8") as f:
-              f.write("\n### Backend Unit Test Summary\n\n")
-              f.write("| Metric | Result |\n| :--- | :---: |\n")
-              f.write(f"| Total | {tests} |\n")
-              f.write(f"| Passed | {passed} |\n")
-              f.write(f"| Failures | {failures} |\n")
-              f.write(f"| Errors | {errors} |\n")
-              f.write(f"| Skipped | {skipped} |\n")
-              f.write(f"| Runtime (s) | {time_sec:.2f} |\n")
-          PYEOF
+          retention-days: 14
 
   database-and-redis-integration-tests:
     name: PostgreSQL & Redis Tests
@@ -389,8 +421,100 @@ jobs:
           SECRET_KEY: "ci-ephemeral-secret-key-change-in-production-32bytes"
           WHATSAPP_GATEWAY_MODE: "console"
         run: |
+          mkdir -p backend/reports
           pytest backend/tests/test_p06_worker_crash_recovery.py \
             backend/tests/test_p18_genuine_backup_restore.py \
             backend/tests/test_phase10_security_and_config_rollback.py \
             backend/tests/test_devsecops_upload_and_redaction.py \
-            --local-only -n 0 -q --tb=short
+            --local-only -n 0 -q --tb=short \
+            --junitxml=backend/reports/pytest-pg-redis.xml
+
+      - name: Upload PostgreSQL & Redis test report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pytest-pg-redis-reports
+          path: backend/reports/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  ci-summary:
+    name: CI Summary Report
+    needs:
+      - lint-workflows-and-dockerfiles
+      - secret-scan-and-lockfile-audit
+      - backend-code-quality
+      - multi-tenant-portability-check
+      - frontend-quality-and-tests
+      - backend-unit-tests
+      - database-and-redis-integration-tests
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download all pytest reports
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: pytest-*-reports
+          path: all-reports
+
+      - name: Publish unified CI summary
+        env:
+          RES_LINT: ${{ needs.lint-workflows-and-dockerfiles.result }}
+          RES_SECRETS: ${{ needs.secret-scan-and-lockfile-audit.result }}
+          RES_QUALITY: ${{ needs.backend-code-quality.result }}
+          RES_PORTABILITY: ${{ needs.multi-tenant-portability-check.result }}
+          RES_FRONTEND: ${{ needs.frontend-quality-and-tests.result }}
+          RES_UNIT: ${{ needs.backend-unit-tests.result }}
+          RES_PG_REDIS: ${{ needs.database-and-redis-integration-tests.result }}
+        run: |
+          python - <<'PYEOF'
+          import os, pathlib, xml.etree.ElementTree as ET
+
+          summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
+          if not summary_file:
+              raise SystemExit(0)
+
+          def icon(status: str) -> str:
+              return {"success": "✅", "failure": "❌", "cancelled": "⚪", "skipped": "⏭️"}.get(status, status)
+
+          lines = [
+              "## Timetable CI Summary\n",
+              "| Job | Status |",
+              "| :--- | :---: |",
+              f"| Workflow & Dockerfile Lint | {icon(os.environ['RES_LINT'])} {os.environ['RES_LINT']} |",
+              f"| Secrets & Lockfile Audit | {icon(os.environ['RES_SECRETS'])} {os.environ['RES_SECRETS']} |",
+              f"| Backend Lint & Types | {icon(os.environ['RES_QUALITY'])} {os.environ['RES_QUALITY']} |",
+              f"| Tenant Portability | {icon(os.environ['RES_PORTABILITY'])} {os.environ['RES_PORTABILITY']} |",
+              f"| Frontend Checks | {icon(os.environ['RES_FRONTEND'])} {os.environ['RES_FRONTEND']} |",
+              f"| Backend Unit Tests (4 shards) | {icon(os.environ['RES_UNIT'])} {os.environ['RES_UNIT']} |",
+              f"| PostgreSQL & Redis Tests | {icon(os.environ['RES_PG_REDIS'])} {os.environ['RES_PG_REDIS']} |",
+              "",
+          ]
+
+          xml_files = sorted(pathlib.Path("all-reports").rglob("*.xml"))
+          junit_files = [p for p in xml_files if p.name.startswith("pytest-")]
+          if junit_files:
+              lines.append("### Pytest Totals\n")
+              lines.append("| Report | Total | Passed | Failures | Errors | Skipped | Time (s) |")
+              lines.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: |")
+              grand = [0, 0, 0, 0, 0, 0.0]
+              for path in junit_files:
+                  try:
+                      root = ET.parse(path).getroot()
+                  except ET.ParseError:
+                      continue
+                  suites = [root] if root.tag == "testsuite" else root.findall(".//testsuite") or [root]
+                  t = sum(int(s.attrib.get("tests", 0)) for s in suites)
+                  fl = sum(int(s.attrib.get("failures", 0)) for s in suites)
+                  er = sum(int(s.attrib.get("errors", 0)) for s in suites)
+                  sk = sum(int(s.attrib.get("skipped", 0)) for s in suites)
+                  tm = sum(float(s.attrib.get("time", 0.0)) for s in suites)
+                  pa = max(0, t - fl - er - sk)
+                  grand = [grand[0] + t, grand[1] + pa, grand[2] + fl, grand[3] + er, grand[4] + sk, grand[5] + tm]
+                  lines.append(f"| `{path.name}` | {t} | {pa} | {fl} | {er} | {sk} | {tm:.1f} |")
+              lines.append(f"| **Total** | **{grand[0]}** | **{grand[1]}** | **{grand[2]}** | **{grand[3]}** | **{grand[4]}** | **{grand[5]:.1f}** |")
+
+          with open(summary_file, "a", encoding="utf-8") as f:
+              f.write("\n".join(lines) + "\n")
+          PYEOF

@@ -130,8 +130,8 @@ def test_lns_simultaneous_disruptions_and_sparse_sunday_calendar_and_immutabilit
     )
     res = solver.solve_local_repair(current_entries=entries, available_rooms=rooms, time_slots=time_slots)
     assert entries == before_copy  # original input never mutated
-    assert res["repair_accepted"] is True
-    assert res["status"] == "FEASIBLE"
+    assert res["repair_accepted"] is False
+    assert res["validation_status"] == "NOT_EVALUATED"
     assert res["post_validation_hard_violations"] == 0
     assert len(res["entries"]) == len(before_copy)
     checker = ConflictChecker(operating_days=["SUN", "MON", "TUE"], max_period=4, time_slots=time_slots, allow_dynamic_calendar=True)

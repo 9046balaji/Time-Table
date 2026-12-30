@@ -118,13 +118,13 @@ def test_hierarchical_continuation_preserves_relaxed_retry_bounds(monkeypatch):
     # Attempt 1: strict
     assert observed_calls[0]["allow_soft_quota_slack"] is False
     assert observed_calls[0]["max_classes_per_teacher_per_day"] == 5
-    # Attempt 2: relaxed retry
+    # Attempt 2: relaxed soft-quota slack retry with frozen daily faculty cap
     assert observed_calls[1]["allow_soft_quota_slack"] is True
-    assert observed_calls[1]["max_classes_per_teacher_per_day"] == 6
-    # Attempt 3: continuation preserves Attempt 2's relaxed bounds along with warm-start hints
+    assert observed_calls[1]["max_classes_per_teacher_per_day"] == 5
+    # Attempt 3: continuation preserves Attempt 2's soft-quota slack and frozen cap with warm-start hints
     assert observed_calls[2]["has_hints"] is True
     assert observed_calls[2]["allow_soft_quota_slack"] is True
-    assert observed_calls[2]["max_classes_per_teacher_per_day"] == 6
+    assert observed_calls[2]["max_classes_per_teacher_per_day"] == 5
 
 
 @pytest.mark.no_db

@@ -284,5 +284,8 @@ async def test_ordinary_wizard_preserves_year_four_22am201_ltp_demand(async_test
         sections=['IV C0-A'], generation_mode='fresh', enforce_ltp_bundling=False,
         rooms=[{'id': 1, 'code': '601', 'capacity': 70, 'room_type': 'classroom'}],
     )
-    with pytest.raises(CapturedSolverInput):
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as exc:
         await wizard_solve.generate_from_wizard(request)
+    assert exc.value.status_code == 422
+    assert exc.value.detail["code"] == "APPROVED_WEEKLY_QUOTA_SOURCE_DEMAND_MISMATCH"

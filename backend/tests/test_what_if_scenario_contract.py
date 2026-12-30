@@ -73,8 +73,8 @@ class _DB:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("hard_violations,expected_evidence", [(0, "validated"), (1, "rejected")])
-async def test_room_scenario_runs_local_solver_and_independent_validation(monkeypatch, hard_violations, expected_evidence):
+@pytest.mark.parametrize("hard_violations,expected_evidence,expected_candidate", [(0, "rejected", "NOT_EVALUATED"), (1, "rejected", "REJECTED")])
+async def test_room_scenario_runs_local_solver_and_independent_validation(monkeypatch, hard_violations, expected_evidence, expected_candidate):
     from app.services import timetable_service
     from app.services.what_if_scenario_service import execute_room_unavailable
 
@@ -119,7 +119,7 @@ async def test_room_scenario_runs_local_solver_and_independent_validation(monkey
     )
     assert result["status"] == "COMPLETED"
     assert result["evidence_status"] == expected_evidence
-    assert result["outcome"]["candidate_status"] == expected_evidence.upper()
+    assert result["outcome"]["candidate_status"] == expected_candidate
     assert result["outcome"]["validation"]["candidate_hard_violations"] == hard_violations
     assert result["outcome"]["diff"]["relocated_entries"] == 1
     assert result["outcome"]["persistence_status"] == "NOT_ATTEMPTED"

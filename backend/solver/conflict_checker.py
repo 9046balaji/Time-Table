@@ -818,7 +818,12 @@ class ConflictChecker:
                     section or str(self._get_attr(slot, "section_name", "") or self._get_attr(slot, "section_id", "")),
                 )
             subject_code = str(self._get_attr(slot, "subject_code", "") or self._get_attr(slot, "subject", "") or "")
-            subject_type = str(self._get_attr(slot, "subject_type", "") or self._get_attr(slot, "type", "") or "").strip().upper()
+            subject_type = str(
+                self._get_attr(slot, "subject_type", "")
+                or self._get_attr(slot, "type", "")
+                or self._get_attr(slot, "entry_type", "")
+                or ""
+            ).strip().upper()
             code_norm = ConstraintRules.normalize_string(subject_code)
 
             raw_span = self._get_attr(slot, "span_periods", self._get_attr(slot, "spanPeriods", 1))
@@ -987,6 +992,8 @@ class ConflictChecker:
                         self._get_attr(slot, "room_type")
                         or self._get_attr(room_obj, "room_type")
                         or self._get_attr(room_obj, "type")
+                        or (room_master or {}).get("room_type")
+                        or (room_master or {}).get("type")
                     )
                     room_type = str(raw_room_type or "").strip().lower()
                     virtual_room = (
