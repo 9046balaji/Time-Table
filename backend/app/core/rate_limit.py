@@ -69,12 +69,14 @@ class SolverRateLimiterMiddleware(BaseHTTPMiddleware):
         path = request.url.path
         if request.method == "POST" and ("/solve" in path and not path.endswith("/abort")):
             client_ip = get_client_ip(request)
-            limited, retry_after = self.is_rate_limited(client_ip)
+            tenant_id = getattr(request.state, "institution_id", None) or request.headers.get("x-institution-id")
+            bucket_key = f"tenant:{tenant_id}:{client_ip}" if tenant_id else client_ip
+            limited, retry_after = self.is_rate_limited(bucket_key)
             if limited:
                 return JSONResponse(
                     status_code=429,
                     content={
-                        "type": "https://timetable.vignan.ac.in/errors/rate-limit-exceeded",
+                        "type": "urn:timetable:errors:rate-limit-exceeded",
                         "title": "Too Many Requests",
                         "status": 429,
                         "code": "SOLVER_RATE_LIMIT_EXCEEDED",
@@ -249,7 +251,7 @@ class AuthRateLimiterMiddleware(BaseHTTPMiddleware):
                 return JSONResponse(
                     status_code=429,
                     content={
-                        "type": "https://timetable.vignan.ac.in/errors/auth-rate-limit-exceeded",
+                        "type": "urn:timetable:errors:auth-rate-limit-exceeded",
                         "title": "Too Many Authentication Requests",
                         "status": 429,
                         "code": "AUTH_RATE_LIMIT_EXCEEDED",

@@ -46,7 +46,7 @@ class CapacityExceededException(DomainException):
 async def rfc7807_domain_exception_handler(request: Request, exc: DomainException) -> JSONResponse:
     """Standard RFC 7807 Problem Details JSON exception handler for domain exceptions."""
     problem_details = {
-        "type": f"https://vfstr.ac.in/errors/{exc.code.lower()}",
+        "type": f"urn:timetable:errors:{exc.code.lower()}",
         "title": exc.code.replace("_", " ").title(),
         "status": exc.status_code,
         "detail": exc.detail,

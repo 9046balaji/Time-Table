@@ -27,11 +27,49 @@ VALID_INSTITUTIONAL_ROLES: Set[str] = {
     "SUPER_ADMIN",
     "ADMIN",
     "INSTITUTION_ADMIN",
+    "RESOURCE_MANAGER",
     "DEPT_COORDINATOR",
     "HOD",
     "FACULTY",
     "STUDENT",
 }
+
+INSTITUTION_WIDE_ROLES: Set[str] = {"SUPER_ADMIN", "ADMIN", "INSTITUTION_ADMIN"}
+DEPARTMENT_SCOPED_ROLES: Set[str] = {"HOD", "DEPT_COORDINATOR"}
+
+
+def assignable_roles_for(actor_role: str) -> Set[str]:
+    """Return the exact role set an authenticated actor is permitted to assign."""
+    normalized = str(actor_role or "").strip().upper()
+    if normalized == "SUPER_ADMIN":
+        return set(VALID_INSTITUTIONAL_ROLES)
+    if normalized in {"ADMIN", "INSTITUTION_ADMIN"}:
+        return set(VALID_INSTITUTIONAL_ROLES) - {"SUPER_ADMIN"}
+    return set()
+
+
+def ensure_department_scope(current_user: Dict[str, Any], target_dept_id: Optional[int]) -> None:
+    """Enforce department-level isolation for department-scoped roles (fail-closed)."""
+    role = str(current_user.get("role") or "").upper()
+    if role in INSTITUTION_WIDE_ROLES:
+        return
+    if role in DEPARTMENT_SCOPED_ROLES:
+        user_dept = current_user.get("dept_id")
+        if type(user_dept) is not int or user_dept < 1:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access Denied: No department assignment is configured for this account.",
+            )
+        if type(target_dept_id) is not int or target_dept_id != user_dept:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access Denied: Resource belongs to a different department.",
+            )
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=f"Access Denied: Role '{role}' cannot access department-scoped resources.",
+    )
 
 
 def _revocation_keys(token: str, username: str, institution_id: int) -> tuple[str, str]:
@@ -92,7 +130,7 @@ async def _ensure_not_revoked(token: str, payload: Dict[str, Any]) -> None:
                 if isinstance(issued_at, datetime)
                 else int(float(issued_at) * 1000)
             )
-        user_revoked = user_revoked_at is not None and issued_at_ms < int(user_revoked_at)
+        user_revoked = user_revoked_at is not None and issued_at_ms <= int(user_revoked_at)
     except (TypeError, ValueError) as exc:
         logger.warning("Shared authentication session state is malformed")
         raise HTTPException(
@@ -239,12 +277,19 @@ def _user_from_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
             detail="Security Error: Could not validate session credentials.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    raw_dept_id = payload.get("dept_id")
+    dept_id = raw_dept_id if type(raw_dept_id) is int and raw_dept_id >= 1 else None
+    raw_user_id = payload.get("uid")
     user_ctx: Dict[str, Any] = {
         "sub": username,
         "role": role,
-        "dept_id": payload.get("dept_id", 1),
+        "dept_id": dept_id,
         "institution_id": institution_id,
     }
+    if type(raw_user_id) is int and raw_user_id >= 1:
+        user_ctx["id"] = raw_user_id
+    if payload.get("must_change_password") is True:
+        user_ctx["must_change_password"] = True
     if role == "SUPER_ADMIN" and type(home_institution_id) is int and home_institution_id >= 1:
         user_ctx["home_institution_id"] = home_institution_id
     return user_ctx
@@ -420,7 +465,7 @@ async def consume_websocket_ticket(ticket: str, db) -> Dict[str, Any]:
         user_revoked_at = await redis.get(user_key)
     except Exception as exc:
         raise _session_store_unavailable(exc) from exc
-    if user_revoked_at is not None and issued_at_ms < int(user_revoked_at):
+    if user_revoked_at is not None and issued_at_ms <= int(user_revoked_at):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Security Error: User session has been revoked.",
@@ -431,7 +476,7 @@ async def consume_websocket_ticket(ticket: str, db) -> Dict[str, Any]:
         "sub": username,
         "institution_id": institution_id,
         "role": role,
-        "dept_id": data.get("dept_id", 1),
+        "dept_id": data.get("dept_id"),
         "iat_ms": issued_at_ms,
     }
 
@@ -448,7 +493,7 @@ async def revalidate_identity_membership(user: Dict[str, Any], db) -> Dict[str, 
         user_revoked_at = await redis.get(user_key)
     except Exception as exc:
         raise _session_store_unavailable(exc) from exc
-    if user_revoked_at is not None and issued_at_ms < int(user_revoked_at):
+    if user_revoked_at is not None and issued_at_ms <= int(user_revoked_at):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Security Error: Session token has been revoked.",
