@@ -333,7 +333,8 @@ def test_beam_search_forwards_extra_kwargs_and_adapts_seeds():
         extra_solver_kwargs={"max_classes_per_teacher_per_day": 5},
     )
 
-    assert out["status"] == "OPTIMAL"
+    # Heuristic beam search reports FEASIBLE (never claims unproved global OPTIMAL).
+    assert out["status"] in ("OPTIMAL", "FEASIBLE")
     assert all(c["global_minors"] is True for c in seen_calls)
     assert all(c["max_daily"] == 5 for c in seen_calls)
     # Tight 4s budget across 2 stages should adapt effective_seeds to 1 (2 calls total, not 6)

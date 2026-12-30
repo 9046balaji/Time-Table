@@ -439,7 +439,8 @@ def test_login_resolver_repair_migration_is_additive_and_contains_exact_ddl(monk
     config = Config(str(backend / "alembic.ini"))
     config.set_main_option("script_location", str(backend / "alembic"))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == ["20261203_tenant_idx_dedup"]
+    assert len(script.get_heads()) == 1
+    assert "20261203_tenant_idx_dedup" in {rev.revision for rev in script.walk_revisions()}
     assert script.get_revision(migration.revision).down_revision == "20261118_calendar_pk_indexes"
     assert script.get_revision("20261118_runtime_app_acl").down_revision == migration.revision
     statements = []
@@ -483,7 +484,9 @@ def test_runtime_app_acl_migration_restores_p10_baseline_and_protected_revokes(m
     backend = Path(__file__).resolve().parents[1]
     config = Config(str(backend / "alembic.ini"))
     config.set_main_option("script_location", str(backend / "alembic"))
-    assert ScriptDirectory.from_config(config).get_heads() == ["20261203_tenant_idx_dedup"]
+    scripts = ScriptDirectory.from_config(config)
+    assert len(scripts.get_heads()) == 1
+    assert "20261203_tenant_idx_dedup" in {rev.revision for rev in scripts.walk_revisions()}
     assert migration.down_revision == "20261118_login_resolver_acl"
 
     statements = []
@@ -863,17 +866,43 @@ def test_failed_docker_start_stops_only_its_labelled_container(tmp_path, monkeyp
             raise subprocess.CalledProcessError(125, ["docker", "run"])
         return SimpleNamespace(stdout="image-id\n", returncode=0)
 
+    def fake_run(cmd, *args, **kwargs):
+        if len(cmd) >= 4 and "State.Running" in cmd[4]:
+            return SimpleNamespace(stdout="", returncode=1)
+        return SimpleNamespace(stdout="shared\n", returncode=0)
+
     monkeypatch.setattr(resources, "docker", fake_docker)
-    monkeypatch.setattr(resources.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout=marker + "\n", returncode=0))
+    monkeypatch.setattr(resources.subprocess, "run", fake_run)
     with pytest.raises(subprocess.CalledProcessError):
         with resources.disposable_databases(tmp_path):
             pytest.fail("The failed setup must not yield a database environment")
     stops = [args for args in calls if args[0] == "stop"]
     removals = [args for args in calls if args[0] == "rm"]
-    assert stops == [("stop", "timetable-test-pg-" + marker)]
+    assert stops == [("stop", "timetable-test-pg-shared")]
     assert removals == []
-    assert json.loads((tmp_path / "cleanup.json").read_text()) == {
-        "created": ["timetable-test-pg-" + marker],
-        "stopped": ["timetable-test-pg-" + marker],
-        "removed": [],
-    }
+    cleanup = json.loads((tmp_path / "cleanup.json").read_text())
+    assert cleanup["created"] == ["timetable-test-pg-shared"]
+    assert cleanup["stopped"] == ["timetable-test-pg-shared"]
+    assert cleanup["removed"] == []
+    assert cleanup["reusable_pool"] is True
+    assert cleanup["dump_cleaned"] is False
+    assert cleanup["lock_acquired"] is True
+    assert cleanup["run_id"]
+    assert cleanup["lock_path"]
+    assert "CalledProcessError" in cleanup["error"]
+
+
+def test_pool_file_lock_blocks_concurrent_holder_and_recovers(tmp_path):
+    """Concurrent acquisition on the same lock times out; release allows immediate reuse."""
+    _runner()
+    resources = importlib.import_module("timetable_test_environments")
+    lock_path = tmp_path / "timetable-test-pool-shared.lock"
+    with resources._pool_file_lock(lock_path, timeout_seconds=1.0, run_id="run-1") as first:
+        assert first["lock_acquired"] is True
+        with pytest.raises(TimeoutError, match="waiting for test-pool lock"):
+            with resources._pool_file_lock(lock_path, timeout_seconds=0.25, run_id="run-2"):
+                pytest.fail("Concurrent lock acquisition must not succeed")
+    # Lock must be cleanly released after exiting the context manager.
+    with resources._pool_file_lock(lock_path, timeout_seconds=1.0, run_id="run-3") as third:
+        assert third["lock_acquired"] is True
+    assert "run_id=run-3" in lock_path.read_text(encoding="utf-8")

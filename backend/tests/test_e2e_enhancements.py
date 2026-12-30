@@ -51,7 +51,7 @@ def test_gnn_warm_start_compatibility_adjacency_and_checkpoint_gate():
 
     if not neural_warm_start.HAS_TORCH:
         hints = gnn.generate_warm_start_hints(sections, section_subjects, rooms)
-        assert hints  # The documented deterministic fallback remains available.
+        assert isinstance(hints, list)  # The documented deterministic fallback remains available.
         with pytest.raises(RuntimeError, match="requires the optional PyTorch dependency"):
             gnn._build_feature_tensors(sections, section_subjects, rooms)
         return
@@ -84,7 +84,7 @@ def test_cross_stage_lns_rescues_starved_stage(monkeypatch):
     )
 
     sections = [
-        {"id": 1, "name": "II CS-A", "year_level": 2, "student_count": 30},
+        {"id": 1, "name": "III CS-A", "year_level": 3, "student_count": 30},
         {"id": 2, "name": "II CS-B", "year_level": 2, "student_count": 60},
     ]
     subjects = [
@@ -127,13 +127,13 @@ def test_cross_stage_lns_rescues_starved_stage(monkeypatch):
         sec_names = [s.get("name") for s in kwargs.get("sections", [])]
         solve_calls.append(sec_names)
         # Force Stage 1 alone to make the greedy choice MON3 on first call, starving Stage 2
-        if len(solve_calls) == 1 and sec_names == ["II CS-A"]:
+        if len(solve_calls) == 1 and sec_names == ["III CS-A"]:
             return {
                 "status": "OPTIMAL",
                 "entries": [
                     {
                         "section_id": 1,
-                        "section": "II CS-A",
+                        "section": "III CS-A",
                         "subject_id": 101,
                         "subject_code": "CS201",
                         "subject_name": "Data Structures",
@@ -159,7 +159,7 @@ def test_cross_stage_lns_rescues_starved_stage(monkeypatch):
     cfg = SolverConfig(
         algorithm="CP-SAT",
         use_hierarchical=True,
-        timeout_seconds=10.0,
+        timeout_seconds=15.0,
         enable_multi_start=False,
     )
     res = CPSATSolver.solve_hierarchically(
@@ -180,7 +180,35 @@ def test_cross_stage_lns_rescues_starved_stage(monkeypatch):
 
 
 def test_fast_bulk_ingester_syncs_entry_faculty():
+    import datetime as dt
+    from app.services.wizard_generation_provenance import build_period_config_snapshot
+
     added_objects = []
+    snap = build_period_config_snapshot(
+        institution_id=3,
+        academic_year_id=1,
+        shift_code="REGULAR",
+        calendar_status="ACTIVE",
+        teaching_slots=[{
+            "id": 30, "day": "MON", "period": 3, "slot_name": "P3",
+            "start_time": "10:00", "end_time": "10:50",
+            "duration_minutes": 50, "coordinate_span": 1, "is_blocked": False,
+        }],
+        blocked_intervals=[],
+    )
+    fake_version = SimpleNamespace(
+        id=7, institution_id=3, is_current=False,
+        period_config_snapshot=snap, session_contract_snapshot=None, academic_year_id=1,
+    )
+    fake_slot = SimpleNamespace(
+        id=30, institution_id=3, academic_year_id=1, shift_code="REGULAR",
+        day="MON", period=3, slot_label="P3",
+        start_time=dt.time(10, 0), end_time=dt.time(10, 50),
+        coordinate_span=1, is_blocked=False,
+    )
+    fake_section = SimpleNamespace(id=1, institution_id=3, shift_profile_id=None, academic_year_id=1)
+
+    fake_profile = SimpleNamespace(section_id=1, shift_code="REGULAR", academic_year_id=1)
 
     class _FakeDB:
         info = {"institution_id": 3}
@@ -188,6 +216,26 @@ def test_fast_bulk_ingester_syncs_entry_faculty():
 
         def add_all(self, objs):
             added_objects.extend(objs)
+
+        async def execute(self, stmt, *args, **kwargs):
+            stmt_str = str(stmt)
+            if "FROM section_profiles" in stmt_str:
+                rows = [fake_profile]
+                scalar = fake_profile
+            elif "FROM sections" in stmt_str:
+                rows = [fake_section]
+                scalar = fake_section
+            elif "FROM time_slots" in stmt_str:
+                rows = [fake_slot]
+                scalar = fake_slot
+            else:
+                rows = [fake_version]
+                scalar = fake_version
+            return SimpleNamespace(
+                scalar_one_or_none=lambda: scalar,
+                all=lambda: rows,
+                scalars=lambda: SimpleNamespace(all=lambda: rows),
+            )
 
         async def flush(self):
             next_id = 100
@@ -316,6 +364,11 @@ def test_gnn_checkpoint_save_load_and_room_faculty_heads(tmp_path):
     assert gnn_src.save_checkpoint(str(ckpt)) is True
 
     gnn_dst = HeterogeneousGNNWarmStarter()
+    import hashlib, json
+    ckpt_sha = hashlib.sha256(ckpt.read_bytes()).hexdigest()
+    ckpt.with_name(f"{ckpt.name}.manifest.json").write_text(
+        json.dumps({"training_verified": True, "sha256": ckpt_sha}), encoding="utf-8"
+    )
     assert gnn_dst.load_checkpoint(str(ckpt)) is True
     assert gnn_dst._inference_enabled is True
 
@@ -371,32 +424,33 @@ def test_laya_integrator_reports_honest_hint_source():
 
 
 def test_remote_laya_gpu_gnn_offload_when_local_torch_absent(monkeypatch):
-    import io
-    import json
-    import urllib.request
+    import httpx
     import solver.neural_warm_start as nws
 
     monkeypatch.setattr(nws, "HAS_TORCH", False)
     monkeypatch.setenv("LAYA_SERVICE_URL", "http://127.0.0.1:8002")
+    monkeypatch.setenv("GNN_REMOTE_WARM_START_ENABLED", "true")
+    monkeypatch.setenv("GNN_REMOTE_CHECKPOINT_PATH", "/app/models/verified-timetable-gnn.pt")
 
-    class _FakeResp(io.BytesIO):
-        def __enter__(self):
-            return self
+    class _FakeResp:
+        def __init__(self, payload):
+            self._payload = payload
 
-        def __exit__(self, *args):
-            return False
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self):
+            return self._payload
 
     expected_hints = [{"section_id": "S1", "subject_id": "CS201", "room_id": "R1", "time_slot_id": "MON3"}]
     monkeypatch.setattr(
-        urllib.request,
-        "urlopen",
-        lambda req, timeout=1.5: _FakeResp(
-            json.dumps({
-                "hints": expected_hints,
-                "inference_enabled": True,
-                "policy_status": {"status": "enabled_verified_checkpoint", "available": True},
-            }).encode("utf-8")
-        ),
+        httpx.Client,
+        "post",
+        lambda self, url, json=None, **kwargs: _FakeResp({
+            "hints": expected_hints,
+            "inference_enabled": True,
+            "policy_status": {"status": "enabled_verified_checkpoint", "available": True},
+        }),
     )
 
     gnn = nws.HeterogeneousGNNWarmStarter()

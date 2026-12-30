@@ -63,18 +63,25 @@ class TestConflictCheckerMathematicalGate:
         assert report.total_hard_violations >= 1
         assert not report.is_valid
 
-    def test_hc01_room_alias_empirical_vulnerability(self):
+    def test_hc01_room_alias_empirical_vulnerability(self, monkeypatch):
         """
-        HC-01 Empirical Stress: Test room alias normalization between 'NB601' and '601'.
-        Documents whether ConflictChecker uses canonical_room_code or raw normalize_string.
+        HC-01 Empirical Stress: Test room alias normalization between 'NB601' and '601'
+        when legacy VFSTR room prefixes are explicitly opted in (`ENABLE_LEGACY_VFSTR_ROOM_ALIASES=true`).
+        By default (non-legacy institutions), 'NB601' and '601' remain distinct.
         """
+        # Default (universal mode): NB601 and 601 do NOT silently collide
+        assert ConstraintRules.canonical_room_code("NB601") == "NB601"
+        assert ConstraintRules.canonical_room_code("601") == "601"
+
+        # Explicit legacy opt-in: alias collision detection activates
+        monkeypatch.setenv("ENABLE_LEGACY_VFSTR_ROOM_ALIASES", "true")
         norm_nb601 = ConstraintRules.normalize_string("NB601")
         norm_601 = ConstraintRules.normalize_string("601")
         canonical_nb601 = ConstraintRules.canonical_room_code("NB601")
         canonical_601 = ConstraintRules.canonical_room_code("601")
 
-        # Canonical code resolves both to 'NB601'
-        assert canonical_nb601 == canonical_601 == "NB601"
+        # Canonical code resolves both to '601' when legacy prefix stripping is enabled
+        assert canonical_nb601 == canonical_601 == "601"
 
         # But normalize_string keeps 'NB601' != '601'
         assert norm_nb601 != norm_601

@@ -26,6 +26,7 @@ def require_asset(relative: str) -> Path:
         if candidate.is_file():
             return candidate
     pytest.skip(f"Required repository asset unavailable: {relative}; run the host source lane")
+    raise FileNotFoundError(relative)
 
 
 def faculty_clone_url(raw: str) -> str:

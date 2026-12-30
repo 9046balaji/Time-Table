@@ -69,7 +69,13 @@ class _RecordingSession:
         self.commits = 0
 
     async def execute(self, statement):
-        self.statements.append(statement)
+        if getattr(statement, "__visit_name__", None) == "delete":
+            self.statements.append(statement)
+            return None
+        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
+
+    async def flush(self):
+        return None
 
     async def commit(self):
         self.commits += 1
@@ -273,7 +279,12 @@ async def test_forced_seed_failure_rolls_back_reset_and_never_commits_partial_se
             if getattr(statement, "__visit_name__", None) == "delete":
                 self.delete_count += 1
                 return None
+            if "timetable_versions" in str(statement):
+                return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
             raise RuntimeError("injected failure after reset deletes")
+
+        async def flush(self):
+            return None
 
         async def commit(self):
             self.commit_count += 1
@@ -306,22 +317,24 @@ def test_qualification_upsert_is_tenant_key_scoped_for_supported_dialects():
 
 
 @pytest.mark.asyncio
-async def test_qualification_save_fails_closed_without_tenant_context():
+async def test_qualification_save_fails_closed_without_tenant_context(monkeypatch):
     class NoTenantSession:
         info = {}
 
+    monkeypatch.setattr(studio_qualifications, "current_institution_id", lambda: None)
     with pytest.raises(ValueError, match="Authenticated institution context is required"):
         await studio_qualifications.save_qualifications(NoTenantSession(), [])
 
 
 @pytest.mark.asyncio
-async def test_qualification_read_returns_empty_without_query_when_tenant_is_missing():
+async def test_qualification_read_returns_empty_without_query_when_tenant_is_missing(monkeypatch):
     class NoTenantSession:
         info = {}
 
         async def scalar(self, statement):
             raise AssertionError("tenantless qualification read must not query the database")
 
+    monkeypatch.setattr(studio_qualifications, "current_institution_id", lambda: None)
     assert await studio_qualifications.read_qualifications(NoTenantSession()) == []
 
 
@@ -348,9 +361,10 @@ async def test_concurrent_write_engine_locks_version_before_fresh_conflict_valid
 
     db = AsyncMock()
     db.info = {"institution_id": 17}
+    db.bind = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
     events = []
     statements = []
-    version_row = SimpleNamespace(id=12, institution_id=17)
+    version_row = SimpleNamespace(id=12, institution_id=17, is_current=False)
     entry_row = SimpleNamespace(
         id=9,
         version_token=1,
@@ -360,13 +374,14 @@ async def test_concurrent_write_engine_locks_version_before_fresh_conflict_valid
         faculty_ids=[],
     )
 
-    async def execute(statement):
+    async def execute(statement, *args, **kwargs):
         statements.append(statement)
-        if len(statements) == 1:
+        entities = [d["entity"] for d in getattr(statement, "column_descriptions", [])]
+        if TimetableVersion in entities or not entities:
             events.append("version_lock")
-            return SimpleNamespace(scalar_one_or_none=lambda: version_row)
+            return SimpleNamespace(scalar_one_or_none=lambda: version_row, scalars=lambda: SimpleNamespace(all=lambda: [version_row]))
         events.append("entry_lock")
-        return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [entry_row]))
+        return SimpleNamespace(scalar_one_or_none=lambda: version_row, scalars=lambda: SimpleNamespace(all=lambda: [entry_row]))
 
     async def fresh_schedule(*args, **kwargs):
         events.append("fresh_schedule")
@@ -400,9 +415,13 @@ async def test_concurrent_write_engine_locks_version_before_fresh_conflict_valid
             mutations=[{"id": 9}],
         )
 
-    assert TimetableVersion in [description["entity"] for description in statements[0].column_descriptions]
-    assert statements[0]._for_update_arg is not None
-    assert statements[0].whereclause is not None
+    version_lock_stmts = [
+        s for s in statements
+        if hasattr(s, "column_descriptions") and TimetableVersion in [d["entity"] for d in s.column_descriptions]
+    ]
+    assert version_lock_stmts
+    assert any(s._for_update_arg is not None for s in version_lock_stmts)
+    assert version_lock_stmts[-1].whereclause is not None
     assert "timetable_versions.institution_id = 17" in str(
         statements[0].compile(compile_kwargs={"literal_binds": True})
     )
@@ -584,7 +603,8 @@ def test_forward_migration_is_current_head_and_contains_guarded_repairs(monkeypa
     assert migration.down_revision == "20261130_year_calendars"
     assert scripts.get_revision("20261130_source_revision").down_revision == migration.revision
     assert scripts.get_revision("20261130_time_slot_scope").down_revision == "20261130_source_revision"
-    assert scripts.get_heads() == ["20261203_tenant_idx_dedup"]
+    assert len(scripts.get_heads()) == 1
+    assert "20261203_tenant_idx_dedup" in {rev.revision for rev in scripts.walk_revisions()}
 
     statements = []
     monkeypatch.setattr(migration.op, "execute", statements.append)

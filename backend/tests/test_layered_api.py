@@ -29,6 +29,7 @@ async def test_layered_architecture_faculty_endpoints(async_db_session):
                 "name": "Dr. Test Layered Professor",
                 "employee_id": "VF-TEST-999",
                 "designation": "Professor",
+                "relief_hours": 0,
                 "max_hours_per_week": 12,
                 "max_daily_classes": 4
             }
@@ -70,6 +71,7 @@ async def test_layered_architecture_rooms_endpoints(async_db_session):
                 "code": "TEST-101",
                 "room_type": "gpu_lab",
                 "capacity": 72,
+                "block": "A",
                 "gpu_capable": True
             }
             create_res = await ac.post("/api/v1/configure/rooms", json=new_room)

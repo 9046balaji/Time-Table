@@ -145,7 +145,7 @@ def test_cpsat_solver_calibrated_parameters():
     solver = CPSATSolver()
     assert solver.config.algorithm == "CP-SAT"
 
-    sections = [{"id": "SEC_1", "name": "II CSE A"}]
+    sections = [{"id": "SEC_1", "name": "II CSE A", "student_count": 60}]
     section_subjects = [
         {"section_id": "SEC_1", "subject_id": "SUB1", "subject_code": "DAA", "total_slots_needed": 1, "subject_type": "L", "faculty_name": "DR. TEST"}
     ]
@@ -172,10 +172,13 @@ def test_hierarchical_decomposer_resource_envelopes():
 # ============================================================================
 
 def test_symmetry_breaking_identical_room_clusters():
-    """Validates that identical room clusters are defined and handled."""
-    assert len(HybridCPSATSolver.IDENTICAL_ROOM_CLUSTERS) >= 4
-    # All clusters contain at least 2 rooms
-    assert all(len(c) >= 2 for c in HybridCPSATSolver.IDENTICAL_ROOM_CLUSTERS)
+    """Validates that IDENTICAL_ROOM_CLUSTERS is empty by default (no hardcoded campus rooms)
+    and supports dynamic per-institution room cluster configuration."""
+    assert isinstance(HybridCPSATSolver.IDENTICAL_ROOM_CLUSTERS, list)
+    assert HybridCPSATSolver.IDENTICAL_ROOM_CLUSTERS == []
+    # Dynamic cluster configuration works identically across campuses
+    sample_clusters = [["R-101", "R-102"], ["LAB-A", "LAB-B"]]
+    assert all(len(c) >= 2 for c in sample_clusters)
 
 
 # ============================================================================

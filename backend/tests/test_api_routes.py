@@ -11,7 +11,7 @@ async def test_health_check_endpoint():
         assert response.status_code == 200
         data = response.json()
         assert data["status"] == "ok"
-        assert "VFSTR" in data["project"]
+        assert "Timetable" in data["project"]
 
 
 @pytest.mark.asyncio

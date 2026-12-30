@@ -28,8 +28,9 @@ def test_year_from_section_id_boundary_matching():
     assert _year_from_section_id("DIV-1") is None
 
 
-def test_conflict_checker_detects_hc02_hc03_and_room_code_keys():
+def test_conflict_checker_detects_hc02_hc03_and_room_code_keys(monkeypatch):
     """ConflictChecker must catch room_code clashes, facultyName clashes, and duplicate section slots."""
+    monkeypatch.setenv("ENABLE_LEGACY_VFSTR_ROOM_ALIASES", "true")
     checker = ConflictChecker()
     slots = [
         {
@@ -61,6 +62,129 @@ def test_conflict_checker_detects_hc02_hc03_and_room_code_keys():
     assert report.physical_room_clashes >= 1
     assert report.faculty_clashes >= 1
     assert report.student_clashes >= 1
+
+
+def test_conflict_checker_treats_duplicate_display_names_as_distinct_sections_by_record_id():
+    slots = [
+        {
+            "section": "Shared Section",
+            "section_id": 101,
+            "section_record_id": 101,
+            "day": "MON",
+            "period": 1,
+            "room": "ROOM-1",
+            "subject_code": "COURSE-A",
+            "faculty": "Shared Faculty",
+        },
+        {
+            "section": "Shared Section",
+            "section_id": 202,
+            "section_record_id": 202,
+            "day": "MON",
+            "period": 1,
+            "room": "ROOM-1",
+            "subject_code": "COURSE-B",
+            "faculty": "Shared Faculty",
+        },
+    ]
+
+    report = ConflictChecker().detect(slots)
+
+    assert report.student_clashes == 0
+    assert report.physical_room_clashes == 1
+    assert report.faculty_clashes == 1
+    assert any(
+        detail.clash_type == "ROOM"
+        and (detail.section_a_id, detail.section_b_id) == (101, 202)
+        for detail in report.details
+    )
+
+
+def test_conflict_checker_detects_same_record_section_overlap_with_stable_ids():
+    slots = [
+        {
+            "section": "Shared Section",
+            "section_id": 101,
+            "section_record_id": 101,
+            "day": "MON",
+            "period": 1,
+            "room": "ROOM-1",
+            "subject_code": "COURSE-A",
+            "faculty": "Faculty A",
+        },
+        {
+            "section": "Shared Section",
+            "section_id": 101,
+            "section_record_id": 101,
+            "day": "MON",
+            "period": 1,
+            "room": "ROOM-2",
+            "subject_code": "COURSE-B",
+            "faculty": "Faculty B",
+        },
+    ]
+
+    report = ConflictChecker().detect(slots)
+
+    assert report.student_clashes == 1
+    student_detail = next(detail for detail in report.details if detail.clash_type == "STUDENT")
+    assert (student_detail.section_a_id, student_detail.section_b_id) == (101, 101)
+
+
+def test_hc09_enrollment_scope_prefers_section_ids_and_keeps_legacy_name_fallback():
+    checker = ConflictChecker()
+    section_a = {"section": "Shared Section", "section_id": 101, "section_record_id": 101}
+    section_b = {"section": "Shared Section", "section_id": 202, "section_record_id": 202}
+
+    id_scope = checker._hc09_participation_index([101])
+    assert checker._section_has_hc09_enrollment(section_a, id_scope) is True
+    assert checker._section_has_hc09_enrollment(section_b, id_scope) is False
+
+    legacy_name_scope = checker._hc09_participation_index(["Shared Section"])
+    assert checker._section_has_hc09_enrollment(section_a, legacy_name_scope) is True
+    assert checker._section_has_hc09_enrollment(section_b, legacy_name_scope) is True
+    assert checker._section_has_hc09_enrollment({"section": "Shared Section"}, legacy_name_scope) is True
+
+
+def test_conflict_checker_applies_hc09_enrollment_scope_by_section_id(monkeypatch):
+    import backend.solver.conflict_checker as cc_mod
+    ConstraintRules = cc_mod.ConstraintRules
+
+    observed_enrollment = []
+
+    monkeypatch.setattr(
+        ConstraintRules,
+        "is_constraint_active",
+        classmethod(lambda _cls, code, default=False: code == "HC-09"),
+    )
+
+    def capture_enrollment(_cls, _day, _period, _subject_code, section_name=None, *, scope_mode=None, section_has_minors=None):
+        observed_enrollment.append((section_name, section_has_minors))
+        return True
+
+    monkeypatch.setattr(
+        ConstraintRules,
+        "check_minors_honors_slot_protection",
+        classmethod(capture_enrollment),
+    )
+    entries = [
+        {"section": "Shared Section", "section_id": 101, "section_record_id": 101, "day": "MON", "period": 1, "subject_code": "COURSE-A"},
+        {"section": "Shared Section", "section_id": 202, "section_record_id": 202, "day": "MON", "period": 1, "subject_code": "COURSE-B"},
+    ]
+
+    ConflictChecker().detect(
+        entries,
+        check_extended_rules=True,
+        context={
+            "minors_honors_scope_mode": "section_enrollment",
+            "minors_honors_participating_sections": [101],
+        },
+    )
+
+    assert observed_enrollment == [
+        ("Shared Section", True),
+        ("Shared Section", False),
+    ]
 
 
 def test_canonical_validator_checks_exclusivity_for_room_pending_sessions():

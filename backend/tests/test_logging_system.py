@@ -2,6 +2,7 @@ import os
 import sys
 import logging
 from pathlib import Path
+import tempfile
 import pytest
 from httpx import AsyncClient, ASGITransport
 
@@ -14,6 +15,35 @@ from app.core.logging_config import (
     list_available_log_files,
 )
 from main import app
+from app.core import logging_config
+
+
+def test_log_directory_fallback_uses_a_private_temporary_directory(tmp_path, monkeypatch):
+    configured_dir = tmp_path / "unavailable-logs"
+    monkeypatch.setenv("LOG_DIR", str(configured_dir))
+    monkeypatch.setattr(logging_config, "_FALLBACK_LOG_DIR", None)
+
+    real_mkdir = Path.mkdir
+
+    def deny_configured_path(self, *args, **kwargs):
+        if self == configured_dir:
+            raise PermissionError("configured log directory is unavailable")
+        return real_mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", deny_configured_path)
+    real_mkdtemp = tempfile.mkdtemp
+    monkeypatch.setattr(
+        logging_config.tempfile,
+        "mkdtemp",
+        lambda prefix: real_mkdtemp(prefix=prefix, dir=tmp_path),
+    )
+
+    fallback = get_log_dir()
+    assert fallback.parent == tmp_path
+    assert fallback.name.startswith("timetable_logs_")
+    assert not fallback.is_symlink()
+    if sys.platform != "win32":
+        assert fallback.stat().st_mode & 0o077 == 0
 
 
 @pytest.mark.asyncio

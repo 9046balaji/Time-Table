@@ -56,15 +56,13 @@ async def test_ical_calendar_feeds(async_db_session):
     app.dependency_overrides[get_db] = override_db
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-            # Test faculty iCal feed
+            # Unauthenticated legacy iCal feeds fail closed with 401
             f_res = await ac.get("/api/v1/calendar/faculty/VF-ACSE-001.ics")
-            assert f_res.status_code == 409
-            assert "published-feed/token contract" in f_res.json()["detail"]
+            assert f_res.status_code == 401
 
             # Test section iCal feed
             s_res = await ac.get("/api/v1/calendar/section/II%20CSBS.ics")
-            assert s_res.status_code == 409
-            assert "published-feed/token contract" in s_res.json()["detail"]
+            assert s_res.status_code == 401
     finally:
         app.dependency_overrides.pop(get_db, None)
 

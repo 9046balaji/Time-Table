@@ -42,8 +42,13 @@ def route_for(nodeid, fixtures):
         "test_unified_release_evidence.py",
         "test_p06_celery_redis_redelivery_integration.py",
         "test_p18_genuine_backup_restore.py",
+        "test_p18_operational_recovery.py",
         "test_p19_live_draft_evidence.py",
         "test_p20_physical_room_allocator.py",
+        # These tests read repo-root scripts/ or reviewed .xlsx workbooks not mounted in vfstr_backend.
+        "test_compliance_adversarial.py",
+        "test_api_import.py",
+        "test_college_source_report_import.py",
     }:
         return "host"
     if filename in {
@@ -53,6 +58,7 @@ def route_for(nodeid, fixtures):
         "test_p03_master_data_postgres.py",
         "test_p04_session_postgres.py",
         "test_p06_solve_job_postgres.py",
+        "test_durable_solve_job_sequence_race_postgres.py",
         "test_p06_broker_worker_redelivery.py",
         "test_p07_postgres_acceptance.py",
         "test_p08_synthetic_full44_postgres.py",
@@ -69,6 +75,7 @@ def route_for(nodeid, fixtures):
         # drafts through the production async session factory. Keep its writes
         # inside the disposable master database lane rather than vfstr_backend.
         "test_class_coverage_room_pending.py",
+        "test_period_config_scope_lock_postgres.py",
     }:
         return "master"
     if filename.startswith(("test_phase1a_", "test_phase1b_", "test_phase1c_", "test_phase1d_", "test_phase1e_", "test_phase1g_")):
@@ -80,12 +87,22 @@ def route_for(nodeid, fixtures):
         "test_example_configuration_has_no_demo_credentials",
         "test_development_compose_does_not_inject_demo_credentials",
         "test_production_compose_requires_redis_and_jwt_secrets",
+        "test_frontend_does_not_embed_demo_credentials_in_public_assets",
     }) or (filename == "test_logging_system.py" and name == "test_docker_session_logger_naming"):
         return "host"
     if filename == "test_laya_service_live.py" or (
         filename == "test_gemini_agent_integration.py" and name == "test_gemini_system2_live_connection"
     ):
         return "services"
+    # Resource-intensive solver benchmarks and contention-sensitive tests run
+    # sequentially (-n 0) so xdist CPU starvation cannot cause false timeouts.
+    if (
+        filename == "test_e2e_timetable_suite.py"
+        or (filename == "test_phase7_benchmarks_security_and_recovery.py" and name == "test_benchmark_medium_44_and_large_100_cpsat_full_solve")
+        or (filename == "test_latency_benchmark.py" and name == "test_comprehensive_latency_benchmark")
+        or (filename == "test_agent_api.py" and name == "test_create_agent_session_and_room_failure_event")
+    ):
+        return "sequential_solver"
     return "backend"
 
 

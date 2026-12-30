@@ -7,6 +7,7 @@ import pytest
 @pytest.fixture
 def evidence():
     spec = importlib.util.spec_from_file_location('release_evidence', Path(__file__).resolve().parents[2] / 'scripts/generate_unified_release_evidence_report.py')
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

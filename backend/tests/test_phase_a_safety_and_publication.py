@@ -486,6 +486,7 @@ async def test_precommit_rollback_leaves_db_clean_when_clash_detected(async_db_s
             "soft_violations": 0,
             "entries": [
                 {
+                    "section_id": int(sec_a.id),
                     "section": "II AIML-A",
                     "day": "WED",
                     "period": 3,
@@ -496,6 +497,7 @@ async def test_precommit_rollback_leaves_db_clean_when_clash_detected(async_db_s
                     "span_periods": 1
                 },
                 {
+                    "section_id": int(sec_b.id),
                     "section": "II AIML-B",
                     "day": "WED",
                     "period": 3,
@@ -506,20 +508,22 @@ async def test_precommit_rollback_leaves_db_clean_when_clash_detected(async_db_s
                     "span_periods": 1
                 },
                 {
+                    "section_id": int(sec_a.id),
                     "section": "II AIML-A",
                     "day": "MON",
                     "period": 1,
-                    "room": "NB601",
+                    "room": "601",
                     "subject": "DS",
                     "faculty": "Dr. S. Srikantha Reddy",
                     "entry_type": "L",
                     "span_periods": 1
                 },
                 {
+                    "section_id": int(sec_b.id),
                     "section": "II AIML-B",
                     "day": "MON",
                     "period": 1,
-                    "room": "NB601",
+                    "room": "601",
                     "subject": "DS",
                     "faculty": "Dr. S. Srikantha Reddy",
                     "entry_type": "L",
@@ -577,6 +581,7 @@ async def test_precommit_rollback_leaves_db_clean_when_clash_detected(async_db_s
     )
 
     resp = await generate_from_wizard(req)
+    assert isinstance(resp, WizardGenerationResponse)
     assert resp.status == "FAILED"
     assert resp.validation_status == "REJECTED"
     assert resp.publication_status == "FAILED"
@@ -589,3 +594,9 @@ async def test_precommit_rollback_leaves_db_clean_when_clash_detected(async_db_s
     entries_count = (await session.execute(select(func.count(TimetableEntry.id)))).scalar()
     assert entries_count == 0, "No entries should be committed to database upon validation rejection"
 
+@pytest.fixture(scope="module", autouse=True)
+def _vfstr_legacy_scope():
+    """Explicit test-only opt-in to legacy VFSTR registries (production stays fail-closed)."""
+    from tests._legacy_vfstr_opt_in import vfstr_legacy_test_opt_in
+    with vfstr_legacy_test_opt_in():
+        yield

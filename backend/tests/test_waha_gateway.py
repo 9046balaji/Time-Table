@@ -501,13 +501,16 @@ async def test_test_file_uses_synthetic_artifacts_without_timetable_targets(monk
     assert delivered["to_phone"] == "+12125550100"
     if file_type == "pdf":
         assert delivered["file_bytes"].startswith(b"%PDF-")
-        assert b"VFSTR WhatsApp Delivery Test" in delivered["file_bytes"]
+        assert b"Timetable WhatsApp Delivery Test" in delivered["file_bytes"]
     elif file_type == "xlsx":
         assert zipfile.is_zipfile(BytesIO(delivered["file_bytes"]))
         from openpyxl import load_workbook
         workbook = load_workbook(BytesIO(delivered["file_bytes"]))
-        assert workbook.active["A1"].value == "VFSTR WhatsApp Delivery Test"
-        assert "Synthetic artifact only" in workbook.active["A2"].value
+        ws = workbook.active
+        assert ws is not None
+        assert ws["A1"].value == "Timetable WhatsApp Delivery Test"
+        a2_val = ws["A2"].value
+        assert isinstance(a2_val, str) and "Synthetic artifact only" in a2_val
     else:
         assert delivered["file_bytes"].startswith(b"\x89PNG")
 

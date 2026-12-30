@@ -30,6 +30,8 @@ PUBLIC_EXCEPTION_PATHS = {
     "/ready/jobs",
     "/api/v1/auth/token",
     "/api/v1/auth/login",
+    # Authenticates via HMAC-SHA256 signed feed token + Redis jti revocation check
+    "/api/v1/calendar/signed/{token}.ics",
 }
 
 

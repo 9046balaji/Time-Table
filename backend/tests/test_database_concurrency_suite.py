@@ -101,10 +101,52 @@ async def test_advisory_lock_manager_postgresql_dialect():
 @pytest.mark.asyncio
 async def test_fast_bulk_ingester_fallback():
     """Verify FastBulkIngester successfully falls back to session batch insert."""
+    import datetime as dt
+    from types import SimpleNamespace
+    from app.services.wizard_generation_provenance import build_period_config_snapshot
+
     mock_db = AsyncMock()
     mock_db.info = {"institution_id": 1}
     mock_db.add_all = MagicMock()
     mock_db.flush = AsyncMock()
+    snap = build_period_config_snapshot(
+        institution_id=1,
+        academic_year_id=1,
+        shift_code="REGULAR",
+        calendar_status="ACTIVE",
+        teaching_slots=[
+            {"id": 101, "day": "MON", "period": 1, "slot_name": "P1", "start_time": "08:00", "end_time": "08:50", "duration_minutes": 50, "coordinate_span": 1, "is_blocked": False},
+            {"id": 102, "day": "MON", "period": 2, "slot_name": "P2", "start_time": "08:50", "end_time": "09:40", "duration_minutes": 50, "coordinate_span": 1, "is_blocked": False},
+        ],
+        blocked_intervals=[],
+    )
+    fake_ver = SimpleNamespace(id=5, institution_id=1, is_current=False, period_config_snapshot=snap, session_contract_snapshot=None, academic_year_id=1)
+    fake_slots = [
+        SimpleNamespace(id=101, institution_id=1, academic_year_id=1, shift_code="REGULAR", day="MON", period=1, slot_label="P1", start_time=dt.time(8, 0), end_time=dt.time(8, 50), coordinate_span=1, is_blocked=False),
+        SimpleNamespace(id=102, institution_id=1, academic_year_id=1, shift_code="REGULAR", day="MON", period=2, slot_label="P2", start_time=dt.time(8, 50), end_time=dt.time(9, 40), coordinate_span=1, is_blocked=False),
+    ]
+    fake_sections = [
+        SimpleNamespace(id=1, institution_id=1, shift_profile_id=None, academic_year_id=1),
+        SimpleNamespace(id=2, institution_id=1, shift_profile_id=None, academic_year_id=1),
+    ]
+    fake_profiles = [
+        SimpleNamespace(section_id=1, shift_code="REGULAR", academic_year_id=1),
+        SimpleNamespace(section_id=2, shift_code="REGULAR", academic_year_id=1),
+    ]
+
+    async def _fake_execute(stmt, *args, **kwargs):
+        s = str(stmt)
+        if "FROM section_profiles" in s:
+            rows, scalar = fake_profiles, fake_profiles[0]
+        elif "FROM sections" in s:
+            rows, scalar = fake_sections, fake_sections[0]
+        elif "FROM time_slots" in s:
+            rows, scalar = fake_slots, fake_slots[0]
+        else:
+            rows, scalar = [fake_ver], fake_ver
+        return SimpleNamespace(scalar_one_or_none=lambda: scalar, all=lambda: rows, scalars=lambda: SimpleNamespace(all=lambda: rows))
+
+    mock_db.execute = _fake_execute
     
     entries = [
         {"section": "II AIML-A", "day": "MON", "period": 1, "room": "601", "subject": "DSA", "span_periods": 1},

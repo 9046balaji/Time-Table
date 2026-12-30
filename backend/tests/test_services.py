@@ -55,17 +55,19 @@ async def test_validate_service(async_db_session):
 
 @pytest.mark.asyncio
 async def test_export_service():
-    excel_bytes = await ExportService.generate_excel_export()
-    assert isinstance(excel_bytes, bytes)
-    assert len(excel_bytes) > 0
+    from fastapi import HTTPException
 
-    section_pdf_bytes = await ExportService.generate_section_pdfs()
-    assert isinstance(section_pdf_bytes, bytes)
-    assert section_pdf_bytes.startswith(b"%PDF")
+    with pytest.raises(HTTPException) as export_error:
+        await ExportService.generate_excel_export()
+    assert export_error.value.status_code == 401
 
-    faculty_pdf_bytes = await ExportService.generate_faculty_pdfs()
-    assert isinstance(faculty_pdf_bytes, bytes)
-    assert faculty_pdf_bytes.startswith(b"%PDF")
+    with pytest.raises(HTTPException) as section_pdf_error:
+        await ExportService.generate_section_pdfs()
+    assert section_pdf_error.value.status_code == 401
+
+    with pytest.raises(HTTPException) as faculty_pdf_error:
+        await ExportService.generate_faculty_pdfs()
+    assert faculty_pdf_error.value.status_code == 401
 
 
 def test_incremental_validator():
@@ -106,3 +108,18 @@ def test_infeasibility_diagnostic_analyzer():
     assert result["status"] == "INFEASIBLE_DIAGNOSED"
     assert result["iis_count"] >= 1
     assert result["diagnostics"][0]["constraint_id"] == "HC-05"
+
+
+def test_infeasibility_diagnostic_reports_missing_capacity_data_without_inventing_sixty():
+    analyzer = InfeasibilityDiagnosticAnalyzer(SolverConfig())
+    result = analyzer.analyze_infeasibility(
+        sections=[{"id": "sec-1", "name": "Section with unknown enrollment"}],
+        section_subjects=[],
+        rooms=[{"id": "room-1", "code": "R1", "room_type": "classroom"}],
+        time_slots=[],
+    )
+
+    issue = next(item for item in result["diagnostics"] if item["constraint_id"] == "MASTER_DATA_CAPACITY")
+    assert "sections missing valid strength: 1" in issue["description"]
+    assert "rooms missing valid capacity: 1" in issue["description"]
+    assert all("60" not in item["description"] for item in result["diagnostics"])

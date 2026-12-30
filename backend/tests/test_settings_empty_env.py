@@ -20,7 +20,8 @@ def test_empty_allowed_origins_environment_uses_default(monkeypatch):
     settings = Settings(_env_file=None)
 
     assert "http://localhost" in settings.ALLOWED_ORIGINS
-    assert "https://timetable.vignan.ac.in" in settings.ALLOWED_ORIGINS
+    assert "http://localhost:3000" in settings.ALLOWED_ORIGINS
+    assert all("vignan" not in origin.lower() for origin in settings.ALLOWED_ORIGINS)
 
 
 def test_allowed_origins_environment_still_accepts_json(monkeypatch):

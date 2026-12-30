@@ -141,6 +141,7 @@ def test_complete_demand_still_fails_independent_hard_gate(monkeypatch):
     assert result["status"] == "PARTIAL"
     assert result["hard_violations"] >= 1
     assert checker_calls
+    assert checker_calls[0] is not None
     assert checker_calls[0]["verified_solver_combined_groups"] == []
 
 

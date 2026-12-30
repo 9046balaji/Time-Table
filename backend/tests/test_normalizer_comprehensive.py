@@ -171,3 +171,10 @@ class TestNormalizerComprehensive:
         assert normalize_room_code("UFTF-13") == "AFTF-13"
         assert normalize_room_code("AFTF-12(LOCK)") == "AFTF-12"
         assert normalize_room_code("SEMINAR HALL") == "EXTERNAL"
+
+@pytest.fixture(scope="module", autouse=True)
+def _vfstr_legacy_scope():
+    """Explicit test-only opt-in to legacy VFSTR registries (production stays fail-closed)."""
+    from tests._legacy_vfstr_opt_in import vfstr_legacy_test_opt_in
+    with vfstr_legacy_test_opt_in():
+        yield

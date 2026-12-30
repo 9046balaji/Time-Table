@@ -40,3 +40,10 @@ def test_only_library_and_sl_variants_are_resource_exceptions(subject_type, code
     from backend.solver.activity_classification import is_self_directed_activity
 
     assert is_self_directed_activity(subject_type, code, name)
+
+@pytest.fixture(scope="module", autouse=True)
+def _vfstr_legacy_scope():
+    """Explicit test-only opt-in to legacy VFSTR registries (production stays fail-closed)."""
+    from tests._legacy_vfstr_opt_in import vfstr_legacy_test_opt_in
+    with vfstr_legacy_test_opt_in():
+        yield

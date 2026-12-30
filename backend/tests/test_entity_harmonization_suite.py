@@ -1,4 +1,5 @@
 import pytest
+from types import SimpleNamespace
 from app.schemas.faculty import FacultyCreate, FacultyUpdate, FacultyResponse, FacultyBase
 from app.schemas.room import RoomCreate, RoomUpdate, RoomResponse, RoomBase
 from app.schemas.section import SectionCreate, SectionUpdate, SectionResponse, SectionBase
@@ -19,6 +20,7 @@ def test_faculty_schema_harmonization():
         "admin_role": "Dean / HoD",
         "relief_hours": 6,
         "max_hours_per_week": 12,
+        "max_daily_classes": 5,
         "is_external": False
     }
     fac = FacultyCreate(**fac_data)
@@ -45,7 +47,7 @@ def test_room_schema_harmonization():
         "gpu_capable": True,
         "is_available": True
     }
-    room = RoomCreate(**room_data)
+    room = RoomCreate.model_validate(room_data)
     assert room.floor == "AFTF"
     assert room.room_type == "gpu_lab"
     assert room.type == "gpu_lab"
@@ -67,25 +69,25 @@ def test_room_schema_harmonization():
 
 def test_section_schema_harmonization():
     sec_data = {
-        "name": "II AIML-A",
+        "name": "Year 12 Computing-A",
         "label": "A",
-        "year_level": 2,
-        "strength": 65,
+        "year_level": 12,
+        "strength": 250,
         "is_active": True,
-        "branch_id": 1,
-        "academic_year_id": 1
+        "branch_id": 41,
+        "academic_year_id": 211
     }
     sec = SectionCreate(**sec_data)
-    assert sec.year_level == 2
+    assert sec.year_level == 12
     assert sec.is_active is True
 
-    update = SectionUpdate(year_level=3, strength=70)
-    assert update.year_level == 3
-    assert update.strength == 70
+    update = SectionUpdate(year_level=14, strength=280)
+    assert update.year_level == 14
+    assert update.strength == 280
 
     resp = SectionResponse(id=5, **sec.model_dump())
     assert resp.id == 5
-    assert resp.year_level == 2
+    assert resp.year_level == 12
 
 
 def test_subject_schema_harmonization():
@@ -178,3 +180,30 @@ async def test_section_service_harmonization():
         assert s["year"] == 2
         assert "label" in s
         assert "is_active" in s
+
+
+def test_section_service_uses_explicit_generic_year_levels_without_name_inference():
+    assert SectionService._resolve_year_number(5, "Year V Computing-A") == 5
+    assert SectionService._resolve_year_number(6, "Year VI Computing-A") == 6
+    assert SectionService._resolve_year_number(8, "Year II Misleading Name") == 8
+    assert SectionService._resolve_year_number("5th Year", "IV Old Label") == 5
+    assert SectionService._resolve_year_number("Year VI", "II Old Label") == 6
+    assert SectionService._resolve_year_number("IX", "II Old Label") == 9
+    assert SectionService._resolve_year_number(None, "V Computing-A") is None
+    assert SectionService._resolve_year_number(None, "Unclassified Section") is None
+    assert SectionService._resolve_year_number(7, "II Old Label") == 7
+    assert SectionService._resolve_year_number("unknown", "II Old Label") is None
+    assert SectionService._resolve_year_number("8st Year", "II Old Label") is None
+    assert SectionService._year_label(5) == "5th Year"
+    assert SectionService._year_label(None) == "Year not recorded"
+
+
+def test_section_service_does_not_infer_branch_from_unrelated_section_name():
+    section = SimpleNamespace(name="II AIML-X", branch_id=77, branch=None, academic_year_id=9)
+    assert SectionService._section_context_fields(section) == {
+        "branch_id": 77,
+        "branch_code": None,
+        "branch_name": None,
+        "branch": None,
+        "academic_year_id": 9,
+    }

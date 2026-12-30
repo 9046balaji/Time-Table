@@ -192,6 +192,8 @@ class TestCampusBlocksAndZeroTransit:
 
     def setup_method(self):
         self.spatial = get_campus_spatial_matrix()
+        self.spatial._use_tenant_transit = True
+        self.spatial._transit_cost = {("NB", "AF"): 40, ("AF", "NB"): 40}
 
     def test_forbidden_inter_block_sprint(self):
         # Sprint between NB and AF in 10-minute break (P3 -> P4) is FORBIDDEN
@@ -493,3 +495,10 @@ class TestMicroPatternsSolverRun:
         assert len(lib_entries) == 1
         assert lib_entries[0]["day"] != "SAT"
         assert lib_entries[0]["period"] not in (1, 7, 8)
+
+@pytest.fixture(scope="module", autouse=True)
+def _vfstr_legacy_scope():
+    """Explicit test-only opt-in to legacy VFSTR registries (production stays fail-closed)."""
+    from tests._legacy_vfstr_opt_in import vfstr_legacy_test_opt_in
+    with vfstr_legacy_test_opt_in():
+        yield

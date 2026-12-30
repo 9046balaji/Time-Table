@@ -440,6 +440,7 @@ async def test_publish_rejects_coordinates_missing_from_version_calendar(
         timetable_version_id=version.id,
         section_id=section.id,
         time_slot_id=candidate_slot.id,
+        raw_subject_text="CALTEST101",
         entry_type="L",
     ))
     await async_db_session.commit()

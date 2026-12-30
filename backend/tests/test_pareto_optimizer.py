@@ -4,6 +4,8 @@ from app.services.pareto_optimizer import ParetoOptimizer
 
 @pytest.mark.asyncio
 async def test_pareto_evaluation(async_db_session):
+    from wizard_persistence_support import seed_published_timetable
+    await seed_published_timetable(async_db_session, version_id=5)
     result = await ParetoOptimizer.evaluate_timetable(db=async_db_session, version_id=5)
     assert "objectives" in result
     assert "profile_scores" in result

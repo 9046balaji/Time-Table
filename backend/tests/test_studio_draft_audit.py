@@ -62,6 +62,7 @@ async def test_publish_rechecks_complete_candidate_and_blocks_unanimous_failure(
 
     monkeypatch.setattr(agent_api, "_evaluate_multi_agent_entries", reject)
     monkeypatch.setattr(agent_api, "_validate_builder_candidate_coverage", _allow_coverage)
+    monkeypatch.setattr(agent_api, "_require_timetable_version", _allow_version)
     monkeypatch.setattr("app.services.write_tools.publish_schedule", should_not_publish)
     with pytest.raises(HTTPException) as error:
         await agent_api.publish_multi_agent_timetable(
@@ -82,6 +83,7 @@ async def test_publish_passes_selected_source_version_after_server_approval(monk
         lambda _entries: {"unanimous": True, "status": "APPROVED", "votes": [], "hard_violations": 0},
     )
     monkeypatch.setattr(agent_api, "_validate_builder_candidate_coverage", _allow_coverage)
+    monkeypatch.setattr(agent_api, "_require_timetable_version", _allow_version)
     monkeypatch.setattr("app.services.write_tools.publish_schedule", publish_schedule)
     result = await agent_api.publish_multi_agent_timetable(
         {"version_label": "TEST", "source_version_id": 42, "session_id": 7, "entries": [{"section": "II AIML-A"}]},
@@ -93,6 +95,10 @@ async def test_publish_passes_selected_source_version_after_server_approval(monk
 
 async def _allow_coverage(*_args, **_kwargs):
     return None
+
+
+async def _allow_version(*_args, **_kwargs):
+    return 42
 
 
 @pytest.mark.asyncio

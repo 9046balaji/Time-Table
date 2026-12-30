@@ -38,7 +38,11 @@ async def test_validation_distribution_counts_sunday_conflicts(monkeypatch):
     )
 
     monkeypatch.setattr(TimetableService, "get_version_timetable", fake_get_version_timetable)
-    monkeypatch.setattr(ConflictChecker, "detect", lambda self, entries, context=None: report)
+    def fake_detect(self, entries, check_extended_rules=False, context=None):
+        assert check_extended_rules is True
+        return report
+
+    monkeypatch.setattr(ConflictChecker, "detect", fake_detect)
 
     result = await ValidateService.validate_timetable(db=object(), version_id=22)
 

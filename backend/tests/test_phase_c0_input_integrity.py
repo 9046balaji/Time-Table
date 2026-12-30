@@ -106,7 +106,15 @@ async def test_wizard_requires_exact_ltp_component_faculty_mapping(async_test_en
     factory = async_sessionmaker(async_test_engine, expire_on_commit=False)
     async with factory() as session:
         from wizard_persistence_support import ensure_synthetic_calendar, seed_approved_policy_bundle
+        from app.models.branch import Branch
+        from app.models.department import Department
         await ensure_synthetic_calendar(session, institution_id=1, academic_year_id=1)
+        if await session.get(Department, 1) is None:
+            session.add(Department(id=1, institution_id=1, code='C0', name='C0 Dept'))
+            await session.flush()
+        if await session.get(Branch, 1) is None:
+            session.add(Branch(id=1, institution_id=1, dept_id=1, code='C0', name='C0 Branch'))
+            await session.flush()
         session.add(Section(id=1, institution_id=1, branch_id=1, academic_year_id=1,
                             name='II C0-A', label='A', year_level=2, strength=32))
         session.add(Subject(id=1, institution_id=1, code='C0DS', full_name='Data Structures',

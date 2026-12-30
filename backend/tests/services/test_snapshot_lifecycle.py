@@ -222,6 +222,7 @@ async def test_publish_rejects_stale_source_revision_without_mutating_versions(a
         )
 
     assert raised.value.status_code == 409
+    assert isinstance(raised.value.detail, dict)
     assert raised.value.detail["code"] == "SOLVER_SOURCE_STALE"
     await session.refresh(candidate)
     await session.refresh(old_active)
@@ -290,6 +291,7 @@ async def test_publish_rejects_changed_persisted_output_without_mutating_version
         )
 
     assert raised.value.status_code == 409
+    assert isinstance(raised.value.detail, dict)
     assert raised.value.detail["code"] == "TIMETABLE_OUTPUT_STALE"
     await session.refresh(version)
     assert version.is_current is False

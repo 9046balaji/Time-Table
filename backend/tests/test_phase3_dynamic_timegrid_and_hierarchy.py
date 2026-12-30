@@ -621,6 +621,7 @@ async def test_irregular_year_calendar_is_saved_atomically_without_mutating_inhe
         CalendarShift.academic_year_id == ids["ay1"],
         CalendarShift.code == "REGULAR",
     ))).scalar_one()
+    assert inherited_after is not None
     assert (inherited_after.start_time, inherited_after.end_time) == (time(8, 15), time(16, 0))
     assert (year_override.start_time, year_override.end_time) == (time(8, 15), time(11, 10))
     global_rows = (await async_db_session.execute(select(InstitutionPeriodConfig).where(
@@ -952,6 +953,7 @@ async def test_multi_campus_hierarchy_cross_tenant_isolation_and_entity_profiles
     ids = await _seed_two_tenants(async_db_session)
     svc_t1 = MultiCampusTimeGridService(async_db_session, institution_id=1)
     svc_t2 = MultiCampusTimeGridService(async_db_session, institution_id=2)
+    await svc_t1.create_shift(CalendarShiftCreate(code="REGULAR", name="Regular", is_default=True))
 
     campus1 = await svc_t1.create_campus(CampusCreate(code="MAIN", name="Main Campus", is_default=True))
     bld1 = await svc_t1.create_building(BuildingCreate(campus_id=campus1.id, code="NB", name="New Block", floors_count=6))
@@ -983,6 +985,22 @@ async def test_multi_campus_hierarchy_cross_tenant_isolation_and_entity_profiles
         )
     )
     assert room_prof["equipment_tags"] == ["A100", "GPU"]
+    with pytest.raises(ConflictException, match="not active in this institution"):
+        await svc_t1.upsert_room_profile(RoomProfileUpsert(
+            room_id=ids["room1"], allowed_shift_codes=["UNREGISTERED"],
+        ))
+    # Invalid shift writes do not overwrite the previously verified room profile.
+    retained_shift_profile = await svc_t1.get_room_profile(ids["room1"])
+    assert retained_shift_profile["allowed_shift_codes"] == ["REGULAR"]
+    night_shift = await svc_t1.create_shift(CalendarShiftCreate(code="NIGHT", name="Night"))
+    await svc_t1.upsert_room_profile(RoomProfileUpsert(
+        room_id=ids["room1"], campus_id=campus1.id, building_id=bld1.id,
+        equipment_tags=["A100", "GPU"], allowed_shift_codes=["REGULAR", "NIGHT"],
+    ))
+    with pytest.raises(ConflictException, match="room profiles allow it"):
+        await svc_t1.update_shift(night_shift.id, CalendarShiftUpdate(is_active=False))
+    with pytest.raises(ConflictException, match="room profiles allow it"):
+        await svc_t1.delete_shift("NIGHT")
 
     campus2 = await svc_t1.create_campus(CampusCreate(code="EAST", name="East Campus"))
     bld2 = await svc_t1.create_building(BuildingCreate(
@@ -1020,6 +1038,12 @@ async def test_multi_campus_hierarchy_cross_tenant_isolation_and_entity_profiles
         )
     )
     assert sec_prof["regulation_id"] == reg1.id
+    with pytest.raises(ConflictException, match="not configured for the academic year"):
+        await svc_t1.upsert_section_profile(SectionProfileUpsert(
+            section_id=ids["sec1"], shift_code="UNREGISTERED",
+        ))
+    retained_section_profile = await svc_t1.get_section_profile(ids["sec1"])
+    assert retained_section_profile["shift_code"] == "REGULAR"
 
     sub_prof = await svc_t1.upsert_subject_profile(
         SubjectProfileUpsert(
@@ -1072,6 +1096,9 @@ async def test_section_profile_fields_read_back_through_fresh_tenant_scoped_api_
     regulation = await svc_t1.create_regulation(
         AcademicRegulationCreate(program_id=program.id, code="PROFILE-R25", name="Profile Regulation")
     )
+    await svc_t1.create_shift(CalendarShiftCreate(
+        academic_year_id=ids["ay1"], code="MORNING", name="Morning Shift",
+    ))
 
     active_tenant = {"id": 1}
     fresh_sessions = async_sessionmaker(async_db_session.bind, expire_on_commit=False, class_=AsyncSession)
@@ -1153,7 +1180,19 @@ async def test_section_profile_fields_read_back_through_fresh_tenant_scoped_api_
 
 @pytest.mark.asyncio
 async def test_assignment_api_roundtrip_rejects_practical_override_change_without_mutation(async_db_session: AsyncSession):
+    from app.models.campus import AcademicRegulation
     ids = await _seed_two_tenants(async_db_session)
+    async_db_session.add(AcademicRegulation(
+        institution_id=1,
+        code="REG-P3-LAB",
+        name="Phase 3 Lab Regulation",
+        min_weekly_periods=1,
+        max_weekly_periods=168,
+        default_lab_block_size=2,
+        max_lab_block_size=2,
+        is_active=True,
+    ))
+    await async_db_session.commit()
     active_tenant = {"id": 1}
     fresh_sessions = async_sessionmaker(async_db_session.bind, expire_on_commit=False, class_=AsyncSession)
 
@@ -1486,9 +1525,12 @@ async def test_phase3_safe_delete_guards_and_shift_lifecycle(async_db_session: A
     await svc.generate_timegrid_from_preset(
         TimeGridPresetRequest(preset_key="DUAL_SHIFT_MORNING_EVENING", sync_legacy_time_slots=False)
     )
-    with pytest.raises(ConflictException, match="REGULAR"):
-        await svc.delete_shift("REGULAR")
-    assert scope_lock_calls[-1] == (1, None, "REGULAR")
+    default_shift = await svc.create_shift(CalendarShiftCreate(
+        academic_year_id=None, code="MAIN_DAY", name="Main Day", is_default=True,
+    ))
+    with pytest.raises(ConflictException, match="default"):
+        await svc.delete_shift(default_shift.code)
+    assert scope_lock_calls[-1] == (1, None, "MAIN_DAY")
     await svc.delete_shift("EVENING")
     assert scope_lock_calls[-1] == (1, None, "EVENING")
     assert all(s.code != "EVENING" for s in await svc.list_shifts())

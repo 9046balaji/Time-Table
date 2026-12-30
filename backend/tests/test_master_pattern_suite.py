@@ -432,4 +432,9 @@ class TestMasterPatternSolverRun:
         csbs_rooms = [e["room"] for e in entries if e["section"] == "II CSBS-A"]
         assert any(r in ("NB607", "607") for r in csbs_rooms), "II CSBS-A should prefer its anchor room NB607"
 
-
+@pytest.fixture(scope="module", autouse=True)
+def _vfstr_legacy_scope():
+    """Explicit test-only opt-in to legacy VFSTR registries (production stays fail-closed)."""
+    from tests._legacy_vfstr_opt_in import vfstr_legacy_test_opt_in
+    with vfstr_legacy_test_opt_in():
+        yield

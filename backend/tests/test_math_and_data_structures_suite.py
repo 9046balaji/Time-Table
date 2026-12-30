@@ -210,23 +210,27 @@ def test_benders_decomposer_solve():
 
 def test_numpy_campus_spatial_matrix():
     """Validates flat contiguous uint16 distance matrix for L1 CPU cache performance."""
-    np_matrix = NumPyCampusSpatialMatrix()
-    assert np_matrix.matrix is not None
-    assert np_matrix.matrix.dtype.name == "uint16"
+    from backend.solver.legacy_compat import legacy_policy_scope
+    with legacy_policy_scope({"enable_legacy_vfstr_room_aliases": True}):
+        np_matrix = NumPyCampusSpatialMatrix()
+        assert np_matrix.matrix is not None
+        assert np_matrix.matrix.dtype.name == "uint16"
 
-    cost_same = np_matrix.get_cost("NB601", "NB602")
-    assert cost_same == 0
+        cost_same = np_matrix.get_cost("NB601", "NB602")
+        assert cost_same == 0
 
-    cost_diff = np_matrix.get_cost("NB601", "AFTF-12")
-    assert cost_diff == 40
+        cost_diff = np_matrix.get_cost("NB601", "AFTF-12")
+        assert cost_diff == 40
 
-    assert np_matrix.get_cost("AFTF-12", "NB601") == 40
+        assert np_matrix.get_cost("AFTF-12", "NB601") == 40
 
 
 def test_campus_spatial_matrix_integration():
-    """Validates CampusSpatialMatrix singleton uses the NumPy accelerated backend."""
+    """Validates CampusSpatialMatrix uses tenant-scoped transit costs with NumPy backend."""
     sm = CampusSpatialMatrix()
-    assert sm._numpy_matrix is not None
+    sm._use_tenant_transit = True
+    sm._transit_cost = {("NB", "AF"): 40, ("AF", "NB"): 40}
+    assert NumPyCampusSpatialMatrix().matrix is not None
     assert sm.get_transit_cost("NB607", "AFTF-13") == 40
     assert sm.get_transit_cost("NB607", "NB614") == 0
 
@@ -307,26 +311,31 @@ def test_shannon_entropy_schedule_dispersion_crammed():
 # 8. CP-SAT Symmetry Breaking & Solver Tests
 # ============================================================================
 
-def test_cpsat_solver_with_symmetry_breaking():
+def test_cpsat_solver_with_symmetry_breaking(monkeypatch):
     """Validates that CP-SAT solver successfully schedules with symmetry-breaking room inequalities."""
-    solver = CPSATSolver()
-    sections = [{"id": "SEC_A", "name": "II CSE A"}]
-    section_subjects = [
-        {"section_id": "SEC_A", "subject_id": "MATH", "subject_code": "MATH", "total_slots_needed": 2, "subject_type": "L", "faculty_name": "DR. SMITH"}
-    ]
-    rooms = [
-        {"id": "R611", "code": "NB611", "room_type": "classroom", "building": "NB", "capacity": 60},
-        {"id": "R612", "code": "NB612", "room_type": "classroom", "building": "NB", "capacity": 60},
-    ]
-    time_slots = [
-        {"id": "TS1", "day": "MON", "period": 3, "is_blocked": False},
-        {"id": "TS2", "day": "TUE", "period": 3, "is_blocked": False},
-    ]
+    from backend.solver.legacy_compat import legacy_policy_scope
+    # ConstraintRules.canonical_room_code also reads the process flag.
+    monkeypatch.setenv("ENABLE_LEGACY_VFSTR_ROOM_ALIASES", "false")
+    monkeypatch.setenv("ENABLE_LEGACY_VFSTR_SUBJECT_ALIASES", "false")
+    with legacy_policy_scope({"enable_legacy_vfstr_room_aliases": False, "enable_legacy_vfstr_subject_aliases": False}):
+        solver = CPSATSolver()
+        sections = [{"id": "SEC_A", "name": "II CSE A", "student_count": 60}]
+        section_subjects = [
+            {"section_id": "SEC_A", "subject_id": "MATH", "subject_code": "MATH", "total_slots_needed": 2, "subject_type": "L", "faculty_name": "DR. SMITH"}
+        ]
+        rooms = [
+            {"id": "R611", "code": "NB611", "room_type": "classroom", "building": "NB", "capacity": 60},
+            {"id": "R612", "code": "NB612", "room_type": "classroom", "building": "NB", "capacity": 60},
+        ]
+        time_slots = [
+            {"id": "TS1", "day": "MON", "period": 3, "is_blocked": False},
+            {"id": "TS2", "day": "TUE", "period": 3, "is_blocked": False},
+        ]
 
-    res = solver.solve(sections, section_subjects, rooms, time_slots)
-    assert res["status"] in ("OPTIMAL", "FEASIBLE")
-    assert len(res["entries"]) == 2
-    assert all(e["room"] in ("NB611", "NB612") for e in res["entries"])
+        res = solver.solve(sections, section_subjects, rooms, time_slots)
+        assert res["status"] in ("OPTIMAL", "FEASIBLE")
+        assert len(res["entries"]) == 2
+        assert all(e["room"] in ("NB611", "NB612") for e in res["entries"])
 
 
 # ============================================================================
@@ -366,3 +375,10 @@ def test_preflight_graph_does_not_invent_sessions_for_explicit_zero_demand():
     assert report["graph_feasibility"]["is_feasible"] is True
     assert report["graph_feasibility"]["max_clique_size"] == 1
     assert not any(item["type"] == "GRAPH_CLIQUE_UNSAT" for item in report["bottlenecks"])
+
+@pytest.fixture(scope="module", autouse=True)
+def _vfstr_legacy_scope():
+    """Explicit test-only opt-in to legacy VFSTR registries (production stays fail-closed)."""
+    from tests._legacy_vfstr_opt_in import vfstr_legacy_test_opt_in
+    with vfstr_legacy_test_opt_in():
+        yield

@@ -198,7 +198,9 @@ def test_exact_reconciliation_rejects_excess_and_unknown_candidate_periods():
 
 
 def test_legacy_22am302_idp_schedule_type_maps_to_exact_lecture_demand():
-    """The source stores 22AM302/L while the solver labels its two-period block IDP."""
+    """The source stores 22AM302/L while legacy solver output labels it IDP (opt-in alias only)."""
+    from solver.demand_ledger import VFSTR_LEGACY_COMPONENT_ALIASES
+
     ledger = CurriculumDemandLedger.build_from_section_subjects(
         sections=[{"id": "s3", "name": "III AIML-A", "year_level": 3}],
         section_subjects=[{
@@ -208,12 +210,20 @@ def test_legacy_22am302_idp_schedule_type_maps_to_exact_lecture_demand():
         institution_id=7,
     )
 
-    report = ledger.reconcile_solution([
+    entries = [
         {"institution_id": 7, "section_id": "s3", "subject_code": "22AM302", "type": "IDP",
          "day": "MON", "period": 1},
         {"institution_id": 7, "section_id": "s3", "subject_code": "22AM302", "type": "IDP",
          "day": "MON", "period": 2},
-    ])
+    ]
+
+    # Without explicit legacy opt-in, a generic institution must NOT inherit VFSTR's alias
+    generic_report = ledger.reconcile_solution(entries)
+    assert generic_report.total_valid_covered_periods == 0
+    assert generic_report.total_unmapped_periods == 2
+
+    # With explicit institution-scoped legacy aliases, historical compatibility is preserved
+    report = ledger.reconcile_solution(entries, legacy_aliases=VFSTR_LEGACY_COMPONENT_ALIASES)
 
     assert report.total_candidate_assignment_periods == 2
     assert report.total_valid_covered_periods == 2
@@ -221,7 +231,7 @@ def test_legacy_22am302_idp_schedule_type_maps_to_exact_lecture_demand():
     assert report.total_unscheduled_periods == 0
     assert report.is_complete
     assert report.identity_alias_matches == [{
-        "section": "III AIML-A", "subject_code": "22AM302", "alias": "22AM302:IDP->L", "periods": 2,
+        "section_id": "s3", "section": "III AIML-A", "subject_code": "22AM302", "alias": "22AM302:IDP->L", "periods": 2,
     }]
 
 
@@ -262,7 +272,7 @@ def test_wrong_institution_or_conflicting_section_alias_is_unmapped():
 def test_flat_cpsat_returns_canonical_exact_demand_acceptance_fields():
     solver = CPSATSolver(SolverConfig(timeout_seconds=5, use_hierarchical=False))
     result = solver.solve(
-        sections=[{"id": "s1", "name": "II AIML-A", "year_level": 2}],
+        sections=[{"id": "s1", "name": "II AIML-A", "year_level": 2, "student_count": 60}],
         section_subjects=[{"section_id": "s1", "subject_id": "ds", "subject_code": "DS",
                            "subject_type": "L", "total_slots_needed": 1}],
         rooms=[{"id": "r1", "code": "601", "room_type": "classroom", "capacity": 60}],
