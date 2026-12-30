@@ -35,13 +35,13 @@ pytestmark = [
 def _worker_script(outcome: str) -> str:
     if outcome == "hold":
         handler = """
-async def interrupted_generation(_request):
+async def interrupted_generation(_request, **_kwargs):
     print('P18_WORKER_ENTERED_GENERATION', flush=True)
     await asyncio.Event().wait()
 """
     else:
         handler = """
-async def recovered_generation(_request):
+async def recovered_generation(_request, **_kwargs):
     return {
         'status': 'FAILED',
         'validation_status': 'NOT_CONFIRMED',

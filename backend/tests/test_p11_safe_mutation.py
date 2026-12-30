@@ -28,9 +28,9 @@ async def _fixture(async_db_session):
     ]
     subject = Subject(code="P11DS", full_name="P11 Data Structures", slot_type="L")
     slots = [
-        TimeSlot(day="MON", period=1, start_time=datetime.time(8, 15), end_time=datetime.time(9, 5)),
-        TimeSlot(day="MON", period=2, start_time=datetime.time(9, 5), end_time=datetime.time(9, 55)),
-        TimeSlot(day="TUE", period=1, start_time=datetime.time(8, 15), end_time=datetime.time(9, 5)),
+        TimeSlot(academic_year_id=1, shift_code="REGULAR", day="MON", period=1, start_time=datetime.time(8, 15), end_time=datetime.time(9, 5)),
+        TimeSlot(academic_year_id=1, shift_code="REGULAR", day="MON", period=2, start_time=datetime.time(9, 5), end_time=datetime.time(9, 55)),
+        TimeSlot(academic_year_id=1, shift_code="REGULAR", day="TUE", period=1, start_time=datetime.time(8, 15), end_time=datetime.time(9, 5)),
     ]
     faculty = [
         Faculty(name="P11 Lead", designation="Assistant Professor", max_hours_per_week=16),
@@ -40,6 +40,25 @@ async def _fixture(async_db_session):
     version = TimetableVersion(academic_year_id=1, version_label="P11-SYNTHETIC", is_current=True)
     async_db_session.add_all([section, *rooms, subject, *slots, *faculty, version])
     await async_db_session.flush()
+    from app.services.wizard_generation_provenance import build_period_config_snapshot
+    version.period_config_snapshot = build_period_config_snapshot(
+        institution_id=int(getattr(version, "institution_id", None) or 1),
+        academic_year_id=int(version.academic_year_id or 1),
+        shift_code="REGULAR",
+        calendar_status="ACTIVE",
+        teaching_slots=[
+            {
+                "id": s.id,
+                "day": s.day,
+                "period": s.period,
+                "start_time": s.start_time.strftime("%H:%M"),
+                "end_time": s.end_time.strftime("%H:%M"),
+                "coordinate_span": 1,
+            }
+            for s in slots
+        ],
+        blocked_intervals=[],
+    )
 
     first = TimetableEntry(
         timetable_version_id=version.id, section_id=section.id, subject_id=subject.id,

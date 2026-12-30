@@ -117,7 +117,7 @@ def test_inherited_morning_violation_is_reported_and_child_cannot_worsen_it():
 def test_solver_surfaces_inherited_f11_conflict_and_does_not_accept_child():
     solver = CPSATSolver(SolverConfig(timeout_seconds=5, use_hierarchical=False))
     result = solver.solve(
-        sections=[{"id": "SEC1", "name": "II TEST"}],
+        sections=[{"id": "SEC1", "name": "II TEST", "student_count": 60}],
         section_subjects=[{
             "id": "SUB1", "subject_id": "SUB1", "section_id": "SEC1",
             "subject_code": "SUB1", "faculty_name": "Dr. Fixed",

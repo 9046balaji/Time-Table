@@ -103,21 +103,48 @@ async def test_acknowledgement_loss_recovers_and_retries_by_run_and_candidate(mo
                  lecture_faculty_id,lab_co_faculty_ids,created_at,updated_at)
                 VALUES (:tenant,:section,:subject,1,0,0,:faculty,'[]'::json,now(),now())"""),
                 {"tenant": tenant, "section": section, "subject": subject, "faculty": faculty})
+            shift_profile_id = (await conn.execute(text("""INSERT INTO calendar_shifts
+                (institution_id,academic_year_id,code,name,is_default,is_active,created_at,updated_at)
+                VALUES (:tenant,:year,'REGULAR','Regular Shift',true,true,now(),now()) RETURNING id"""),
+                {"tenant": tenant, "year": year})).scalar_one()
+            await conn.execute(text("""INSERT INTO section_profiles
+                (institution_id,section_id,shift_code,shift_profile_id)
+                VALUES (:tenant,:section,'REGULAR',:shift_profile_id)"""),
+                {"tenant": tenant, "section": section, "shift_profile_id": shift_profile_id})
             day_offsets = {"MON": 0, "TUE": 1, "WED": 2, "THU": 3, "FRI": 4, "SAT": 5}
             slot_times = [((8, 15), (9, 5)), ((9, 5), (9, 55)), ((10, 10), (11, 0)),
                           ((11, 0), (11, 50)), ((11, 50), (12, 40)), ((13, 40), (14, 30)),
                           ((14, 30), (15, 20)), ((15, 20), (16, 5))]
+            teaching_slots = []
             for day, offset in day_offsets.items():
                 for period, (start, end) in enumerate(slot_times, 1):
-                    await conn.execute(text("""INSERT INTO time_slots
-                        (institution_id,day,period,slot_label,start_time,end_time,is_blocked,created_at,updated_at)
-                        VALUES (:tenant,:day,:period,:label,:start,:end,false,now(),now())"""),
-                        {"tenant": tenant, "day": day, "period": period, "label": f"P{period}",
-                         "start": time(*start), "end": time(*end)})
+                    slot_id = (await conn.execute(text("""INSERT INTO time_slots
+                        (institution_id,academic_year_id,shift_code,shift_profile_id,day,period,slot_label,start_time,end_time,is_blocked,created_at,updated_at)
+                        VALUES (:tenant,:year,'REGULAR',:shift_profile_id,:day,:period,:label,:start,:end,false,now(),now()) RETURNING id"""),
+                        {"tenant": tenant, "year": year, "shift_profile_id": shift_profile_id, "day": day, "period": period, "label": f"P{period}",
+                         "start": time(*start), "end": time(*end)})).scalar_one()
+                    teaching_slots.append({
+                        "id": slot_id,
+                        "day": day,
+                        "period": period,
+                        "start_time": time(*start).strftime("%H:%M"),
+                        "end_time": time(*end).strftime("%H:%M"),
+                        "coordinate_span": 1,
+                    })
+            import json
+            from app.services.wizard_generation_provenance import build_period_config_snapshot
+            src_snapshot = build_period_config_snapshot(
+                institution_id=int(tenant),
+                academic_year_id=int(year),
+                shift_code="REGULAR",
+                calendar_status="CONFIGURED",
+                teaching_slots=teaching_slots,
+                blocked_intervals=[],
+            )
             source_version = (await conn.execute(text("""INSERT INTO timetable_versions
-                (institution_id,academic_year_id,version_label,is_current,source,notes,created_at,updated_at)
-                VALUES (:tenant,:year,:label,false,'MANUAL','P01 ACK source',now(),now()) RETURNING id"""),
-                {"tenant": tenant, "year": year, "label": f"SRC-{prefix[-8:]}"})).scalar_one()
+                (institution_id,academic_year_id,version_label,is_current,source,notes,period_config_snapshot,created_at,updated_at)
+                VALUES (:tenant,:year,:label,false,'MANUAL','P01 ACK source',CAST(:snapshot AS jsonb),now(),now()) RETURNING id"""),
+                {"tenant": tenant, "year": year, "label": f"SRC-{prefix[-8:]}", "snapshot": json.dumps(src_snapshot)})).scalar_one()
             solver_run = (await conn.execute(text("""INSERT INTO solver_runs
                 (institution_id,algorithm,status,hard_violations,soft_violations,fitness_score,
                  generation_count,runtime_seconds,created_at,updated_at)
@@ -206,7 +233,7 @@ async def test_acknowledgement_loss_recovers_and_retries_by_run_and_candidate(mo
         }
         try:
             await SolveService._execute_solver_async(
-                run_id, SolverConfig(scope="ALL"), fixture["tenant"], fixture["agent_session"],
+                run_id, SolverConfig(scope="ALL", academic_year_id=fixture["year"]), fixture["tenant"], fixture["agent_session"],
                 solver_run_record_id=fixture["solver_run"],
             )
             solve_outcome = SolveService.get_run_status(run_id, fixture["tenant"])

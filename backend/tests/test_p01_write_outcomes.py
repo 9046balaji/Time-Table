@@ -39,6 +39,8 @@ async def draft_input(monkeypatch):
     await db.flush()
     db.add(SectionSubject(institution_id=1, section_id=section.id, subject_id=subject.id,
                           lecture_slots_needed=1, tutorial_slots_needed=0, lab_slots_needed=0))
+    from app.models.campus import SectionProfile
+    db.add(SectionProfile(institution_id=1, section_id=section.id, shift_code="REGULAR"))
     from wizard_persistence_support import ensure_synthetic_calendar, seed_approved_policy_bundle
     await ensure_synthetic_calendar(db, institution_id=1, academic_year_id=1)
     calendar_rows = (await db.execute(select(TimeSlot).where(

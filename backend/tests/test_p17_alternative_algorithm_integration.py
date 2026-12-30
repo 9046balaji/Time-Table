@@ -41,7 +41,9 @@ def test_tiny_ga_candidate_is_normalized_and_demand_checked(monkeypatch):
     )
 
     assert result["algorithm"] == "GeneticAlgorithm"
-    assert result["status"] == "FEASIBLE"
+    # This legacy worker only reconciles demand; its output remains an
+    # unaccepted candidate until the independent schedule acceptance path runs.
+    assert result["status"] == "CANDIDATE"
     assert result["entries_count"] == 1
     assert len(result["entries"]) == 1
     assert result["entries"][0]["subject_code"] == "SYNTH101"

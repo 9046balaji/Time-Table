@@ -449,6 +449,41 @@ async def test_canonical_cohort_export_uses_explicit_year_level_for_nonroman_lab
     cohort_ical = await CalendarSyncService.generate_cohort_ical(object(), "YEAR_2", version_id=9)
     assert "College B" in cohort_ical and "College C" in cohort_ical
     assert "BEGIN:VEVENT" in cohort_ical
+
+    from app.services.export_service import ExportService
+    other_branch_section = LegacySectionBinding(section_id=103, section_name="Other Branch", year_level=2)
+    separated_sessions = (
+        updated.sessions[0],
+        updated.sessions[1].model_copy(update={"participating_section_ids": (103,)}),
+    )
+    branch_snapshot = updated.model_copy(update={
+        "sessions": separated_sessions,
+        "entity_bindings": entities.model_copy(update={"sections": (*section_bindings, other_branch_section)}),
+        "content_sha256": "",
+    })
+    branch_snapshot = branch_snapshot.model_copy(update={"content_sha256": snapshot_digest(branch_snapshot)})
+    async def canonical_read_by_branch(*args, **kwargs):
+        return {"entries": [], "session_contract_status": "VERIFIED", "session_contract_snapshot": branch_snapshot.model_dump(mode="json")}
+
+    async def resolve_branch_group(*args, **kwargs):
+        return {"section_ids": [101], "label": "CS · 2026-27 · Year 2 · REGULAR", "year_level": 2}
+
+    allowed_sessions = []
+    def capture_branch_ical(_name, _snapshot, allowed, _sequences):
+        allowed_sessions.append(set(allowed))
+        return "captured"
+
+    async def empty_sequences(*_args, **_kwargs):
+        return {}
+
+    monkeypatch.setattr(TimetableService, "get_version_timetable", canonical_read_by_branch)
+    monkeypatch.setattr(ExportService, "_resolve_cohort_export_group", resolve_branch_group)
+    monkeypatch.setattr(CalendarSyncService, "_published_series_sequences", staticmethod(empty_sequences))
+    monkeypatch.setattr(CalendarSyncService, "_build_session_contract_ical", staticmethod(capture_branch_ical))
+    branch_ical = await CalendarSyncService.generate_cohort_ical(object(), "b10-y9-l2-code-UkVHVUxBUg", version_id=9)
+    assert branch_ical == "captured"
+    assert allowed_sessions == [{separated_sessions[0].teaching_session_id}]
+
     missing_year = updated.model_copy(update={
         "entity_bindings": entities.model_copy(update={"sections": (
             LegacySectionBinding(section_id=101, section_name="College B"),
@@ -530,7 +565,7 @@ def test_canonical_calendar_uses_snapshot_timezone_times_and_stable_uid_only():
     second = CalendarSyncService._build_session_contract_ical("Synthetic", snapshot.model_dump(mode="json"))
 
     assert "X-WR-TIMEZONE:America/New_York" in first
-    assert "UID:stable-teach-uid-7@timetable.vfstr.ac.in" in first
+    assert f"UID:stable-teach-uid-7@{calendar.calendar_id}.timetable.local" in first
     assert "DTSTART;TZID=America/New_York:20261101T091500" in first
     assert "DTEND;TZID=America/New_York:20261101T101500" in first
     assert "RRULE:FREQ=WEEKLY;BYDAY=SU;UNTIL=20261202T045959Z" in first

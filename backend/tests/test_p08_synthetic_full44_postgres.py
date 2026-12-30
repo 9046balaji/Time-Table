@@ -20,7 +20,21 @@ import sys
 import uuid
 from unittest.mock import patch
 
-import pytest
+try:
+    import pytest
+except ImportError:  # pragma: no cover — allows p10_browser_seed.py to import _seed_synthetic_44 in prod images
+    class _MarkStub:
+        def __getattr__(self, _name):
+            def _dec(*args, **kwargs):
+                if len(args) == 1 and callable(args[0]) and not kwargs:
+                    return args[0]
+                return lambda fn: fn
+            return _dec
+
+    class _PytestStub:
+        mark = _MarkStub()
+
+    pytest = _PytestStub()  # type: ignore[assignment]
 from alembic import command
 from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
@@ -71,7 +85,7 @@ def _build_p08_worker_env(base_env: dict[str, str], *, database_url: str,
                           solver_input_snapshot_path: str | None = None,
                           source_revision: str | None = None,
                           snapshot_scenario_id: str | None = None) -> dict[str, str]:
-    """Build an isolated worker environment that cannot initialize Laya/Von."""
+    """Build an isolated worker environment that cannot initialize Laya."""
     worker_env = dict(base_env)
     worker_env.update(
         DATABASE_URL=database_url,
@@ -448,6 +462,11 @@ async def _seed_synthetic_44(
             {"institution": institution_id, "dept": dept_id, "code": code,
              "room_type": room_type, "capacity": capacity, "gpu": gpu})).scalar_one())
 
+    shift_profile_id = int((await conn.execute(text("""INSERT INTO calendar_shifts
+        (institution_id,academic_year_id,code,name,start_time,end_time,is_default,is_active,created_at,updated_at)
+        VALUES (:institution,:year_id,'REGULAR','Regular Shift','08:15','16:05',true,true,now(),now()) RETURNING id"""),
+        {"institution": institution_id, "year_id": year_id})).scalar_one())
+
     synthetic_section_ids: dict[int, int] = {}
     section_names: list[str] = []
     source_section_name_to_id: dict[str, int] = {}
@@ -459,6 +478,10 @@ async def _seed_synthetic_44(
             VALUES (:institution,:branch,:year,:label,:name,24,:year_id,true,now(),now()) RETURNING id"""),
             {"institution": institution_id, "branch": branch_id, "year": int(item["year_level"]),
              "label": f"{index:02d}", "name": name, "year_id": year_id})).scalar_one())
+        await conn.execute(text("""INSERT INTO section_profiles
+            (institution_id,section_id,shift_code,shift_profile_id,created_at,updated_at)
+            VALUES (:institution,:section_id,'REGULAR',:shift_profile_id,now(),now())"""),
+            {"institution": institution_id, "section_id": section_id, "shift_profile_id": shift_profile_id})
         synthetic_section_ids[source_id] = section_id
         source_section_name_to_id[item["source_section_name"]] = section_id
         section_names.append(name)
@@ -665,6 +688,7 @@ async def _seed_synthetic_44(
     relief_source_ref = f"S44-RELIEF:{token}"
     admin_email = f"s44-{token}-admin@synthetic.test"
     proposer_email = f"s44-{token}-proposer@synthetic.test"
+    reviewer_email = f"s44-{token}-reviewer@synthetic.test"
     admin_id = int((await conn.execute(text("""INSERT INTO users
         (institution_id,email,password_hash,role,is_active,created_at,updated_at)
         VALUES (:institution,:email,:hash,'ADMIN',true,now(),now()) RETURNING id"""),
@@ -673,11 +697,16 @@ async def _seed_synthetic_44(
         (institution_id,email,password_hash,role,is_active,created_at,updated_at)
         VALUES (:institution,:email,:hash,'HOD',true,now(),now()) RETURNING id"""),
         {"institution": institution_id, "email": proposer_email, "hash": hash_password(password)})).scalar_one())
+    reviewer_id = int((await conn.execute(text("""INSERT INTO users
+        (institution_id,email,password_hash,role,is_active,created_at,updated_at)
+        VALUES (:institution,:email,:hash,'HOD',true,now(),now()) RETURNING id"""),
+        {"institution": institution_id, "email": reviewer_email, "hash": hash_password(password)})).scalar_one())
     return {"institution": int(institution_id), "year": int(year_id),
         "sections": list(synthetic_section_ids.values()), "section_names": section_names,
         "rooms": list(room_ids_by_code.values()), "base_version": base_version_id,
         "admin": admin_id, "admin_email": admin_email, "proposer": proposer_id,
-        "proposer_email": proposer_email, "password": password, "token": token,
+        "proposer_email": proposer_email, "reviewer": reviewer_id,
+        "reviewer_email": reviewer_email, "password": password, "token": token,
         "source_section_ids": synthetic_section_ids, "source_section_name_to_id": source_section_name_to_id,
         "section_years": {synthetic_section_ids[int(item["source_section_id"])]: int(item["year_level"]) for item in sections_source},
         "demand_by_section": dict(demand_by_section), "normalized_component_ledger_rows": len(normalized),
@@ -711,7 +740,8 @@ async def _seed_synthetic_44(
 
 
 async def _approve_all_synthetic_topics(client: AsyncClient, fixture: dict, scenario: dict,
-                                         proposer_headers: dict, approver_headers: dict) -> None:
+                                         proposer_headers: dict, reviewer_headers: dict,
+                                         approver_headers: dict) -> None:
     section_ids = [int(value) for value in fixture["sections"]]
     section_map = {str(section_id): (1 if fixture["section_years"][section_id] == 2 else 0)
                    for section_id in section_ids}
@@ -797,9 +827,12 @@ async def _approve_all_synthetic_topics(client: AsyncClient, fixture: dict, scen
         })
         assert proposal.status_code == 201, f"{topic}: {proposal.text}"
         policy_id = proposal.json()["id"]
-        for action, sequence in (("REVIEWED", 1), ("APPROVED", 2)):
+        for action, sequence, actor_headers in (
+            ("REVIEWED", 1, reviewer_headers),
+            ("APPROVED", 2, approver_headers),
+        ):
             decision = await client.post(f"/api/v1/academic-policies/{policy_id}/decisions",
-                headers=approver_headers, json={
+                headers=actor_headers, json={
                     "action": action, "expected_sequence": sequence,
                     "reason": f"Synthetic test-only {action.lower()}.",
                     "source_evidence": "synthetic_full44_20261117/scenario.json",
@@ -1172,8 +1205,11 @@ async def test_p08_synthetic_full44_authenticated_wizard_celery_uses_digest_boun
 
             admin_headers = await login(fixture["admin_email"])
             proposer_headers = await login(fixture["proposer_email"])
+            reviewer_headers = await login(fixture["reviewer_email"])
             if not provisional_class_coverage:
-                await _approve_all_synthetic_topics(client, fixture, scenario, proposer_headers, admin_headers)
+                await _approve_all_synthetic_topics(
+                    client, fixture, scenario, proposer_headers, reviewer_headers, admin_headers
+                )
 
             before = await client.get("/api/v1/timetable/versions", params={"nocache": "true"}, headers=admin_headers)
             assert before.status_code == 200, before.text

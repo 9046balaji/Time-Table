@@ -88,10 +88,10 @@ async def test_p04_canonical_snapshot_postgres_writer_reader_and_api_gates(monke
             year = (await conn.execute(text("""INSERT INTO academic_years
                 (institution_id,year,semester,is_current,created_at,updated_at)
                 VALUES (:tenant,2099,1,false,now(),now()) RETURNING id"""), {"tenant": tenant})).scalar_one()
-            await conn.execute(text("""INSERT INTO calendar_shifts
+            shift_id = (await conn.execute(text("""INSERT INTO calendar_shifts
                 (institution_id,academic_year_id,code,name,start_time,end_time,is_default,is_active,created_at,updated_at)
-                VALUES (:tenant,:year,'REGULAR','P04 Synthetic Regular','08:00','10:00',true,true,now(),now())"""),
-                {"tenant": tenant, "year": year})
+                VALUES (:tenant,:year,'REGULAR','P04 Synthetic Regular','08:00','10:00',true,true,now(),now()) RETURNING id"""),
+                {"tenant": tenant, "year": year})).scalar_one()
             department = (await conn.execute(text("""INSERT INTO departments
                 (institution_id,code,name,created_at,updated_at) VALUES (:tenant,:code,'Synthetic P04',now(),now()) RETURNING id"""),
                 {"tenant": tenant, "code": prefix})).scalar_one()
@@ -102,6 +102,10 @@ async def test_p04_canonical_snapshot_postgres_writer_reader_and_api_gates(monke
                 (institution_id,branch_id,year_level,label,name,strength,academic_year_id,is_active,created_at,updated_at)
                 VALUES (:tenant,:branch,3,'A',:name,30,:year,true,now(),now()) RETURNING id"""),
                 {"tenant": tenant, "branch": branch, "name": f"III {prefix}-A", "year": year})).scalar_one()
+            await conn.execute(text("""INSERT INTO section_profiles
+                (institution_id,section_id,shift_code,shift_profile_id)
+                VALUES (:tenant,:section,'REGULAR',:shift_id)"""),
+                {"tenant": tenant, "section": section, "shift_id": shift_id})
             subject = (await conn.execute(text("""INSERT INTO subjects
                 (institution_id,dept_id,code,full_name,lecture_hours,tutorial_hours,lab_hours,is_lab,gpu_required,slot_type,created_at,updated_at)
                 VALUES (:tenant,:dept,:code,'P04 Synthetic Subject',2,0,0,false,false,'L',now(),now()) RETURNING id"""),

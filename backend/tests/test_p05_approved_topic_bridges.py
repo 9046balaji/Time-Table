@@ -5,6 +5,7 @@ from datetime import date
 from app.services.academic_policy_compiler import (
     IncompleteAcademicPolicy,
     _scope_covers,
+    _validate_sat_p8_calendar_binding,
     _validate_policy_parameters,
     compile_approved_policy_snapshot,
 )
@@ -40,10 +41,10 @@ async def test_explicit_p02_topic_consumers_pass_and_reject(async_db_session):
             "LAB_SPAN": {"max_continuous_periods": 1},
             "GPU_ROOMS": {"applicable": True, "course_room_codes": {"GPU101": ["GPU-A"]}},
             "BELL_TIMES": {"working_days": ["MON", "TUE", "WED", "THU", "FRI", "SAT"],
-                           "daily_periods": 3,
+                           "daily_periods": 8,
                            "periods": [{"day": day, "period": period}
                                        for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT")
-                                       for period in range(1, 4)]},
+                                       for period in range(1, 9 if day == "SAT" else 4)]},
         },
         program_codes=["P05BR"], components=["L", "P"],
     )
@@ -79,7 +80,7 @@ async def test_explicit_p02_topic_consumers_pass_and_reject(async_db_session):
                    "total_slots_needed": 1}
     annotate_solver_subjects([gpu_subject], snapshot)
     gpu_result = solver.solve(
-        [{"id": 1, "name": "II P05BR-A"}], [gpu_subject],
+        [{"id": 1, "name": "II P05BR-A", "student_count": 20}], [gpu_subject],
         [{"id": 1, "code": "GPU-A", "room_type": "lab", "capacity": 30},
          {"id": 2, "code": "LAB-B", "room_type": "lab", "capacity": 30}],
         [{"id": 1, "day": "MON", "period": 1, "is_blocked": False}],
@@ -93,7 +94,7 @@ async def test_explicit_p02_topic_consumers_pass_and_reject(async_db_session):
     annotate_solver_subjects([lecture_subject], snapshot)
     assert "policy_allowed_room_codes" not in lecture_subject
     lecture_result = solver.solve(
-        [{"id": 1, "name": "II P05BR-A"}], [lecture_subject],
+        [{"id": 1, "name": "II P05BR-A", "student_count": 20}], [lecture_subject],
         [{"id": 1, "code": "GPU-A", "room_type": "lab", "capacity": 30},
          {"id": 2, "code": "CLASS-A", "room_type": "classroom", "capacity": 30}],
         [{"id": 1, "day": "MON", "period": 1, "is_blocked": False}],
@@ -107,14 +108,14 @@ async def test_explicit_p02_topic_consumers_pass_and_reject(async_db_session):
     span_slots = [{"id": i, "day": "MON", "period": period, "is_blocked": False}
                   for i, period in enumerate((1, 2, 3), start=1)]
     span_result = solver.solve(
-        [{"id": 1, "name": "II P05BR-A"}], [span_subject],
+        [{"id": 1, "name": "II P05BR-A", "student_count": 20}], [span_subject],
         [{"id": 1, "code": "LAB-A", "room_type": "lab", "capacity": 30}], span_slots,
     )
     assert span_result["status"] in {"OPTIMAL", "FEASIBLE"}
     assigned_periods = sorted(int(row["period"]) for row in span_result["entries"])
     assert len(assigned_periods) == 2 and assigned_periods[1] - assigned_periods[0] > 1
     infeasible = solver.solve(
-        [{"id": 1, "name": "II P05BR-A"}], [span_subject],
+        [{"id": 1, "name": "II P05BR-A", "student_count": 20}], [span_subject],
         [{"id": 1, "code": "LAB-A", "room_type": "lab", "capacity": 30}], span_slots[:2],
     )
     assert infeasible["status"] == "INFEASIBLE"
@@ -154,15 +155,18 @@ def test_scoped_policy_is_not_applied_without_full_program_component_context():
     ("GPU_ROOMS", {"applicable": True, "course_room_codes": {"DL": []}}),
     ("BELL_TIMES", {"working_days": ["MON"], "daily_periods": 2,
                     "periods": [{"day": "MON", "period": 1}]}),
-    ("YEAR3_SL", {"applicable": True, "allowed_slots": [{"day": "MON", "period": 9}]}),
-    ("YEAR3_SL", {"applicable": True, "allowed_slots": [{"day": "MON", "period": 1}]}),
+    ("YEAR3_SL", {"applicable": True, "allowed_slots": [{"day": "MON", "period": 17}]}),
+    ("YEAR3_SL", {"applicable": True, "allowed_slots": [{"day": "MON", "period": 0}]}),
     ("YEAR3_SL", {"applicable": True, "allowed_slots": [{"day": "MON", "period": 1}, {"day": "MON", "period": 1}]}),
-    ("YEAR4_SL", {"applicable": True, "allowed_slots": [{"day": "SAT", "period": 6}]}),
-    ("MINORS", {"applicable": True, "weekdays": ["SUNDAY"], "periods": [7]}),
+    ("YEAR4_SL", {"applicable": True, "allowed_slots": [{"day": "SAT", "period": 17}]}),
+    ("MINORS", {"applicable": True, "weekdays": ["FUNDAY"], "periods": [7]}),
     ("MINORS", {"applicable": True, "weekdays": ["WED", "Wednesday"], "periods": [7]}),
     ("MINORS", {"applicable": True, "weekdays": ["WED"], "periods": [True]}),
     ("MINORS", {"applicable": True, "weekdays": ["WED"], "periods": ["7"]}),
     ("MINORS", {"applicable": True, "weekdays": ["WED"], "periods": [0]}),
+    ("COUNSELLING", {"day": "MON", "period": 17}),
+    ("LIBRARY", {"required_periods_by_section": {"section-1": 0}, "allowed_days": ["MON"], "allowed_periods": [17]}),
+    ("MINORS", {"applicable": True, "weekdays": ["MON"], "periods": [17]}),
     ("MINORS", {"applicable": True, "weekdays": ["WED"], "periods": [7, 7]}),
     ("MINORS", {"applicable": True, "weekdays": ["WED"], "periods": []}),
     ("CREDITS", {"unit": "credits", "coverage_scope": "all_selected_components", "component_count": 1,
@@ -189,6 +193,68 @@ def test_minors_approved_window_is_typed_and_canonicalized_before_digest_use():
     )
     assert compiled["weekdays"] == ["THU", "WED"]
     assert compiled["periods"] == [7, 8]
+
+
+@pytest.mark.no_db
+def test_approved_policy_coordinates_accept_the_configured_calendar_ceiling():
+    counselling = _validate_policy_parameters("COUNSELLING", {"day": "SUN", "period": 16})
+    library = _validate_policy_parameters("LIBRARY", {
+        "required_periods_by_section": {"section-1": 0},
+        "allowed_days": ["SUN"],
+        "allowed_periods": [16],
+    })
+    minors = _validate_policy_parameters("MINORS", {
+        "applicable": True,
+        "weekdays": ["SUN"],
+        "periods": [16],
+    })
+
+    assert counselling == {"day": "SUN", "period": 16}
+    assert library["allowed_days"] == ["SUN"]
+    assert library["allowed_periods"] == [16]
+    assert minors["weekdays"] == ["SUN"]
+    assert minors["periods"] == [16]
+
+
+@pytest.mark.no_db
+def test_p16_counselling_is_independently_checked_and_solver_gap_blocks_execution():
+    from app.services.academic_policy_compiler import ApprovedAcademicPolicySnapshot
+    from app.services.academic_policy_solver_bridge import policy_topic_execution_coverage
+
+    snapshot = ApprovedAcademicPolicySnapshot(
+        institution_id=1,
+        academic_year_id=1,
+        as_of=date.today(),
+        policies={"COUNSELLING": {"parameters": {"day": "SUN", "period": 16}}},
+        policy_sha256="synthetic-p16-policy-digest",
+    )
+    source = [{
+        "section_id": 1,
+        "section_name": "Flexible Cohort",
+        "subject_code": "ADVISING",
+        "subject_type": "COUNSELLING",
+    }]
+    coverage = policy_topic_execution_coverage(
+        snapshot,
+        section_ids={1},
+        section_subjects=source,
+        calendar_coordinates={("SUN", 16)},
+    )
+    counselling = next(row for row in coverage["topics"] if row["topic"] == "COUNSELLING")
+    assert counselling["solver"] == "CONNECTED"
+    assert counselling["independent"] == "CONNECTED"
+
+    candidate = {
+        "day": "SUN", "period": 16, "section": "Flexible Cohort", "section_id": 1,
+        "institution_id": 1, "academic_year_id": 1, "subject_code": "CS101",
+        "subject_type": "L", "faculty": "Synthetic Faculty", "faculty_id": 1,
+        "room": "SYNTH-R", "room_capacity": 80, "student_count": 20,
+    }
+    matrix = ConflictChecker(operating_days=("SUN",), max_period=16).generate_constraint_satisfaction_matrix(
+        [candidate], context={"approved_policy_snapshot": snapshot},
+    )
+    assert matrix["rules"]["HC-15"]["name"] == "Approved Counselling Window"
+    assert matrix["rules"]["HC-15"]["status"] == "FAIL"
 
 
 @pytest.mark.no_db
@@ -264,6 +330,39 @@ def test_bell_times_rejects_duplicate_shift_keys_after_normalization():
         _validate_policy_parameters("BELL_TIMES", {
             "shift_calendars": {"morning": grid, " MORNING ": grid},
         })
+
+
+@pytest.mark.no_db
+def test_sat_p8_requires_coordinate_in_every_compiled_shift_calendar():
+    policies = {
+        "SAT_P8": {"parameters": {"blocked": True, "day": "SAT", "period": 8}},
+        "BELL_TIMES": {"parameters": {"shift_calendars": {
+            "DAY": {"periods": [{"day": "SAT", "period": period} for period in range(1, 9)]},
+            "EVENING": {"periods": [{"day": "MON", "period": 1}]},
+        }}},
+    }
+
+    with pytest.raises(IncompleteAcademicPolicy, match="EVENING.*cannot target"):
+        _validate_sat_p8_calendar_binding(policies)
+
+
+@pytest.mark.no_db
+def test_sat_p8_accepts_matching_legacy_bell_calendar_and_nonapplicable_record():
+    _validate_sat_p8_calendar_binding({
+        "SAT_P8": {"parameters": {"blocked": False, "day": "SAT", "period": 8}},
+        "BELL_TIMES": {"parameters": {
+            "working_days": ["SAT"],
+            "daily_periods": 8,
+            "periods": [{"day": "SAT", "period": period} for period in range(1, 9)],
+        }},
+    })
+    _validate_sat_p8_calendar_binding({
+        "SAT_P8": {"parameters": {
+            "applicable": False,
+            "not_applicable_reason": "No Saturday teaching in this approved scope.",
+        }},
+        "BELL_TIMES": {"parameters": {"shift_calendars": {}}},
+    })
 
 
 @pytest.mark.no_db
@@ -353,7 +452,7 @@ def test_soft_rules_do_not_claim_pass_without_independent_metrics():
     assert all(matrix["rules"][code]["evidence"] for code in soft_rules)
     assert matrix["rules"]["SC-05"]["raw_metrics"]["measurement_status"] == "measured"
     assert matrix["rules"]["SC-10"]["raw_metrics"]["measurement_status"] == "unavailable"
-    assert matrix["rules"]["SC-12"]["raw_metrics"]["values"]["section_days_with_period_8"] == 0
+    assert matrix["rules"]["SC-12"]["raw_metrics"]["values"]["section_days_with_quiet_period"] is None
     assert matrix["soft_rules_summary"]["passed"] == 0
     assert matrix["soft_rules_summary"]["not_evaluated"] == len(soft_rules)
 
@@ -385,20 +484,22 @@ def test_hc14_counts_solver_recognized_22lb_library_component():
         "room_capacity": 80, "student_count": 20,
     }
 
-    matrix = ConflictChecker().generate_constraint_satisfaction_matrix(
-        [row], context={"approved_policy_snapshot": snapshot}
-    )
-    assert matrix["rules"]["HC-14"]["status"] == "PASS", matrix["rules"]["HC-14"]
-    from app.services.academic_policy_solver_bridge import annotate_solver_subjects
-    from backend.solver.csat_solver import CPSATSolver
+    from solver.legacy_compat import legacy_policy_scope
+    with legacy_policy_scope({"enable_legacy_vfstr_subject_aliases": True}):
+        matrix = ConflictChecker().generate_constraint_satisfaction_matrix(
+            [row], context={"approved_policy_snapshot": snapshot}
+        )
+        assert matrix["rules"]["HC-14"]["status"] == "PASS", matrix["rules"]["HC-14"]
+        from app.services.academic_policy_solver_bridge import annotate_solver_subjects
+        from backend.solver.csat_solver import CPSATSolver
 
-    solver_subject = {
-        "section_id": 1, "subject_id": 22, "subject_code": "22LB101",
-        "subject_type": "L", "total_slots_needed": 1,
-    }
-    annotate_solver_subjects([solver_subject], snapshot)
-    assert solver_subject["policy_library_allowed_days"] == ["WED"]
-    assert CPSATSolver.is_library_subject("22LB101", "L")
+        solver_subject = {
+            "section_id": 1, "subject_id": 22, "subject_code": "22LB101",
+            "subject_type": "L", "total_slots_needed": 1,
+        }
+        annotate_solver_subjects([solver_subject], snapshot)
+        assert solver_subject["policy_library_allowed_days"] == ["WED"]
+        assert CPSATSolver.is_library_subject("22LB101", "L")
 
 
 @pytest.mark.no_db
@@ -430,7 +531,17 @@ def test_soft_objective_raw_metrics_measure_candidate_but_do_not_assign_policy_s
          "room_gpu_capable": True, "room_capacity": 24, "student_count": 20},
     ]
 
-    matrix = ConflictChecker().generate_constraint_satisfaction_matrix(rows)
+    matrix = ConflictChecker().generate_constraint_satisfaction_matrix(
+        rows,
+        context={
+            "soft_objective_policy": {
+                "quiet_period": 8,
+                "tutorial_bookend_periods": [1, 6],
+                "theory_preferred_periods": [1, 2, 3, 4],
+                "active_preferred_periods": [1, 2, 3, 4, 5, 6, 7, 8],
+            }
+        },
+    )
     assert all(matrix["rules"][f"SC-{index:02d}"]["status"] == "NOT_EVALUATED" for index in range(1, 13))
     assert matrix["rules"]["SC-01"]["raw_metrics"]["values"]["total_contact_periods"] == 6
     assert matrix["rules"]["SC-02"]["raw_metrics"]["values"]["max_contact_periods_per_faculty_day"] == 4
@@ -439,10 +550,10 @@ def test_soft_objective_raw_metrics_measure_candidate_but_do_not_assign_policy_s
     assert matrix["rules"]["SC-06"]["raw_metrics"]["values"]["explicitly_gpu_capable_assignments"] == 1
     assert matrix["rules"]["SC-07"]["raw_metrics"]["values"]["adjacent_period_block_transitions"] == 1
     assert matrix["rules"]["SC-08"]["raw_metrics"]["values"]["practical_assigned_periods"] == 1
-    assert matrix["rules"]["SC-09"]["raw_metrics"]["values"]["periods_outside_observed_time_bands"] == 2
-    assert matrix["rules"]["SC-10"]["raw_metrics"]["values"]["tutorials_at_period_1_or_6"] == 1
+    assert matrix["rules"]["SC-09"]["raw_metrics"]["values"]["periods_outside_configured_time_bands"] == 1
+    assert matrix["rules"]["SC-10"]["raw_metrics"]["values"]["tutorials_at_configured_bookends"] == 1
     assert matrix["rules"]["SC-11"]["raw_metrics"]["values"]["internal_idle_periods"] == 1
-    assert matrix["rules"]["SC-12"]["raw_metrics"]["values"]["section_days_with_period_8"] == 1
+    assert matrix["rules"]["SC-12"]["raw_metrics"]["values"]["section_days_with_quiet_period"] == 1
 
 
 @pytest.mark.no_db
@@ -681,9 +792,11 @@ def test_independent_credit_weekly_period_reconciliation_checks_candidate_count(
 
 
 @pytest.mark.no_db
-def test_independent_credit_reconciliation_reuses_exact_idp_to_lecture_alias_only():
+def test_independent_credit_reconciliation_reuses_exact_idp_to_lecture_alias_only(monkeypatch):
+    monkeypatch.setenv("ENABLE_LEGACY_VFSTR_SUBJECT_ALIASES", "true")
     from app.services.academic_policy_compiler import ApprovedAcademicPolicySnapshot
     from app.services.academic_policy_solver_bridge import credits_manifest_sha256
+    from solver.demand_ledger import VFSTR_LEGACY_COMPONENT_ALIASES
     from datetime import date
 
     manifest = [{"section_id": 1, "subject_code": "22AM302", "component_type": "L", "weekly_periods": 2}]
@@ -703,11 +816,19 @@ def test_independent_credit_reconciliation_reuses_exact_idp_to_lecture_alias_onl
     }
     exact = ConflictChecker().generate_constraint_satisfaction_matrix(
         [{**base, "period": period} for period in (1, 2)],
-        context={"approved_policy_snapshot": snapshot, "credits_source_manifest": manifest},
+        context={
+            "approved_policy_snapshot": snapshot,
+            "credits_source_manifest": manifest,
+            "legacy_component_aliases": VFSTR_LEGACY_COMPONENT_ALIASES,
+        },
     )
     near_miss = ConflictChecker().generate_constraint_satisfaction_matrix(
         [{**base, "subject_code": "22AM303", "period": period} for period in (1, 2)],
-        context={"approved_policy_snapshot": snapshot, "credits_source_manifest": manifest},
+        context={
+            "approved_policy_snapshot": snapshot,
+            "credits_source_manifest": manifest,
+            "legacy_component_aliases": VFSTR_LEGACY_COMPONENT_ALIASES,
+        },
     )
     assert exact["rules"]["P02-CREDITS"]["status"] == "PASS"
     assert len(exact["rules"]["P02-CREDITS"]["identity_alias_matches"]) == 2

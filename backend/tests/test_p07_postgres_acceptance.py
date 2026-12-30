@@ -81,12 +81,12 @@ async def _seed_tenant(
          "days": json.dumps(working_days), "periods": daily_periods,
          "duration": period_duration_minutes})).scalar_one()
     year = (await conn.execute(text("""INSERT INTO academic_years
-        (institution_id,year,semester,is_current,created_at,updated_at)
-        VALUES (:tenant,2099,1,true,now(),now()) RETURNING id"""), {"tenant": tenant})).scalar_one()
-    await conn.execute(text("""INSERT INTO calendar_shifts
+        (institution_id,year,semester,start_date,end_date,is_current,created_at,updated_at)
+        VALUES (:tenant,2099,1,DATE '2099-01-05',DATE '2099-05-15',true,now(),now()) RETURNING id"""), {"tenant": tenant})).scalar_one()
+    shift_id = (await conn.execute(text("""INSERT INTO calendar_shifts
         (institution_id,academic_year_id,code,name,start_time,end_time,is_default,is_active,created_at,updated_at)
-        VALUES (:tenant,:year,'REGULAR','Synthetic regular shift','08:00','16:00',true,true,now(),now())"""),
-        {"tenant": tenant, "year": year})
+        VALUES (:tenant,:year,'REGULAR','Synthetic regular shift','08:00','16:00',true,true,now(),now()) RETURNING id"""),
+        {"tenant": tenant, "year": year})).scalar_one()
     dept = (await conn.execute(text("""INSERT INTO departments
         (institution_id,code,name,created_at,updated_at)
         VALUES (:tenant,:code,'P07 synthetic department',now(),now()) RETURNING id"""),
@@ -99,6 +99,10 @@ async def _seed_tenant(
         (institution_id,branch_id,year_level,label,name,strength,academic_year_id,is_active,created_at,updated_at)
         VALUES (:tenant,:branch,3,'A',:name,24,:year,true,now(),now()) RETURNING id"""),
         {"tenant": tenant, "branch": branch, "name": f"{section_name_prefix} {prefix}-{n}-A", "year": year})).scalar_one()
+    await conn.execute(text("""INSERT INTO section_profiles
+        (institution_id,section_id,shift_code,shift_profile_id)
+        VALUES (:tenant,:section,'REGULAR',:shift_id)"""),
+        {"tenant": tenant, "section": section, "shift_id": shift_id})
     subject = (await conn.execute(text("""INSERT INTO subjects
         (institution_id,dept_id,code,full_name,lecture_hours,tutorial_hours,lab_hours,is_lab,gpu_required,slot_type,created_at,updated_at)
         VALUES (:tenant,:dept,:code,:title,:hours,0,0,false,false,'L',now(),now()) RETURNING id"""),
@@ -188,6 +192,11 @@ async def _seed_tenant(
         (institution_id,email,password_hash,role,is_active,created_at,updated_at)
         VALUES (:tenant,:email,:password_hash,'HOD',true,now(),now()) RETURNING id"""),
         {"tenant": tenant, "email": proposer_email, "password_hash": proposer_password_hash})).scalar_one()
+    reviewer_email = f"{prefix}-{n}-reviewer@synthetic.test"
+    reviewer_id = (await conn.execute(text("""INSERT INTO users
+        (institution_id,email,password_hash,role,is_active,created_at,updated_at)
+        VALUES (:tenant,:email,:password_hash,'HOD',true,now(),now()) RETURNING id"""),
+        {"tenant": tenant, "email": reviewer_email, "password_hash": proposer_password_hash})).scalar_one()
     return {"tenant": tenant, "year": year, "department": dept, "branch": branch,
             "section": section, "subject": subject, "faculty": faculty, "room": room,
             "assignment": assignment, "slot": slot, "slot_ids": slot_ids,
@@ -195,7 +204,8 @@ async def _seed_tenant(
             "period_intervals": period_intervals,
             "version": version, "entry": entry,
             "user": user_id, "email": user_email, "proposer": proposer_id,
-            "proposer_email": proposer_email, "section_name": f"{section_name_prefix} {prefix}-{n}-A",
+            "proposer_email": proposer_email, "reviewer": reviewer_id,
+            "reviewer_email": reviewer_email, "section_name": f"{section_name_prefix} {prefix}-{n}-A",
             "demand_slots": demand_slots,
             "faculty_ids": faculty_ids, "faculty_names": faculty_names,
             "subject_code": f"{prefix}S{n}", "room_code": f"{prefix}R{n}",
@@ -239,7 +249,7 @@ async def _assert_tenant_index_dedup_applied(conn) -> None:
     assert duplicate_key is False
 
 
-async def _approve_synthetic_policy_bundle(client, fixture, *, proposer_headers, approver_headers):
+async def _approve_synthetic_policy_bundle(client, fixture, *, proposer_headers, reviewer_headers, approver_headers):
     """Exercise real P02 proposal/review/approval records for a synthetic tenant."""
     days = list(fixture["working_days"])
     periods = int(fixture["daily_periods"])
@@ -286,9 +296,12 @@ async def _approve_synthetic_policy_bundle(client, fixture, *, proposer_headers,
         })
         assert proposal.status_code == 201, proposal.text
         version_id = proposal.json()["id"]
-        for action, sequence in (("REVIEWED", 1), ("APPROVED", 2)):
+        for action, sequence, actor_headers in (
+            ("REVIEWED", 1, reviewer_headers),
+            ("APPROVED", 2, approver_headers),
+        ):
             decision = await client.post(f"/api/v1/academic-policies/{version_id}/decisions",
-                headers=approver_headers, json={
+                headers=actor_headers, json={
                     "action": action, "expected_sequence": sequence,
                     "reason": f"Synthetic acceptance {action.lower()}",
                     "source_evidence": "Isolated P07 two-tenant synthetic fixture",
@@ -369,6 +382,7 @@ async def test_p07_restricted_role_two_tenant_http_read_parity_and_negative_fk(m
 
             admin_headers = {}
             proposer_headers = {}
+            reviewer_headers = {}
             for index, fixture in enumerate((tenant_a, tenant_b)):
                 admin_headers[int(fixture["tenant"])] = await login_headers(
                     fixture,
@@ -379,6 +393,12 @@ async def test_p07_restricted_role_two_tenant_http_read_parity_and_negative_fk(m
                 proposer_headers[int(fixture["tenant"])] = await login_headers(
                     fixture,
                     email=fixture["proposer_email"],
+                    password=credentials[index][1],
+                    role="HOD",
+                )
+                reviewer_headers[int(fixture["tenant"])] = await login_headers(
+                    fixture,
+                    email=fixture["reviewer_email"],
                     password=credentials[index][1],
                     role="HOD",
                 )
@@ -427,11 +447,13 @@ async def test_p07_restricted_role_two_tenant_http_read_parity_and_negative_fk(m
             await _approve_synthetic_policy_bundle(
                 client, tenant_a,
                 proposer_headers=proposer_headers[int(tenant_a["tenant"])],
+                reviewer_headers=reviewer_headers[int(tenant_a["tenant"])],
                 approver_headers=admin_headers[int(tenant_a["tenant"])],
             )
             await _approve_synthetic_policy_bundle(
                 client, tenant_b,
                 proposer_headers=proposer_headers[int(tenant_b["tenant"])],
+                reviewer_headers=reviewer_headers[int(tenant_b["tenant"])],
                 approver_headers=admin_headers[int(tenant_b["tenant"])],
             )
 
@@ -548,10 +570,10 @@ async def test_p07_restricted_role_two_tenant_http_read_parity_and_negative_fk(m
                 )
                 assert generated_read.status_code == 200
                 assert generated_read.json()["version_id"] == version_id
-                # The P07 wizard solve uses the documented legacy path; only
-                # the explicit canonical-draft API emits session snapshots.
-                assert generated_read.json()["session_contract_snapshot"] is None
-                assert generated_read.json()["session_contract_status"] == "UNAVAILABLE_LEGACY"
+                # V10 P04 canonical emission: wizard solve now persists and
+                # verifies a digest-bound SessionContractSnapshot before publication.
+                assert generated_read.json()["session_contract_snapshot"] is not None
+                assert generated_read.json()["session_contract_status"] == "VERIFIED"
                 generated_export = await client.get(
                     f"/api/v1/export/json?version_id={version_id}", headers=tenant_headers
                 )
@@ -559,9 +581,8 @@ async def test_p07_restricted_role_two_tenant_http_read_parity_and_negative_fk(m
                 assert len(generated_export.json()["entries"]) == outcome["persisted_entry_count"]
                 generated_versions[int(tenant["tenant"])] = int(version_id)
 
-            # Wizard output remains legacy-only under the canonical-session
-            # ADR, so calendar publication must reject it before creating an
-            # approval. A foreign tenant must still receive the tenant-hidden
+            # Canonically bound versions now pass calendar publication for their
+            # owning tenant; a foreign tenant must still receive the tenant-hidden
             # response even when it knows the version ID.
             tenant_a_version = generated_versions[int(tenant_a["tenant"])]
             tenant_b_version = generated_versions[int(tenant_b["tenant"])]
@@ -573,8 +594,7 @@ async def test_p07_restricted_role_two_tenant_http_read_parity_and_negative_fk(m
                     "provenance": "Synthetic P07 tenant A authenticated publication acceptance",
                 },
             )
-            assert tenant_a_publish.status_code == 409, tenant_a_publish.text
-            assert "requires a canonical session contract snapshot" in tenant_a_publish.json()["detail"]
+            assert tenant_a_publish.status_code == 200, tenant_a_publish.text
 
             foreign_publish = await client.post(
                 f"/api/v1/export/ical/versions/{tenant_a_version}/publish",
@@ -595,17 +615,19 @@ async def test_p07_restricted_role_two_tenant_http_read_parity_and_negative_fk(m
                     "provenance": "Synthetic P07 tenant B authenticated publication acceptance",
                 },
             )
-            assert tenant_b_publish.status_code == 409, tenant_b_publish.text
-            assert "requires a canonical session contract snapshot" in tenant_b_publish.json()["detail"]
+            assert tenant_b_publish.status_code == 200, tenant_b_publish.text
 
-            # Neither a rejected legacy version nor a foreign request creates
-            # publication approvals or calendar event series.
+            # Publication approvals exist ONLY for each owning tenant; the
+            # rejected foreign attempt creates zero foreign calendar event series.
             async with admin.connect() as conn:
                 approval_rows = (await conn.execute(text(
                     "SELECT institution_id, version_id FROM calendar_publication_approvals "
                     "WHERE version_id IN (:a_version, :b_version) ORDER BY institution_id"
                 ), {"a_version": tenant_a_version, "b_version": tenant_b_version})).all()
-                assert approval_rows == []
+                assert sorted(tuple(r) for r in approval_rows) == sorted([
+                    (int(tenant_a["tenant"]), tenant_a_version),
+                    (int(tenant_b["tenant"]), tenant_b_version),
+                ])
                 foreign_series_count = (await conn.execute(text(
                     "SELECT count(*) FROM calendar_event_series "
                     "WHERE institution_id=:tenant_b AND version_id=:tenant_a_version"
@@ -902,8 +924,17 @@ async def test_p07_two_tenant_celery_worker_process_publishes_durable_jobs(monke
                 proposer_profile = await client.get("/api/v1/auth/me", headers=proposer_headers)
                 assert proposer_profile.status_code == 200, proposer_profile.text
                 assert proposer_profile.json()["institution_id"] == fixture["tenant"]
+                reviewer_login = await client.post("/api/v1/auth/login", json={
+                    "username": fixture["reviewer_email"], "password": credentials[index][1],
+                })
+                assert reviewer_login.status_code == 200, reviewer_login.text
+                assert reviewer_login.json()["role"] == "HOD"
+                reviewer_headers = {"Authorization": f"Bearer {reviewer_login.json()['access_token']}"}
                 await _approve_synthetic_policy_bundle(
-                    client, fixture, proposer_headers=proposer_headers, approver_headers=headers,
+                    client, fixture,
+                    proposer_headers=proposer_headers,
+                    reviewer_headers=reviewer_headers,
+                    approver_headers=headers,
                 )
 
             before_counts = {int(f["tenant"]): await version_count(int(f["tenant"])) for f in fixtures}
@@ -1450,11 +1481,13 @@ async def test_p07_source_revision_triggers_are_tenant_scoped_and_serialized(mon
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     config.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
     monkeypatch.setattr(settings, "DATABASE_URL", raw_url)
+    from alembic.script import ScriptDirectory
+    expected_head = ScriptDirectory.from_config(config).get_current_head()
     await asyncio.to_thread(command.upgrade, config, "head")
     conn = await asyncpg.connect(postgres_url)
     try:
         current_head = await conn.fetchval("SELECT version_num FROM alembic_version")
-        assert current_head == "20261203_tenant_idx_dedup"
+        assert current_head == expected_head
         # The restored fixture may carry sequences behind its explicit IDs.
         # Repair only these disposable-test sequence values before inserts.
         async with conn.transaction():
@@ -1628,13 +1661,17 @@ async def test_p07_fresh_database_bootstrap_from_frozen_schema(monkeypatch):
         assert result["database"] == database_name
         assert result["baseline_revision"] == "20261111_tenant_fk_integrity"
         assert result["head_count"] == 1
-        assert result["alembic_revisions"] == ["20261203_tenant_idx_dedup"]
+        from alembic.script import ScriptDirectory as _SD
+        _alembic_cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+        _alembic_cfg.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
+        expected_head = _SD.from_config(_alembic_cfg).get_current_head()
+        assert result["alembic_revisions"] == [expected_head]
         assert result["status"] == "upgraded_to_head"
 
         fresh_admin = await asyncpg.connect(target_connect_url)
         try:
             revision = await fresh_admin.fetchval("SELECT version_num FROM alembic_version")
-            assert revision == "20261203_tenant_idx_dedup"
+            assert revision == expected_head
             # Check all declared ORM tables/columns exist in the bootstrapped
             # physical schema. Extra historical database-only objects remain
             # represented by the separately captured full object manifest.
@@ -1822,7 +1859,7 @@ async def test_p07_fresh_database_bootstrap_from_frozen_schema(monkeypatch):
             )
             assert await fresh_admin.fetchval(
                 "SELECT version_num FROM alembic_version"
-            ) == "20261203_tenant_idx_dedup"
+            ) == expected_head
             archived_dispatch = await fresh_admin.fetchrow("""
                 SELECT version_id, version_snapshot
                 FROM notification_dispatches WHERE id=$1
@@ -1847,14 +1884,14 @@ async def test_p07_fresh_database_bootstrap_from_frozen_schema(monkeypatch):
             assert await fresh_admin.fetchval("SELECT version_num FROM alembic_version") == "20261202_calendar_pk_dedup"
             await assert_calendar_index_state(duplicates_present=False)
             run_migration("upgrade", "head")
-            assert await fresh_admin.fetchval("SELECT version_num FROM alembic_version") == "20261203_tenant_idx_dedup"
+            assert await fresh_admin.fetchval("SELECT version_num FROM alembic_version") == expected_head
 
             run_migration("downgrade", "20261202_timeslot_shift_uq")
             assert await fresh_admin.fetchval("SELECT version_num FROM alembic_version") == "20261202_timeslot_shift_uq"
             await assert_calendar_index_state(duplicates_present=True)
 
-            run_migration("upgrade", "20261203_tenant_idx_dedup")
-            assert await fresh_admin.fetchval("SELECT version_num FROM alembic_version") == "20261203_tenant_idx_dedup"
+            run_migration("upgrade", "head")
+            assert await fresh_admin.fetchval("SELECT version_num FROM alembic_version") == expected_head
             await assert_calendar_index_state(duplicates_present=False)
 
             tenant_a, tenant_b = uuid.uuid4().hex[:12], uuid.uuid4().hex[:12]

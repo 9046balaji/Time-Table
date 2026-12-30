@@ -225,7 +225,7 @@ def test_empty_candidate_and_soft_preference_have_truthful_evidence(synthetic_cu
 def test_real_small_cpsat_obeys_compiled_ban_then_independent_audit(synthetic_custom_state):
     synthetic_custom_state(record(parameters={"kind": "ban_slot", "day": "MON", "period": 3}))
     result = CPSATSolver(SolverConfig(timeout_seconds=5, use_hierarchical=False)).solve(
-        [{"id": 1, "name": "SYNTH-A"}], [{"section_id": 1, "subject_id": 101, "total_slots_needed": 1}],
+        [{"id": 1, "name": "SYNTH-A", "student_count": 60}], [{"section_id": 1, "subject_id": 101, "total_slots_needed": 1}],
         [{"id": 1, "code": "SYNTH-R", "room_type": "classroom", "capacity": 80}],
         [{"id": 1, "day": "MON", "period": 3, "is_blocked": False}, {"id": 2, "day": "TUE", "period": 3, "is_blocked": False}],
         warm_start_hints=[{"section_id": -1}],

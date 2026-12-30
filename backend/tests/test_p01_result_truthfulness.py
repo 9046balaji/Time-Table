@@ -148,6 +148,14 @@ async def test_wizard_missing_persistence_mapping_rolls_back_all_rows(wizard_per
 
     monkeypatch.setattr(wizard_solve, "_determine_version_publication_status", mark_persistence)
     monkeypatch.setattr(AsyncSession, "execute", execute)
+    if missing == "slot":
+        from app.services import version_calendar_slots
+
+        async def empty_version_slots(*args, **kwargs):
+            observed.append("slot")
+            return {}
+
+        monkeypatch.setattr(version_calendar_slots, "ensure_version_calendar_time_slots", empty_version_slots)
     response = TestClient(app).post("/api/v1/solve/generate-from-wizard", json=_payload())
     assert response.status_code == 200, response.text
     data = response.json()
@@ -164,7 +172,9 @@ async def test_empty_incremental_result_does_not_claim_existing_version_saved(wi
     await _prepare_wizard_source()
     from backend.solver.csat_solver import CPSATSolver
     client = TestClient(app)
-    base = client.post("/api/v1/solve/wizard", json=_payload()).json()
+    base_payload = _payload()
+    base_payload["publish_if_complete"] = False
+    base = client.post("/api/v1/solve/wizard", json=base_payload).json()
     assert base["persistence_status"] == "COMMITTED", base
     before = await _counts()
     monkeypatch.setattr(CPSATSolver, "solve", lambda *args, **kwargs: {
@@ -227,10 +237,13 @@ async def test_solve_service_completion_requires_confirmed_persistence(monkeypat
     monkeypatch.setattr(solve_service, "_persist_run_workbook", fail_workbook_persist)
     from app.services import solver_calendar_inputs
 
-    async def test_calendar(_session, _institution_id):
-        return solver_calendar_inputs.build_synthetic_solver_time_slots()
+    async def test_calendar(_session, _institution_id, **_kwargs):
+        return solver_calendar_inputs.SolverCalendarInputs(
+            teaching_slots=solver_calendar_inputs.build_synthetic_solver_time_slots(),
+            blocked_intervals=[],
+        )
 
-    monkeypatch.setattr(solver_calendar_inputs, "load_tenant_solver_calendar", test_calendar)
+    monkeypatch.setattr(solver_calendar_inputs, "load_tenant_solver_calendar_inputs", test_calendar)
     await SolveService._execute_solver_async(run_id, SolverConfig(), 1, 1)
     state = SolveService.get_run_status(run_id, 1)
     assert state is not None

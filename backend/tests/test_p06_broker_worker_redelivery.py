@@ -175,6 +175,7 @@ def test_prefork_child_loss_causes_redis_broker_redelivery(tmp_path: Path, monke
         deliveries: list[dict] = []
         while time.monotonic() < deadline:
             raw = redis.lrange(deliveries_key, 0, -1)
+            assert isinstance(raw, list)
             deliveries = [json.loads(item) for item in raw]
             if len(deliveries) >= 2 and f"Task {task_name}[{task_id}] succeeded" in log_text():
                 break

@@ -77,17 +77,40 @@ async def _seed_minimal_tenant(conn, prefix: str) -> dict[str, int]:
          lecture_faculty_id,lab_co_faculty_ids,created_at,updated_at)
         VALUES (:tenant,:section,:subject,1,0,0,:faculty,'[]'::json,now(),now())"""),
         {"tenant": tenant, "section": section, "subject": subject, "faculty": faculty})
+    shift_profile_id = (await conn.execute(text("""INSERT INTO calendar_shifts
+        (institution_id,academic_year_id,code,name,is_default,is_active,created_at,updated_at)
+        VALUES (:tenant,:year,'REGULAR','Regular Shift',true,true,now(),now()) RETURNING id"""),
+        {"tenant": tenant, "year": year})).scalar_one()
     slots = []
+    teaching_slots = []
     for period in (1, 2, 3, 4, 5):
-        slots.append((await conn.execute(text("""INSERT INTO time_slots
-            (institution_id,day,period,slot_label,start_time,end_time,is_blocked,created_at,updated_at)
-            VALUES (:tenant,'MON',:period,:label,:start,:end,false,now(),now()) RETURNING id"""),
-            {"tenant": tenant, "period": period, "label": f"P{period}",
-             "start": time(8 + period - 1, 0), "end": time(9 + period - 1, 0)})).scalar_one())
+        slot_id = (await conn.execute(text("""INSERT INTO time_slots
+            (institution_id,academic_year_id,shift_code,shift_profile_id,day,period,slot_label,start_time,end_time,is_blocked,created_at,updated_at)
+            VALUES (:tenant,:year,'REGULAR',:shift_profile_id,'MON',:period,:label,:start,:end,false,now(),now()) RETURNING id"""),
+            {"tenant": tenant, "year": year, "shift_profile_id": shift_profile_id, "period": period, "label": f"P{period}",
+             "start": time(8 + period - 1, 0), "end": time(9 + period - 1, 0)})).scalar_one()
+        slots.append(slot_id)
+        teaching_slots.append({
+            "id": slot_id,
+            "day": "MON",
+            "period": period,
+            "start_time": time(8 + period - 1, 0).strftime("%H:%M"),
+            "end_time": time(9 + period - 1, 0).strftime("%H:%M"),
+            "coordinate_span": 1,
+        })
+    from app.services.wizard_generation_provenance import build_period_config_snapshot
+    snapshot = build_period_config_snapshot(
+        institution_id=int(tenant),
+        academic_year_id=int(year),
+        shift_code="REGULAR",
+        calendar_status="ACTIVE",
+        teaching_slots=teaching_slots,
+        blocked_intervals=[],
+    )
     version = (await conn.execute(text("""INSERT INTO timetable_versions
-        (institution_id,academic_year_id,version_label,is_current,source,notes,created_at,updated_at)
-        VALUES (:tenant,:year,:label,true,'MANUAL','Synthetic P11 OCC source',now(),now()) RETURNING id"""),
-        {"tenant": tenant, "year": year, "label": f"P11-{prefix}"})).scalar_one()
+        (institution_id,academic_year_id,version_label,is_current,source,notes,period_config_snapshot,created_at,updated_at)
+        VALUES (:tenant,:year,:label,false,'MANUAL','Synthetic P11 OCC source',CAST(:snapshot AS jsonb),now(),now()) RETURNING id"""),
+        {"tenant": tenant, "year": year, "label": f"P11-{prefix}", "snapshot": json.dumps(snapshot)})).scalar_one()
     entry_ids = []
     for index, slot_id in enumerate(slots[:2]):
         entry_id = (await conn.execute(text("""INSERT INTO timetable_entries

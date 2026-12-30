@@ -85,33 +85,87 @@ async def _seed_base(conn, prefix):
             VALUES (:tenant,:dept,:code,:name,now(),now()) RETURNING id"""),
             {"tenant": tenant, "dept": department, "code": f"{prefix}B{tenant_idx}", "name": "Synthetic P15 Branch"})).scalar_one()
         year = (await conn.execute(text("""INSERT INTO academic_years
-            (institution_id,year,semester,label,is_current,created_at,updated_at)
-            VALUES (:tenant,2098,1,'P15 synthetic',true,now(),now()) RETURNING id"""),
+            (institution_id,year,semester,label,start_date,end_date,is_current,created_at,updated_at)
+            VALUES (:tenant,2098,1,'P15 synthetic',DATE '2026-01-01',DATE '2098-12-31',true,now(),now()) RETURNING id"""),
             {"tenant": tenant})).scalar_one()
+        from app.services.wizard_generation_provenance import build_period_config_snapshot
+
+        shift_id = (await conn.execute(text("""INSERT INTO calendar_shifts
+            (institution_id,academic_year_id,code,name,start_time,end_time,is_default,is_active,created_at,updated_at)
+            VALUES (:tenant,:year,'REGULAR','Regular','08:00','10:00',true,true,now(),now()) RETURNING id"""),
+            {"tenant": tenant, "year": year})).scalar_one()
+        slot = (await conn.execute(text("""INSERT INTO time_slots
+            (institution_id,academic_year_id,shift_code,day,period,slot_label,start_time,end_time,coordinate_span,is_blocked,created_at,updated_at)
+            VALUES (:tenant,:year,'REGULAR','MON',1,'P1','08:00','09:00',1,false,now(),now()) RETURNING id"""),
+            {"tenant": tenant, "year": year})).scalar_one()
+        slot2 = (await conn.execute(text("""INSERT INTO time_slots
+            (institution_id,academic_year_id,shift_code,day,period,slot_label,start_time,end_time,coordinate_span,is_blocked,created_at,updated_at)
+            VALUES (:tenant,:year,'REGULAR','MON',2,'P2','09:00','10:00',1,false,now(),now()) RETURNING id"""),
+            {"tenant": tenant, "year": year})).scalar_one()
+        period_snapshot = build_period_config_snapshot(
+            institution_id=tenant,
+            academic_year_id=year,
+            shift_code="REGULAR",
+            calendar_status="persisted_tenant_institution_and_time_slot_rows",
+            teaching_slots=[
+                {"id": slot, "day": "MON", "period": 1, "slot_name": "P1", "start_time": "08:00", "end_time": "09:00", "duration_minutes": 60, "coordinate_span": 1, "is_blocked": False},
+                {"id": slot2, "day": "MON", "period": 2, "slot_name": "P2", "start_time": "09:00", "end_time": "10:00", "duration_minutes": 60, "coordinate_span": 1, "is_blocked": False},
+            ],
+            blocked_intervals=[],
+        )
         version = (await conn.execute(text("""INSERT INTO timetable_versions
-            (institution_id,academic_year_id,version_label,is_current,source,notes,created_at,updated_at)
-            VALUES (:tenant,:year,:label,true,'MANUAL','P15 synthetic source',now(),now()) RETURNING id"""),
-            {"tenant": tenant, "year": year, "label": f"P15-{tenant_idx}"})).scalar_one()
+            (institution_id,academic_year_id,version_label,is_current,source,notes,period_config_snapshot,created_at,updated_at)
+            VALUES (:tenant,:year,:label,false,'MANUAL','P15 synthetic source',CAST(:period_snapshot AS jsonb),now(),now()) RETURNING id"""),
+            {"tenant": tenant, "year": year, "label": f"P15-{tenant_idx}", "period_snapshot": json.dumps(period_snapshot)})).scalar_one()
         section_name = f"II {prefix}{tenant_idx}-A"
         section = (await conn.execute(text("""INSERT INTO sections
             (institution_id,branch_id,year_level,label,name,strength,academic_year_id,is_active,created_at,updated_at)
             VALUES (:tenant,:branch,2,'A',:name,20,:year,true,now(),now()) RETURNING id"""),
             {"tenant": tenant, "branch": branch, "name": section_name, "year": year})).scalar_one()
-        slot = (await conn.execute(text("""INSERT INTO time_slots
-            (institution_id,day,period,slot_label,start_time,end_time,is_blocked,created_at,updated_at)
-            VALUES (:tenant,'MON',1,'P1','08:00','09:00',false,now(),now()) RETURNING id"""),
-            {"tenant": tenant})).scalar_one()
-        await conn.execute(text("""INSERT INTO time_slots
-            (institution_id,day,period,slot_label,start_time,end_time,is_blocked,created_at,updated_at)
-            VALUES (:tenant,'MON',2,'P2','09:00','10:00',false,now(),now())"""), {"tenant": tenant})
+        await conn.execute(text("""INSERT INTO section_profiles
+            (institution_id,section_id,shift_code,shift_profile_id)
+            VALUES (:tenant,:section,'REGULAR',:shift_id)"""),
+            {"tenant": tenant, "section": section, "shift_id": shift_id})
+        subject_code = f"SYNTH-{tenant_idx}"
+        subject = (await conn.execute(text("""INSERT INTO subjects
+            (institution_id,dept_id,code,full_name,lecture_hours,tutorial_hours,lab_hours,is_lab,gpu_required,slot_type,created_at,updated_at)
+            VALUES (:tenant,:dept,:code,'Synthetic Subject',1,0,0,false,false,'L',now(),now()) RETURNING id"""),
+            {"tenant": tenant, "dept": department, "code": subject_code})).scalar_one()
+        faculty_name = f"P15 Faculty {tenant_idx}"
+        faculty = (await conn.execute(text("""INSERT INTO faculty
+            (institution_id,dept_id,employee_id,name,cadre,designation,relief_hours,max_hours_per_week,max_daily_classes,is_external,created_at,updated_at)
+            VALUES (:tenant,:dept,:employee,:name,'Assistant Professor','Assistant Professor',0,16,5,false,now(),now()) RETURNING id"""),
+            {"tenant": tenant, "dept": department, "employee": f"{prefix}F{tenant_idx}", "name": faculty_name})).scalar_one()
+        room_code = f"{prefix}R{tenant_idx}"
+        room = (await conn.execute(text("""INSERT INTO rooms
+            (institution_id,dept_id,code,room_type,capacity,floor,block,gpu_capable,is_available,created_at,updated_at)
+            VALUES (:tenant,:dept,:code,'classroom',40,'1','P15',false,true,now(),now()) RETURNING id"""),
+            {"tenant": tenant, "dept": department, "code": room_code})).scalar_one()
+        await conn.execute(text("""INSERT INTO section_subjects
+            (institution_id,section_id,subject_id,lecture_slots_needed,tutorial_slots_needed,lab_slots_needed,
+             lecture_faculty_id,lab_co_faculty_ids,created_at,updated_at)
+            VALUES (:tenant,:section,:subject,1,0,0,:faculty,'[]'::json,now(),now())"""),
+            {"tenant": tenant, "section": section, "subject": subject, "faculty": faculty})
         entry = (await conn.execute(text("""INSERT INTO timetable_entries
-            (institution_id,timetable_version_id,section_id,subject_id,room_id,time_slot_id,faculty_ids,
+            (institution_id,timetable_version_id,section_id,subject_id,raw_subject_text,room_id,raw_room_text,time_slot_id,faculty_ids,
              entry_type,is_global_sync,span_periods,version_token,created_at,updated_at)
-            VALUES (:tenant,:version,:section,NULL,NULL,:slot,'[]'::jsonb,'L',false,1,1,now(),now()) RETURNING id"""),
-            {"tenant": tenant, "version": version, "section": section, "slot": slot})).scalar_one()
+            VALUES (:tenant,:version,:section,:subject,:subject_code,:room,:room_code,:slot,CAST(:faculties AS jsonb),
+             'L',false,1,1,now(),now()) RETURNING id"""),
+            {"tenant": tenant, "version": version, "section": section, "subject": subject,
+             "subject_code": subject_code, "room": room, "room_code": room_code,
+             "slot": slot, "faculties": json.dumps([faculty])})).scalar_one()
+        await conn.execute(text("""INSERT INTO timetable_entry_faculty
+            (institution_id,timetable_entry_id,faculty_id,role_type,created_at,updated_at)
+            VALUES (:tenant,:entry,:faculty,'LEAD',now(),now())"""),
+            {"tenant": tenant, "entry": entry, "faculty": faculty})
         workflow_candidate = [{
-            "id": entry, "day": "MON", "period": 2,
-            "section": section_name, "entry_type": "L", "version_token": 1,
+            "id": entry, "institution_id": tenant, "day": "MON", "period": 2,
+            "section_id": section, "section": section_name,
+            "subject_id": subject, "subject": subject_code,
+            "room_id": room, "room": room_code,
+            "faculty_ids": [faculty], "faculty": [faculty_name],
+            "entry_type": "L", "span_periods": 1, "shift_id": "REGULAR",
+            "version_token": 1,
         }]
         session_context = {"version_id": version, "candidate_entries": workflow_candidate,
                            "active_disruption": {"version_id": version}}
@@ -121,7 +175,8 @@ async def _seed_base(conn, prefix):
             VALUES (:tenant,'P15 synthetic repair','active','approve','[]'::json,'synthetic',CAST(:context AS jsonb),
                     1,1,true,'pending_approval','[]'::json,'[]'::json,now(),now()) RETURNING id"""),
             {"tenant": tenant, "context": json.dumps(session_context)})).scalar_one()
-        data.append({"tenant": tenant, "users": users, "version": version, "entry": entry,
+        data.append({"tenant": tenant, "year": year, "section": section, "subject": subject,
+                     "subject_code": subject_code, "users": users, "version": version, "entry": entry,
                      "session": session, "candidate": workflow_candidate})
     return data
 
@@ -152,15 +207,16 @@ async def test_p15_durable_checkpoint_approval_resume_and_tenant_fencing(monkeyp
         return {"hard_violations": 0, "demand": {"synthetic": True}, "matrix": {"is_valid": True}}
 
     monkeypatch.setattr(agent_api, "_validate_builder_candidate_coverage", synthetic_coverage_gate)
-    monkeypatch.setattr(agent_api, "_evaluate_multi_agent_entries", lambda _candidate: {"unanimous": True})
+    monkeypatch.setattr(agent_api, "_evaluate_multi_agent_entries", lambda _candidate, **_kwargs: {"unanimous": True})
     import app.services.write_tools as write_tools
     monkeypatch.setattr(write_tools, "_validate_repair_acceptance", synthetic_repair_acceptance)
     from app.services.laya_service import laya_engine
     monkeypatch.setattr(laya_engine, "evaluate_repair_risk", lambda **_kwargs: {"requires_human": False})
 
     async with admin.begin() as conn:
-        for table in ("institutions", "users", "departments", "branches", "academic_years", "timetable_versions",
-                      "sections", "time_slots", "timetable_entries", "agent_sessions"):
+        for table in ("institutions", "users", "departments", "branches", "academic_years", "calendar_shifts",
+                      "subjects", "faculty", "rooms", "section_subjects", "timetable_versions",
+                      "sections", "time_slots", "timetable_entries", "timetable_entry_faculty", "agent_sessions"):
             await conn.execute(text(f"LOCK TABLE {table} IN SHARE ROW EXCLUSIVE MODE"))
             await conn.execute(text(f"SELECT setval(pg_get_serial_sequence('{table}','id'), GREATEST(COALESCE((SELECT max(id) FROM {table}),0),1),true)"))
         tenant_data = await _seed_base(conn, prefix)
@@ -180,6 +236,55 @@ async def test_p15_durable_checkpoint_approval_resume_and_tenant_fencing(monkeyp
     super_admin_a = a["users"][3]
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://p15-workflow.test") as client:
         proposer_headers = {"Authorization": f"Bearer {token(proposer)}"}
+        reviewer_headers = {"Authorization": f"Bearer {token(approver)}"}
+        approver2_headers = {"Authorization": f"Bearer {token(approver2)}"}
+        from datetime import date, timedelta
+        from app.services.academic_policy_solver_bridge import build_credits_component_manifest, credits_manifest_sha256
+        manifest = build_credits_component_manifest(
+            [{"section_id": a["section"], "subject_code": a["subject_code"], "subject_type": "L",
+              "activity_type": "L", "total_slots_needed": 1}],
+            section_ids={a["section"]},
+        )
+        policy_topics = {
+            "COUNSELLING": {"applicable": False, "not_applicable_reason": "P15 synthetic fixture has no counselling."},
+            "YEAR3_SL": {"applicable": False, "not_applicable_reason": "P15 synthetic fixture has no year 3 SL/EL."},
+            "YEAR4_SL": {"applicable": False, "not_applicable_reason": "P15 synthetic fixture has no year 4 SL/EL."},
+            "CREDITS": {
+                "unit": "weekly_periods", "coverage_scope": "all_selected_components",
+                "component_count": len(manifest), "component_manifest_sha256": credits_manifest_sha256(manifest),
+                "source_ref": f"synthetic://p15/{prefix}/credits",
+            },
+            "LIBRARY": {"required_periods_by_section": {str(a["section"]): 0}, "allowed_days": ["MON"], "allowed_periods": [1, 2]},
+            "SAT_P8": {"applicable": False, "not_applicable_reason": "P15 synthetic calendar has no SAT P8."},
+            "LAB_SPAN": {"max_continuous_periods": 2},
+            "WEEKLY_QUOTAS": {"periods_by_section": {str(a["section"]): 1}},
+            "MINORS": {"applicable": False, "not_applicable_reason": "P15 synthetic fixture has no minors/honors."},
+            "GPU_ROOMS": {"applicable": False, "not_applicable_reason": "P15 synthetic fixture has no GPU subjects."},
+            "TAS": {"required_joint_sessions": [], "not_applicable_reason": "P15 synthetic fixture has one section."},
+            "RELIEF": {"applicable": False, "not_applicable_reason": "P15 synthetic fixture has no relief policy."},
+            "BELL_TIMES": {"working_days": ["MON"], "daily_periods": 2, "periods": [{"day": "MON", "period": 1}, {"day": "MON", "period": 2}]},
+        }
+        today = date.today()
+        for topic, params in policy_topics.items():
+            prop = await client.post("/api/v1/academic-policies", headers=proposer_headers, json={
+                "academic_year_id": a["year"], "topic": topic,
+                "scope": {"cohort_years": [2], "section_ids": [a["section"]]},
+                "rule_version": "p15-synthetic-v1",
+                "effective_from": today.isoformat(),
+                "effective_to": (today + timedelta(days=365)).isoformat(),
+                "parameters": params,
+                "source_authority": "Isolated P15 synthetic approval record",
+                "reason": "Supply approved repair context for P15 checkpoint workflow test",
+            })
+            assert prop.status_code == 201, prop.text
+            pid = prop.json()["id"]
+            for action, seq, hdrs in (("REVIEWED", 1, reviewer_headers), ("APPROVED", 2, approver2_headers)):
+                dec = await client.post(f"/api/v1/academic-policies/{pid}/decisions", headers=hdrs, json={
+                    "action": action, "expected_sequence": seq,
+                    "reason": f"Isolated P15 synthetic {action.lower()}",
+                    "source_evidence": "Disposable P15 PostgreSQL workflow fixture",
+                })
+                assert dec.status_code == 200, dec.text
         create_response = await client.post(
             f"/api/v1/agent/sessions/{a['session']}/workflow-checkpoints",
             headers={**proposer_headers, "Idempotency-Key": f"{prefix}-create"},

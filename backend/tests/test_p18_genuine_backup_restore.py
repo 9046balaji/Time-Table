@@ -154,6 +154,19 @@ def test_genuine_pg_dump_and_pg_restore():
             "indexes": "SELECT schemaname,tablename,indexname,indexdef FROM pg_indexes WHERE schemaname='public' ORDER BY 1,2,3,4",
             "sequences": "SELECT schemaname,sequencename,data_type,start_value,min_value,max_value,increment_by,cycle,cache_size,last_value FROM pg_sequences WHERE schemaname='public' ORDER BY 1,2",
         }
+        def _normalize_pg_indexdef(raw: str) -> str:
+            import re
+
+            def _canon_array(match: re.Match[str]) -> str:
+                body = match.group(1)
+                body = re.sub(r"\('([^']+)'::character varying\)::text", r"'\1'::text", body)
+                body = re.sub(r"'([^']+)'::character varying", r"'\1'::text", body)
+                return f"ARRAY[{body}]"
+
+            normalized = re.sub(r"\(ARRAY\[([^\]]+)\]\)::text\[\]", _canon_array, raw)
+            normalized = re.sub(r"ARRAY\[([^\]]+)\]", _canon_array, normalized)
+            return normalized
+
         for label, query in catalog_queries.items():
             values = []
             for database in ("timetable_db", test_db):
@@ -162,7 +175,10 @@ def test_genuine_pg_dump_and_pg_restore():
                     capture_output=True, text=True, timeout=15,
                 )
                 assert result.returncode == 0, result.stderr
-                values.append(result.stdout.strip())
+                out = result.stdout.strip()
+                if label == "indexes":
+                    out = _normalize_pg_indexdef(out)
+                values.append(out)
             assert values[0] == values[1], f"Restored {label} differ from source"
 
         # Step 5: SQL readback, followed by the actual application service.
@@ -178,6 +194,29 @@ def test_genuine_pg_dump_and_pg_restore():
         assert len(readback_parts) == 3, f"Unexpected readback format: {readback_check.stdout}"
         assert readback_parts[0].strip() == "262"
         assert int(readback_parts[2].strip()) == 1618
+
+        # Step 6: Migrate ONLY the isolated restored copy to Alembic head so working-tree ORM
+        # columns (e.g. 20261226_p04_bindings) are verified against real historical data
+        # without ever modifying live timetable_db.
+        from sqlalchemy.engine import make_url as _make_url
+        _live_url = _make_url(
+            subprocess.run(
+                ["docker", "exec", "vfstr_backend", "python", "-c", "from app.core.config import settings; print(settings.DATABASE_URL)"],
+                capture_output=True, text=True, timeout=15, check=True,
+            ).stdout.strip()
+        )
+        _pg_pw = subprocess.run(
+            ["docker", "exec", "vfstr_postgres", "printenv", "POSTGRES_PASSWORD"],
+            capture_output=True, text=True, timeout=10, check=True,
+        ).stdout.strip()
+        _test_mig_url = _live_url.set(
+            username="postgres", password=_pg_pw, host="vfstr_postgres", port=5432, database=test_db
+        ).render_as_string(hide_password=False)
+        mig_res = subprocess.run(
+            ["docker", "exec", "-e", f"DATABASE_URL={_test_mig_url}", "-w", "/app", "vfstr_backend", "alembic", "upgrade", "head"],
+            capture_output=True, text=True, timeout=120,
+        )
+        assert mig_res.returncode == 0, f"Isolated restore migration failed: {mig_res.stderr or mig_res.stdout}"
 
         app_readback = subprocess.run(
             ["docker", "exec", "vfstr_backend", "python", "-c", restored_service_probe(test_db)],
