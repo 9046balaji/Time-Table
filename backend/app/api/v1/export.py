@@ -1,6 +1,6 @@
 import io
 from typing import Optional, Dict, Any
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -9,8 +9,6 @@ from app.core.database import get_db
 from app.services.export_service import ExportService
 from app.core.auth import get_current_user, require_roles
 from app.api.route_utils import api_route_by_method
-
-from fastapi import APIRouter, Depends, Query
 
 router = APIRouter()
 
@@ -80,12 +78,12 @@ async def resolve_export_version_id(
 
 
 @router.get("/excel/cohorts")
-async def list_cohort_groups():
-    from parser.excel_exporter import COHORT_GROUPS
-    return [
-        {"key": k, "label": v["label"], "sections_count": len(v["sections"]), "sections": v["sections"]}
-        for k, v in COHORT_GROUPS.items()
-    ]
+async def list_cohort_groups(
+    version_id: int = Depends(resolve_export_version_id),
+    db: AsyncSession = Depends(get_db),
+):
+    """List tenant-owned cohorts for the selected timetable version's academic period."""
+    return await ExportService.list_cohort_groups(db, version_id=version_id)
 
 
 def _safe_filename_part(val: Any) -> str:
@@ -94,14 +92,41 @@ def _safe_filename_part(val: Any) -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "_", str(val or ""))
 
 
+async def _resolve_export_brand_prefix(db: AsyncSession, version_id: int) -> str:
+    """Resolve a safe institution prefix from the selected version's tenant record."""
+    try:
+        from app.core.tenant_context import current_institution_id
+        from app.models.institution import Institution
+        from app.models.timetable import TimetableVersion
+
+        tenant_id = (getattr(db, "info", None) or {}).get("institution_id") or current_institution_id()
+        stmt = (
+            select(Institution.short_name, Institution.name)
+            .join(TimetableVersion, TimetableVersion.institution_id == Institution.id)
+            .where(TimetableVersion.id == version_id)
+        )
+        if tenant_id is not None:
+            stmt = stmt.where(TimetableVersion.institution_id == tenant_id)
+        row = (await db.execute(stmt.limit(1))).first()
+        if row:
+            raw = (row[0] or row[1] or "").strip()
+            sanitized = _safe_filename_part(raw.replace(" ", "_")).strip("_")
+            if sanitized:
+                return sanitized[:32]
+    except Exception:
+        pass
+    return "Timetable"
+
+
 @api_route_by_method(router, "/excel/cohort/{cohort_key}", methods=("GET", "POST", "HEAD"))
 async def export_cohort_excel_timetable(cohort_key: str, version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_cohort_excel_export(db, cohort_key=cohort_key, version_id=version_id)
     safe_cohort = _safe_filename_part(cohort_key)
+    prefix = await _resolve_export_brand_prefix(db, version_id)
     return StreamingResponse(
         io.BytesIO(content),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Cohort_{safe_cohort}_Timetable.xlsx"}
+        headers={"Content-Disposition": f"attachment; filename={prefix}_V{version_id}_Cohort_{safe_cohort}_Timetable.xlsx"}
     )
 
 
@@ -109,10 +134,11 @@ async def export_cohort_excel_timetable(cohort_key: str, version_id: int = Depen
 async def export_cohort_pdf_timetable(cohort_key: str, version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_cohort_pdf(db, cohort_key=cohort_key, version_id=version_id)
     safe_cohort = _safe_filename_part(cohort_key)
+    prefix = await _resolve_export_brand_prefix(db, version_id)
     return StreamingResponse(
         io.BytesIO(content),
         media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Cohort_{safe_cohort}_Timetables.pdf"}
+        headers={"Content-Disposition": f"attachment; filename={prefix}_V{version_id}_Cohort_{safe_cohort}_Timetables.pdf"}
     )
 
 
@@ -120,10 +146,11 @@ async def export_cohort_pdf_timetable(cohort_key: str, version_id: int = Depends
 async def export_year_excel_timetable(year_level: str, version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_year_excel(db, year_level=year_level, version_id=version_id)
     safe_year = _safe_filename_part(year_level)
+    prefix = await _resolve_export_brand_prefix(db, version_id)
     return StreamingResponse(
         io.BytesIO(content),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Year_{safe_year}_Timetable.xlsx"}
+        headers={"Content-Disposition": f"attachment; filename={prefix}_V{version_id}_Year_{safe_year}_Timetable.xlsx"}
     )
 
 
@@ -131,10 +158,11 @@ async def export_year_excel_timetable(year_level: str, version_id: int = Depends
 async def export_year_pdf_timetable(year_level: str, version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_year_pdf(db, year_level=year_level, version_id=version_id)
     safe_year = _safe_filename_part(year_level)
+    prefix = await _resolve_export_brand_prefix(db, version_id)
     return StreamingResponse(
         io.BytesIO(content),
         media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Year_{safe_year}_Timetables.pdf"}
+        headers={"Content-Disposition": f"attachment; filename={prefix}_V{version_id}_Year_{safe_year}_Timetables.pdf"}
     )
 
 
@@ -146,40 +174,44 @@ async def export_single_section_excel(
 ):
     content = await ExportService.generate_single_section_excel(db, section_id=section_identifier, version_id=version_id)
     safe_sec = _safe_filename_part(section_identifier)
+    prefix = await _resolve_export_brand_prefix(db, version_id)
     return StreamingResponse(
         io.BytesIO(content),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Section_{safe_sec}_Timetable.xlsx"}
+        headers={"Content-Disposition": f"attachment; filename={prefix}_V{version_id}_Section_{safe_sec}_Timetable.xlsx"}
     )
 
 
 @api_route_by_method(router, "/excel/faculty", methods=("GET", "POST", "HEAD"))
 async def export_all_faculty_excel(version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_all_faculty_excel(db, version_id=version_id)
+    prefix = await _resolve_export_brand_prefix(db, version_id)
     return StreamingResponse(
         io.BytesIO(content),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_All_Faculty_Schedules.xlsx"}
+        headers={"Content-Disposition": f"attachment; filename={prefix}_V{version_id}_All_Faculty_Schedules.xlsx"}
     )
 
 
 @api_route_by_method(router, "/excel/faculty/{faculty_id}", methods=("GET", "POST", "HEAD"))
 async def export_single_faculty_excel(faculty_id: int, version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_single_faculty_excel(db, faculty_id=faculty_id, version_id=version_id)
+    prefix = await _resolve_export_brand_prefix(db, version_id)
     return StreamingResponse(
         io.BytesIO(content),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Faculty_{faculty_id}_Schedule.xlsx"}
+        headers={"Content-Disposition": f"attachment; filename={prefix}_V{version_id}_Faculty_{faculty_id}_Schedule.xlsx"}
     )
 
 
 @api_route_by_method(router, "/pdf/rooms", methods=("GET", "POST", "HEAD"))
 async def export_all_rooms_pdf(version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_all_rooms_pdf(db, version_id=version_id)
+    prefix = await _resolve_export_brand_prefix(db, version_id)
     return StreamingResponse(
         io.BytesIO(content),
         media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_All_Rooms_Schedules.pdf"}
+        headers={"Content-Disposition": f"attachment; filename={prefix}_V{version_id}_All_Rooms_Schedules.pdf"}
     )
 
 
@@ -187,20 +219,22 @@ async def export_all_rooms_pdf(version_id: int = Depends(resolve_export_version_
 async def export_single_room_pdf(room_code: str, version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_single_room_pdf(db, room_code=room_code, version_id=version_id)
     safe_room = _safe_filename_part(room_code)
+    prefix = await _resolve_export_brand_prefix(db, version_id)
     return StreamingResponse(
         io.BytesIO(content),
         media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Room_{safe_room}_Schedule.pdf"}
+        headers={"Content-Disposition": f"attachment; filename={prefix}_V{version_id}_Room_{safe_room}_Schedule.pdf"}
     )
 
 
 @api_route_by_method(router, "/excel/rooms", methods=("GET", "POST", "HEAD"))
 async def export_all_rooms_excel(version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_all_rooms_excel(db, version_id=version_id)
+    prefix = await _resolve_export_brand_prefix(db, version_id)
     return StreamingResponse(
         io.BytesIO(content),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_All_Rooms_Occupancy.xlsx"}
+        headers={"Content-Disposition": f"attachment; filename={prefix}_V{version_id}_All_Rooms_Occupancy.xlsx"}
     )
 
 
@@ -208,30 +242,33 @@ async def export_all_rooms_excel(version_id: int = Depends(resolve_export_versio
 async def export_single_room_excel(room_code: str, version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_single_room_excel(db, room_code=room_code, version_id=version_id)
     safe_room = _safe_filename_part(room_code)
+    prefix = await _resolve_export_brand_prefix(db, version_id)
     return StreamingResponse(
         io.BytesIO(content),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Room_{safe_room}_Schedule.xlsx"}
+        headers={"Content-Disposition": f"attachment; filename={prefix}_V{version_id}_Room_{safe_room}_Schedule.xlsx"}
     )
 
 
 @api_route_by_method(router, "/excel/minors-honors", methods=("GET", "POST", "HEAD"))
 async def export_minors_honors_excel(version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_minors_honors_excel_export(db, version_id=version_id)
+    prefix = await _resolve_export_brand_prefix(db, version_id)
     return StreamingResponse(
         io.BytesIO(content),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Minors_Honors_Master.xlsx"}
+        headers={"Content-Disposition": f"attachment; filename={prefix}_V{version_id}_Minors_Honors_Master.xlsx"}
     )
 
 
 @api_route_by_method(router, "/excel", methods=("GET", "POST", "HEAD"))
 async def export_excel_timetable(version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     content = await ExportService.generate_excel_export(db, version_id=version_id)
+    prefix = await _resolve_export_brand_prefix(db, version_id)
     return StreamingResponse(
         io.BytesIO(content),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename=ACSE_V{version_id}_Timetable.xlsx"}
+        headers={"Content-Disposition": f"attachment; filename={prefix}_V{version_id}_Timetable.xlsx"}
     )
 
 
@@ -245,10 +282,11 @@ async def export_excel_timetable_version(version_id: int, db: AsyncSession = Dep
 @api_route_by_method(router, "/pdf/department", methods=("GET", "POST", "HEAD"))
 async def export_sections_pdf(version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     pdf_bytes = await ExportService.generate_section_pdfs(db, version_id=version_id)
+    prefix = await _resolve_export_brand_prefix(db, version_id)
     return StreamingResponse(
         io.BytesIO(pdf_bytes),
         media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Section_Timetables.pdf"}
+        headers={"Content-Disposition": f"attachment; filename={prefix}_V{version_id}_Section_Timetables.pdf"}
     )
 
 
@@ -260,10 +298,11 @@ async def export_single_section_pdf(
 ):
     pdf_bytes = await ExportService.generate_single_section_pdf(db, section_id=section_identifier, version_id=version_id)
     safe_sec = _safe_filename_part(section_identifier)
+    prefix = await _resolve_export_brand_prefix(db, version_id)
     return StreamingResponse(
         io.BytesIO(pdf_bytes),
         media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Section_{safe_sec}_Timetable.pdf"}
+        headers={"Content-Disposition": f"attachment; filename={prefix}_V{version_id}_Section_{safe_sec}_Timetable.pdf"}
     )
 
 
@@ -271,34 +310,39 @@ async def export_single_section_pdf(
 async def export_sections_zip(version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     import zipfile
     pdf_bytes = await ExportService.generate_section_pdfs(db, version_id=version_id)
+    prefix = await _resolve_export_brand_prefix(db, version_id)
     zip_buffer = io.BytesIO()
     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr(f"VFSTR_V{version_id}_All_Sections_Timetable.pdf", pdf_bytes)
+        zf.writestr(f"{prefix}_V{version_id}_All_Sections_Timetable.pdf", pdf_bytes)
     zip_buffer.seek(0)
     return StreamingResponse(
         zip_buffer,
         media_type="application/zip",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Sections_Bundle.zip"}
+        headers={"Content-Disposition": f"attachment; filename={prefix}_V{version_id}_Sections_Bundle.zip"}
     )
 
 
 @api_route_by_method(router, "/pdf/faculty", methods=("GET", "POST", "HEAD"))
 async def export_faculty_pdf(version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
     pdf_bytes = await ExportService.generate_faculty_pdfs(db, version_id=version_id)
+    prefix = await _resolve_export_brand_prefix(db, version_id)
     return StreamingResponse(
         io.BytesIO(pdf_bytes),
         media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Faculty_Weekly_Schedules.pdf"}
+        headers={"Content-Disposition": f"attachment; filename={prefix}_V{version_id}_Faculty_Weekly_Schedules.pdf"}
     )
 
 
 @api_route_by_method(router, "/pdf/faculty/{faculty_id}", methods=("GET", "POST", "HEAD"))
 async def export_single_faculty_pdf(faculty_id: int, version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
+    if faculty_id < 1:
+        raise HTTPException(status_code=422, detail="faculty_id must be a positive integer.")
     pdf_bytes = await ExportService.generate_single_faculty_pdf(db, faculty_id=faculty_id, version_id=version_id)
+    prefix = await _resolve_export_brand_prefix(db, version_id)
     return StreamingResponse(
         io.BytesIO(pdf_bytes),
         media_type="application/pdf",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Faculty_{faculty_id}_Schedule.pdf"}
+        headers={"Content-Disposition": f"attachment; filename={prefix}_V{version_id}_Faculty_{faculty_id}_Schedule.pdf"}
     )
 
 
@@ -316,7 +360,12 @@ async def export_csv_timetable(version_id: int = Depends(resolve_export_version_
     import csv
     from app.services.timetable_service import TimetableService
     data = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
-    entries = data.get("entries", []) if isinstance(data, dict) else []
+    if not isinstance(data, dict) or data.get("version_id") is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Timetable version {version_id} not found for this institution.",
+        )
+    entries = data.get("entries", [])
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(["Day", "Period", "Section", "Subject Code", "Subject Name", "Type", "Room", "Faculty", "Session ID"])
@@ -335,21 +384,27 @@ async def export_csv_timetable(version_id: int = Depends(resolve_export_version_
             fac_val,
             e.get("session_id") or e.get("id") or "",
         ])
+    prefix = (
+        await _resolve_export_brand_prefix(db, version_id)
+        if isinstance(data, dict) and data.get("version_id") is not None
+        else "Timetable"
+    )
     return StreamingResponse(
         io.BytesIO(buf.getvalue().encode("utf-8")),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Master_Timetable.csv"},
+        headers={"Content-Disposition": f"attachment; filename={prefix}_V{version_id}_Master_Timetable.csv"},
     )
 
 
 @router.get("/room-utilization")
 async def export_room_utilization_report(version_id: int = Depends(resolve_export_version_id), db: AsyncSession = Depends(get_db)):
-    """Generate room utilization matrix across all 35 rooms and 48 slots/week."""
+    """Generate room utilization matrix across configured rooms and calendar slots."""
     content = await ExportService.generate_room_utilization_excel(db, version_id=version_id)
+    prefix = await _resolve_export_brand_prefix(db, version_id)
     return StreamingResponse(
         io.BytesIO(content),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_V{version_id}_Room_Utilization_Report.xlsx"}
+        headers={"Content-Disposition": f"attachment; filename={prefix}_V{version_id}_Room_Utilization_Report.xlsx"}
     )
 
 
@@ -416,10 +471,11 @@ async def export_master_ical(
         ics_text = await CalendarSyncService.generate_master_ical(db, version_id=version_id)
     except ValueError as exc:
         raise _canonical_calendar_http_error(exc) from exc
+    prefix = await _resolve_export_brand_prefix(db, version_id)
     return StreamingResponse(
         io.BytesIO(ics_text.encode("utf-8")),
         media_type="text/calendar",
-        headers={"Content-Disposition": f"attachment; filename=VFSTR_ACSE_Master_V{version_id}.ics"}
+        headers={"Content-Disposition": f"attachment; filename={prefix}_Master_V{version_id}.ics"}
     )
 
 
@@ -557,4 +613,247 @@ async def export_custom_exception_ical(
             "Legacy GET /api/v1/export/ical/entry/{entry_id}/exception remains disabled."
         ),
     )
+
+
+class ExportProfilePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    code: str = Field(..., min_length=1, max_length=40)
+    name: str = Field(..., min_length=1, max_length=120)
+    description: Optional[str] = Field(default=None, max_length=255)
+    section_ids: list[int] = Field(..., min_length=1)
+    is_active: bool = True
+
+
+def _serialize_export_profile(row: Any, authoritative_section_ids: Optional[list[int]] = None) -> Dict[str, Any]:
+    sids = authoritative_section_ids if authoritative_section_ids is not None else [int(sid) for sid in (row.section_ids or [])]
+    return {
+        "id": int(row.id),
+        "institution_id": int(row.institution_id),
+        "code": row.code,
+        "name": row.name,
+        "description": row.description,
+        "section_ids": [int(sid) for sid in sids],
+        "membership_source": "export_profile_sections" if authoritative_section_ids is not None else "legacy_json_mirror",
+        "is_active": bool(row.is_active),
+    }
+
+
+async def _load_authoritative_section_ids_map(db: AsyncSession, inst_id: int, profile_ids: list[int]) -> Dict[int, list[int]]:
+    """Read authoritative membership from normalized export_profile_sections (NEW-54)."""
+    from app.models.export_profile import ExportProfileSection
+
+    if not profile_ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(ExportProfileSection.export_profile_id, ExportProfileSection.section_id)
+            .where(
+                ExportProfileSection.institution_id == inst_id,
+                ExportProfileSection.export_profile_id.in_(profile_ids),
+            )
+            .order_by(ExportProfileSection.export_profile_id.asc(), ExportProfileSection.id.asc())
+        )
+    ).all()
+    mapping: Dict[int, list[int]] = {}
+    for pid, sid in rows:
+        mapping.setdefault(int(pid), []).append(int(sid))
+    return mapping
+
+
+async def _resolve_profile_inst_id(db: AsyncSession) -> int:
+    from app.core.tenant_context import current_institution_id
+
+    inst_id = current_institution_id() or getattr(db, "info", {}).get("institution_id")
+    if type(inst_id) is not int or inst_id < 1:
+        raise HTTPException(status_code=401, detail="Authenticated institution scope is required.")
+    return inst_id
+
+
+async def _validate_profile_sections(db: AsyncSession, inst_id: int, section_ids: list[int]) -> list[int]:
+    from app.models.section import Section
+
+    invalid_ids = [sid for sid in section_ids if isinstance(sid, bool) or not isinstance(sid, int) or sid <= 0]
+    if invalid_ids:
+        raise HTTPException(
+            status_code=422,
+            detail=f"section_ids must contain strictly positive integers; got invalid entries: {invalid_ids}",
+        )
+    cleaned = list(dict.fromkeys(int(sid) for sid in section_ids))
+    if not cleaned:
+        raise HTTPException(status_code=422, detail="At least one valid section_id is required.")
+    rows = (
+        await db.execute(
+            select(Section.id).where(
+                Section.institution_id == inst_id,
+                Section.id.in_(cleaned),
+            )
+        )
+    ).scalars().all()
+    found = {int(r) for r in rows}
+    missing = [sid for sid in cleaned if sid not in found]
+    if missing:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Sections not found in this institution: {missing}",
+        )
+    return cleaned
+
+
+async def _sync_export_profile_sections(
+    db: AsyncSession,
+    *,
+    inst_id: int,
+    profile_id: int,
+    section_ids: list[int],
+) -> None:
+    """Keep normalized export_profile_sections rows in parity with section_ids."""
+    from sqlalchemy import delete
+    from app.models.export_profile import ExportProfileSection
+
+    await db.execute(
+        delete(ExportProfileSection).where(
+            ExportProfileSection.institution_id == inst_id,
+            ExportProfileSection.export_profile_id == profile_id,
+        )
+    )
+    for sid in section_ids:
+        db.add(
+            ExportProfileSection(
+                institution_id=inst_id,
+                export_profile_id=profile_id,
+                section_id=sid,
+            )
+        )
+
+
+@router.get("/profiles")
+async def list_export_profiles(
+    db: AsyncSession = Depends(get_db),
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    from app.models.export_profile import ExportProfile
+
+    inst_id = await _resolve_profile_inst_id(db)
+    rows = (
+        await db.execute(
+            select(ExportProfile)
+            .where(ExportProfile.institution_id == inst_id)
+            .order_by(ExportProfile.code.asc())
+        )
+    ).scalars().all()
+    auth_map = await _load_authoritative_section_ids_map(db, inst_id, [int(r.id) for r in rows])
+    return [_serialize_export_profile(r, auth_map.get(int(r.id))) for r in rows]
+
+
+@router.post("/profiles", status_code=201)
+async def create_export_profile(
+    payload: ExportProfilePayload,
+    db: AsyncSession = Depends(get_db),
+    current_user: Dict[str, Any] = Depends(
+        require_roles(["SUPER_ADMIN", "ADMIN", "INSTITUTION_ADMIN", "DEPT_COORDINATOR", "HOD"])
+    ),
+):
+    from app.models.export_profile import ExportProfile
+
+    inst_id = await _resolve_profile_inst_id(db)
+    code_norm = payload.code.upper()
+    dup = (
+        await db.execute(
+            select(ExportProfile.id).where(
+                ExportProfile.institution_id == inst_id,
+                ExportProfile.code == code_norm,
+            )
+        )
+    ).scalar_one_or_none()
+    if dup is not None:
+        raise HTTPException(status_code=409, detail=f"Export profile code '{code_norm}' already exists.")
+    sec_ids = await _validate_profile_sections(db, inst_id, payload.section_ids)
+    row = ExportProfile(
+        institution_id=inst_id,
+        code=code_norm,
+        name=payload.name,
+        description=payload.description,
+        section_ids=sec_ids,
+        is_active=payload.is_active,
+    )
+    db.add(row)
+    await db.flush()
+    await _sync_export_profile_sections(db, inst_id=inst_id, profile_id=int(row.id), section_ids=sec_ids)
+    await db.commit()
+    await db.refresh(row)
+    return _serialize_export_profile(row)
+
+
+@router.put("/profiles/{profile_id}")
+async def update_export_profile(
+    profile_id: int,
+    payload: ExportProfilePayload,
+    db: AsyncSession = Depends(get_db),
+    current_user: Dict[str, Any] = Depends(
+        require_roles(["SUPER_ADMIN", "ADMIN", "INSTITUTION_ADMIN", "DEPT_COORDINATOR", "HOD"])
+    ),
+):
+    from app.models.export_profile import ExportProfile
+
+    inst_id = await _resolve_profile_inst_id(db)
+    row = (
+        await db.execute(
+            select(ExportProfile).where(
+                ExportProfile.id == profile_id,
+                ExportProfile.institution_id == inst_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Export profile not found.")
+    code_norm = payload.code.upper()
+    if code_norm != row.code:
+        dup = (
+            await db.execute(
+                select(ExportProfile.id).where(
+                    ExportProfile.institution_id == inst_id,
+                    ExportProfile.code == code_norm,
+                    ExportProfile.id != profile_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if dup is not None:
+            raise HTTPException(status_code=409, detail=f"Export profile code '{code_norm}' already exists.")
+    row.code = code_norm
+    row.name = payload.name
+    row.description = payload.description
+    sec_ids = await _validate_profile_sections(db, inst_id, payload.section_ids)
+    row.section_ids = sec_ids
+    row.is_active = payload.is_active
+    await _sync_export_profile_sections(db, inst_id=inst_id, profile_id=int(row.id), section_ids=sec_ids)
+    await db.commit()
+    await db.refresh(row)
+    return _serialize_export_profile(row)
+
+
+@router.delete("/profiles/{profile_id}", status_code=204)
+async def delete_export_profile(
+    profile_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: Dict[str, Any] = Depends(
+        require_roles(["SUPER_ADMIN", "ADMIN", "INSTITUTION_ADMIN", "DEPT_COORDINATOR", "HOD"])
+    ),
+):
+    from app.models.export_profile import ExportProfile
+
+    inst_id = await _resolve_profile_inst_id(db)
+    row = (
+        await db.execute(
+            select(ExportProfile).where(
+                ExportProfile.id == profile_id,
+                ExportProfile.institution_id == inst_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Export profile not found.")
+    await db.delete(row)
+    await db.commit()
+
 

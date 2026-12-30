@@ -1,3 +1,4 @@
+import asyncio
 import os
 import logging
 from collections import Counter
@@ -167,7 +168,7 @@ _in_progress_simulations: set = set()
 
 @router.get("/health/data-integrity", response_model=Dict[str, Any])
 async def get_data_integrity_health(
-    version_id: Optional[int] = Query(None, description="Optional version ID to inspect"),
+    version_id: Optional[int] = Query(None, ge=1, le=2_147_483_647, description="Optional version ID to inspect"),
     db: AsyncSession = Depends(get_db)
 ):
     """Health check endpoint auditing raw text fields vs FK database relations."""
@@ -650,17 +651,24 @@ async def get_multi_agent_sections(
     db: AsyncSession = Depends(get_db)
 ):
     """Returns unique academic sections and branches for targeted agent scheduling."""
+    from sqlalchemy import distinct
+    from app.models.section import Section
+    from app.models.timetable import TimetableEntry
     from app.services.timetable_service import TimetableService
     vid = await TimetableService._resolve_version_id(db, version_id)
-    tt = await TimetableService.get_version_timetable(db, version_id=vid, section_name="ALL") if vid is not None else {"entries": []}
-    slots = tt.get("entries", [])
-    sections_set = set()
-    for s in slots:
-        sec = str(s.get("section") or s.get("sectionName") or "").strip()
-        if sec:
-            sections_set.add(sec)
-
-    sorted_secs = sorted(list(sections_set))
+    sorted_secs: List[str] = []
+    if vid is not None:
+        from app.core.tenant_context import current_institution_id
+        tenant_id = db.info.get("institution_id") or current_institution_id()
+        stmt = (
+            select(distinct(Section.name))
+            .join(TimetableEntry, TimetableEntry.section_id == Section.id)
+            .where(TimetableEntry.timetable_version_id == vid)
+        )
+        if tenant_id is not None:
+            stmt = stmt.where(TimetableEntry.institution_id == tenant_id)
+        rows = (await db.execute(stmt.order_by(Section.name))).scalars().all()
+        sorted_secs = sorted({str(name).strip() for name in rows if name and str(name).strip()})
     y2 = [s for s in sorted_secs if "II " in s]
     y3 = [s for s in sorted_secs if "III " in s]
     y4 = [s for s in sorted_secs if "IV " in s]
@@ -679,7 +687,7 @@ async def get_multi_agent_sections(
     }
 
 
-def _evaluate_multi_agent_entries(slots: List[Dict[str, Any]]) -> Dict[str, Any]:
+def _evaluate_multi_agent_entries(slots: List[Dict[str, Any]], *, context=None) -> Dict[str, Any]:
     """Run the same seven-vote gate for source audits, draft audits, and publishing."""
     from app.services.multi_agent_scheduler import (
         SectionCurriculumAgent, FacultyWorkloadAgent, VenueBlockAgent, TemporalFlowAgent,
@@ -687,14 +695,28 @@ def _evaluate_multi_agent_entries(slots: List[Dict[str, Any]]) -> Dict[str, Any]
     )
     from backend.solver.conflict_checker import ConflictChecker
 
-    vote_c = SectionCurriculumAgent.cast_vote(slots)
-    vote_f = FacultyWorkloadAgent.cast_vote(slots)
+    ctx = context or {}
+    curriculum = {}
+    if context is not None:
+        policy = ctx["approved_policy_snapshot"]
+        participants = set(ctx["minors_honors_participating_sections"])
+        curriculum = dict(
+            year4_sl_parameters=policy.get("YEAR4_SL")["parameters"],
+            minors_honors_scope_mode=ctx["minors_honors_scope_mode"],
+            minors_honors_participating_sections=[
+                s["name"] for s in ctx["sections"] if str(s["id"]) in participants
+            ],
+            section_years_by_id=ctx["section_years_by_id"],
+        )
+    vote_c = SectionCurriculumAgent.cast_vote(slots, **curriculum)
+    vote_f = FacultyWorkloadAgent.cast_vote(slots, approved_hard_daily_caps=ctx.get("faculty_daily_caps"))
     vote_v = VenueBlockAgent.cast_vote(slots)
     vote_t = TemporalFlowAgent.cast_vote(slots)
     vote_w = StudentWelfareAgent.cast_vote(slots)
     vote_i = LabTechInfraAgent.cast_vote(slots)
 
-    report = ConflictChecker().detect(slots)
+    report = (ConflictChecker(time_slots=ctx["time_slots"], allow_dynamic_calendar=True).detect(
+        slots, context=ctx, check_extended_rules=True) if context is not None else ConflictChecker().detect(slots))
     validator_vote = {
         "agent": "ValidatorAgent",
         "vote": "APPROVE" if report.total_hard_violations == 0 else "REJECT",
@@ -783,7 +805,7 @@ async def run_multi_agent_audit(
     if not isinstance(slots, list) or not slots:
         raise HTTPException(status_code=400, detail="No timetable entries available to validate")
 
-    audit = _evaluate_multi_agent_entries(slots)
+    audit = await asyncio.to_thread(_evaluate_multi_agent_entries, slots)
     return {
         "version_id": vid,
         **audit,
@@ -793,7 +815,8 @@ async def run_multi_agent_audit(
 @router.post("/multi-agent/publish", response_model=Dict[str, Any])
 async def publish_multi_agent_timetable(
     payload: Dict[str, Any],
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    _publisher: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN", "TIMETABLE_COMMITTEE"])),
 ):
     """Commit approved multi-agent schedule as a new official TimetableVersion."""
     from app.services.write_tools import publish_schedule
@@ -977,7 +1000,7 @@ async def confirm_substitute_whatsapp(
 @router.get("/substitute/pending-requests", response_model=Dict[str, Any])
 async def get_pending_substitute_requests(
     db: AsyncSession = Depends(get_db),
-    actor: Dict[str, Any] = Depends(require_roles(["DEPT_COORDINATOR", "ADMIN"])),
+    actor: Dict[str, Any] = Depends(require_roles(["DEPT_COORDINATOR", "HOD", "ADMIN"])),
 ):
     """Returns durable, tenant-scoped offers without exposing callback secrets."""
     try:
@@ -1510,23 +1533,35 @@ async def generate_enhanced_proof_certificate(payload: Dict[str, Any]):
 
 
 @router.post("/enhanced/consensus-ballots", response_model=Dict[str, Any])
-async def evaluate_enhanced_consensus(payload: Dict[str, Any]):
+async def evaluate_enhanced_consensus(
+    payload: Dict[str, Any],
+    _actor: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])),
+):
     """Evaluates cryptographic stake-weighted ballots with HMAC-SHA256 verification and supermajority."""
     from app.services.enhanced_agent_blueprints import EnhancedMultiAgentConsensusEngine, CryptographicBallot
+    if "secret_key" in payload:
+        raise HTTPException(status_code=400, detail="Caller-supplied secret_key is forbidden; server signing key is mandatory.")
     raw_ballots = payload.get("ballots", [])
-    ballots = [
-        CryptographicBallot(
-            role=b["role"],
-            stake_weight=float(b["stake_weight"]),
-            vote=b["vote"],
-            timestamp=b.get("timestamp", ""),
-            signature=b["signature"]
-        )
-        for b in raw_ballots
-    ]
+    if not isinstance(raw_ballots, list):
+        raise HTTPException(status_code=422, detail="ballots must be a list")
+    try:
+        ballots = [
+            CryptographicBallot(
+                role=b["role"],
+                stake_weight=float(b["stake_weight"]),
+                vote=b["vote"],
+                timestamp=b.get("timestamp", ""),
+                signature=b["signature"]
+            )
+            for b in raw_ballots
+        ]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid ballot payload: {exc}") from exc
     engine = EnhancedMultiAgentConsensusEngine()
     digest = str(payload.get("decision_digest", ""))
-    secret = str(payload.get("secret_key", "VFSTR_ACSE_HMAC_KEY"))
+    secret = str(os.environ.get("TIMETABLE_HMAC_KEY") or "").strip()
+    if not secret:
+        raise HTTPException(status_code=503, detail="Consensus HMAC secret key (TIMETABLE_HMAC_KEY) is not configured")
     return engine.evaluate_weighted_consensus(ballots=ballots, decision_digest=digest, secret_key=secret)
 
 
@@ -1546,7 +1581,7 @@ async def run_contract_net_auction(payload: Dict[str, Any]):
     negotiator = ContractNetNegotiator(manager_name=str(payload.get("manager_name", "MasterArbiter")))
     return negotiator.evaluate_cfp_bids(
         task_id=str(payload.get("task_id", "TASK_001")),
-        resource_id=str(payload.get("resource_id", "AFTF-12")),
+        resource_id=str(payload.get("resource_id", "")),
         bids=bids
     )
 
@@ -1580,7 +1615,11 @@ async def handle_mcp_rpc(payload: Any = Body(...), db: AsyncSession = Depends(ge
 
 
 @router.post("/branch/create", response_model=Dict[str, Any])
-async def create_ephemeral_branch(payload: Dict[str, Any], db: AsyncSession = Depends(get_db)):
+async def create_ephemeral_branch(
+    payload: Dict[str, Any],
+    db: AsyncSession = Depends(get_db),
+    actor: Dict[str, Any] = Depends(require_roles(["SUPER_ADMIN", "ADMIN", "INSTITUTION_ADMIN", "HOD"])),
+):
     """Clones master timetable into an isolated ephemeral sandbox for agent dry-runs."""
     from app.services.ephemeral_branch_engine import EphemeralBranchEngine
     master_version_id = await _require_timetable_version(db, payload.get("master_version_id"))
@@ -1588,23 +1627,38 @@ async def create_ephemeral_branch(payload: Dict[str, Any], db: AsyncSession = De
         db=db,
         master_version_id=master_version_id,
         branch_name=str(payload.get("branch_name", "dry_run")),
-        agent_id=str(payload.get("agent_id", "MasterArbiter"))
+        agent_id=str(payload.get("agent_id", "MasterArbiter")),
+        owner_user_id=str(actor.get("id") or actor.get("sub") or ""),
+        policy_revision=str(payload["policy_revision"]) if payload.get("policy_revision") else None,
     )
 
 
 @router.post("/branch/commit", response_model=Dict[str, Any])
-async def commit_ephemeral_branch(payload: Dict[str, Any], db: AsyncSession = Depends(get_db)):
-    """Promotes an approved branch into master with HMAC-SHA256 cryptographic proof."""
+async def commit_ephemeral_branch(
+    payload: Dict[str, Any],
+    db: AsyncSession = Depends(get_db),
+    actor: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])),
+):
+    """Validates an ephemeral branch and emits an HMAC-SHA256 proof certificate."""
     from app.services.ephemeral_branch_engine import EphemeralBranchEngine
+    if "secret_salt" in payload:
+        raise HTTPException(status_code=400, detail="Caller-supplied secret_salt is forbidden; server signing salt is mandatory.")
     branch_id = str(payload.get("branch_id", ""))
     if not branch_id:
         raise HTTPException(status_code=400, detail="branch_id is required")
+    secret_salt = str(os.environ.get("TIMETABLE_HMAC_SALT") or "").strip()
+    if not secret_salt:
+        raise HTTPException(status_code=503, detail="Branch commit HMAC salt (TIMETABLE_HMAC_SALT) is not configured")
     try:
         return await EphemeralBranchEngine.commit_branch_to_master(
             db=db,
             branch_id=branch_id,
-            secret_salt=str(payload.get("secret_salt", "VFSTR_ACSE_SECURE_HMAC_SALT_2026"))
+            secret_salt=secret_salt,
+            actor_user_id=str(actor.get("id") or actor.get("sub") or ""),
+            expected_policy_revision=str(payload["policy_revision"]) if payload.get("policy_revision") else None,
         )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -1785,8 +1839,8 @@ async def send_test_whatsapp_message(
     institution_id = int(_actor["institution_id"])
     gw = await get_tenant_notification_gateway(db, institution_id)
     test_text = (
-        "⚡ *VFSTR ACSE Timetable System Test*\n\n"
-        "This is an automated test ping from the VFSTR ACSE Timetable Scheduler WhatsApp Gateway.\n"
+        "⚡ *Timetable System Test*\n\n"
+        "This is an automated test ping from the Timetable Scheduler WhatsApp Gateway.\n"
         "Your mobile device is successfully paired and ready to receive emergency substitute requests!"
     )
     try:
@@ -1812,7 +1866,7 @@ async def send_test_whatsapp_message(
             res = await gw.send_substitute_request(
                 to_phone=to_phone,
                 faculty_name="Faculty Test",
-                slot_info={"day": "MON", "period": 1, "section": "III AIML-A", "subject": "Test Ping", "room": "NB101"},
+                slot_info={"day": "MON", "period": 1, "section": "Sample Section", "subject": "Test Ping", "room": "R101"},
                 callback_token="TEST99"
             )
     except Exception as exc:
@@ -1925,20 +1979,20 @@ async def send_whatsapp_test_file(
         from openpyxl import Workbook
 
         workbook = Workbook()
-        worksheet = workbook.active
+        worksheet = workbook.active or workbook.create_sheet()
         worksheet.title = "Delivery Test"
-        worksheet.append(["VFSTR WhatsApp Delivery Test"])
+        worksheet.append(["Timetable WhatsApp Delivery Test"])
         worksheet.append(["Synthetic artifact only; no timetable or faculty data is included."])
         buffer = BytesIO()
         workbook.save(buffer)
         file_bytes = buffer.getvalue()
-        filename = "VFSTR_Delivery_Test.xlsx"
-        caption = "📊 *[VFSTR TEST]* Synthetic Excel attachment delivery check."
+        filename = "Timetable_Delivery_Test.xlsx"
+        caption = "📊 *[TEST]* Synthetic Excel attachment delivery check."
     elif file_type in ("image", "png"):
         # 1x1 transparent PNG badge
         file_bytes = b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c4\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82'
-        filename = "VFSTR_Badge_Test.png"
-        caption = "🖼️ *[VFSTR TEST]* Image (.png) dispatch verification."
+        filename = "Timetable_Badge_Test.png"
+        caption = "🖼️ *[TEST]* Image (.png) dispatch verification."
     else:
         from io import BytesIO
         from reportlab.lib.pagesizes import A4
@@ -1946,13 +2000,13 @@ async def send_whatsapp_test_file(
 
         buffer = BytesIO()
         pdf = canvas.Canvas(buffer, pagesize=A4)
-        pdf.setTitle("VFSTR WhatsApp Delivery Test")
-        pdf.drawString(72, 770, "VFSTR WhatsApp Delivery Test")
+        pdf.setTitle("Timetable WhatsApp Delivery Test")
+        pdf.drawString(72, 770, "Timetable WhatsApp Delivery Test")
         pdf.drawString(72, 748, "Synthetic artifact only; no timetable or faculty data is included.")
         pdf.save()
         file_bytes = buffer.getvalue()
-        filename = "VFSTR_Delivery_Test.pdf"
-        caption = "📄 *[VFSTR TEST]* Synthetic PDF attachment delivery check."
+        filename = "Timetable_Delivery_Test.pdf"
+        caption = "📄 *[TEST]* Synthetic PDF attachment delivery check."
 
     try:
         res = await gw.send_document(
@@ -2088,7 +2142,7 @@ async def export_studio_package(payload: Dict[str, Any]):
             archive.writestr(f"{i:02d}_{filename}.csv", csv_buffer.getvalue().encode("utf-8-sig"))
     out.seek(0)
     return StreamingResponse(out, media_type="application/zip",
-                             headers={"Content-Disposition": 'attachment; filename="VFSTR_reports.zip"'})
+                             headers={"Content-Disposition": 'attachment; filename="timetable_reports.zip"'})
 
 @router.get("/reports/policy-audit")
 async def audit_studio_protected_periods(

@@ -4,6 +4,8 @@ import time
 import asyncio
 from datetime import datetime, timezone
 import psutil  # type: ignore
+from uuid import UUID
+from app.services.solver_execution import list_executions
 from typing import Dict, Any, List, Optional
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +18,23 @@ from app.core.analytics_request_metrics import get_analytics_request_metrics_sha
 from app.services.telemetry_service import TelemetryService, telemetry_ws_manager
 
 router = APIRouter()
+
+_execution_reader = require_roles(["ADMIN", "INSTITUTION_ADMIN", "HOD", "DEPT_COORDINATOR"])
+
+
+@router.get("/solver-executions")
+async def executions(limit: int = Query(50, ge=1, le=100), cursor: Optional[str] = None,
+                     solver: Optional[str] = None, status: Optional[str] = None,
+                     since: Optional[datetime] = None, until: Optional[datetime] = None,
+                     db: AsyncSession = Depends(get_db), actor=Depends(_execution_reader)):
+    return await list_executions(db, limit=limit, cursor=cursor, solver=solver, status=status,
+                                 since=since, until=until)
+
+
+@router.get("/solver-executions/{execution_id}")
+async def execution(execution_id: UUID, cursor: Optional[str] = None,
+                    db: AsyncSession = Depends(get_db), actor=Depends(_execution_reader)):
+    return await list_executions(db, execution_id=execution_id, cursor=cursor)
 
 # ---------------------------------------------------------------------------
 # Typed cache — starts empty, populated by first real DB query
@@ -38,6 +57,10 @@ async def websocket_telemetry_stream(websocket: WebSocket):
     if not isinstance(current_user, dict):
         await websocket.close(code=4401, reason="Authentication required")
         return
+    user_role = str(current_user.get("role") or "").strip().upper()
+    if user_role not in {"ADMIN", "INSTITUTION_ADMIN", "SUPER_ADMIN"}:
+        await websocket.close(code=4403, reason="Admin role required")
+        return
     institution_id = current_user["institution_id"]
     tenant_token = set_current_institution_id(institution_id)
     try:
@@ -59,7 +82,9 @@ async def websocket_telemetry_stream(websocket: WebSocket):
 
 
 @router.get("/live-full", response_model=Dict[str, Any])
-async def get_live_full_telemetry():
+async def get_live_full_telemetry(
+    _admin: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN", "SUPER_ADMIN"])),
+):
     """
     Returns complete real-time telemetry snapshot across all 5 operational domains:
     1. System & Container Fleet
@@ -96,7 +121,10 @@ def _format_event_time(cat: Any, now: float) -> tuple[str, float]:
 
 
 @router.get("/events", response_model=List[Dict[str, Any]])
-async def get_system_events(db: AsyncSession = Depends(get_db)):
+async def get_system_events(
+    db: AsyncSession = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN", "SUPER_ADMIN"])),
+):
     """
     Returns the most recent system events derived from real operational data:
     - Physical room clashes and faculty clashes (from clash_reports table)
@@ -368,7 +396,10 @@ async def get_system_events(db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/metrics", response_model=Dict[str, Any])
-async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
+async def get_telemetry_metrics(
+    db: AsyncSession = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN", "SUPER_ADMIN"])),
+):
     """
     Returns real-time system telemetry metrics including memory usage, CPU load,
     Redis status, database connection state, and live container uptime.
@@ -393,8 +424,12 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
         raise RuntimeError("Telemetry metrics require an authenticated institution context")
     tenant_cache = _DB_COUNTS_CACHE.setdefault(institution_id, {"expires_at": 0.0, "data": {}})
     now = time.time()
+    db_connected = False
+    btree_gist_status = "UNKNOWN"
+    registered_tables_count: Optional[int] = None
     if now < tenant_cache.get("expires_at", 0.0) and tenant_cache.get("data"):
         cached = tenant_cache["data"]
+        db_connected = bool(cached)
     else:
         cached = tenant_cache.get("data", {})
         try:
@@ -428,6 +463,7 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
             res = await asyncio.wait_for(db.execute(stmt, {"inst_id": institution_id}), timeout=2.5)
             row = res.first()
             if row:
+                db_connected = True
                 rooms_by_type: Dict[str, int] = row[7] or {}
                 cached = {
                     "total_sections": row[0] or 0,
@@ -448,8 +484,33 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
         except Exception:
             tenant_cache["expires_at"] = now + 15.0
 
+    if db_connected:
+        try:
+            async with db.begin_nested():
+                ext_res = await asyncio.wait_for(
+                    db.execute(text("SELECT 1 FROM pg_extension WHERE extname = 'btree_gist'")),
+                    timeout=1.5,
+                )
+                btree_gist_status = "ACTIVE" if ext_res.first() is not None else "MISSING"
+        except Exception:
+            btree_gist_status = "UNKNOWN"
+        try:
+            async with db.begin_nested():
+                tbl_res = await asyncio.wait_for(
+                    db.execute(text("SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'")),
+                    timeout=1.5,
+                )
+                tbl_count = tbl_res.scalar()
+                if tbl_count is not None:
+                    registered_tables_count = int(tbl_count)
+        except Exception:
+            registered_tables_count = None
+
+    overall_status = "UP" if db_connected and redis_status == "HEALTHY" else "DEGRADED"
+    pg_status = "CONNECTED" if db_connected else "DISCONNECTED"
+
     return {
-        "status": "UP",
+        "status": overall_status,
         "analytics_requests": await get_analytics_request_metrics_shared(),
         "system": {
             "cpu_percent": round(psutil.cpu_percent(interval=None) or 0.0, 1),
@@ -459,9 +520,9 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
             "uptime_seconds": uptime_sec,
         },
         "services": {
-            "postgresql": "CONNECTED",
+            "postgresql": pg_status,
             "redis_cache": redis_status,
-            "btree_gist_extension": "ACTIVE",
+            "btree_gist_extension": btree_gist_status,
             "celery_workers": (
                 f"READY ({celery_status['workers']} Worker Active)"
                 if celery_status["status"] == "ready"
@@ -469,19 +530,19 @@ async def get_telemetry_metrics(db: AsyncSession = Depends(get_db)):
             )
         },
         "database": {
-            "registered_tables": 15,
+            "registered_tables": registered_tables_count,
             **cached
         },
         "containers": [
-            {"name": "vfstr_backend", "status": "running", "uptime": uptime_str},
-            {"name": "vfstr_frontend", "status": "running", "uptime": uptime_str},
-            {"name": "vfstr_postgres", "status": "running", "uptime": uptime_str},
-            {"name": "vfstr_redis", "status": "running", "uptime": uptime_str},
-            {"name": "vfstr_celery_worker", "status": celery_status["status"], "uptime": uptime_str},
-            {"name": "vfstr_pgbouncer", "status": "running", "uptime": uptime_str},
-            {"name": "vfstr_laya_gpu", "status": "running", "uptime": uptime_str},
-            {"name": "vfstr_nginx", "status": "running", "uptime": uptime_str},
-            {"name": "vfstr_whatsapp_gateway", "status": "running", "uptime": uptime_str},
+            {"name": "backend", "status": "running", "uptime": uptime_str},
+            {"name": "frontend", "status": "unknown", "uptime": None},
+            {"name": "postgres", "status": "running" if db_connected else "disconnected", "uptime": None},
+            {"name": "redis", "status": "running" if redis_status == "HEALTHY" else "disconnected", "uptime": None},
+            {"name": "celery_worker", "status": celery_status["status"], "uptime": None},
+            {"name": "pgbouncer", "status": "unknown", "uptime": None},
+            {"name": "laya_gpu", "status": "unknown", "uptime": None},
+            {"name": "nginx", "status": "unknown", "uptime": None},
+            {"name": "whatsapp_gateway", "status": "unknown", "uptime": None},
         ],
         "python_version": sys.version.split()[0]
     }

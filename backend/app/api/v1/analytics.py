@@ -222,7 +222,7 @@ async def get_faculty_analytics(
 @router.get("/curriculum", response_model=CurriculumAnalytics)
 async def get_curriculum_analytics(
     version_id: Optional[int] = Query(None, gt=0, description="Timetable Version ID"),
-    year: Optional[int] = Query(None, ge=1, le=4, description="Filter by student academic year (1-4)"),
+    year: Optional[int] = Query(None, ge=1, description="Filter by positive institution-configured year level"),
     nocache: bool = Query(False, description="Bypass Redis cache"),
     db: AsyncSession = Depends(get_db),
 ):
@@ -593,7 +593,7 @@ async def compare_analytics_versions(
     versions_result = await db.execute(
         select(TimetableVersion).where(TimetableVersion.id.in_([baseline_version_id, candidate_version_id]))
     )
-    versions = {row.id: row for row in versions_result.scalars().all()}
+    versions = {int(row.id): row for row in versions_result.scalars().all()}
     baseline = await AnalyticsService.get_overview(db=db, version_id=baseline_version_id)
     candidate = await AnalyticsService.get_overview(db=db, version_id=candidate_version_id)
     baseline_space = await AnalyticsService.get_space_analytics(db=db, version_id=baseline_version_id)

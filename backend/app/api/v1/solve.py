@@ -9,6 +9,7 @@ from app.services.solve_service import SolveService
 from app.core.database import get_db
 from app.core.auth import get_current_user, require_roles
 from app.services.durable_solve_jobs import get_job, job_payload, request_cancel
+from app.core.calendar_limits import MAX_CALENDAR_PERIODS
 
 router = APIRouter()
 
@@ -17,7 +18,7 @@ class SuggestCascadeRequest(BaseModel):
     entries: List[Dict[str, Any]]
     target_index: int = Field(ge=0)
     desired_day: str
-    desired_period: int = Field(ge=1, le=8)
+    desired_period: int = Field(ge=1, le=MAX_CALENDAR_PERIODS)
     desired_room: str
     rooms: List[Dict[str, Any]]
     max_suggestions: int = Field(default=3, ge=1, le=5)

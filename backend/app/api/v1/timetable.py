@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Body, Depends, Query, HTTPException
+from fastapi import APIRouter, Body, Depends, Path, Query, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from app.core.auth import get_current_user, require_roles
 from typing import Dict, Any, Optional
@@ -31,16 +31,17 @@ async def _resolve_requested_timetable_version(db: AsyncSession, value: Any) -> 
     """Resolve an omitted write version to the tenant's current version, never ID 5."""
     if value is None:
         version_id = await TimetableService._resolve_version_id(db, None)
-    elif type(value) is int:
+        if type(version_id) is not int or version_id < 1:
+            raise HTTPException(status_code=404, detail="No timetable version is available for this institution")
+        return version_id
+    if type(value) is int:
         version_id = value
     elif isinstance(value, str) and value.strip().isdigit():
         version_id = int(value.strip())
     else:
         raise HTTPException(status_code=422, detail="version_id must be a positive integer")
-    if value is not None and version_id < 1:
+    if version_id < 1:
         raise HTTPException(status_code=422, detail="version_id must be a positive integer")
-    if type(version_id) is not int or version_id < 1:
-        raise HTTPException(status_code=404, detail="No timetable version is available for this institution")
     return version_id
 
 
@@ -152,7 +153,7 @@ async def _table_has_tenant_column(db: AsyncSession, table_name: str) -> bool:
         raise ValueError(f"Unsupported tenant-column check: {table_name}")
     dialect_name = db.get_bind().dialect.name
     if dialect_name == "sqlite":
-        result = await db.execute(text(f"PRAGMA table_info({table_name})"))
+        result = await db.execute(text(f"PRAGMA table_info({table_name})"))  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text -- table_name strictly allowlist-validated above
         return any(row[1] == "institution_id" for row in result.all())
     if dialect_name == "postgresql":
         result = await db.execute(
@@ -183,7 +184,7 @@ async def get_timetable_root(
 
 def _safe_format_date(val: Any) -> str:
     if not val:
-        return "15-07-2026"
+        return ""
     if hasattr(val, "strftime"):
         return val.strftime("%d-%m-%Y")
     return str(val)
@@ -277,9 +278,19 @@ async def list_timetable_versions(
         for inst_id, cnt in (await db.execute(sec_total_stmt.group_by(Section.institution_id))).all()
     }
 
-    from app.core.datetime_utils import format_indian_12h
+    from app.core.datetime_utils import format_indian_12h, format_institution_12h
+    from app.models.institution import Institution
+    inst_tz_map: dict[int, str] = {}
+    inst_ids = {int(v.institution_id) for v, _, _ in versions_with_counts if getattr(v, "institution_id", None) is not None}
+    if inst_ids:
+        tz_rows = (
+            await db.execute(select(Institution.id, Institution.timezone).where(Institution.id.in_(inst_ids)))
+        ).all()
+        inst_tz_map = {int(iid): (str(tz).strip() if tz else "UTC") for iid, tz in tz_rows}
+
     result = []
     for v, cnt, sec_cnt in versions_with_counts:
+        inst_tz = inst_tz_map.get(int(v.institution_id), "UTC") if getattr(v, "institution_id", None) is not None else "UTC"
         total_active_sections = sec_total_by_inst.get(v.institution_id, 0)
         classification = VersionLifecycleService.classify_version_state(
             slots_count=int(cnt or 0),
@@ -299,6 +310,9 @@ async def list_timetable_versions(
             "id": v.id,
             "version_label": v.version_label or f"Version #{v.id}",
             "effective_date": _safe_format_date(v.valid_from or getattr(v, "created_at", None)),
+            "institution_timezone": inst_tz,
+            "created_at_local": format_institution_12h(getattr(v, "created_at", None), inst_tz),
+            "updated_at_local": format_institution_12h(getattr(v, "updated_at", None), inst_tz),
             "created_at_ist": format_indian_12h(getattr(v, "created_at", None)),
             "updated_at_ist": format_indian_12h(getattr(v, "updated_at", None)),
             "is_active": v.is_current,
@@ -310,7 +324,7 @@ async def list_timetable_versions(
             **classification,
         })
     try:
-        await RedisCacheManager.set_json(cache_key, result, ttl_seconds=5)
+        await RedisCacheManager.set_json(cache_key, result, ttl_seconds=30)
     except Exception:
         pass
     return result
@@ -380,8 +394,9 @@ async def get_timetable_version_calendar(
     else:
         calendars = None
 
-    structurally_valid = isinstance(calendars, dict) and bool(calendars)
-    if structurally_valid:
+    structurally_valid = False
+    if isinstance(calendars, dict) and calendars:
+        structurally_valid = True
         for shift, calendar in calendars.items():
             teaching = calendar.get("teaching_slots") if isinstance(calendar, dict) else None
             blocked = calendar.get("blocked_intervals") if isinstance(calendar, dict) else None
@@ -567,8 +582,6 @@ async def audit_version_physical_rooms(
 
 
 
-@router.get("", response_model=Dict[str, Any])
-@router.get("/", response_model=Dict[str, Any])
 @router.get("/version/{version_id}", response_model=Dict[str, Any])
 @router.get("/{version_id:int}", response_model=Dict[str, Any])
 async def get_version_timetable(
@@ -592,9 +605,17 @@ async def get_faculty_timetable(
 async def get_room_timetable(
     room_code: str,
     version_id: Optional[int] = Query(None),
+    academic_year_id: Optional[int] = Query(None),
+    shift_code: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db)
 ):
-    return await TimetableService.get_room_timetable(db, room_code=room_code, version_id=version_id)
+    return await TimetableService.get_room_timetable(
+        db,
+        room_code=room_code,
+        version_id=version_id,
+        academic_year_id=academic_year_id,
+        shift_code=shift_code,
+    )
 
 @router.post("/validate-move", response_model=Dict[str, Any])
 async def validate_slot_move(req: Dict[str, Any], db: AsyncSession = Depends(get_db)):
@@ -618,16 +639,18 @@ async def validate_slot_move(req: Dict[str, Any], db: AsyncSession = Depends(get
     store = ScheduleIndexStore.get_or_create(version_id, entries)
 
     entry_id = str(req.get("entry_id") or "")
-    sec_name = str(req.get("section_name") or "")
+    sec_name = str(req.get("section_name") or "").strip()
     if not sec_name:
-        from app.services.section_service import SectionService
-        secs = await SectionService.list_sections(db)
-        sec_name = secs["items"][0]["name"] if secs["items"] else "II AIML-A"
+        raise HTTPException(status_code=422, detail="section_name is required to validate a timetable move.")
     fac_names = req.get("faculty_names") or []
     if isinstance(fac_names, str):
         fac_names = [f.strip() for f in fac_names.split(",") if f.strip()]
-    target_day = str(req.get("target_day") or req.get("to_day") or "MON")
-    target_period = int(req.get("target_period") or req.get("to_period") or 1)
+    target_day_raw = req.get("target_day") or req.get("to_day")
+    target_period_raw = req.get("target_period") if req.get("target_period") is not None else req.get("to_period")
+    if not str(target_day_raw or "").strip() or target_period_raw is None:
+        raise HTTPException(status_code=422, detail="target_day and target_period are required to validate a timetable move.")
+    target_day = str(target_day_raw).strip()
+    target_period = int(target_period_raw)
     target_room = req.get("target_room_code") or req.get("room_code")
 
     res = store.validate_move(
@@ -653,15 +676,19 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
     version_id = await _resolve_requested_timetable_version(db, req.get("version_id"))
     entry_id = req.get("entry_id")
     section_name_explicit = bool(str(req.get("section_name") or "").strip())
-    sec_name = str(req.get("section_name") or "")
+    sec_name = str(req.get("section_name") or "").strip()
     if not sec_name:
-        from app.services.section_service import SectionService
-        secs = await SectionService.list_sections(db)
-        sec_name = secs["items"][0]["name"] if secs["items"] else "II AIML-A"
-    subj_code = str(req.get("subject_code") or "LECTURE")
+        raise HTTPException(status_code=422, detail="section_name is required to update a timetable slot.")
+    subj_code = str(req.get("subject_code") or "").strip()
+    if not subj_code:
+        raise HTTPException(status_code=422, detail="subject_code is required to update a timetable slot.")
     room_code = str(req.get("room_code") or "")
-    day = str(req.get("day") or "MON")
-    period = int(req.get("period") or 1)
+    day_raw = str(req.get("day") or "").strip()
+    period_raw = req.get("period")
+    if not day_raw or period_raw is None:
+        raise HTTPException(status_code=422, detail="day and period are required to update a timetable slot.")
+    day = day_raw
+    period = int(period_raw)
     fac_names = req.get("faculty_names") or []
     if isinstance(fac_names, str):
         fac_names = [f.strip() for f in fac_names.split(",") if f.strip()]
@@ -765,7 +792,14 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
                                     "message": "The selected section must have a shift present in the version calendar.",
                                 },
                             )
-                    shift_code = shift_code or "REGULAR"
+                    if not shift_code:
+                        raise HTTPException(
+                            status_code=422,
+                            detail={
+                                "code": "SECTION_SHIFT_REQUIRED",
+                                "message": "An explicit shift code is required to resolve the version calendar coordinate.",
+                            },
+                        )
                     from app.services.version_calendar_slots import resolve_version_calendar_time_slots
                     version_slots = await resolve_version_calendar_time_slots(
                         db,
@@ -1015,7 +1049,7 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
 
 @router.get("/notifications/change-sets/pending", response_model=Dict[str, Any])
 async def get_pending_timetable_change_notification(
-    version_id: Optional[int] = Query(None), db: AsyncSession = Depends(get_db)
+    version_id: Optional[int] = Query(None, ge=1, le=2_147_483_647), db: AsyncSession = Depends(get_db)
 ):
     from sqlalchemy import text
 
@@ -1039,11 +1073,18 @@ async def get_pending_timetable_change_notification(
         base_filter = " AND ".join(conditions) if conditions else "1 = 1"
 
         async def latest_with_status(status: str):
+            sql_by_scope = {
+                (False, False, False): "SELECT id, version_id FROM timetable_change_sets WHERE status = :status ORDER BY id DESC LIMIT 1",
+                (True, False, False): "SELECT id, version_id FROM timetable_change_sets WHERE status = :status AND institution_id = :institution_id ORDER BY id DESC LIMIT 1",
+                (False, True, False): "SELECT id, version_id FROM timetable_change_sets WHERE status = :status AND version_id IN (SELECT id FROM timetable_versions WHERE institution_id = :institution_id) ORDER BY id DESC LIMIT 1",
+                (True, True, False): "SELECT id, version_id FROM timetable_change_sets WHERE status = :status AND institution_id = :institution_id AND version_id IN (SELECT id FROM timetable_versions WHERE institution_id = :institution_id) ORDER BY id DESC LIMIT 1",
+                (False, False, True): "SELECT id, version_id FROM timetable_change_sets WHERE status = :status AND version_id = :version_id ORDER BY id DESC LIMIT 1",
+                (True, False, True): "SELECT id, version_id FROM timetable_change_sets WHERE status = :status AND institution_id = :institution_id AND version_id = :version_id ORDER BY id DESC LIMIT 1",
+                (False, True, True): "SELECT id, version_id FROM timetable_change_sets WHERE status = :status AND version_id IN (SELECT id FROM timetable_versions WHERE institution_id = :institution_id) AND version_id = :version_id ORDER BY id DESC LIMIT 1",
+                (True, True, True): "SELECT id, version_id FROM timetable_change_sets WHERE status = :status AND institution_id = :institution_id AND version_id IN (SELECT id FROM timetable_versions WHERE institution_id = :institution_id) AND version_id = :version_id ORDER BY id DESC LIMIT 1",
+            }
             return (await db.execute(
-                text(
-                    "SELECT id, version_id FROM timetable_change_sets WHERE status = :status AND "
-                    + base_filter + " ORDER BY id DESC LIMIT 1"
-                ),
+                text(sql_by_scope[(change_sets_have_tenant_column, versions_have_tenant_column, version_id is not None)]),
                 {**parameters, "status": status},
             )).first()
 
@@ -1067,7 +1108,10 @@ async def get_pending_timetable_change_notification(
 
 
 @router.post("/notifications/change-sets/{change_set_id}/dispatch", response_model=Dict[str, Any])
-async def dispatch_timetable_change_notifications(change_set_id: int, db: AsyncSession = Depends(get_db)):
+async def dispatch_timetable_change_notifications(
+    change_set_id: int = Path(..., ge=1, le=2_147_483_647),
+    db: AsyncSession = Depends(get_db),
+):
     """Dispatch the saved edit's section and affected-faculty schedules exactly once."""
     from sqlalchemy import text
     import json
@@ -1077,28 +1121,24 @@ async def dispatch_timetable_change_notifications(change_set_id: int, db: AsyncS
     try:
         active_tenant_id = _current_tenant_id(db)
         institution_id = active_tenant_id
-        lock_clause = " FOR UPDATE" if db.get_bind().dialect.name == "postgresql" else ""
+        is_pg = db.get_bind().dialect.name == "postgresql"
         change_sets_have_tenant_column = await _table_has_tenant_column(db, "timetable_change_sets")
         versions_have_tenant_column = await _table_has_tenant_column(db, "timetable_versions")
-        tenant_change_set_filter = (
-            "AND institution_id = :institution_id" if change_sets_have_tenant_column else ""
-        )
-        tenant_version_filter = (
-            "AND version_id IN (SELECT id FROM timetable_versions WHERE institution_id = :institution_id)"
-            if versions_have_tenant_column
-            else ""
-        )
         select_parameters = {"id": change_set_id}
         if change_sets_have_tenant_column or versions_have_tenant_column:
             select_parameters["institution_id"] = institution_id
+        select_sql_map = {
+            (False, False, False): "SELECT id, version_id, status, dispatch_id, before_entries, after_entries FROM timetable_change_sets WHERE id = :id",
+            (True, False, False): "SELECT id, version_id, status, dispatch_id, before_entries, after_entries FROM timetable_change_sets WHERE id = :id AND institution_id = :institution_id",
+            (False, True, False): "SELECT id, version_id, status, dispatch_id, before_entries, after_entries FROM timetable_change_sets WHERE id = :id AND version_id IN (SELECT id FROM timetable_versions WHERE institution_id = :institution_id)",
+            (True, True, False): "SELECT id, version_id, status, dispatch_id, before_entries, after_entries FROM timetable_change_sets WHERE id = :id AND institution_id = :institution_id AND version_id IN (SELECT id FROM timetable_versions WHERE institution_id = :institution_id)",
+            (False, False, True): "SELECT id, version_id, status, dispatch_id, before_entries, after_entries FROM timetable_change_sets WHERE id = :id FOR UPDATE",
+            (True, False, True): "SELECT id, version_id, status, dispatch_id, before_entries, after_entries FROM timetable_change_sets WHERE id = :id AND institution_id = :institution_id FOR UPDATE",
+            (False, True, True): "SELECT id, version_id, status, dispatch_id, before_entries, after_entries FROM timetable_change_sets WHERE id = :id AND version_id IN (SELECT id FROM timetable_versions WHERE institution_id = :institution_id) FOR UPDATE",
+            (True, True, True): "SELECT id, version_id, status, dispatch_id, before_entries, after_entries FROM timetable_change_sets WHERE id = :id AND institution_id = :institution_id AND version_id IN (SELECT id FROM timetable_versions WHERE institution_id = :institution_id) FOR UPDATE",
+        }
         res = await db.execute(
-            text(
-                "SELECT id, version_id, status, dispatch_id, before_entries, after_entries "
-                "FROM timetable_change_sets WHERE id = :id "
-                + tenant_change_set_filter
-                + tenant_version_filter
-                + lock_clause
-            ),
+            text(select_sql_map[(change_sets_have_tenant_column, versions_have_tenant_column, is_pg)]),
             select_parameters
         )
         row = res.first()
@@ -1123,19 +1163,17 @@ async def dispatch_timetable_change_notifications(change_set_id: int, db: AsyncS
                 })
             return response
 
-        process_filter = tenant_change_set_filter + " " + (
-            "AND version_id IN (SELECT id FROM timetable_versions WHERE institution_id = :institution_id)"
-            if versions_have_tenant_column
-            else ""
-        )
         process_parameters = {"id": cs_id}
         if change_sets_have_tenant_column or versions_have_tenant_column:
             process_parameters["institution_id"] = institution_id
+        process_sql_map = {
+            (False, False): "UPDATE timetable_change_sets SET status = 'PROCESSING', updated_at = CURRENT_TIMESTAMP WHERE id = :id",
+            (True, False): "UPDATE timetable_change_sets SET status = 'PROCESSING', updated_at = CURRENT_TIMESTAMP WHERE id = :id AND institution_id = :institution_id",
+            (False, True): "UPDATE timetable_change_sets SET status = 'PROCESSING', updated_at = CURRENT_TIMESTAMP WHERE id = :id AND version_id IN (SELECT id FROM timetable_versions WHERE institution_id = :institution_id)",
+            (True, True): "UPDATE timetable_change_sets SET status = 'PROCESSING', updated_at = CURRENT_TIMESTAMP WHERE id = :id AND institution_id = :institution_id AND version_id IN (SELECT id FROM timetable_versions WHERE institution_id = :institution_id)",
+        }
         await db.execute(
-            text(
-                "UPDATE timetable_change_sets SET status = 'PROCESSING', updated_at = CURRENT_TIMESTAMP "
-                "WHERE id = :id " + process_filter
-            ),
+            text(process_sql_map[(change_sets_have_tenant_column, versions_have_tenant_column)]),
             process_parameters
         )
         await db.commit()
@@ -1173,19 +1211,17 @@ async def dispatch_timetable_change_notifications(change_set_id: int, db: AsyncS
             try:
                 change_sets_have_tenant_column = await _table_has_tenant_column(db, "timetable_change_sets")
                 versions_have_tenant_column = await _table_has_tenant_column(db, "timetable_versions")
-                failure_filter = ("AND institution_id = :institution_id " if change_sets_have_tenant_column else "") + (
-                    "AND version_id IN (SELECT id FROM timetable_versions WHERE institution_id = :institution_id)"
-                    if versions_have_tenant_column
-                    else ""
-                )
                 failure_parameters = {"id": change_set_id, "err": str(exc)[:2000]}
                 if (change_sets_have_tenant_column or versions_have_tenant_column) and active_tenant_id is not None:
                     failure_parameters["institution_id"] = active_tenant_id
+                failure_sql_map = {
+                    (False, False): "UPDATE timetable_change_sets SET status = 'FAILED', error_detail = :err, updated_at = CURRENT_TIMESTAMP WHERE id = :id",
+                    (True, False): "UPDATE timetable_change_sets SET status = 'FAILED', error_detail = :err, updated_at = CURRENT_TIMESTAMP WHERE id = :id AND institution_id = :institution_id",
+                    (False, True): "UPDATE timetable_change_sets SET status = 'FAILED', error_detail = :err, updated_at = CURRENT_TIMESTAMP WHERE id = :id AND version_id IN (SELECT id FROM timetable_versions WHERE institution_id = :institution_id)",
+                    (True, True): "UPDATE timetable_change_sets SET status = 'FAILED', error_detail = :err, updated_at = CURRENT_TIMESTAMP WHERE id = :id AND institution_id = :institution_id AND version_id IN (SELECT id FROM timetable_versions WHERE institution_id = :institution_id)",
+                }
                 await db.execute(
-                    text(
-                        "UPDATE timetable_change_sets SET status = 'FAILED', error_detail = :err, updated_at = CURRENT_TIMESTAMP "
-                        "WHERE id = :id " + failure_filter
-                    ),
+                    text(failure_sql_map[(change_sets_have_tenant_column, versions_have_tenant_column)]),
                     failure_parameters
                 )
                 await db.commit()
@@ -1196,7 +1232,7 @@ async def dispatch_timetable_change_notifications(change_set_id: int, db: AsyncS
 
 @router.post("/notifications/change-sets/{change_set_id}/reconcile", response_model=Dict[str, Any])
 async def reconcile_timetable_change_notification(
-    change_set_id: int,
+    change_set_id: int = Path(..., ge=1, le=2_147_483_647),
     payload: Dict[str, Any] = Body(...),
     db: AsyncSession = Depends(get_db),
     current_user: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN", "TIMETABLE_COMMITTEE"])),
@@ -1218,21 +1254,21 @@ async def reconcile_timetable_change_notification(
         raise HTTPException(status_code=422, detail="recipient_outcomes must be a list")
 
     institution_id = _current_tenant_id(db)
-    lock_clause = " FOR UPDATE" if db.get_bind().dialect.name == "postgresql" else ""
+    is_pg = db.get_bind().dialect.name == "postgresql"
     change_sets_have_tenant_column = await _table_has_tenant_column(db, "timetable_change_sets")
-    tenant_filter = "AND institution_id = :institution_id" if change_sets_have_tenant_column else ""
     params: Dict[str, Any] = {"id": change_set_id}
     if change_sets_have_tenant_column:
         params["institution_id"] = institution_id
+    reconcile_select_map = {
+        (False, False): "SELECT id, version_id, status, dispatch_id FROM timetable_change_sets WHERE id = :id",
+        (True, False): "SELECT id, version_id, status, dispatch_id FROM timetable_change_sets WHERE id = :id AND institution_id = :institution_id",
+        (False, True): "SELECT id, version_id, status, dispatch_id FROM timetable_change_sets WHERE id = :id FOR UPDATE",
+        (True, True): "SELECT id, version_id, status, dispatch_id FROM timetable_change_sets WHERE id = :id AND institution_id = :institution_id FOR UPDATE",
+    }
 
     row = (
         await db.execute(
-            text(
-                "SELECT id, version_id, status, dispatch_id "
-                "FROM timetable_change_sets WHERE id = :id "
-                + tenant_filter
-                + lock_clause
-            ),
+            text(reconcile_select_map[(change_sets_have_tenant_column, is_pg)]),
             params,
         )
     ).first()
@@ -1327,11 +1363,15 @@ async def reconcile_timetable_change_notification(
             new_cs_status = "FAILED"
     else:
         new_cs_status = "SENT" if resolution == "MARK_SENT" else "FAILED"
+    reconcile_update_sql = (
+        "UPDATE timetable_change_sets SET status = :new_status, error_detail = :err, updated_at = CURRENT_TIMESTAMP "
+        "WHERE id = :id AND institution_id = :institution_id"
+        if change_sets_have_tenant_column
+        else "UPDATE timetable_change_sets SET status = :new_status, error_detail = :err, updated_at = CURRENT_TIMESTAMP "
+        "WHERE id = :id"
+    )
     await db.execute(
-        text(
-            "UPDATE timetable_change_sets SET status = :new_status, error_detail = :err, updated_at = CURRENT_TIMESTAMP "
-            "WHERE id = :id " + tenant_filter
-        ),
+        text(reconcile_update_sql),
         {
             **params,
             "new_status": new_cs_status,
@@ -1458,11 +1498,21 @@ async def explain_timetable_cell(
 
     entry = None
     try:
-        res = await db.execute(select(TimetableEntry).where(
-            TimetableEntry.id == entry_id,
-            TimetableEntry.institution_id == tenant_id,
-            TimetableEntry.timetable_version_id == selected_version_id,
-        ))
+        from sqlalchemy.orm import selectinload
+
+        res = await db.execute(
+            select(TimetableEntry)
+            .options(
+                selectinload(TimetableEntry.section),
+                selectinload(TimetableEntry.subject),
+                selectinload(TimetableEntry.room),
+            )
+            .where(
+                TimetableEntry.id == entry_id,
+                TimetableEntry.institution_id == tenant_id,
+                TimetableEntry.timetable_version_id == selected_version_id,
+            )
+        )
         entry = res.scalar_one_or_none()
     except Exception:
         entry = None
@@ -1487,9 +1537,21 @@ async def explain_timetable_cell(
     if entry is None and entry_dict is None:
         raise HTTPException(status_code=404, detail="Timetable entry was not found in the requested version")
 
-    sec_name = (entry.raw_section_text if entry else None) or (entry_dict.get("section") if entry_dict else None)
-    sub_code = (entry.raw_subject_text if entry else None) or (entry_dict.get("subject") if entry_dict else None)
-    room_code = (entry.raw_room_text if entry else None) or (entry_dict.get("room") if entry_dict else None)
+    sec_name = (
+        getattr(entry, "raw_section_text", None)
+        or (entry.section.name if getattr(entry, "section", None) else None)
+        if entry else None
+    ) or (entry_dict.get("section") if entry_dict else None)
+    sub_code = (
+        getattr(entry, "raw_subject_text", None)
+        or (entry.subject.code if getattr(entry, "subject", None) else None)
+        if entry else None
+    ) or (entry_dict.get("subject") if entry_dict else None)
+    room_code = (
+        getattr(entry, "raw_room_text", None)
+        or (entry.room.code if getattr(entry, "room", None) else None)
+        if entry else None
+    ) or (entry_dict.get("room") if entry_dict else None)
     day = None
     period = None
     faculty_names = []
@@ -1534,10 +1596,32 @@ async def explain_timetable_cell(
                     TimeSlot.shift_code == str(calendar_snapshot.get("shift_code") or "").strip().upper(),
                 )
             else:
-                ts_stmt = ts_stmt.where(
-                    TimeSlot.academic_year_id.is_(None),
-                    TimeSlot.shift_code == "REGULAR",
-                )
+                distinct_shifts = (
+                    await db.execute(
+                        select(TimeSlot.shift_code)
+                        .where(
+                            TimeSlot.institution_id == tenant_id,
+                            TimeSlot.academic_year_id.is_(None),
+                        )
+                        .distinct()
+                    )
+                ).scalars().all()
+                non_empty_shifts = {str(s).strip().upper() for s in distinct_shifts if s and str(s).strip()}
+                if len(non_empty_shifts) == 1:
+                    ts_stmt = ts_stmt.where(
+                        TimeSlot.academic_year_id.is_(None),
+                        TimeSlot.shift_code == next(iter(non_empty_shifts)),
+                    )
+                elif "REGULAR" in non_empty_shifts:
+                    ts_stmt = ts_stmt.where(
+                        TimeSlot.academic_year_id.is_(None),
+                        TimeSlot.shift_code == "REGULAR",
+                    )
+                else:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Cannot determine the canonical shift calendar for this legacy timetable version.",
+                    )
             ts = (await db.execute(ts_stmt)).scalar_one_or_none()
         if ts:
             day = ts.day

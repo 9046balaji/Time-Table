@@ -84,7 +84,9 @@ async def create_schedule(payload: ScheduleCreate, actor=Depends(require_roles(E
         local_time=payload.local_time, timezone=payload.timezone, recipient_user_ids=payload.recipient_user_ids,
         status="PAUSED", consent_confirmed_at=datetime.now(timezone.utc), consent_confirmed_by_user_id=actor_user_id,
         created_by_user_id=actor_user_id, next_run_at=following)
-    db.add(schedule); await db.commit(); await db.refresh(schedule)
+    db.add(schedule)
+    await db.commit()
+    await db.refresh(schedule)
     return _public(schedule)
 
 @router.patch("/schedules/{schedule_id}")
@@ -96,5 +98,6 @@ async def update_schedule(schedule_id: int, payload: SchedulePatch, actor=Depend
     schedule.schedule_revision += 1
     if payload.status == "ACTIVE" and schedule.next_run_at is None:
         schedule.next_run_at = next_occurrence(datetime.now(timezone.utc), schedule.frequency, schedule.day_of_week, schedule.day_of_month, schedule.local_time, schedule.timezone)
-    await db.commit(); await db.refresh(schedule)
+    await db.commit()
+    await db.refresh(schedule)
     return _public(schedule)

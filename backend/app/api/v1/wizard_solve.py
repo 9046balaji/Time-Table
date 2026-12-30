@@ -105,6 +105,58 @@ def _finite_metric(value: Any) -> Optional[float]:
     return result if math.isfinite(result) else None
 
 
+def _update_incremental_version_provenance(
+    *,
+    constraint_snapshot: Any,
+    approved_policy_snapshot: Any,
+    solver_diagnostics: Any,
+    solver_source_snapshot: Any,
+    solver_run_id: int,
+    job_id: str,
+    version_id: int,
+    source_revision: Optional[str],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Bind master-data provenance even when no approved policy is available."""
+    from app.services.wizard_generation_provenance import (
+        MASTER_DATA_SNAPSHOT_KEY,
+        append_master_data_snapshot_history,
+        build_master_data_snapshot,
+    )
+
+    if approved_policy_snapshot is not None:
+        from app.services.wizard_generation_provenance import add_incremental_policy_update
+
+        constraint_snapshot = add_incremental_policy_update(
+            constraint_snapshot,
+            solver_run_id=solver_run_id,
+            policy_sha256=approved_policy_snapshot.policy_sha256,
+            policy_provenance=approved_policy_snapshot.provenance,
+            academic_year_id=int(approved_policy_snapshot.academic_year_id),
+        )
+
+    reproducibility = (
+        solver_diagnostics.get("reproducibility", {})
+        if isinstance(solver_diagnostics, dict) else {}
+    )
+    master_data_snapshot = build_master_data_snapshot(
+        solver_source_snapshot,
+        job_id=job_id,
+        version_id=version_id,
+        solver_certificate_sha256=(
+            reproducibility.get("input_snapshot_sha256")
+            if isinstance(reproducibility, dict) else None
+        ),
+        source_revision=source_revision,
+    )
+    updated_snapshot = append_master_data_snapshot_history(
+        constraint_snapshot,
+        master_data_snapshot,
+    )
+    if isinstance(solver_diagnostics, dict):
+        solver_diagnostics[MASTER_DATA_SNAPSHOT_KEY] = master_data_snapshot
+    return updated_snapshot, master_data_snapshot
+
+
 def _index_version_slot_ids_by_shift(scoped_maps: Dict[str, Dict[Tuple[str, int], Any]]) -> Dict[Tuple[str, str, int], Any]:
     """Index persisted slot IDs without collapsing matching coordinates in other shifts."""
     indexed: Dict[Tuple[str, str, int], Any] = {}
@@ -139,7 +191,11 @@ def _working_days_by_shift_from_calendar_rows(
         scoped_days = list(dict.fromkeys(
             str(row.day or "").strip().upper()[:3]
             for row in rows
-            if str(getattr(row, "shift_id", None) or "REGULAR").strip().upper() == shift
+            if str(
+                getattr(row, "shift_id", None)
+                if getattr(row, "shift_id", None) is not None
+                else (getattr(row, "shift_code", None) or "")
+            ).strip().upper() == shift
         ))
         result[shift] = scoped_days or list(fallback_days)
     return result
@@ -214,6 +270,7 @@ try:
 except ImportError:
     from solver.constraints import ConstraintRules
 from app.core.database import async_session_factory, get_db
+from app.services.solver_execution import record_execution
 from app.core.tenant_context import current_institution_id
 from app.models.section import Section
 from app.models.room import Room
@@ -229,7 +286,7 @@ from sqlalchemy import select, delete, update, func, text, null
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from app.services.advisory_lock_manager import AdvisoryLockManager
-from app.core.datetime_utils import format_indian_12h, now_ist
+from app.core.datetime_utils import format_indian_12h, format_institution_12h, now_ist
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from backend.app.services.multi_agent_scheduler import AgentVote
@@ -300,11 +357,23 @@ def _assert_incremental_calendar_matches_version(
                 for shift, calendar in calendar_inputs_by_shift.items()
             },
         )
+        def _strip_slot_db_ids(rows: Any) -> list[dict[str, Any]]:
+            if not isinstance(rows, list):
+                return []
+            return [
+                {k: v for k, v in row.items() if k != "id"}
+                for row in rows
+                if isinstance(row, dict)
+            ]
+
         changed = sorted(
             shift for shift in calendar_inputs_by_shift
-            if candidate["shift_calendars"][shift] != existing_calendars[shift]
+            if _strip_slot_db_ids(candidate["shift_calendars"][shift].get("teaching_slots"))
+            != _strip_slot_db_ids(existing_calendars[shift].get("teaching_slots"))
+            or _strip_slot_db_ids(candidate["shift_calendars"][shift].get("blocked_intervals"))
+            != _strip_slot_db_ids(existing_calendars[shift].get("blocked_intervals"))
         )
-        if changed:
+        if changed or str(candidate.get("calendar_status") or "") != str(snapshot.get("calendar_status") or ""):
             raise HTTPException(
                 status_code=409,
                 detail=f"Incremental generation calendar differs from the immutable target version for shifts: {changed}.",
@@ -325,7 +394,25 @@ def _assert_incremental_calendar_matches_version(
         teaching_slots=calendar.teaching_slots,
         blocked_intervals=calendar.blocked_intervals,
     )
-    if candidate != snapshot:
+    def _normalized_v1(snap: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "schema_version": snap.get("schema_version"),
+            "institution_id": snap.get("institution_id"),
+            "academic_year_id": snap.get("academic_year_id"),
+            "shift_code": snap.get("shift_code"),
+            "calendar_status": snap.get("calendar_status"),
+            "teaching_slots": [
+                {k: v for k, v in row.items() if k != "id"}
+                for row in (snap.get("teaching_slots") or [])
+                if isinstance(row, dict)
+            ],
+            "blocked_intervals": [
+                {k: v for k, v in row.items() if k != "id"}
+                for row in (snap.get("blocked_intervals") or [])
+                if isinstance(row, dict)
+            ],
+        }
+    if _normalized_v1(candidate) != _normalized_v1(snapshot):
         raise HTTPException(
             status_code=409,
             detail="Incremental generation calendar differs from the immutable target version.",
@@ -355,14 +442,44 @@ def _assert_incremental_target_is_draft(target_version: Optional[TimetableVersio
         )
 
 
-def _validate_selected_sections(requested: list[str], sections: list, provisional: bool) -> None:
-    """Reject duplicate, absent/inactive roster identities and missing staffed enrollment."""
-    if len(requested) != len(set(map(str, requested))):
+def _validate_selected_sections(
+    requested: list[str],
+    sections: list,
+    provisional: bool,
+    allow_duplicate_names: bool = False,
+) -> None:
+    """Reject unresolved/ambiguous display identities before name-keyed solver adaptation."""
+    def normalize(value: Any) -> str:
+        return " ".join(str(value or "").strip().split()).casefold()
+    normalized_requested = [normalize(value) for value in requested]
+    if not allow_duplicate_names and len(normalized_requested) != len(set(normalized_requested)):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail={"message": "Selected sections list contains duplicate entries."},
         )
-    unavailable = sorted(set(map(str, requested)) - {str(section.name) for section in sections})
+    rows_by_name: Dict[str, list] = defaultdict(list)
+    for section in sections:
+        rows_by_name[normalize(section.name)].append(section)
+    ambiguous = [
+        {"section_name": str(rows[0].name), "section_ids": sorted(int(row.id) for row in rows)}
+        for rows in rows_by_name.values()
+        if len(rows) > 1
+    ] if not allow_duplicate_names else []
+    if ambiguous:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "AMBIGUOUS_SECTION_DISPLAY_NAME",
+                "message": (
+                    "Selected sections share a display name. Select them by stable section ID instead."
+                ),
+                "ambiguous_sections": ambiguous,
+            },
+        )
+    available_names = set(rows_by_name)
+    unavailable = sorted(
+        str(value) for value in requested if normalize(value) not in available_names
+    )
     if unavailable:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -378,6 +495,111 @@ def _validate_selected_sections(requested: list[str], sections: list, provisiona
                 detail={"message": "Selected sections require a positive student strength for staffed generation.",
                         "sections": missing_strength},
             )
+
+
+def _configured_section_year_level(section: Any) -> int | None:
+    """Return only an explicit positive persisted year level; never infer it from a name."""
+    value = getattr(section, "year_level", None)
+    return value if type(value) is int and value > 0 else None
+
+
+def _is_pseudo_or_section_faculty(value: Optional[str], section_name_keys: set[str]) -> bool:
+    """Reject generic placeholders and exact tenant section identities, not branch-name patterns."""
+    if not value or not value.strip():
+        return True
+    normalized = " ".join(value.strip().casefold().split())
+    if normalized in section_name_keys:
+        return True
+    upper = normalized.upper()
+    if upper in {"VIRTUAL", "NONE", "NULL", "TBD", "NA", "NOTASSIGNED", "-", "***", "FACULTY", "MENTOR"}:
+        return True
+    return upper.startswith(("FACULTY (", "MENTOR (", "TRAINER ("))
+
+
+def _configured_effective_faculty_cap(max_hours_per_week: Any, relief_hours: Any) -> int:
+    """Use persisted workload inputs without replacing valid values by a global cap."""
+    if type(max_hours_per_week) is not int or max_hours_per_week < 1:
+        raise ValueError("Faculty weekly workload limit is missing or invalid")
+    if relief_hours is None:
+        relief_hours = 0
+    if type(relief_hours) is not int or relief_hours < 0:
+        raise ValueError("Faculty relief workload is missing or invalid")
+    if relief_hours > max_hours_per_week:
+        raise ValueError("Faculty relief workload exceeds the configured weekly workload limit")
+    return max_hours_per_week - relief_hours
+
+
+def _configured_daily_faculty_cap(max_daily_classes: Any) -> int:
+    if type(max_daily_classes) is not int or max_daily_classes < 1:
+        raise ValueError("Faculty daily class limit is missing or invalid")
+    return max_daily_classes
+
+
+def _resolve_selected_section_shifts(
+    sections: list,
+    profile_rows: list,
+    configured_shift_codes: set[str],
+) -> Dict[int, str]:
+    """Resolve section shift bindings without silently inventing REGULAR.
+
+    A section with no profile can inherit the calendar only when exactly one
+    calendar shift is configured for its selected academic period. Multiple
+    possible calendars require an explicit section profile.
+    """
+    from app.services.solver_scope import resolve_section_shifts
+
+    resolved, invalid, unresolved, duplicate_section_ids, normalized_configured = resolve_section_shifts(
+        sections,
+        profile_rows,
+        configured_shift_codes,
+    )
+    if duplicate_section_ids:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "DUPLICATE_SECTION_SHIFT_PROFILE",
+                "message": "A section has more than one shift profile.",
+                "section_id": duplicate_section_ids[0],
+            },
+        )
+    if invalid or unresolved:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "code": "SECTION_SHIFT_CONFIGURATION_INCOMPLETE",
+                "message": (
+                    "Selected sections need a non-empty shift profile, or one unambiguous configured "
+                    "calendar shift for their academic period."
+                ),
+                "invalid_profiles": invalid,
+                "sections_requiring_shift_profiles": unresolved,
+                "configured_shift_codes": sorted(normalized_configured),
+            },
+        )
+    return resolved
+
+
+def _calendar_slots_by_academic_year_shift(
+    slots: list,
+    academic_year_id: int,
+    shift_codes: set[str],
+) -> Dict[str, list]:
+    """Prefer year-specific slots, inheriting global rows for the same shift."""
+    slots_by_shift: Dict[str, list] = {}
+    for raw_shift in shift_codes:
+        shift = str(raw_shift or "").strip().upper()
+        year_slots = [
+            slot for slot in slots
+            if slot.academic_year_id == academic_year_id
+            and str(slot.shift_code or "").strip().upper() == shift
+        ]
+        inherited_slots = [
+            slot for slot in slots
+            if slot.academic_year_id is None
+            and str(slot.shift_code or "").strip().upper() == shift
+        ]
+        slots_by_shift[shift] = year_slots or inherited_slots
+    return slots_by_shift
 
 
 def _entry_faculty_role(index: int) -> str:
@@ -401,6 +623,12 @@ def _persisted_candidate_faculty_names(entry: dict, co_faculty: list[str], provi
     return names
 
 
+def _ordered_curriculum(statement):
+    """Keep CP variable creation independent of PostgreSQL scan and join plans."""
+    from app.models.section_subject import SectionSubject
+    return statement.order_by(SectionSubject.section_id, SectionSubject.id)
+
+
 def _available_tenant_rooms_statement(institution_id: int):
     """Build an explicitly tenant-scoped query for usable solver venues."""
     return (
@@ -408,6 +636,26 @@ def _available_tenant_rooms_statement(institution_id: int):
         .where(Room.institution_id == institution_id, Room.is_available.is_(True))
         .order_by(Room.code)
     )
+
+
+def _relief_registry(names_by_id, cadres_by_id, relief_by_id):
+    """Include eligible faculty even when their current teaching load is zero."""
+    return {
+        fid: dict(faculty_id=fid, faculty_name=name, cadre=cadres_by_id[fid],
+                  relief_periods=relief_by_id[fid])
+        for fid, name in names_by_id.items()
+    }
+
+
+def _year4_self_learning_count(snapshot):
+    rule = (snapshot.get("YEAR4_SL") or {}) if snapshot else {}
+    params = rule.get("parameters", {})
+    if params.get("applicable") is not True:
+        return None
+    slots = params.get("allowed_slots")
+    if not isinstance(slots, list) or not slots:
+        raise HTTPException(422, "Applicable self-learning policy requires approved slots.")
+    return len(slots)
 
 
 def _validate_weekly_quota_matches_source_demand(
@@ -578,6 +826,7 @@ def _bind_solver_diagnostic_provenance(
     # Preserve the solver's exact telemetry and add a digest link to the
     # verified API/request provenance. This metadata never changes gate inputs.
     diagnostics["api_provenance"] = provenance
+    build_master_data_snapshot = None
     try:
         from app.services.wizard_generation_provenance import build_master_data_snapshot
 
@@ -590,10 +839,16 @@ def _bind_solver_diagnostic_provenance(
     except Exception:
         # Provenance is observational. A hash-manifest failure must be visible,
         # but must not change independent timetable acceptance.
-        diagnostics["master_data_snapshot_v1"] = build_master_data_snapshot(
-            {}, job_id=job_id, solver_certificate_sha256=solver_input_hash,
-            source_revision=source_revision,
-        ) if "build_master_data_snapshot" in locals() else None
+        diagnostics["master_data_snapshot_v1"] = (
+            build_master_data_snapshot(
+                {},
+                job_id=job_id,
+                solver_certificate_sha256=solver_input_hash,
+                source_revision=source_revision,
+            )
+            if build_master_data_snapshot is not None
+            else None
+        )
     reproducibility = diagnostics.get("reproducibility")
     if not isinstance(reproducibility, dict):
         reproducibility = {}
@@ -642,6 +897,11 @@ async def generate_from_wizard(
     x_request_id: Optional[str] = Header(None, alias="X-Request-Id"),
 ):
     """Persist a tenant-scoped wizard job and return immediately after dispatch."""
+    if not req.sections and not req.section_ids:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "SECTION_SELECTION_REQUIRED", "message": "Select one or more configured sections by ID or name."},
+        )
     explicit_trace_mode = x_trace_mode if isinstance(x_trace_mode, str) else None
     explicit_request_id = x_request_id if isinstance(x_request_id, str) else None
 
@@ -672,7 +932,7 @@ async def generate_from_wizard(
             except Exception:
                 pass
         try:
-            res = await execute_wizard_generation(req)
+            res = await execute_wizard_generation(req, request_id=explicit_request_id)
             if trace_sess is not None:
                 try:
                     resp_dump = res.model_dump(mode="json") if hasattr(res, "model_dump") else res
@@ -983,6 +1243,11 @@ async def get_working_version_summary(
                 notes="No working timetable versions found in database."
             )
 
+        inst_tz = (
+            await db_session.execute(
+                select(Institution.timezone).where(Institution.id == active_inst_id)
+            )
+        ).scalar_one_or_none()
         sec_counts_q = await db_session.execute(
             select(
                 Section.name,
@@ -1007,12 +1272,16 @@ async def get_working_version_summary(
             clean_name = str(s_name).strip()
             c_ist = format_indian_12h(s_min_dt) or format_indian_12h(working_ver.created_at)
             u_ist = format_indian_12h(s_max_dt) or c_ist
+            c_local = format_institution_12h(s_min_dt, inst_tz) or format_institution_12h(working_ver.created_at, inst_tz)
+            u_local = format_institution_12h(s_max_dt, inst_tz) or c_local
             scheduled_list.append({
                 "name": clean_name,
                 "slots": s_count,
                 "slots_count": s_count,
                 "created_at_ist": c_ist,
                 "updated_at_ist": u_ist,
+                "created_at_local": c_local,
+                "updated_at_local": u_local,
             })
             if c_ist:
                 section_timestamps[clean_name] = c_ist
@@ -1037,7 +1306,11 @@ async def get_working_version_summary(
         )
 
 
-async def execute_wizard_generation(req: TimetableGenerationRequest):
+async def execute_wizard_generation(
+    req: TimetableGenerationRequest,
+    request_id: Optional[str] = None,
+    *, cancel_check=None,
+):
     """
     Ingests wizard parameters, queries live PostgreSQL tables for real course hours and faculty assignments,
     and runs the CP-SAT solver to generate a 100% clash-free timetable matrix.
@@ -1119,7 +1392,12 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
         getattr(req, "solver_timeout_seconds", None),
     )
 
-    if not req.sections:
+    if req.sections and req.section_ids:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "SECTION_SELECTOR_CONFLICT", "message": "Provide section_ids or sections, not both."},
+        )
+    if not req.sections and not req.section_ids:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="At least one target section must be selected."
@@ -1163,8 +1441,9 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
         )
 
     # 1. Fetch live Section metadata & Section-Subject allocations from PostgreSQL
-    sections_list = []
+    sections_list: List[Dict[str, Any]] = []
     section_db_map: Dict[str, Section] = {}
+    sections_by_id: Dict[int, Section] = {}
     approved_policy_snapshot = None
     policy_compile_error: Optional[str] = None
     sec_subject_fac_map: Dict[tuple, str] = {}
@@ -1180,16 +1459,50 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
         from app.services.institution_source_revision_service import get_institution_source_revision
         input_revision_before = await get_institution_source_revision(db_session, int(active_inst_id))
         # Fetch target sections
-        sec_q = await db_session.execute(select(Section).where(
-            Section.institution_id == active_inst_id, Section.is_active.is_(True),
-            Section.name.in_(req.sections)
-        ))
-        db_secs = sec_q.scalars().all()
-        _validate_selected_sections(req.sections, db_secs, provisional_class_coverage_mode)
+        section_statement = select(Section).where(
+            Section.institution_id == active_inst_id,
+            Section.is_active.is_(True),
+        )
+        if req.section_ids:
+            section_statement = section_statement.where(Section.id.in_(req.section_ids))
+        else:
+            section_statement = section_statement.where(Section.name.in_(req.sections))
+        sec_q = await db_session.execute(section_statement)
+        db_secs = list(sec_q.scalars().all())
+        if req.section_ids:
+            sections_by_id = {int(section.id): section for section in db_secs}
+            unavailable_ids = sorted(set(req.section_ids) - set(sections_by_id))
+            if unavailable_ids:
+                raise HTTPException(
+                    status_code=422,
+                    detail={
+                        "message": "Selected section IDs must exist and be active in this institution.",
+                        "unavailable_section_ids": unavailable_ids,
+                    },
+                )
+            db_secs = [sections_by_id[section_id] for section_id in req.section_ids]
+            # Keep display labels for responses and legacy request compatibility;
+            # section IDs remain the authoritative selection identity.
+            req.sections = [str(section.name) for section in db_secs]
+        _validate_selected_sections(
+            req.sections,
+            db_secs,
+            provisional_class_coverage_mode,
+            allow_duplicate_names=bool(req.section_ids),
+        )
+        sections_by_id = {int(section.id): section for section in db_secs}
+        selected_section_ids = [int(section.id) for section in db_secs]
+        selected_name_rows: Dict[str, list[Section]] = defaultdict(list)
+        for section in db_secs:
+            selected_name_rows[str(section.name)].append(section)
+        section_db_map = {
+            name: rows[0]
+            for name, rows in selected_name_rows.items()
+            if len(rows) == 1
+        }
         for s in db_secs:
-            section_db_map[str(s.name)] = s
             sections_list.append({
-                "id": s.name,
+                "id": int(s.id),
                 "section_record_id": int(s.id),
                 "name": s.name,
                 "year_level": s.year_level,
@@ -1200,7 +1513,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 "anchor_room_code": s.anchor_room_code,
             })
 
-        sec_ids = [int(s.id) for s in db_secs]
+        sec_ids = selected_section_ids
         try:
             from datetime import date
             from app.services.academic_policy_compiler import (
@@ -1245,6 +1558,9 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
             # only. An absent/invalid signed policy must remain visible as
             # unverified metadata; it must not be replaced by a fabricated
             # ApprovedAcademicPolicySnapshot.
+            # Preserve the verified lab ceiling without claiming policy acceptance.
+            lab_rule = (approved_policy_snapshot.get("LAB_SPAN") or {}) if approved_policy_snapshot else {}
+            provisional_lab_params = lab_rule.get("parameters", {})
             approved_policy_snapshot = None
 
         # Fetch total active tenant sections for partial-scope policy verification
@@ -1272,7 +1588,18 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
         fac_cadres: Dict[str, str] = {}
         fac_id_to_name: Dict[int, str] = {}
         fac_relief_by_id: Dict[int, int] = {}
+        fac_cadre_by_id: Dict[int, str] = {}
         faculty_rows = fac_q.all()
+        tenant_section_names = (
+            await db_session.execute(
+                select(Section.name).where(Section.institution_id == active_inst_id)
+            )
+        ).scalars().all()
+        section_name_keys = {
+            " ".join(str(name or "").strip().casefold().split())
+            for name in tenant_section_names
+            if str(name or "").strip()
+        }
         try:
             fac_availability_by_name = _compile_faculty_availability([
                 (int(fid), str(fn or ""), availability)
@@ -1288,21 +1615,29 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
         ])
         for fid, fn, max_h, desig, cadre, max_daily, relief_hours, availability, _preferences in faculty_rows:
             fn_clean = str(fn).strip()
-            if fn_clean and ":" not in fn_clean and not fn_clean[0].isdigit() and fn_clean not in ["***", "-", "NONE"]:
+            if fn_clean and not _is_pseudo_or_section_faculty(fn_clean, section_name_keys):
                 fac_id_to_name[fid] = fn_clean
+                fac_cadre_by_id[fid] = str(cadre or desig or "").strip()
                 fac_relief_by_id[int(fid)] = max(int(relief_hours or 0), 0)
                 clean_u = fn_clean.upper()
-                if any(clean_u.startswith(p) for p in ("I ", "II ", "III ", "IV ")) or any(k in clean_u for k in ("AIML-", "CS-", "DS-", "CSBS", "IOT")):
-                    continue
                 fallback_fac_pool.append(fn_clean)
-                # Respect the calibrated max_hours_per_week directly from PostgreSQL
-                base_cap = max_h if (max_h and 4 <= max_h <= 30) else 18
-                eff_cap = max(1, base_cap - max(int(relief_hours or 0), 0))
+                try:
+                    eff_cap = _configured_effective_faculty_cap(max_h, relief_hours)
+                    daily_cap = _configured_daily_faculty_cap(max_daily)
+                except ValueError as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail={
+                            "code": "FACULTY_WORKLOAD_CONFIGURATION_INVALID",
+                            "message": str(exc),
+                            "faculty_id": int(fid),
+                        },
+                    ) from exc
                 fac_caps[fn_clean] = eff_cap
                 fac_caps[clean_u] = eff_cap
-                fac_daily_caps[fn_clean] = int(max_daily or 5)
-                fac_daily_caps[clean_u] = int(max_daily or 5)
-                fac_daily_caps[re.sub(r"[^A-Z0-9]", "", clean_u)] = int(max_daily or 5)
+                fac_daily_caps[fn_clean] = daily_cap
+                fac_daily_caps[clean_u] = daily_cap
+                fac_daily_caps[re.sub(r"[^A-Z0-9]", "", clean_u)] = daily_cap
                 fac_cadres[fn_clean] = str(cadre or desig or "")
                 fac_cadres[clean_u] = str(cadre or desig or "")
 
@@ -1318,48 +1653,30 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
             return next(iter(matches)) if len(matches) == 1 else None
 
         def is_pseudo_or_section_faculty(f: Optional[str]) -> bool:
-            if not f:
-                return True
-            u = f.strip().upper()
-            if u in ("VIRTUAL", "NONE", "NULL", "TBD", "NA", "NOTASSIGNED", "-", "***", "FACULTY", "MENTOR"):
-                return True
-            if u.startswith(("FACULTY (", "MENTOR (", "TRAINER (")):
-                return True
-            # Section codes mistakenly placed into faculty fields
-            if any(u.startswith(p) for p in ("I ", "II ", "III ", "IV ", "I-", "II-", "III-", "IV-")):
-                return True
-            if any(k in u for k in ("AIML", "CSBS", "IOT", "DS-", "CS-", "BS(DS)", "MSC(DS)", "MTECH(DS)")):
-                return True
-            return False
+            return _is_pseudo_or_section_faculty(f, section_name_keys)
 
         def is_self_directed_subject(sub_code: str, stype: str = "") -> bool:
             return CPSATSolver.is_self_directed_subject(stype, sub_code)
 
         def is_pure_sl(sub_code: str, stype: str = "") -> bool:
+            from solver.legacy_compat import is_legacy_subject_aliases_enabled
             sc_u = sub_code.strip().upper()
             st_u = stype.strip().upper()
-            if sc_u in ("22MH301", "22LB001", "22CN001", "22OE301", "MINORS", "HONORS", "MINORS/HONORS", "LIBRARY", "COUNSELLING", "LIB", "COUNSELL", "CRT-FSD", "CRT", "OE"):
+            if sc_u in ("MINORS", "HONORS", "MINORS/HONORS", "LIBRARY", "COUNSELLING", "LIB", "COUNSELL", "CRT-FSD", "CRT", "OE"):
+                return False
+            legacy_sub = is_legacy_subject_aliases_enabled()
+            if legacy_sub and sc_u in ("22MH301", "22LB001", "22CN001", "22OE301"):
                 return False
             if st_u in ("MINORS", "HONORS", "LIBRARY", "COUNSELLING", "LIB", "CRT", "OE"):
                 return False
             if any(k in sc_u for k in ("CRT", "OE")):
                 return False
             return (
-                sc_u.startswith("22SL")
-                or sc_u in ("SL", "SL/EL", "SL_EL", "SELF LEARNING", "SELF-LEARNING")
-                or st_u in ("SL", "SL_EL", "SL/EL")
-                or any(k in sc_u for k in ("SL/EL", "SL_EL", "SELF LEARNING"))
+                (legacy_sub and sc_u.startswith("22SL"))
+                or sc_u in ("SL", "SL/EL", "SL_EL", "SL-EL", "SELF LEARNING", "SELF-LEARNING")
+                or st_u in ("SL", "SL_EL", "SL/EL", "SL-EL")
+                or any(k in sc_u for k in ("SL/EL", "SL_EL", "SL-EL", "SELF LEARNING"))
             )
-
-        def get_faculty_cap(f_name: Optional[str]) -> int:
-            if not f_name:
-                return 14
-            f_clean = f_name.strip()
-            if f_clean in fac_caps:
-                return fac_caps[f_clean]
-            if f_clean.upper() in fac_caps:
-                return fac_caps[f_clean.upper()]
-            return 14
 
         # Build known subject -> faculty mapping from existing SectionSubject assignments across all roles
         known_sub_fac_map: Dict[str, List[str]] = {}
@@ -1382,7 +1699,14 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                     if clean_fn in fallback_fac_pool:
                         if clean_fn not in known_sub_fac_map.setdefault(clean_sc, []):
                             known_sub_fac_map[clean_sc].append(clean_fn)
+        from app.services.config_package_service import load_faculty_exempt_activity_codes
+        exempt_codes = await load_faculty_exempt_activity_codes(db_session, active_inst_id)
+        exempt_assignments: set[tuple[str, str]] = set()
+
         def resolve_real_faculty(sec_n: str, subj_c: str, role_sfx: str = "") -> str:
+            # Bind exemptions to the tenant curriculum, never a request's activity label.
+            if (sec_n, subj_c.strip().upper()) in exempt_assignments:
+                return ""
             if CPSATSolver.is_self_directed_subject(role_sfx, subj_c):
                 return ""
             if provisional_class_coverage_mode:
@@ -1410,13 +1734,14 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
 
         # Keep recorded component teachers separate: the approved lecture,
         # tutorial and practical assignments may belong to different people.
-        section_subject_lead: Dict[Tuple[str, str, str], str] = {}
+        section_subject_lead: Dict[Tuple[int, str, str], str] = {}
         allocated_faculty_hours: Dict[str, int] = defaultdict(int)
 
-        def get_balanced_faculty(base_fac: Optional[str], sec_n: str, subj_c: str, role_sfx: str, slots: int) -> str:
+        def get_balanced_faculty(
+            base_fac: Optional[str], section_id: int, sec_n: str, subj_c: str, role_sfx: str, slots: int
+        ) -> str:
             clean_c = subj_c.split("(")[0].strip().upper()
-            sec_clean = sec_n.strip().upper()
-            cache_key = (sec_clean, clean_c, role_sfx.strip().upper())
+            cache_key = (int(section_id), clean_c, role_sfx.strip().upper())
 
             # Discard corrupted section names mistakenly stored as faculty
             if is_pseudo_or_section_faculty(base_fac):
@@ -1445,16 +1770,19 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
             return fac
 
         # Fetch section_subjects with joined subjects and faculty
-        sec_db_subjects: Dict[str, List[Dict[str, Any]]] = {}
+        sec_db_subjects: Dict[int, List[Dict[str, Any]]] = {}
         database_source_components: List[Dict[str, Any]] = []
         gpu_required_subject_codes: set[str] = set()
         is_self_d: bool = False
         self_d_type: str = "L"
         is_idp: bool = False
         is_oe: bool = False
+        from app.services.wizard_defaults_service import PracticalPolicies
+        practical_policies = await PracticalPolicies.load(db_session, active_inst_id, sec_ids)
+        stored_lab_overrides: Dict[Tuple[int, str], int] = {}
         if sec_ids:
             ss_q = await db_session.execute(
-                select(SectionSubject, Subject)
+                _ordered_curriculum(select(SectionSubject, Subject))
                 .options(
                     selectinload(SectionSubject.lecture_faculty),
                     selectinload(SectionSubject.tutorial_faculty),
@@ -1490,6 +1818,8 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                     continue
                 s_name = sec_obj.name
                 sub_code = sub_row.code.strip().upper()
+                if str(sub_row.slot_type or "").strip().upper().replace(" ", "_") in exempt_codes:
+                    exempt_assignments.add((s_name, sub_code))
                 stype = getattr(sub_row, "slot_type", "L") or "L"
                 sub_full_name = getattr(sub_row, "full_name", None) or getattr(sub_row, "name", None) or sub_code
 
@@ -1516,7 +1846,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                         })
 
                 # HC-14: Exactly 2nd year receives 1 library slot, PG/Yr-1 retain curriculum library; 3rd & 4th years receive 0
-                if (not provisional_class_coverage_mode and sec_obj and sec_obj.year_level in (3, 4)
+                if (not provisional_class_coverage_mode and sec_obj and _configured_section_year_level(sec_obj) in (3, 4)
                         and CPSATSolver.is_library_subject(sub_code, stype, sub_full_name)):
                     continue
 
@@ -1551,8 +1881,19 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                         else max(2, ss_row.lecture_slots_needed) if is_idp else ss_row.lecture_slots_needed
                     )
                     raw_l_fac = ss_row.lecture_faculty.name if ss_row.lecture_faculty else None
-                    l_fac = (raw_l_fac if not is_pseudo_or_section_faculty(raw_l_fac) else "") if is_self_d else get_balanced_faculty(raw_l_fac, s_name, sub_code, "L", l_needed)
-                    sec_db_subjects.setdefault(s_name, []).append({
+                    l_fac = (raw_l_fac if not is_pseudo_or_section_faculty(raw_l_fac) else "") if is_self_d else get_balanced_faculty(raw_l_fac, int(sec_obj.id), s_name, sub_code, "L", l_needed)
+                    _sub_req_consec = getattr(sub_row, "requires_consecutive", None)
+                    _lecture_uses_consec = (
+                        not is_idp
+                        and not is_self_d
+                        and not bool(getattr(sub_row, "is_lab", False))
+                        and int(getattr(sub_row, "lab_hours", 0) or 0) == 0
+                        and int(getattr(ss_row, "lab_slots_needed", 0) or 0) == 0
+                        and solver_subject_type == "L"
+                        and _sub_req_consec is not None
+                        and int(_sub_req_consec) >= 2
+                    )
+                    sec_db_subjects.setdefault(int(sec_obj.id), []).append({
                         # Keep stable source row IDs through solving. The
                         # activity tag distinguishes L/T/P on the assignment.
                         "section_id": int(sec_obj.id),
@@ -1573,15 +1914,23 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                             None if not l_fac
                             else (getattr(ss_row, "lecture_faculty_id", None) or resolve_faculty_id(l_fac))
                         ),
-                        "continuous_slots": 2 if is_idp else 1,
+                        "continuous_slots": (
+                            2 if is_idp
+                            else min(12, max(1, int(_sub_req_consec or 1))) if _lecture_uses_consec
+                            else 1
+                        ),
+                        "requires_consecutive": getattr(sub_row, "requires_consecutive", None),
+                        "prefer_double_period": bool(
+                            _lecture_uses_consec
+                        ),
                         "co_faculty": []
                     })
                 # Check tutorial
                 if (ss_row.tutorial_slots_needed or 0) > 0:
                     t_needed = ss_row.tutorial_slots_needed
                     raw_t_fac = ss_row.tutorial_faculty.name if ss_row.tutorial_faculty else None
-                    t_fac = (raw_t_fac if not is_pseudo_or_section_faculty(raw_t_fac) else "") if is_self_d else get_balanced_faculty(raw_t_fac, s_name, sub_code, "T", t_needed)
-                    sec_db_subjects.setdefault(s_name, []).append({
+                    t_fac = (raw_t_fac if not is_pseudo_or_section_faculty(raw_t_fac) else "") if is_self_d else get_balanced_faculty(raw_t_fac, int(sec_obj.id), s_name, sub_code, "T", t_needed)
+                    sec_db_subjects.setdefault(int(sec_obj.id), []).append({
                         "section_id": int(sec_obj.id),
                         "section_record_id": int(sec_obj.id),
                         "section_name": s_name,
@@ -1607,16 +1956,19 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 p_needed = int(ss_row.lab_slots_needed or 0)
                 if p_needed > 0 and (not is_idp or provisional_class_coverage_mode):
                     raw_p_fac = ss_row.lab_lead_faculty.name if ss_row.lab_lead_faculty else None
-                    p_fac = (raw_p_fac if not is_pseudo_or_section_faculty(raw_p_fac) else "") if is_self_d else get_balanced_faculty(raw_p_fac, s_name, sub_code, "P", p_needed)
+                    p_fac = (raw_p_fac if not is_pseudo_or_section_faculty(raw_p_fac) else "") if is_self_d else get_balanced_faculty(raw_p_fac, int(sec_obj.id), s_name, sub_code, "P", p_needed)
                     co_facs = []
                     if ss_row.lab_co_faculty_ids and isinstance(ss_row.lab_co_faculty_ids, list):
                         for cid in ss_row.lab_co_faculty_ids:
                             cname = fac_id_to_name.get(cid)
                             if cname and not is_pseudo_or_section_faculty(cname) and cname != p_fac:
                                 co_facs.append(cname)
-                    raw_override = ss_row.lab_consecutive_override
-                    lab_cont = min(2, int(raw_override)) if raw_override else min(2, p_needed)
-                    sec_db_subjects.setdefault(s_name, []).append({
+                    lab_cont = practical_policies.duration(
+                        int(sec_obj.id), sub_code, p_needed, ss_row.lab_consecutive_override
+                    )
+                    if ss_row.lab_consecutive_override is not None:
+                        stored_lab_overrides[(int(sec_obj.id), sub_code.strip().upper())] = lab_cont
+                    sec_db_subjects.setdefault(int(sec_obj.id), []).append({
                         "section_id": int(sec_obj.id),
                         "section_record_id": int(sec_obj.id),
                         "section_name": s_name,
@@ -1642,14 +1994,14 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                     # IDP recorded as lab-only (e.g., III IOT) - add exactly one 2-hour IDP block
                     p_needed = int(ss_row.lab_slots_needed or 2)
                     raw_p_fac = ss_row.lab_lead_faculty.name if ss_row.lab_lead_faculty else None
-                    p_fac = (raw_p_fac if not is_pseudo_or_section_faculty(raw_p_fac) else "") if is_self_d else get_balanced_faculty(raw_p_fac, s_name, sub_code, "P", 2)
+                    p_fac = (raw_p_fac if not is_pseudo_or_section_faculty(raw_p_fac) else "") if is_self_d else get_balanced_faculty(raw_p_fac, int(sec_obj.id), s_name, sub_code, "P", 2)
                     co_facs = []
                     if ss_row.lab_co_faculty_ids and isinstance(ss_row.lab_co_faculty_ids, list):
                         for cid in ss_row.lab_co_faculty_ids:
                             cname = fac_id_to_name.get(cid)
                             if cname and not is_pseudo_or_section_faculty(cname) and cname != p_fac:
                                 co_facs.append(cname)
-                    sec_db_subjects.setdefault(s_name, []).append({
+                    sec_db_subjects.setdefault(int(sec_obj.id), []).append({
                         "section_id": int(sec_obj.id),
                         "section_record_id": int(sec_obj.id),
                         "section_name": s_name,
@@ -1672,43 +2024,90 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                         "co_faculty": co_facs
                     })
 
-    # If any selected section wasn't in DB, provide default fallback
+    def assignment_duration(section_id, assignment, demand, is_idp):
+        if is_idp:
+            return 2
+        if assignment.subject_type != "P":
+            return assignment.continuous_slots
+        code = assignment.subject_code.strip().upper().removesuffix("(P)").strip()
+        approved = stored_lab_overrides.get((section_id, code))
+        supplied = "continuous_slots" in assignment.model_fields_set
+        if supplied and approved is not None and assignment.continuous_slots != approved:
+            raise HTTPException(422, f"Practical duration conflicts with the approved override for {code}.")
+        return practical_policies.duration(
+            section_id, code, demand, assignment.continuous_slots if supplied else approved
+        )
 
     # 2. Map course assignments and faculty per section
     section_subjects = []
     faculty_map: Dict[str, List[str]] = {}
-    canonical_source_demand_by_section: Dict[str, int] = {}
-    for name, items in sec_db_subjects.items():
+    canonical_source_demand_by_section: Dict[int, int] = {}
+    approved_sl_count = _year4_self_learning_count(approved_policy_snapshot)
+    for section_id, items in sec_db_subjects.items():
         base_demand = sum(int(item.get("slots_needed") or 0) for item in items)
-        sec_obj = section_db_map.get(name)
-        is_fourth_sec = bool((sec_obj and sec_obj.year_level == 4) or any(name.strip().upper().startswith(p) for p in ("IV ", "IV-", "IV_")) or " IV" in name.strip().upper())
-        if not provisional_class_coverage_mode and is_fourth_sec:
-            has_sl = any(is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", ""))) for it in items)
-            if not has_sl:
-                base_demand += 12
-            else:
-                sl_curr = sum(int(it.get("slots_needed") or 0) for it in items if is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", ""))))
-                base_demand += (12 - sl_curr)
-        canonical_source_demand_by_section[name] = base_demand
+        sec_obj = sections_by_id.get(section_id)
+        is_fourth_sec = bool(sec_obj and _configured_section_year_level(sec_obj) == 4)
+        if not provisional_class_coverage_mode and is_fourth_sec and approved_sl_count is not None:
+            sl_curr = sum(int(it.get("slots_needed") or 0) for it in items
+                          if is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", ""))))
+            base_demand += approved_sl_count - sl_curr
+        canonical_source_demand_by_section[section_id] = base_demand
 
     has_tagged_assignments = any(
-        (getattr(a, "section_name", None) or getattr(a, "section", None) or getattr(a, "section_id", None))
+        (
+            getattr(a, "section_record_id", None)
+            or getattr(a, "section_id", None)
+            or getattr(a, "section_name", None)
+            or getattr(a, "section", None)
+        )
         for a in (req.assignments or [])
     )
 
-    for sec_idx, sec in enumerate(req.sections, start=1):
-        sec_match = next((s for s in db_secs if s.name == sec or s.id == sec), None)
-        is_senior = bool(sec_match and sec_match.year_level in (3, 4))
+    for sec_idx, sec_match in enumerate(db_secs, start=1):
+        sec_id = int(sec_match.id)
+        sec = str(sec_match.name)
+        is_senior = bool(sec_match and _configured_section_year_level(sec_match) in (3, 4))
 
         # Check for assignments designated specifically for this section
         matched_assigns = []
         if req.assignments:
-            sec_id_str = str(sec_match.id) if sec_match else None
+            sec_id_str = str(sec_id)
+
+            def assignment_matches_section(assignment: Any) -> bool:
+                target = (
+                    getattr(assignment, "section_id", None)
+                    or getattr(assignment, "section_record_id", None)
+                    or getattr(assignment, "section_name", None)
+                    or getattr(assignment, "section", None)
+                )
+                if target is None:
+                    return False
+                target_text = str(target).strip()
+                if target_text.isdigit():
+                    return int(target_text) == sec_id
+                normalized_target = " ".join(target_text.casefold().split())
+                target_matches = selected_name_rows.get(target_text, [])
+                if not target_matches:
+                    target_matches = [
+                        row for candidate_name, rows in selected_name_rows.items()
+                        if " ".join(candidate_name.casefold().split()) == normalized_target
+                        for row in rows
+                    ]
+                if len(target_matches) > 1:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail={
+                            "code": "ASSIGNMENT_SECTION_NAME_AMBIGUOUS",
+                            "message": "A request assignment uses a duplicate section name; identify its section_id explicitly.",
+                            "section_name": target_text,
+                            "section_ids": sorted(int(row.id) for row in target_matches),
+                        },
+                    )
+                return len(target_matches) == 1 and int(target_matches[0].id) == sec_id
+
             matched_assigns = [
                 a for a in req.assignments
-                if (getattr(a, "section_name", None) or getattr(a, "section", None) or getattr(a, "section_id", None)) in (
-                    {sec} | ({sec_id_str, getattr(sec_match, "id", None)} if sec_match else set())
-                )
+                if assignment_matches_section(a)
             ]
 
         if matched_assigns:
@@ -1734,7 +2133,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 assign_stype = str(getattr(assign, "subject_type", "") or "")
                 assign_sname = str(getattr(assign, "subject_name", None) or getattr(assign, "name", None) or "")
                 is_idp_source = CPSATSolver.is_idp_subject(subject_code, assign_stype, assign_sname)
-                is_cc_source = any(key in subject_code for key in ("CC", "COMPETITIVE CODING"))
+                is_cc_source = bool(re.search(r"\bCC\b", subject_code)) or "COMPETITIVE CODING" in subject_code
                 default_source_hours = (
                     4 if is_cc_source
                     else 2 if assign_stype == "P"
@@ -1753,30 +2152,35 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                         },
                     )
                 canonical_assignment_demand += int(source_hours)
-            is_fourth_sec = bool((sec_match and sec_match.year_level == 4) or any(sec.strip().upper().startswith(p) for p in ("IV ", "IV-", "IV_")) or " IV" in sec.strip().upper())
+            is_fourth_sec = bool(sec_match and _configured_section_year_level(sec_match) == 4)
             if not provisional_class_coverage_mode and is_fourth_sec:
-                has_sl = any(is_pure_sl(str(getattr(it, "subject_code", "")), str(getattr(it, "subject_type", ""))) for it in clean_assigns)
-                if not has_sl:
-                    canonical_assignment_demand += 12
-                else:
-                    sl_curr = sum(int(getattr(it, "weekly_hours", 2) or 0) for it in clean_assigns if is_pure_sl(str(getattr(it, "subject_code", "")), str(getattr(it, "subject_type", ""))))
-                    canonical_assignment_demand += (12 - sl_curr)
-            canonical_source_demand_by_section[sec] = canonical_assignment_demand
+                y4_sl_rec = approved_policy_snapshot.get("YEAR4_SL") if approved_policy_snapshot else None
+                y4_sl_params = y4_sl_rec.get("parameters", {}) if y4_sl_rec else {}
+                if bool(y4_sl_rec and y4_sl_params.get("applicable") is True):
+                    y4_allowed = y4_sl_params.get("allowed_slots") if isinstance(y4_sl_params.get("allowed_slots"), list) else []
+                    y4_req = approved_sl_count
+                    has_sl = any(is_pure_sl(str(getattr(it, "subject_code", "")), str(getattr(it, "subject_type", ""))) for it in clean_assigns)
+                    if not has_sl:
+                        canonical_assignment_demand += y4_req
+                    else:
+                        sl_curr = sum(int(getattr(it, "weekly_hours", 2) or 0) for it in clean_assigns if is_pure_sl(str(getattr(it, "subject_code", "")), str(getattr(it, "subject_type", ""))))
+                        canonical_assignment_demand += (y4_req - sl_curr)
+            canonical_source_demand_by_section[sec_id] = canonical_assignment_demand
 
             assign_needed_map = {}
             for idx_a, assign in enumerate(clean_assigns):
                 is_idp = CPSATSolver.is_idp_subject(assign.subject_code, getattr(assign, "subject_type", ""), getattr(assign, "subject_name", ""))
-                is_cc = any(k in assign.subject_code.upper() for k in ("CC", "COMPETITIVE CODING"))
+                is_cc = bool(re.search(r"\bCC\b", assign.subject_code.upper())) or "COMPETITIVE CODING" in assign.subject_code.upper()
                 default_hours = 4 if is_cc else (2 if assign.subject_type == "P" else 3)
                 needed_slots = 2 if is_idp else getattr(assign, "weekly_hours", default_hours)
                 assign_needed_map[idx_a] = needed_slots
 
             for idx, assign in enumerate(clean_assigns, start=101):
-                sub_id = f"{sec}_{assign.subject_code}_{sec_idx:02d}_{idx}"
+                sub_id = f"{sec_id}_{assign.subject_code}_{sec_idx:02d}_{idx}"
                 co_facs = [co.strip() for co in getattr(assign, "co_faculty", []) if co.strip() and not is_pseudo_or_section_faculty(co)]
                 is_idp = CPSATSolver.is_idp_subject(assign.subject_code, getattr(assign, "subject_type", ""), getattr(assign, "subject_name", ""))
                 needed_slots = assign_needed_map.get(idx - 101, 2 if is_idp else getattr(assign, "weekly_hours", 2 if assign.subject_type == "P" else 3))
-                c_slots = 2 if is_idp else min(2, getattr(assign, "continuous_slots", 2 if assign.subject_type == "P" else 1))
+                c_slots = assignment_duration(sec_id, assign, needed_slots, is_idp)
                 raw_fac = (assign.faculty_name or "").strip()
                 fac_name = (
                     ("" if is_pseudo_or_section_faculty(raw_fac) else raw_fac)
@@ -1789,7 +2193,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 sec_rec_id = int(sec_match.id) if sec_match else None
 
                 section_subjects.append({
-                    "section_id": sec,
+                    "section_id": sec_id,
                     "section_record_id": sec_rec_id,
                     "section_name": sec,
                     "section": sec,
@@ -1813,9 +2217,9 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                     if assign.subject_code not in faculty_map[co]:
                         faculty_map[co].append(assign.subject_code)
 
-        elif sec in sec_db_subjects and len(sec_db_subjects[sec]) > 0:
+        elif sec_id in sec_db_subjects and len(sec_db_subjects[sec_id]) > 0:
             # 2. Use live verified database curriculum for this section
-            raw_c_items = sec_db_subjects[sec]
+            raw_c_items = sec_db_subjects[sec_id]
 
             # A. Deduplicate typo / redundant courses (e.g. MFSC when MFCS exists, duplicate LIB/LIBRARY)
             has_mfcs = any("MFCS" in str(it.get("subject_code", "")).upper() for it in raw_c_items)
@@ -1829,35 +2233,11 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                     continue
                 clean_c_items.append(dict(it))
 
-            y_lvl = getattr(sec_match, "year_level", 2) or 2
-            is_fourth_sec = (y_lvl == 4) or any(sec.upper().startswith(p) for p in ("IV ", "IV-", "IV_")) or " IV" in sec.upper()
+            y_lvl = _configured_section_year_level(sec_match)
+            is_fourth_sec = y_lvl == 4
 
-            if is_fourth_sec and not provisional_class_coverage_mode:
-                # 4th Year SL_EL follows its explicit institutional exception:
-                # exactly 12 individual morning periods (P1 and P2 MON-SAT).
-                # Preserve every other positive source L/T/P component, including
-                # 22AM201; course-code heuristics must not erase curriculum demand.
-                # 3. Core academic subjects allow up to 25-27 slots/week (excluding 4h Minors/Honors and 12h SL_EL).
-                sl_c = next((it for it in clean_c_items if is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", "")))), None)
-                if sl_c:
-                    sl_c["slots_needed"] = 12
-                    sl_c["continuous_slots"] = 1
-                    sl_c["subject_code"] = "SL_EL"
-                    sl_c["subject_type"] = "SL_EL"
-                else:
-                    clean_c_items.append({
-                        "subject_code": "SL_EL",
-                        "subject_type": "SL_EL",
-                        "slots_needed": 12,
-                        "continuous_slots": 1,
-                        "faculty_name": f"MENTOR ({sec})",
-                        "co_faculty": []
-                    })
-                core_c = [
-                    it for it in clean_c_items
-                    if not is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", "")))
-                    and not CPSATSolver.is_minors_subject(it.get("subject_code", ""), it.get("subject_type", ""), it.get("subject_name", ""))
-                ]
+            # Year-4 SL_EL policy handling lives strictly at the approved_policy_snapshot
+            # gate below (never unconditionally inject +12h before checking YEAR4_SL policy).
             # Do not trim source components to fit a section quota. The exact
             # approved quota/source-demand equality is checked after mapping
             # rows into the solver ledger below.
@@ -1866,14 +2246,14 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 if (not provisional_class_coverage_mode and is_senior
                         and CPSATSolver.is_library_subject(c_item["subject_code"], c_item.get("subject_type", ""), c_item.get("subject_name", ""))):
                     continue
-                sub_id = f"{sec}_{c_item['subject_code']}_{sec_idx:02d}_{idx}"
+                sub_id = f"{sec_id}_{c_item['subject_code']}_{sec_idx:02d}_{idx}"
                 fac_name = c_item["faculty_name"]
                 is_idp = CPSATSolver.is_idp_subject(c_item["subject_code"], c_item.get("subject_type", ""), c_item.get("subject_name", ""))
                 is_sl = is_pure_sl(c_item["subject_code"], c_item.get("subject_type", ""))
                 c_slots = (
                     c_item["continuous_slots"]
                     if provisional_class_coverage_mode
-                    else 2 if (is_idp or (is_fourth_sec and is_sl))
+                    else 2 if is_idp
                     else c_item["continuous_slots"]
                 )
                 needed_slots = (
@@ -1885,7 +2265,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 sec_rec_id = int(sec_match.id) if sec_match else c_item.get("section_record_id")
                 co_list = c_item.get("co_faculty", [])
                 section_subjects.append({
-                    "section_id": sec,
+                    "section_id": sec_id,
                     "section_record_id": sec_rec_id,
                     "section_name": sec,
                     "section": sec,
@@ -1915,13 +2295,13 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
             for idx, assign in enumerate(req.assignments, start=101):
                 if is_senior and CPSATSolver.is_library_subject(assign.subject_code, getattr(assign, "subject_type", ""), getattr(assign, "subject_name", "")):
                     continue
-                sub_id = f"{sec}_{assign.subject_code}_{sec_idx:02d}_{idx}"
+                sub_id = f"{sec_id}_{assign.subject_code}_{sec_idx:02d}_{idx}"
                 co_facs = [co.strip() for co in getattr(assign, "co_faculty", []) if co.strip() and not is_pseudo_or_section_faculty(co)]
                 is_idp = CPSATSolver.is_idp_subject(assign.subject_code, getattr(assign, "subject_type", ""), getattr(assign, "subject_name", ""))
-                is_cc = any(k in assign.subject_code.upper() for k in ("CC", "COMPETITIVE CODING"))
+                is_cc = bool(re.search(r"\bCC\b", assign.subject_code.upper())) or "COMPETITIVE CODING" in assign.subject_code.upper()
                 default_hours = 4 if is_cc else (2 if assign.subject_type == "P" else 3)
                 needed_slots = 2 if is_idp else getattr(assign, "weekly_hours", default_hours)
-                c_slots = 2 if (is_idp or is_cc) else min(2, getattr(assign, "continuous_slots", 2 if assign.subject_type == "P" else 1))
+                c_slots = assignment_duration(sec_id, assign, needed_slots, is_idp)
                 raw_fac = (assign.faculty_name or "").strip()
                 fac_name = (
                     ("" if is_pseudo_or_section_faculty(raw_fac) else raw_fac)
@@ -1933,7 +2313,10 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 )
 
                 section_subjects.append({
-                    "section_id": sec,
+                    "section_id": sec_id,
+                    "section_record_id": sec_id,
+                    "section_name": sec,
+                    "section": sec,
                     "subject_id": sub_id,
                     "subject_code": assign.subject_code,
                     "gpu_required": assign.subject_code.strip().upper() in gpu_required_subject_codes,
@@ -1971,60 +2354,60 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 ss_item["slots_needed"] = cur_slots
 
     # HC-12: Universal Section Quota Normalization (Yr 2: 36-43 slots/wk, Yr 3: 45 slots/wk, Yr 4: 43 slots/wk)
-    for sec_name in req.sections:
+    for section_row in db_secs:
+        sec_id = int(section_row.id)
+        sec_name = str(section_row.name)
         sec_str = sec_name.strip().upper()
         sec_items = [
             it for it in section_subjects
-            if str(it.get("section_id", "")).strip().upper() == sec_str
-            or str(it.get("section_name", "")).strip().upper() == sec_str
+            if int(it.get("section_record_id") or it.get("section_id") or -1) == sec_id
         ]
         sec_total = sum(int(it.get("total_slots_needed") or 0) for it in sec_items)
         quota_record = approved_policy_snapshot.get("WEEKLY_QUOTAS") if approved_policy_snapshot else None
         approved_quota = None
-        section_row = section_db_map.get(sec_name)
         if quota_record is not None:
             quota_values = quota_record.get("parameters", {}).get("periods_by_section", {})
             approved_quota = quota_values.get(str(section_row.id)) if section_row is not None else None
-        is_fourth = bool(
-            (section_row is not None and getattr(section_row, "year_level", None) == 4)
-            or any(sec_str.startswith(p) for p in ("IV ", "IV-", "IV_"))
-            or " IV" in sec_str
-        )
+        is_fourth = _configured_section_year_level(section_row) == 4
 
-        if is_fourth and not provisional_class_coverage_mode:
-            is_cs_ds = any(k in sec_str for k in ("IV DS", "IV CS")) and "CSBS" not in sec_str
+        year4_sl_record = approved_policy_snapshot.get("YEAR4_SL") if approved_policy_snapshot else None
+        year4_sl_params = year4_sl_record.get("parameters", {}) if year4_sl_record else {}
+        year4_sl_applicable = bool(year4_sl_record and year4_sl_params.get("applicable") is True)
+        year4_sl_allowed = year4_sl_params.get("allowed_slots") if isinstance(year4_sl_params.get("allowed_slots"), list) else []
+        year4_sl_required_slots = approved_sl_count
+
+        if is_fourth and year4_sl_applicable and not provisional_class_coverage_mode:
             target_quota = approved_quota if approved_quota is not None else sec_total
-            # In 4th Year, SL_EL is 12 individual slots at P1-P2 MON-SAT (HC-10)
+            # Enforce approved YEAR4_SL slot count only when YEAR4_SL policy is applicable
             sl_item = next(
                 (it for it in sec_items if is_pure_sl(str(it.get("subject_code", "")), str(it.get("subject_type", "")))),
                 None
             )
             if sl_item:
-                sl_item["total_slots_needed"] = 12
-                sl_item["slots_needed"] = 12
+                sl_item["total_slots_needed"] = year4_sl_required_slots
+                sl_item["slots_needed"] = year4_sl_required_slots
                 sl_item["continuous_slots"] = 1
                 sl_item["is_self_directed"] = True
             else:
-                mentor_name = f"MENTOR ({sec_name})"
                 new_sl = {
-                    "id": f"{sec_name}_SL_PAD",
-                    "section_id": sec_name,
+                    "id": f"{sec_id}_SL_PAD",
+                    "section_id": int(section_row.id),
+                    "section_record_id": int(section_row.id),
+                    "section": sec_name,
                     "section_name": sec_name,
-                    "subject_id": f"{sec_name}_SL_EL",
+                    "subject_id": f"{sec_id}_SL_EL",
                     "subject_code": "SL_EL",
                     "gpu_required": False,
                     "subject_name": "Self Learning / Experiential Learning",
                     "subject_type": "SL_EL",
-                    "faculty_name": mentor_name,
+                    "faculty_name": "",
                     "co_faculty": [],
-                    "total_slots_needed": 12,
+                    "total_slots_needed": year4_sl_required_slots,
                     "continuous_slots": 1,
                     "is_self_directed": True
                 }
                 section_subjects.append(new_sl)
                 sec_items.append(new_sl)
-                if mentor_name not in faculty_map:
-                    faculty_map[mentor_name] = ["SL_EL"]
 
             # Check core non-SL, non-Minors subjects: up to 25-27 slots
             core_items = [
@@ -2056,17 +2439,18 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                     sl_item["total_slots_needed"] = updated_sl
                     sl_item["slots_needed"] = updated_sl
                 else:
-                    mentor_name = f"MENTOR ({sec_name})"
                     new_sl = {
-                        "id": f"{sec_name}_SL_PAD",
-                        "section_id": sec_name,
+                        "id": f"{sec_id}_SL_PAD",
+                        "section_id": sec_id,
+                        "section_record_id": sec_id,
+                        "section": sec_name,
                         "section_name": sec_name,
-                        "subject_id": f"{sec_name}_SL_PAD",
+                        "subject_id": f"{sec_id}_SL_PAD",
                         "subject_code": "SL",
                         "gpu_required": False,
                         "subject_name": "Self Learning",
                         "subject_type": "SL",
-                        "faculty_name": mentor_name,
+                        "faculty_name": "",
                         "co_faculty": [],
                         "total_slots_needed": diff,
                         "continuous_slots": 1,
@@ -2074,15 +2458,13 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                     }
                     section_subjects.append(new_sl)
                     sec_items.append(new_sl)
-                    if mentor_name not in faculty_map:
-                        faculty_map[mentor_name] = ["SL"]
 
         # Validate that the normalized working demand exactly matches canonical demand and approved quota
         normalized_working_demand = sum(int(it.get("total_slots_needed") or 0) for it in sec_items)
         if quota_record is not None:
             _validate_weekly_quota_matches_source_demand(
                 section_name=sec_name,
-                source_demand=canonical_source_demand_by_section.get(sec_name),
+                source_demand=canonical_source_demand_by_section.get(sec_id),
                 approved_quota=approved_quota,
                 working_demand=normalized_working_demand,
             )
@@ -2102,6 +2484,10 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
             source_faculty = subject_row.get("faculty_name") or subject_row.get("faculty")
             subject_code = str(subject_row.get("subject_code") or "")
             subject_type = str(subject_row.get("subject_type") or "")
+            if (provisional_lab_params.get("applicable") is not False
+                    and provisional_lab_params.get("max_continuous_periods")
+                    and subject_row.get("activity_type") == "P"):
+                subject_row["policy_max_continuous_periods"] = provisional_lab_params["max_continuous_periods"]
             section_name = str(subject_row.get("section_id") or subject_row.get("section_name") or "")
             if CPSATSolver.is_self_directed_subject(subject_type, subject_code):
                 staffing_status = "NOT_APPLICABLE"
@@ -2174,10 +2560,21 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                         continue
                     seen_codes.add(norm_c)
                     canon_c = ConstraintRules.canonical_room_code(raw_c) or norm_c
+                    if r.capacity is None:
+                        dialect_cap = getattr(getattr(database_module.engine, "dialect", None), "name", "")
+                        if dialect_cap != "sqlite":
+                            raise HTTPException(
+                                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                detail={
+                                    "code": "ROOM_CAPACITY_MISSING",
+                                    "room_code": raw_c,
+                                    "message": f"Room {raw_c} is missing a configured capacity.",
+                                },
+                            )
                     rooms_list.append({
                         "id": canon_c,
                         "code": canon_c,
-                        "capacity": r.capacity if r.capacity is not None else 66,
+                        "capacity": int(r.capacity) if r.capacity is not None else 0,
                         "room_type": r.room_type or "classroom",
                         "block": getattr(r, "block", "Aryabhatta Bhavan / U-Block"),
                         "gpu_capable": bool(getattr(r, "gpu_capable", False))
@@ -2192,12 +2589,13 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                     {
                         "id": str(r["code"]),
                         "code": str(r["code"]),
-                        "capacity": r.get("capacity", 66),
+                        "capacity": int(r["capacity"]),
                         "room_type": r.get("room_type", "classroom"),
                         "block": r.get("block", "U-Block"),
                         "gpu_capable": bool(r.get("gpu_capable", False)),
                     }
                     for r in seed_r
+                    if r.get("capacity") is not None and int(r["capacity"]) > 0
                 ]
             else:
                 raise HTTPException(
@@ -2232,10 +2630,10 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
         )
         persisted_slots = slot_result.scalars().all()
         from app.models.institution_config import InstitutionPeriodConfig
-        from app.models.campus import SectionProfile
+        from app.models.campus import CalendarShift, SectionProfile
         selected_academic_year_ids = {
             int(section.academic_year_id)
-            for section in section_db_map.values()
+            for section in sections_by_id.values()
             if getattr(section, "academic_year_id", None) is not None
         }
         if len(selected_academic_year_ids) != 1:
@@ -2247,53 +2645,92 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 SectionProfile.section_id.in_(sec_ids),
             )
         )).all() if sec_ids else []
-        section_shift_codes = {int(row.section_id): str(row.shift_code or "REGULAR").strip().upper() for row in selected_profile_rows}
-        selected_shift_codes = {section_shift_codes.get(int(section.id), "REGULAR") for section in section_db_map.values()}
-        selected_shift_codes = selected_shift_codes or {"REGULAR"}
+        calendar_shift_rows = (await calendar_session.execute(
+            select(CalendarShift.code).where(
+                CalendarShift.institution_id == active_inst_id,
+                CalendarShift.is_active.is_(True),
+                (CalendarShift.academic_year_id == selected_calendar_year_id)
+                | CalendarShift.academic_year_id.is_(None),
+            )
+        )).all()
+        pc_rows = (await calendar_session.execute(
+            select(InstitutionPeriodConfig).where(
+                InstitutionPeriodConfig.institution_id == active_inst_id,
+                (InstitutionPeriodConfig.academic_year_id == selected_calendar_year_id)
+                | InstitutionPeriodConfig.academic_year_id.is_(None),
+            ).order_by(
+                InstitutionPeriodConfig.day,
+                InstitutionPeriodConfig.period,
+                InstitutionPeriodConfig.id,
+            )
+        )).scalars().all()
+        scoped_slots = [
+            slot for slot in persisted_slots
+            if slot.academic_year_id in {None, selected_calendar_year_id}
+        ]
+        missing_slot_shift_ids = [
+            getattr(slot, "id", None)
+            for slot in scoped_slots
+            if not str(slot.shift_code or "").strip()
+        ]
+        missing_pc_shift_ids = [
+            getattr(row, "id", None)
+            for row in pc_rows
+            if not str(row.shift_id or "").strip()
+        ]
+        if missing_slot_shift_ids or missing_pc_shift_ids:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "code": "MISSING_CALENDAR_SHIFT_CODE",
+                    "message": "Calendar time slots and period configs must define an explicit non-empty shift code.",
+                    "time_slot_ids": missing_slot_shift_ids,
+                    "period_config_ids": missing_pc_shift_ids,
+                },
+            )
+        configured_shift_codes = {
+            str(row.code or "").strip().upper() for row in calendar_shift_rows if row.code
+        }
+        configured_shift_codes.update(
+            str(slot.shift_code).strip().upper()
+            for slot in scoped_slots
+        )
+        configured_shift_codes.update(
+            str(row.shift_id).strip().upper() for row in pc_rows
+        )
+        section_shift_codes = _resolve_selected_section_shifts(
+            list(sections_by_id.values()),
+            selected_profile_rows,
+            configured_shift_codes,
+        )
+        section_shift_codes_by_id = dict(section_shift_codes)
+        selected_shift_codes = set(section_shift_codes.values())
         selected_calendar_shift = next(iter(selected_shift_codes)) if len(selected_shift_codes) == 1 else None
         section_shift_codes_by_name = {
-            str(section.name): section_shift_codes.get(int(section.id), "REGULAR")
-            for section in section_db_map.values()
+            str(section.name): section_shift_codes[int(section.id)]
+            for section in sections_by_id.values()
+            if len(selected_name_rows[str(section.name)]) == 1
         }
         for section_item in sections_list:
-            section_item["shift_code"] = section_shift_codes_by_name.get(str(section_item.get("name")), "REGULAR")
+            section_item["shift_code"] = section_shift_codes_by_id[int(section_item["section_record_id"])]
         # Keep each calendar scoped to its year and shift. The per-shift map is
         # also the basis for version snapshots and TimeSlot persistence below;
         # flattening by (day, period) would alias shifts with different clocks.
-        persisted_slots_by_shift = {}
-        for shift in sorted(selected_shift_codes):
-            exact_persisted_slots = [
-                slot for slot in persisted_slots
-                if slot.academic_year_id == selected_calendar_year_id
-                and str(slot.shift_code or "").strip().upper() == shift
-            ]
-            persisted_slots_by_shift[shift] = exact_persisted_slots or (
-                [slot for slot in persisted_slots
-                 if slot.academic_year_id is None
-                 and str(slot.shift_code or "REGULAR").strip().upper() == "REGULAR"]
-                if shift == "REGULAR" else []
-            )
+        persisted_slots_by_shift = _calendar_slots_by_academic_year_shift(
+            persisted_slots,
+            selected_calendar_year_id,
+            selected_shift_codes,
+        )
         persisted_slots = [slot for rows in persisted_slots_by_shift.values() for slot in rows]
-        pc_rows = (
-            await calendar_session.execute(
-                select(InstitutionPeriodConfig)
-                .where(
-                    InstitutionPeriodConfig.institution_id == active_inst_id,
-                    InstitutionPeriodConfig.shift_id.in_(sorted(selected_shift_codes)),
-                    (InstitutionPeriodConfig.academic_year_id == selected_calendar_year_id)
-                    | InstitutionPeriodConfig.academic_year_id.is_(None),
-                )
-                .order_by(InstitutionPeriodConfig.day, InstitutionPeriodConfig.period, InstitutionPeriodConfig.id)
-            )
-        ).scalars().all()
+        pc_rows = [row for row in pc_rows if str(row.shift_id).strip().upper() in selected_shift_codes]
         configured_year_shifts = {
-            str(row.shift_id or "REGULAR").strip().upper() for row in pc_rows
+            str(row.shift_id).strip().upper() for row in pc_rows
             if row.academic_year_id == selected_calendar_year_id
         }
         pc_rows = [
             row for row in pc_rows
             if row.academic_year_id == selected_calendar_year_id
-            or str(row.shift_id or "REGULAR").strip().upper() not in configured_year_shifts
+            or str(row.shift_id).strip().upper() not in configured_year_shifts
         ]
         calendar_inputs_by_shift = {}
         dialect_name = getattr(getattr(calendar_session.get_bind(), "dialect", None), "name", "")
@@ -2318,7 +2755,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 calendar_rows_by_shift = {
                     shift: (
                         [row for row in pc_rows
-                         if str(row.shift_id or "REGULAR").strip().upper() == shift]
+                         if str(row.shift_id).strip().upper() == shift]
                         or list(persisted_slots_by_shift.get(shift, []))
                     )
                     for shift in selected_shift_codes
@@ -2364,11 +2801,11 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                         shift: SolverCalendarInputs(
                             teaching_slots=[
                                 row for row in calendar_inputs.teaching_slots
-                                if str(row.get("shift_id") or "REGULAR").strip().upper() == shift
+                                if str(row.get("shift_id") or "").strip().upper() == shift
                             ],
                             blocked_intervals=[
                                 row for row in calendar_inputs.blocked_intervals
-                                if str(row.get("shift_id") or "REGULAR").strip().upper() == shift
+                                if str(row.get("shift_id") or "").strip().upper() == shift
                             ],
                         )
                         for shift in selected_shift_codes
@@ -2506,13 +2943,12 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
         build_policy_execution_inputs_snapshot,
         policy_topic_execution_coverage,
     )
-    # Subject rows are keyed by the user-facing section name throughout
-    # wizard construction. Carry the authenticated, tenant-scoped Section ID
-    # as a separate identity for policy bindings such as TAS; never resolve a
-    # name against an unscoped/global section table in the bridge.
+    # Stable tenant-scoped section IDs are canonical for policy bindings such
+    # as TAS. Resolve display-name aliases only for legacy rows and only when
+    # the name uniquely identifies a selected section.
     for subject_row in section_subjects:
         raw_section = subject_row.get("section_id")
-        if isinstance(raw_section, int):
+        if isinstance(raw_section, int) and raw_section in sections_by_id:
             continue
         selected_section = section_db_map.get(str(raw_section))
         if selected_section is not None:
@@ -2532,39 +2968,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 "reason": policy_compile_error,
             },
         )
-    eligible_faculty_by_id: Dict[int, Dict[str, str]] = {}
-    solver_faculty_names = set(faculty_map)
-    for subject_row in section_subjects:
-        explicit_fid = subject_row.get("faculty_id")
-        if type(explicit_fid) is int and explicit_fid > 0 and explicit_fid in fac_id_to_name:
-            canonical_name = fac_id_to_name[explicit_fid]
-            cadre = fac_cadres.get(canonical_name) or fac_cadres.get(canonical_name.upper()) or ""
-            eligible_faculty_by_id[explicit_fid] = {
-                "faculty_id": explicit_fid,
-                "faculty_name": canonical_name,
-                "cadre": cadre.strip(),
-                "relief_periods": fac_relief_by_id.get(explicit_fid),
-            }
-        for key in ("faculty_name", "faculty"):
-            if subject_row.get(key):
-                solver_faculty_names.add(str(subject_row[key]))
-        co_fac_val = subject_row.get("co_faculty")
-        if isinstance(co_fac_val, (list, tuple, set)):
-            solver_faculty_names.update(
-                str(name) for name in co_fac_val if str(name).strip()
-            )
-    for faculty_name in solver_faculty_names:
-        faculty_id = resolve_faculty_id(faculty_name)
-        if faculty_id is None or faculty_id in eligible_faculty_by_id:
-            continue
-        canonical_name = fac_id_to_name.get(faculty_id, faculty_name)
-        cadre = fac_cadres.get(canonical_name) or fac_cadres.get(canonical_name.upper()) or ""
-        eligible_faculty_by_id[faculty_id] = {
-            "faculty_id": faculty_id,
-            "faculty_name": canonical_name,
-            "cadre": cadre.strip(),
-            "relief_periods": fac_relief_by_id.get(faculty_id),
-        }
+    eligible_faculty_by_id = _relief_registry(fac_id_to_name, fac_cadre_by_id, fac_relief_by_id)
 
     if provisional_class_coverage_mode:
         # Do not synthesize or infer policy decisions for this route. These
@@ -2592,13 +2996,13 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
             section_ids=set(sec_ids),
             section_names={str(getattr(row, "name", "")) for row in db_secs if getattr(row, "id", None) in sec_ids},
             section_ids_by_name=section_ids_by_name,
-            section_years_by_id={int(getattr(row, "id")): int(getattr(row, "year_level")) for row in section_db_map.values()
+            section_years_by_id={int(getattr(row, "id")): int(getattr(row, "year_level")) for row in sections_by_id.values()
                                  if getattr(row, "year_level", None) is not None},
             section_subjects=section_subjects,
             rooms=rooms_list,
             section_enrollments_by_id={
                 int(getattr(row, "id")): int(getattr(row, "strength"))
-                for row in section_db_map.values()
+                for row in sections_by_id.values()
                 if getattr(row, "strength", None) is not None
             },
             eligible_faculty_by_id=eligible_faculty_by_id,
@@ -2682,6 +3086,8 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
             section_subjects=section_subjects,
             rooms=rooms_list,
             time_slots=time_slots,
+            run_id=durable_job_id or request_id,
+            caller="wizard_solve",
         )
         warm_start_hints_source = getattr(LayaCPSATIntegrator, "last_hint_source", "none") if warm_start_hints else "none"
     except Exception:
@@ -2691,6 +3097,8 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
     blocked_room_slots = set()
     blocked_faculty_slots = set()
     locked_sections = set()
+    locked_section_ids: set[int] = set()
+    locked_section_name_by_id: Dict[int, str] = {}
     target_version_obj = None
     incremental_baseline_context: Dict[str, Any] = {
         "status": "NOT_APPLICABLE",
@@ -2811,11 +3219,23 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                     )
                 )
                 existing_entries = existing_entries_q.scalars().all()
-                version_section_shift_codes = {
-                    str(ent.section.name): str(ent.time_slot.shift_code or "REGULAR").strip().upper()
-                    for ent in existing_entries
-                    if ent.section is not None and ent.time_slot is not None
-                }
+                version_section_shift_codes = {}
+                for ent in existing_entries:
+                    if ent.section is None or ent.time_slot is None:
+                        continue
+                    ent_shift = str(ent.time_slot.shift_code or "").strip().upper()
+                    if not ent_shift:
+                        raise HTTPException(
+                            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail={
+                                "code": "MISSING_EXISTING_ENTRY_SHIFT_CODE",
+                                "message": "Existing timetable entry time slot is missing a shift code.",
+                                "timetable_entry_id": getattr(ent, "id", None),
+                                "time_slot_id": getattr(ent, "time_slot_id", None),
+                                "section_id": getattr(ent, "section_id", None),
+                            },
+                        )
+                    version_section_shift_codes[int(ent.section_id)] = ent_shift
 
                 # Bind the exact incremental baseline read by this solve,
                 # including the target version contract and resolved room,
@@ -2878,9 +3298,20 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
 
                 for ent in existing_entries:
                     sec_name = ent.section.name if ent.section else ""
-                    if sec_name in req.sections:
+                    ent_section_id = int(ent.section_id) if ent.section_id is not None else None
+                    if ent_section_id in req_section_ids:
+                        continue
+                    if (
+                        ent_section_id is None
+                        and sec_name in req.sections
+                        and len(selected_name_rows.get(sec_name, [])) == 1
+                    ):
                         continue
 
+                    if ent_section_id is not None:
+                        locked_section_ids.add(ent_section_id)
+                        if sec_name:
+                            locked_section_name_by_id[ent_section_id] = str(sec_name)
                     if sec_name:
                         locked_sections.add(sec_name)
 
@@ -2893,11 +3324,24 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                         is_partner_combined = False
                         ent_sub_code = (ent.raw_subject_text or "").split("(")[0].strip().upper()
                         for cd in combined_directives:
-                            cd_sec_ids = set(cd.get("section_ids") or [])
+                            cd_sec_ids = {
+                                int(value) for value in (cd.get("section_ids") or [])
+                                if str(value).isdigit()
+                            }
                             cd_secs = [cd.get("primary_section", "")] + list(cd.get("secondary_sections", []))
                             cd_sub = str(cd.get("subject_code", "")).strip().upper()
-                            in_directive = (ent.section_id in cd_sec_ids) or (sec_name in cd_secs)
-                            target_in_directive = bool(cd_sec_ids & req_section_ids) or any(rs in cd_secs for rs in req.sections)
+                            if cd_sec_ids:
+                                in_directive = ent_section_id in cd_sec_ids
+                                target_in_directive = bool(cd_sec_ids & req_section_ids)
+                            else:
+                                in_directive = (
+                                    sec_name in cd_secs
+                                    and len(selected_name_rows.get(sec_name, [])) == 1
+                                )
+                                target_in_directive = any(
+                                    rs in cd_secs and len(selected_name_rows.get(rs, [])) == 1
+                                    for rs in req.sections
+                                )
                             if in_directive and target_in_directive and (cd_sub == ent_sub_code or not cd_sub):
                                 is_partner_combined = True
                                 break
@@ -2928,6 +3372,19 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                                 for p_offset in range(span_p):
                                     blocked_faculty_slots.add((fname_u, f"{day_str}_{start_p + p_offset}"))
 
+    if locked_section_name_by_id:
+        locked_name_counts: Dict[str, int] = defaultdict(int)
+        for name in locked_section_name_by_id.values():
+            locked_name_counts[str(name).strip().casefold()] += 1
+        locked_sections = {
+            (
+                f"{name} · ID {section_id}"
+                if locked_name_counts[str(name).strip().casefold()] > 1
+                else str(name)
+            )
+            for section_id, name in locked_section_name_by_id.items()
+        }
+
     if is_incremental and target_version_obj and target_version_obj.session_contract_snapshot is not None:
         from app.services.session_compatibility_bridge import require_legacy_clone_supported
         try:
@@ -2950,15 +3407,57 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
     else:
         # Default: 10s per section + 60s baseline, capped at 420s (7 minutes)
         # to ensure generation completes well before the 900s (15 min) proxy timeout
-        calc_timeout = max(90, min(420, len(req.sections) * 10 + 60))
-    use_hierarchical = len(sections_list) > 1
+        calc_timeout = max(90, min(420, len(selected_section_ids) * 10 + 60))
+    from solver.strategy_selector import select_solver_strategy
+    req_use_hier = getattr(req, "use_hierarchical", None)
+    _strategy_decision = select_solver_strategy(
+        sections=sections_list,
+        section_subjects=section_subjects,
+        rooms=rooms_list,
+        time_slots=time_slots,
+        timeout_seconds=calc_timeout,
+        override=req_use_hier if isinstance(req_use_hier, bool) else None,
+    )
+    use_hierarchical = _strategy_decision.use_hierarchical
+    requested_solver_mode = getattr(req, "solver_mode", None)
+    from backend.solver.strategy_selector import wizard_solver_mode
+    eff_solver_mode = wizard_solver_mode(requested_solver_mode, len(sections_list), room_pending_mode)
+    _mode_selection_origin = (
+        f"EXPLICIT_MODE_{eff_solver_mode.upper()}"
+        if requested_solver_mode is not None
+        else f"AUTO_MODE_{eff_solver_mode.upper()}_{_strategy_decision.reason}"
+    )
+    _dispatch_attribution = {
+        "raw_request": {
+            "solver_mode": requested_solver_mode,
+            "use_hierarchical": req_use_hier,
+        },
+        "resolved_mode": eff_solver_mode,
+        "selection_reason": _mode_selection_origin,
+        "parent_coordinator": "WIZARD_SOLVE",
+        "child_engines": [eff_solver_mode.upper()],
+    }
+    logger.info(
+        "[Wizard Solve] Strategy selected: %s (%s) solver_mode=%s attribution=%s metrics=%s",
+        _strategy_decision.strategy, _strategy_decision.reason, eff_solver_mode, _dispatch_attribution, _strategy_decision.metrics,
+    )
     minors_policy = approved_policy_snapshot.get("MINORS") if approved_policy_snapshot else None
     minors_parameters = minors_policy.get("parameters", {}) if minors_policy else {}
     minors_honors_scope_mode = str(minors_parameters.get("scope_mode") or "section_enrollment")
+    # Carry the authenticated scope through component decomposition even when
+    # the public solver config drops fields outside its schema.
+    if not active_inst_id:
+        raise HTTPException(status_code=403, detail="Missing institution scope")
+    for component in section_subjects:
+        owner = component.get("institution_id")
+        if owner is not None and str(owner) != str(active_inst_id):
+            raise HTTPException(status_code=403, detail="Component institution mismatch")
+        component["institution_id"] = int(active_inst_id)
     solver_cfg = SolverConfig(
         algorithm="CP-SAT",
         timeout_seconds=calc_timeout,
         use_hierarchical=use_hierarchical,
+        solver_mode=eff_solver_mode,
         class_coverage_only=room_pending_mode,
         inject_institutional_slots=False if provisional_class_coverage_mode else None,
         minors_honors_scope_mode=minors_honors_scope_mode,
@@ -2972,10 +3471,13 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
     objective_priority = getattr(req, "objective_priority", None) or ""
     try:
         from app.services.laya_cpsat_integrator import LayaCPSATIntegrator as _LayaIntegrator
-        from app.services.laya_service import laya_engine as _laya_engine
+        _laya_router = None
+        if os.getenv("LAYA_SERVICE_URL", "").strip() and os.getenv("LAYA_DISABLED", "false").strip().lower() != "true":
+            from app.services.laya_service import laya_engine as _laya_engine
+            _laya_router = getattr(_laya_engine, "_router", None)
         computed_weights = _LayaIntegrator.compute_objective_weights(
             objective_priority,
-            laya_router=getattr(_laya_engine, "_router", None),
+            laya_router=_laya_router,
         )
         if isinstance(computed_weights, dict):
             solver_cfg.objective_weights = {str(wk): int(wv) for wk, wv in computed_weights.items()}
@@ -3029,8 +3531,8 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
             "incremental_baseline_status": incremental_baseline_context["status"],
             "incremental_target_version_id": incremental_baseline_context["target_version_id"],
             "incremental_baseline_sha256": incremental_baseline_context["sha256"],
-            "section_record_ids": sorted(int(row.id) for row in section_db_map.values()),
-            "academic_year_ids": sorted({int(row.academic_year_id) for row in section_db_map.values()
+            "section_record_ids": sorted(int(row.id) for row in sections_by_id.values()),
+            "academic_year_ids": sorted({int(row.academic_year_id) for row in sections_by_id.values()
                                           if row.academic_year_id is not None}),
             "section_inputs": sections_list,
             "course_inputs": wizard_solver_input_snapshot,
@@ -3083,6 +3585,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
             blocked_calendar_intervals=blocked_calendar_intervals,
             minors_honors_policy=minors_policy,
             config=solver_cfg,
+            cancel_check=cancel_check,
             progress_callback=capture_solver_progress,
         )
     else:
@@ -3105,8 +3608,13 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
             blocked_faculty_slots=blocked_faculty_slots,
             blocked_calendar_intervals=blocked_calendar_intervals,
             minors_honors_policy=minors_policy,
+            cancel_check=cancel_check,
             progress_callback=capture_solver_progress,
         )
+
+    if provisional_class_coverage_mode or eff_solver_mode == "two_stage":
+        result["optimality_scope"] = "NONE"
+        result["solver_diagnostics"] = {**(result.get("solver_diagnostics") or {}), "optimality_scope": "NONE"}
 
     try:
         await persist_solver_progress_samples()
@@ -3164,7 +3672,9 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
             # periods only. Do not add non-curriculum institutional rows to
             # its denominator.
             inject_institutional_slots=(
-                (len(sections_list) >= 30) and not provisional_class_coverage_mode
+                (len(sections_list) >= 30)
+                and not provisional_class_coverage_mode
+                and not use_dynamic_calendar_mode
             ),
             apply_academic_normalizations=not provisional_class_coverage_mode,
         )
@@ -3298,10 +3808,28 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                         validation_capacities[room_key] = parsed_cap
             new_candidate_slots: List[Dict[str, Any]] = []
             for e in entries_list:
-                s_name = e.get("section") or e.get("section_id") or ""
+                raw_section_id = e.get("section_record_id") or e.get("section_id")
+                try:
+                    candidate_section_id = int(raw_section_id)
+                except (TypeError, ValueError):
+                    candidate_section_id = -1
+                candidate_section = sections_by_id.get(candidate_section_id)
+                s_name = e.get("section") or e.get("section_name") or (
+                    candidate_section.name if candidate_section is not None else ""
+                )
                 day = e.get("day") or "MON"
                 period = e.get("period") or 1
-                candidate_shift = section_shift_codes_by_name.get(str(s_name), "REGULAR")
+                candidate_shift = section_shift_codes_by_id.get(candidate_section_id)
+                if candidate_section is None or candidate_shift is None:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail={
+                            "code": "CANDIDATE_SECTION_SHIFT_UNRESOLVED",
+                            "message": "A solver candidate references a section ID without a resolved shift calendar.",
+                            "section_id": raw_section_id,
+                            "section": str(s_name),
+                        },
+                    )
                 try:
                     canonical_version_slot_id = version_calendar_slot_ids.get((
                         str(candidate_shift).strip().upper(),
@@ -3327,8 +3855,9 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
 
                 new_candidate_slots.append({
                     "section": s_name,
-                    "section_id": section_db_map[s_name].id if s_name in section_db_map else None,
-                    "section_record_id": section_db_map[s_name].id if s_name in section_db_map else None,
+                    "section_id": candidate_section_id,
+                    "section_record_id": candidate_section_id,
+                    "section_name": s_name,
                     "shift_code": candidate_shift,
                     "time_slot_id": canonical_version_slot_id or e.get("time_slot_id") or e.get("slot_id"),
                     "subject_id": e.get("subject_id"),
@@ -3342,13 +3871,14 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                     "subject_type": e.get("entry_type") or e.get("subjectType") or e.get("type") or "L",
                     "span_periods": e.get("span_periods") or e.get("spanPeriods") or 1,
                     "room_capacity": validation_capacities.get(ConstraintRules.canonical_room_code(room_code)),
-                    "student_count": section_db_map[s_name].strength if s_name in section_db_map else None,
-                    "section_strength": section_db_map[s_name].strength if s_name in section_db_map else None,
+                    "source_component_type": e.get("source_component_type"),
+                    "student_count": candidate_section.strength,
+                    "section_strength": candidate_section.strength,
                 })
 
             locked_candidate_slots: List[Dict[str, Any]] = []
             if is_incremental and target_version_obj:
-                target_sec_ids = [section_db_map[sn].id for sn in req.sections if sn in section_db_map]
+                target_sec_ids = list(selected_section_ids)
                 async with async_session_factory() as read_session:
                     old_ents_q = await read_session.execute(
                         select(TimetableEntry)
@@ -3364,12 +3894,27 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                         )
                     )
                     for oe in old_ents_q.scalars().all():
+                        oe_shift = (
+                            str(oe.time_slot.shift_code or "").strip().upper()
+                            if oe.time_slot is not None
+                            else ""
+                        )
+                        if not oe_shift:
+                            raise HTTPException(
+                                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                detail={
+                                    "code": "MISSING_LOCKED_ENTRY_SHIFT_CODE",
+                                    "message": "Locked timetable entry is missing a time slot shift code.",
+                                    "timetable_entry_id": getattr(oe, "id", None),
+                                    "time_slot_id": getattr(oe, "time_slot_id", None),
+                                    "section_id": getattr(oe, "section_id", None),
+                                },
+                            )
                         oe_fac = ", ".join([fa.faculty.name for fa in oe.faculty_assignments if fa.faculty and fa.faculty.name])
                         locked_candidate_slots.append({
                             "section": oe.section.name if oe.section else "",
                             "section_id": oe.section_id,
-                            "shift_code": str(oe.time_slot.shift_code or "REGULAR").strip().upper()
-                                if oe.time_slot else "REGULAR",
+                            "shift_code": oe_shift,
                             "time_slot_id": int(oe.time_slot_id) if oe.time_slot_id is not None else None,
                             "day": oe.time_slot.day if oe.time_slot else "MON",
                             "period": oe.time_slot.period if oe.time_slot else 1,
@@ -3447,7 +3992,11 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
             combined_checker_context = {
                 "verified_solver_combined_groups": result.get("verified_solver_combined_groups", []),
                 "rooms_deferred": room_pending_mode,
-                "section_shift_codes_by_name": {**version_section_shift_codes, **section_shift_codes_by_name},
+                "section_shift_codes_by_id": {
+                    **version_section_shift_codes,
+                    **section_shift_codes_by_id,
+                },
+                "section_shift_codes_by_name": section_shift_codes_by_name,
             }
             c_report = checker.detect(all_candidate_slots, context=combined_checker_context)
             from backend.solver.acceptance_metrics import apply_independent_hard_constraint_count
@@ -3464,21 +4013,13 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 result,
                 c_report.student_clashes if provisional_class_coverage_mode else non_room_hard_violations,
             )
-            section_by_name = {str(row.name): row for row in section_db_map.values()}
+            section_by_id = {int(row.id): row for row in sections_by_id.values()}
             for candidate in new_candidate_slots:
-                section_row = section_by_name.get(str(candidate.get("section") or candidate.get("section_name") or ""))
+                section_row = section_by_id.get(int(candidate.get("section_record_id") or candidate.get("section_id") or -1))
                 if section_row is not None:
                     candidate["section_id"] = int(section_row.id)
                     candidate["institution_id"] = active_inst_id
                     candidate["academic_year_id"] = int(section_row.academic_year_id)
-            section_name_by_alias = {}
-            for section_item in sections_list:
-                display_name = str(section_item.get("name") or section_item.get("id") or "")
-                if not display_name:
-                    continue
-                for alias in (section_item.get("id"), section_item.get("name"), section_item.get("code")):
-                    if alias is not None:
-                        section_name_by_alias[ConstraintRules.normalize_string(alias)] = display_name
             minors_honors_participants = set()
             for demand_row in section_subjects:
                 if CPSATSolver.is_minors_subject(
@@ -3486,9 +4027,25 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                     demand_row.get("subject_type"),
                     demand_row.get("name") or demand_row.get("subject_name"),
                 ):
-                    section_ref = demand_row.get("section_id") or demand_row.get("sectionId") or demand_row.get("section")
-                    normalized_ref = ConstraintRules.normalize_string(section_ref)
-                    minors_honors_participants.add(section_name_by_alias.get(normalized_ref, str(section_ref or "")))
+                    section_ref = (
+                        demand_row.get("section_record_id")
+                        or demand_row.get("section_id")
+                        or demand_row.get("sectionId")
+                        or demand_row.get("section")
+                    )
+                    try:
+                        section_id = int(section_ref)
+                    except (TypeError, ValueError):
+                        section_id = None
+                    if section_id is not None and section_id > 0:
+                        minors_honors_participants.add(str(section_id))
+                    else:
+                        display_name = str(section_ref or "").strip()
+                        matches = selected_name_rows.get(display_name, [])
+                        if len(matches) == 1:
+                            minors_honors_participants.add(str(matches[0].id))
+                        elif not matches:
+                            minors_honors_participants.add(display_name)
             candidate_matrix = checker.generate_constraint_satisfaction_matrix(
                 new_candidate_slots,
                 demand_ledger=canonical_demand,
@@ -3499,10 +4056,11 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                     "minors_honors_participating_sections": sorted(minors_honors_participants),
                     "section_years_by_id": {
                         int(row.id): int(row.year_level)
-                        for row in section_db_map.values()
+                        for row in sections_by_id.values()
                         if row.year_level is not None
                     },
                     "credits_source_manifest": topic_coverage.get("credits_source_manifest"),
+                    "rooms": rooms_list,
                     "relief_source_manifest": topic_coverage.get("relief_source_manifest"),
                 },
             )
@@ -3520,7 +4078,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                         demand_report=result.get("demand_report"),
                         entries=all_candidate_slots,
                         constraint_matrix=candidate_matrix,
-                        expected_sections={str(section.get("name") or section.get("id") or "") for section in sections_list},
+                        expected_sections={int(section["section_record_id"]) for section in sections_list},
                     )
                     candidate_matrix = provisional_coverage_acceptance["constraint_matrix"]
                     candidate_matrix["class_coverage_acceptance"] = {
@@ -3596,6 +4154,8 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 _vote_results = list(await asyncio.gather(
                     asyncio.to_thread(
                         _safe_agent_cast_vote, SectionCurriculumAgent, "SectionCurriculumAgent", all_candidate_slots,
+                        year4_sl_parameters=((approved_policy_snapshot or {}).get("YEAR4_SL") or {}).get("parameters"),
+                        section_years_by_id={int(r.id): int(r.year_level) for r in sections_by_id.values() if r.year_level is not None},
                         minors_honors_scope_mode=minors_honors_scope_mode,
                         minors_honors_participating_sections=sorted(minors_honors_participants),
                     ),
@@ -3626,6 +4186,8 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 _vote_results = await asyncio.gather(
                     asyncio.to_thread(
                         _safe_agent_cast_vote, SectionCurriculumAgent, "SectionCurriculumAgent", all_candidate_slots,
+                        year4_sl_parameters=((approved_policy_snapshot or {}).get("YEAR4_SL") or {}).get("parameters"),
+                        section_years_by_id={int(r.id): int(r.year_level) for r in sections_by_id.values() if r.year_level is not None},
                         minors_honors_scope_mode=minors_honors_scope_mode,
                         minors_honors_participating_sections=sorted(minors_honors_participants),
                     ),
@@ -3774,7 +4336,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                             select(SolveJob).where(
                                 SolveJob.id == durable_job_id,
                                 SolveJob.institution_id == active_inst_id,
-                            ).with_for_update()
+                            ).with_for_update().execution_options(populate_existing=True)
                         )).scalar_one_or_none()
                     else:
                         job = None
@@ -3810,6 +4372,15 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                             payload={"validation_status": "REJECTED", "solver_run_id": fail_run.id},
                             created_at=now_ist(),
                         ))
+                    fail_session.info["institution_id"] = int(active_inst_id)
+                    if isinstance(result, dict):
+                        result.setdefault("raw_request", _dispatch_attribution["raw_request"])
+                        result.setdefault("resolved_mode", _dispatch_attribution["resolved_mode"])
+                        result.setdefault("parent_coordinator", _dispatch_attribution["parent_coordinator"])
+                        result.setdefault("child_engines", _dispatch_attribution["child_engines"])
+                        result["selection_reason"] = _dispatch_attribution["selection_reason"]
+                    await record_execution(fail_session, result, solver_status=raw_solver_status,
+                                           validation_status="REJECTED", persistence_status="NOT_ATTEMPTED")
                     await fail_session.commit()
 
                 try:
@@ -3871,11 +4442,11 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                     version_id=None,
                     version_label=None,
                     generation_mode="incremental" if is_incremental else "fresh",
-                    locked_sections_count=len(locked_sections),
+                    locked_sections_count=len(locked_section_ids),
                     locked_sections=sorted(list(locked_sections)),
                     locked_sections_info=[],
                     newly_scheduled_sections=[],
-                    total_version_sections=len(locked_sections) + len(req.sections),
+                    total_version_sections=len(locked_section_ids) + len(selected_section_ids),
                     warm_start_hints_count=len(warm_start_hints) if warm_start_hints else 0,
                     warm_start_hints_source="not_reported_by_integrator",
                     laya_hints_count=len(warm_start_hints) if warm_start_hints else 0,
@@ -3944,7 +4515,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 await _safe_set_tenant_session(db_session, active_inst_id)
                 is_target_published = bool(target_version_obj and target_version_obj.is_current)
                 branch_new = True if is_target_published else getattr(req, "branch_new_version", False)
-                total_secs_count = len(locked_sections) + len(req.sections)
+                total_secs_count = len(locked_section_ids) + len(selected_section_ids)
 
                 # Acquire PostgreSQL Advisory Locks to guarantee deadlock immunity and serialize concurrent generation
                 lock_ctx = (
@@ -3956,8 +4527,12 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                     )
                 )
                 async with lock_ctx:
-                    async with AdvisoryLockManager.acquire_multi_section_lock(db_session, req.sections):
+                    async with AdvisoryLockManager.acquire_multi_section_lock(
+                        db_session, [str(section_id) for section_id in selected_section_ids]
+                    ):
                         from app.services.timetable_output_integrity import lock_timetable_output_version
+                        period_config_snapshot: Optional[Dict[str, Any]] = None
+                        new_version_constraint_snapshot: Optional[Dict[str, Any]] = None
                         if is_incremental and target_version_obj and not branch_new:
                             # Fence deletes/updates for an existing draft before
                             # touching any rows. Published versions are branched
@@ -4007,8 +4582,12 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                         db_session.add(run_rec)
                         await db_session.flush()
 
-                        sched_sec_names = {e.get("section") or e.get("section_id") for e in entries_list if e.get("section") or e.get("section_id")}
-                        sec_note = f"{total_secs_count} sections scheduled (latest: {', '.join(req.sections)})" if is_ok else f"Partial: {len(sched_sec_names)}/{len(req.sections)} sections scheduled ({len(entries_list)} slots)"
+                        sched_sec_ids = {
+                            str(e.get("section_record_id") or e.get("section_id"))
+                            for e in entries_list
+                            if e.get("section_record_id") or e.get("section_id")
+                        }
+                        sec_note = f"{total_secs_count} sections scheduled (latest: {', '.join(req.sections)})" if is_ok else f"Partial: {len(sched_sec_ids)}/{len(selected_section_ids)} sections scheduled ({len(entries_list)} slots)"
 
                         # Determine publication status based on section completeness, demand fulfillment & explicit flag
                         is_current_val, should_demote = await _determine_version_publication_status(
@@ -4017,14 +4596,17 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                             publish_if_complete=(False if room_pending_mode else getattr(req, "publish_if_complete", False)),
                             is_validated=is_validated,
                             unscheduled_periods=result.get("unscheduled_demand", 0),
+                            institution_id=active_inst_id,
                             is_provisional=room_pending_mode,
                         )
                         if room_pending_mode:
                             is_current_val = False
 
+                        period_config_snapshot: Optional[Dict[str, Any]] = None
+                        new_version_constraint_snapshot: Optional[Dict[str, Any]] = None
                         if is_incremental and target_version_obj and not branch_new:
                             db_version_id = target_version_obj.id
-                            target_sec_ids = [section_db_map[sn].id for sn in req.sections if sn in section_db_map]
+                            target_sec_ids = list(selected_section_ids)
                             if target_sec_ids:
                                 await db_session.execute(
                                     delete(TimetableEntry).where(
@@ -4040,45 +4622,23 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                                 # triggers run; promotion happens after output
                                 # snapshot binding under the same output lock.
                                 t_ver.is_current = False
-                                if approved_policy_snapshot is not None:
-                                    from app.services.wizard_generation_provenance import (
-                                        MASTER_DATA_SNAPSHOT_KEY,
-                                        add_incremental_policy_update,
-                                        append_master_data_snapshot_history,
-                                        build_master_data_snapshot,
-                                    )
-                                    t_ver.constraint_config_snapshot = add_incremental_policy_update(
-                                        t_ver.constraint_config_snapshot,
-                                        solver_run_id=int(run_rec.id),
-                                        policy_sha256=approved_policy_snapshot.policy_sha256,
-                                        policy_provenance=approved_policy_snapshot.provenance,
-                                        academic_year_id=int(approved_policy_snapshot.academic_year_id),
-                                    )
                                 solver_diagnostics = result.get("solver_diagnostics")
-                                reproducibility = (
-                                    solver_diagnostics.get("reproducibility", {})
-                                    if isinstance(solver_diagnostics, dict) else {}
+                                t_ver.constraint_config_snapshot, master_data_snapshot = (
+                                    _update_incremental_version_provenance(
+                                        constraint_snapshot=t_ver.constraint_config_snapshot,
+                                        approved_policy_snapshot=approved_policy_snapshot,
+                                        solver_diagnostics=solver_diagnostics,
+                                        solver_source_snapshot=solver_source_snapshot,
+                                        solver_run_id=int(run_rec.id),
+                                        job_id=durable_job_id,
+                                        version_id=int(t_ver.id),
+                                        source_revision=(
+                                            os.environ.get("TIMETABLE_SOLVER_SOURCE_REVISION")
+                                            or os.environ.get("GIT_COMMIT")
+                                            or None
+                                        ),
+                                    )
                                 )
-                                master_data_snapshot = build_master_data_snapshot(
-                                    solver_source_snapshot,
-                                    job_id=durable_job_id,
-                                    version_id=int(t_ver.id),
-                                    solver_certificate_sha256=(
-                                        reproducibility.get("input_snapshot_sha256")
-                                        if isinstance(reproducibility, dict) else None
-                                    ),
-                                    source_revision=(
-                                        os.environ.get("TIMETABLE_SOLVER_SOURCE_REVISION")
-                                        or os.environ.get("GIT_COMMIT")
-                                        or None
-                                    ),
-                                )
-                                t_ver.constraint_config_snapshot = append_master_data_snapshot_history(
-                                    t_ver.constraint_config_snapshot,
-                                    master_data_snapshot,
-                                )
-                                if isinstance(solver_diagnostics, dict):
-                                    solver_diagnostics[MASTER_DATA_SNAPSHOT_KEY] = master_data_snapshot
                         else:
                             next_v_label = await _determine_next_version_label(db_session)
                             from app.services.wizard_generation_provenance import (
@@ -4109,10 +4669,18 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                                     },
                                 )
                             else:
+                                if selected_calendar_shift is None:
+                                    raise HTTPException(
+                                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                        detail={
+                                            "code": "SINGLE_SHIFT_CALENDAR_UNRESOLVED",
+                                            "message": "A single-shift version snapshot requires one resolved shift code.",
+                                        },
+                                    )
                                 period_config_snapshot = build_period_config_snapshot(
                                     institution_id=int(active_inst_id),
                                     academic_year_id=int(selected_calendar_year_id),
-                                    shift_code=str(selected_calendar_shift or "REGULAR"),
+                                    shift_code=str(selected_calendar_shift),
                                     calendar_status=str(calendar_source_status),
                                     teaching_slots=time_slots,
                                     blocked_intervals=blocked_calendar_intervals,
@@ -4141,7 +4709,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                                 academic_year_id=(
                                     approved_policy_snapshot.academic_year_id
                                     if approved_policy_snapshot is not None
-                                    else int(next((row.academic_year_id for row in section_db_map.values()
+                                    else int(next((row.academic_year_id for row in sections_by_id.values()
                                                   if row.academic_year_id is not None), 1))
                                 ),
                                 version_label=next_v_label,
@@ -4223,7 +4791,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                                     .where(
                                         TimetableEntry.timetable_version_id == target_version_obj.id,
                                         TimetableEntry.section_id.notin_(
-                                            [section_db_map[sn].id for sn in req.sections if sn in section_db_map]
+                                            list(selected_section_ids)
                                         )
                                     )
                                 )
@@ -4259,7 +4827,11 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                         sec_res = await db_session.execute(
                             select(Section).where(Section.institution_id == active_inst_id)
                         )
-                        sec_map = {str(s.name): s.id for s in sec_res.scalars().all()}
+                        sec_map = {
+                            int(sec.id): int(sec.id)
+                            for sec in sec_res.scalars().all()
+                            if getattr(sec, "id", None) is not None
+                        }
 
                         # Persist candidate coordinates against the exact
                         # academic-year/shift calendar. Legacy TimeSlot rows
@@ -4301,18 +4873,20 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                                     sub_map[s_fn] = sid
                                     sub_map[s_fn.upper()] = sid
                                     sub_map["".join(ch for ch in s_fn.upper() if ch.isalnum())] = sid
-                                if "22SL" in c_up or "SELF LEARNING" in str(s.name or "").upper():
+                                from solver.legacy_compat import is_legacy_subject_aliases_enabled as _leg_sub_en
+                                _leg_sub = _leg_sub_en()
+                                if (_leg_sub and "22SL" in c_up) or "SELF LEARNING" in str(s.name or "").upper():
                                     sub_map["SL"] = sid
                                     sub_map["SL_EL"] = sid
                                     sub_map["SL/EL"] = sid
                                     sub_map["SELF LEARNING"] = sid
-                                if "22LB" in c_up or "LIBRARY" in str(s.name or "").upper():
+                                if (_leg_sub and "22LB" in c_up) or "LIBRARY" in str(s.name or "").upper():
                                     sub_map["LIB"] = sid
                                     sub_map["LIBRARY"] = sid
-                                if "22CN" in c_up or "COUNSELLING" in str(s.name or "").upper():
+                                if (_leg_sub and "22CN" in c_up) or "COUNSELLING" in str(s.name or "").upper():
                                     sub_map["COUNSELLING"] = sid
                                     sub_map["MENTORING"] = sid
-                                if "22MH" in c_up or "MINOR" in str(s.name or "").upper() or "HONOR" in str(s.name or "").upper():
+                                if (_leg_sub and "22MH" in c_up) or "MINOR" in str(s.name or "").upper() or "HONOR" in str(s.name or "").upper():
                                     sub_map["MINORS"] = sid
                                     sub_map["HONORS"] = sid
                                     sub_map["MINORHONOR"] = sid
@@ -4333,16 +4907,19 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                             room_map[c_upper] = r_id
                             room_map[c_clean] = r_id
                             
-                            # Prefix normalization (619 <-> NB619)
-                            if not c_upper.startswith("NB") and not c_upper.startswith("AFTF") and not c_upper.startswith("LIB"):
-                                room_map[f"NB{c_str}"] = r_id
-                                room_map[f"NB{c_upper}"] = r_id
-                                room_map[f"NB-{c_str}"] = r_id
-                                room_map[f"NB-{c_upper}"] = r_id
-                            elif c_upper.startswith("NB"):
-                                without_nb = c_upper[2:].lstrip("-").strip()
-                                room_map[without_nb] = r_id
-                                room_map["".join(ch for ch in without_nb if ch.isalnum())] = r_id
+                            # Prefix normalization (619 <-> NB619) is strictly opt-in for legacy
+                            # VFSTR rooms so distinct identifiers like 219 and NB219 never collide.
+                            from solver.legacy_compat import is_legacy_room_aliases_enabled as _leg_room_en
+                            if _leg_room_en():
+                                if not c_upper.startswith("NB") and not c_upper.startswith("AFTF") and not c_upper.startswith("LIB"):
+                                    room_map[f"NB{c_str}"] = r_id
+                                    room_map[f"NB{c_upper}"] = r_id
+                                    room_map[f"NB-{c_str}"] = r_id
+                                    room_map[f"NB-{c_upper}"] = r_id
+                                elif c_upper.startswith("NB"):
+                                    without_nb = c_upper[2:].lstrip("-").strip()
+                                    room_map[without_nb] = r_id
+                                    room_map["".join(ch for ch in without_nb if ch.isalnum())] = r_id
                                 
                             # Alias mapping
                             if r.aliases:
@@ -4365,6 +4942,20 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                                 room_map["VIRTUAL"] = room_map[k]
                                 room_map["VIRTUAL_LIBRARY"] = room_map[k]
 
+                        # Resolve the synthetic solver alias using the same tenant
+                        # venue as the writer. Parity still compares exact codes and IDs.
+                        if not room_pending_mode and room_map.get("VIRTUAL"):
+                            from sqlalchemy import text as room_lookup_sql
+                            virtual_id = room_map["VIRTUAL"]
+                            virtual_code = await db_session.scalar(room_lookup_sql(
+                                "SELECT code FROM rooms WHERE institution_id=:tenant AND id=:rid "
+                                "AND lower(room_type::text)='virtual_room'"
+                            ), {"tenant": active_inst_id, "rid": virtual_id})
+                            if virtual_code:
+                                for candidate in all_candidate_slots:
+                                    if candidate.get("room") == "VIRTUAL" and candidate.get("section") not in (locked_sections or ()):
+                                        candidate.update(room=virtual_code, room_code=virtual_code, roomCode=virtual_code)
+
                         fac_res = await db_session.execute(
                             select(Faculty).where(Faculty.institution_id == active_inst_id)
                         )
@@ -4376,37 +4967,46 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                                 clean_fn = "".join(c for c in f.name.upper() if c.isalnum())
                                 fac_map_clean[clean_fn] = f.id
 
-                        co_fac_map: Dict[Tuple[str, str], List[str]] = {}
-                        for sn, s_list in sec_db_subjects.items():
+                        co_fac_map: Dict[Tuple[int, str], List[str]] = {}
+                        for section_id, s_list in sec_db_subjects.items():
                             for itm in s_list:
                                 sc_item = itm.get("subject_code")
                                 cf_list = itm.get("co_faculty") or []
                                 if sc_item and cf_list:
                                     sc_code_str = str(sc_item).strip()
-                                    co_fac_map[(sn.strip(), sc_code_str)] = cf_list
-                                    co_fac_map[(sn.strip().upper(), sc_code_str.upper())] = cf_list
+                                    co_fac_map[(int(section_id), sc_code_str)] = cf_list
+                                    co_fac_map[(int(section_id), sc_code_str.upper())] = cf_list
 
                         entry_fac_pairs = []
 
                         for e in result.get("entries", []):
                             s_name = e.get("section")
-                            sec_id = sec_map.get(s_name)
+                            raw_section_id = e.get("section_record_id") or e.get("section_id")
+                            try:
+                                sec_id = int(raw_section_id)
+                            except (TypeError, ValueError):
+                                sec_id = None
                             day = e.get("day")
                             period = e.get("period")
-                            entry_shift = section_shift_codes_by_name.get(str(s_name), "REGULAR")
+                            entry_shift = section_shift_codes_by_id.get(sec_id) if sec_id is not None else None
+                            if entry_shift is None:
+                                raise ValueError(
+                                    f"No resolved shift calendar for candidate section ID {raw_section_id!r}; rollback required"
+                                )
                             ts_id = (
                                 ts_map.get((entry_shift, str(day or "").strip().upper()[:3], int(period)))
                                 if period is not None else None
                             )
 
-                            if not sec_id or not ts_id:
+                            if sec_id not in sec_map or not ts_id:
                                 raise ValueError("Database mapping missing for candidate section or time slot; rollback required")
 
                             if sec_id and ts_id:
+                                e["time_slot_id"] = ts_id
                                 sub_code = e.get("subject_code") or e.get("subjectCode") or e.get("subject")
                                 sub_name = e.get("subject_name") or e.get("subjectName") or e.get("subject") or sub_code
                                 room_code = None if room_pending_mode else e.get("room")
-                                cf_candidates = co_fac_map.get((str(s_name).strip(), str(sub_code).strip())) or co_fac_map.get((str(s_name).strip().upper(), str(sub_code).strip().upper())) or []
+                                cf_candidates = co_fac_map.get((sec_id, str(sub_code).strip())) or co_fac_map.get((sec_id, str(sub_code).strip().upper())) or []
                                 fac_names = _persisted_candidate_faculty_names(
                                     e,
                                     [] if provisional_class_coverage_mode and not provisional_persist_known_faculty else cf_candidates,
@@ -4638,6 +5238,90 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                                     f"(version_id={persisted_version.id}, guard_state={dict(stored_guard_state)})."
                                 )
                             persisted_version.period_config_snapshot = period_config_snapshot
+
+                        # Fail-closed standalone independent validator + P04 canonical
+                        # SessionContractSnapshot builder/validator + persistence parity
+                        # INSIDE the write transaction BEFORE writing the immutable
+                        # constraint_config_snapshot ONCE and BEFORE setting is_current=True,
+                        # SolveJob="published", or committing (UE-08 / NEW-12 / NEW-48 / NEW-60).
+                        if not room_pending_mode and not provisional_class_coverage_mode and is_current_val:
+                            from backend.solver.independent_reference_validator import validate_schedule_independently
+                            _db_rooms_val = (await db_session.execute(
+                                select(Room).where(Room.institution_id == active_inst_id)
+                            )).scalars().all()
+                            _rooms_for_val = [
+                                {"id": int(r.id), "code": r.code, "capacity": r.capacity, "room_type": r.room_type}
+                                for r in _db_rooms_val
+                            ]
+                            _db_secs_val = (await db_session.execute(
+                                select(Section).where(Section.institution_id == active_inst_id)
+                            )).scalars().all()
+                            _secs_for_val = [
+                                {"id": int(s.id), "name": s.name, "student_count": s.strength}
+                                for s in _db_secs_val
+                            ]
+                            _indep_val = validate_schedule_independently(
+                                all_candidate_slots,
+                                sections=_secs_for_val if _secs_for_val else (
+                                    req.sections if req.sections and isinstance(req.sections[0], dict) else ()
+                                ),
+                                rooms=_rooms_for_val,
+                                time_slots=time_slots if "time_slots" in locals() else (),
+                            )
+                            if not _indep_val.valid:
+                                raise ValueError(
+                                    "Publication blocked by standalone independent reference validator: "
+                                    f"{_indep_val.to_dict()['violation_counts']}"
+                                )
+                        from app.services.persistence_parity import verify_persistence_parity
+                        _pre_commit_parity = await verify_persistence_parity(
+                            db_session=db_session,
+                            institution_id=active_inst_id,
+                            db_version_id=db_version_id,
+                            all_candidate_slots=all_candidate_slots,
+                            locked_sections=locked_sections,
+                            room_pending_mode=room_pending_mode,
+                            raise_on_mismatch=True,
+                        )
+                        if not room_pending_mode and not provisional_class_coverage_mode and selected_calendar_year_id is not None:
+                            from app.services.wizard_session_contract_builder import build_and_validate_version_session_contract
+                            _sc_snap, _sc_meta = await build_and_validate_version_session_contract(
+                                db_session=db_session,
+                                institution_id=active_inst_id,
+                                academic_year_id=selected_calendar_year_id,
+                                version_obj=persisted_version,
+                            )
+                            if _sc_meta.get("status") == "VALIDATION_FAILED":
+                                raise ValueError(
+                                    f"Canonical SessionContractSnapshot validation failed: {_sc_meta.get('violations')}"
+                                )
+                            if _sc_snap is not None and persisted_version.session_contract_snapshot is None:
+                                persisted_version.session_contract_snapshot = _sc_snap
+                                persisted_version.calendar_id = _sc_meta.get("calendar_id")
+                                persisted_version.calendar_version = _sc_meta.get("calendar_version")
+                            elif _sc_meta.get("status") != "VALIDATED" and is_current_val:
+                                # Fail closed: UNAVAILABLE_LEGACY must NEVER bypass canonical
+                                # publication validation. Keep the version as a draft and record
+                                # the explicit reason honestly BEFORE the single immutable flush.
+                                is_current_val = False
+                                should_demote = False
+                                version_config_snapshot = dict(version_config_snapshot)
+                                version_config_snapshot["session_contract_status"] = str(_sc_meta.get("status") or "UNAVAILABLE_LEGACY")
+                                version_config_snapshot["publication_blocked_reason"] = (
+                                    "CANONICAL_SESSION_CONTRACT_REQUIRED: "
+                                    + "; ".join(str(r) for r in (_sc_meta.get("reasons") or []))
+                                )
+                        elif not room_pending_mode and not provisional_class_coverage_mode and is_current_val and selected_calendar_year_id is None:
+                            is_current_val = False
+                            should_demote = False
+                            version_config_snapshot = dict(version_config_snapshot)
+                            version_config_snapshot["session_contract_status"] = "UNAVAILABLE_LEGACY"
+                            version_config_snapshot["publication_blocked_reason"] = (
+                                "CANONICAL_SESSION_CONTRACT_REQUIRED: Missing academic_year_id binding."
+                            )
+
+                        # Write immutable constraint_config_snapshot ONCE so the PostgreSQL
+                        # CANNOT_MODIFY_IMMUTABLE_SNAPSHOT trigger stays 100% intact.
                         persisted_version.constraint_config_snapshot = version_config_snapshot
                         await db_session.flush()
 
@@ -4660,7 +5344,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                             p06_job = (await db_session.execute(select(SolveJob).where(
                                 SolveJob.id == durable_job_id,
                                 SolveJob.institution_id == active_inst_id,
-                            ).with_for_update())).scalar_one_or_none()
+                            ).with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
                             if p06_job is None:
                                 raise HTTPException(status_code=409, detail="Durable solve job disappeared before commit")
                             from app.services.durable_solve_jobs import assert_current_attempt
@@ -4701,6 +5385,12 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                                          "publication_status": p06_job.outcome_json["publication_status"]},
                                 created_at=datetime.now(timezone.utc),
                             ))
+                        await record_execution(
+                            db_session, result, solver_status=raw_solver_status,
+                            validation_status=("CLASS_COVERAGE_ONLY" if provisional_class_coverage_mode
+                                               else "ROOM_PENDING" if room_pending_mode else "VALIDATED"),
+                            persistence_status="COMMITTED",
+                        )
                         await db_session.commit()
                         persistence_status = "COMMITTED"
                         persisted_entry_count = len(entries_list)
@@ -4802,26 +5492,45 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                 await _safe_set_tenant_session(db_session, active_inst_id)
                 sec_ts_q = await db_session.execute(
                     select(
+                        Section.id,
                         Section.name,
                         func.count(TimetableEntry.id),
                         func.min(TimetableEntry.created_at)
                     )
                     .join(Section, TimetableEntry.section_id == Section.id)
-                    .where(TimetableEntry.timetable_version_id == db_version_id)
-                    .group_by(Section.name)
-                    .order_by(Section.name)
+                    .where(
+                        TimetableEntry.timetable_version_id == db_version_id,
+                        TimetableEntry.institution_id == active_inst_id,
+                    )
+                    .group_by(Section.id, Section.name)
+                    .order_by(Section.name, Section.id)
                 )
-                for sn, cnt, s_min in sec_ts_q.all():
+                section_timestamp_rows = sec_ts_q.all()
+                section_name_counts: Dict[str, int] = defaultdict(int)
+                for _, section_name, _, _ in section_timestamp_rows:
+                    section_name_counts[str(section_name or "").strip().casefold()] += 1
+                for section_id, sn, cnt, s_min in section_timestamp_rows:
                     clean_sn = str(sn).strip()
+                    section_id = int(section_id)
+                    display_label = (
+                        f"{clean_sn} · ID {section_id}"
+                        if section_name_counts[clean_sn.casefold()] > 1
+                        else clean_sn
+                    )
                     t_ist = format_indian_12h(s_min)
+                    inst_tz = getattr(institution_calendar, "timezone", None) if institution_calendar is not None else None
+                    t_local = format_institution_12h(s_min, inst_tz)
                     if t_ist:
-                        version_sec_timestamps[clean_sn] = t_ist
-                    if clean_sn in locked_sections:
+                        version_sec_timestamps[display_label] = t_ist
+                    if section_id in locked_section_ids:
                         locked_sections_info.append({
+                            "id": section_id,
                             "name": clean_sn,
+                            "label": display_label,
                             "slots": cnt,
                             "slots_count": cnt,
                             "created_at_ist": t_ist,
+                            "created_at_local": t_local,
                             "status": "LOCKED"
                         })
 
@@ -4841,12 +5550,13 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
                         locked_sections=locked_sections,
                         room_pending_mode=room_pending_mode,
                     )
-                except Exception:
-                    pass
+                except Exception as ex_parity:
+                    logger.warning("[Wizard Solve] Database readback parity check failed: %s", ex_parity)
+                    response_warnings.append(f"Database readback parity check raised {type(ex_parity).__name__}.")
         except Exception as ex_ts:
             logger.warning("[Wizard Solve] Section Timestamps Read Warning: %s", ex_ts)
 
-    total_version_secs = len(locked_sections) + len(req.sections)
+    total_version_secs = len(locked_section_ids) + len(selected_section_ids)
     if provisional_class_coverage_mode and persistence_status == "COMMITTED":
         msg = (
             "All required live-source class periods were saved as a provisional draft. "
@@ -4877,12 +5587,16 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
     elif persistence_error:
         msg = persistence_error
     elif persistence_status == "COMMITTED" and is_ok:
-        msg = f"Validated timetable saved as {'published' if is_current_val else 'draft'} ({len(req.sections)} section(s) scheduled, {len(locked_sections)} existing section(s) protected)."
+        msg = f"Validated timetable saved as {'published' if is_current_val else 'draft'} ({len(selected_section_ids)} section(s) scheduled, {len(locked_section_ids)} existing section(s) protected)."
     elif not has_entries and is_ok:
         msg = "Solver returned no timetable entries; no version was saved or published."
     elif result.get("status") == "PARTIAL":
-        scheduled_secs_count = len({e.get("section") or e.get("section_id") for e in result.get("entries", []) if e.get("section") or e.get("section_id")})
-        msg = f"⚠ Partial Timetable Generated: {scheduled_secs_count}/{len(req.sections)} sections scheduled ({len(result.get('entries', []))} slots). Some sections encountered constraint bottlenecks."
+        scheduled_secs_count = len({
+            str(e.get("section_record_id") or e.get("section_id"))
+            for e in result.get("entries", [])
+            if e.get("section_record_id") or e.get("section_id")
+        })
+        msg = f"⚠ Partial Timetable Generated: {scheduled_secs_count}/{len(selected_section_ids)} sections scheduled ({len(result.get('entries', []))} slots). Some sections encountered constraint bottlenecks."
     elif result.get("status") == "UNKNOWN":
         msg = f"Solver returned UNKNOWN within the {calc_timeout}s limit; no timetable was saved. This does not prove infeasibility."
     elif result.get("status") == "INFEASIBLE":
@@ -4891,7 +5605,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
         msg = f"Solver returned {result.get('status', 'UNKNOWN')}; no timetable was saved."
 
     excel_filename = (
-        f"VFSTR_ACSE_TIMETABLE_AI_V{db_version_id}_{int(time.time())}.xlsx"
+        f"TIMETABLE_AI_V{db_version_id}_{int(time.time())}.xlsx"
         if db_version_id and not room_pending_mode else None
     )
 
@@ -4905,9 +5619,25 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
 
     logger.info(
         "[Wizard Solve] Request completed: status=%s, runtime=%.2fs, entries=%d, version_id=%s, locked_sections=%d, msg=%s",
-        result.get("status"), elapsed, actual_entries_count, db_version_id, len(locked_sections), msg
+        result.get("status"), elapsed, actual_entries_count, db_version_id, len(locked_section_ids), msg
     )
 
+    if persistence_status != "COMMITTED":
+        try:
+            async with async_session_factory() as telemetry_db:
+                telemetry_db.info["institution_id"] = active_inst_id
+                if isinstance(result, dict):
+                    result.setdefault("raw_request", _dispatch_attribution["raw_request"])
+                    result.setdefault("resolved_mode", _dispatch_attribution["resolved_mode"])
+                    result.setdefault("parent_coordinator", _dispatch_attribution["parent_coordinator"])
+                    result.setdefault("child_engines", _dispatch_attribution["child_engines"])
+                    result["selection_reason"] = _dispatch_attribution["selection_reason"]
+                await record_execution(telemetry_db, result, solver_status=raw_solver_status,
+                                       validation_status="VALIDATED" if is_validated else "NOT_EVALUATED",
+                                       persistence_status=persistence_status)
+                await telemetry_db.commit()
+        except Exception as exc:
+            logger.warning("Execution telemetry unavailable (%s)", type(exc).__name__)
     response_entries = result.get("entries", [])
     if provisional_class_coverage_mode and not provisional_persist_known_faculty:
         # Exact known leads may constrain CP-SAT and the conflict checker, but
@@ -4972,7 +5702,7 @@ async def execute_wizard_generation(req: TimetableGenerationRequest):
         version_id=db_version_id,
         version_label=ver_label_val or (f"V{db_version_id}" if db_version_id else None),
         generation_mode="incremental" if is_incremental else "fresh",
-        locked_sections_count=len(locked_sections),
+        locked_sections_count=len(locked_section_ids),
         locked_sections=sorted(list(locked_sections)),
         locked_sections_info=locked_sections_info,
         newly_scheduled_sections=req.sections if persistence_status == "COMMITTED" else [],

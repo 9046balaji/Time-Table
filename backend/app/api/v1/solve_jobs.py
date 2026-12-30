@@ -55,7 +55,14 @@ def _readiness_conflict(report) -> Optional[dict[str, Any]]:
 async def _require_wizard_readiness(db: AsyncSession, institution_id: int, req) -> None:
     """Enforce the institution's current readiness gate for the selected wizard scope."""
     requested_names = [str(name).strip() for name in (getattr(req, "sections", None) or []) if str(name).strip()]
-    if not requested_names:
+    requested_ids = list(getattr(req, "section_ids", None) or [])
+    if requested_names and requested_ids:
+        raise HTTPException(status_code=422, detail={
+            "code": "READINESS_SCOPE_SELECTOR_CONFLICT",
+            "message": "Provide section IDs or section names, not both.",
+            "remediation_target": "/sections",
+        })
+    if not requested_names and not requested_ids:
         raise HTTPException(status_code=422, detail={
             "code": "READINESS_SCOPE_EMPTY",
             "message": "Select at least one active section before timetable generation.",
@@ -64,35 +71,52 @@ async def _require_wizard_readiness(db: AsyncSession, institution_id: int, req) 
 
     from sqlalchemy import select
 
-    sections = (await db.execute(
-        select(Section).where(
-            Section.institution_id == institution_id,
-            Section.is_active.is_(True),
-            Section.name.in_(requested_names),
-        )
-    )).scalars().all()
-    sections_by_name: dict[str, list[Section]] = {}
-    for section in sections:
-        sections_by_name.setdefault(str(section.name), []).append(section)
-    missing = sorted(set(requested_names) - set(sections_by_name))
-    if missing:
-        raise HTTPException(status_code=422, detail={
-            "code": "READINESS_SCOPE_SECTIONS_INVALID",
-            "message": "Readiness can only be checked for active sections in this institution.",
-            "sections": missing,
-            "remediation_target": "/sections",
-        })
+    section_query = select(Section).where(
+        Section.institution_id == institution_id,
+        Section.is_active.is_(True),
+    )
+    if requested_ids:
+        if any(type(section_id) is not int or section_id < 1 for section_id in requested_ids):
+            raise HTTPException(status_code=422, detail={
+                "code": "READINESS_SCOPE_SECTION_IDS_INVALID",
+                "message": "Section IDs must be positive integers.",
+                "remediation_target": "/sections",
+            })
+        sections = (await db.execute(section_query.where(Section.id.in_(requested_ids)))).scalars().all()
+        found_ids = {int(section.id) for section in sections}
+        missing_ids = sorted(set(requested_ids) - found_ids)
+        if missing_ids:
+            raise HTTPException(status_code=422, detail={
+                "code": "READINESS_SCOPE_SECTION_IDS_INVALID",
+                "message": "Readiness can only be checked for active sections in this institution.",
+                "section_ids": missing_ids,
+                "remediation_target": "/sections",
+            })
+        sections_by_id = {int(section.id): section for section in sections}
+        selected_sections = [sections_by_id[section_id] for section_id in requested_ids]
+    else:
+        sections = (await db.execute(section_query.where(Section.name.in_(requested_names)))).scalars().all()
+        sections_by_name: dict[str, list[Section]] = {}
+        for section in sections:
+            sections_by_name.setdefault(str(section.name), []).append(section)
+        missing = sorted(set(requested_names) - set(sections_by_name))
+        if missing:
+            raise HTTPException(status_code=422, detail={
+                "code": "READINESS_SCOPE_SECTIONS_INVALID",
+                "message": "Readiness can only be checked for active sections in this institution.",
+                "sections": missing,
+                "remediation_target": "/sections",
+            })
 
-    ambiguous = sorted(name for name in set(requested_names) if len(sections_by_name[name]) != 1)
-    if ambiguous:
-        raise HTTPException(status_code=422, detail={
-            "code": "READINESS_SCOPE_SECTIONS_AMBIGUOUS",
-            "message": "Selected section names must resolve to exactly one active section in this institution.",
-            "sections": ambiguous,
-            "remediation_target": "/sections",
-        })
-
-    selected_sections = [sections_by_name[name][0] for name in requested_names]
+        ambiguous = sorted(name for name in set(requested_names) if len(sections_by_name[name]) != 1)
+        if ambiguous:
+            raise HTTPException(status_code=422, detail={
+                "code": "READINESS_SCOPE_SECTIONS_AMBIGUOUS",
+                "message": "Selected section names must resolve to exactly one active section in this institution.",
+                "sections": ambiguous,
+                "remediation_target": "/sections",
+            })
+        selected_sections = [sections_by_name[name][0] for name in requested_names]
     year_ids = {int(section.academic_year_id) for section in selected_sections if section.academic_year_id is not None}
     if len(year_ids) > 1:
         raise HTTPException(status_code=422, detail={
@@ -102,18 +126,48 @@ async def _require_wizard_readiness(db: AsyncSession, institution_id: int, req) 
             "remediation_target": "/institutions/{institution_id}/academic-years",
         })
 
+    from app.services.solver_scope import load_configured_shift_codes, resolve_section_shifts
+
     profile_rows = (await db.execute(
         select(SectionProfile).where(
             SectionProfile.institution_id == institution_id,
             SectionProfile.section_id.in_([int(section.id) for section in selected_sections]),
         )
     )).scalars().all()
-    profiles_by_section = {int(row.section_id): row for row in profile_rows}
-    shift_codes = {
-        str(getattr(profiles_by_section.get(int(section.id)), "shift_code", None) or "REGULAR").strip().upper()
-        for section in selected_sections
-    }
     academic_year_id = next(iter(year_ids), None)
+    resolved_shifts, invalid_profiles, unresolved_sections, duplicate_section_ids, normalized_configured = (
+        resolve_section_shifts(selected_sections, profile_rows, ())
+    )
+    if duplicate_section_ids:
+        raise HTTPException(status_code=409, detail={
+            "code": "DUPLICATE_SECTION_SHIFT_PROFILE",
+            "message": "A section has more than one shift profile.",
+            "section_id": duplicate_section_ids[0],
+            "remediation_target": "/configure",
+        })
+    if not invalid_profiles and unresolved_sections:
+        configured_shift_codes = await load_configured_shift_codes(db, institution_id, academic_year_id)
+        resolved_shifts, invalid_profiles, unresolved_sections, duplicate_section_ids, normalized_configured = (
+            resolve_section_shifts(selected_sections, profile_rows, configured_shift_codes)
+        )
+    if invalid_profiles or unresolved_sections:
+        detail_message = (
+            "Every selected section must have an explicit shift profile before timetable generation can be queued."
+            if invalid_profiles or len(normalized_configured) > 1
+            else (
+                "No active calendar shift is configured for the selected academic period. "
+                "Configure a calendar shift and assign section shift profiles before timetable generation can be queued."
+            )
+        )
+        raise HTTPException(status_code=409, detail={
+            "code": "SECTION_SHIFT_REQUIRED",
+            "message": detail_message,
+            "invalid_profiles": invalid_profiles,
+            "sections_requiring_shift_profiles": unresolved_sections,
+            "configured_shift_codes": sorted(normalized_configured),
+            "remediation_target": "/configure",
+        })
+    shift_codes = set(resolved_shifts.values())
 
     async def evaluate_shift(shift_code: str):
         try:
@@ -186,7 +240,7 @@ async def _require_wizard_readiness(db: AsyncSession, institution_id: int, req) 
         # reports alone.
         return
 
-    shift_code = next(iter(shift_codes), "REGULAR")
+    shift_code = next(iter(shift_codes))
     try:
         report = await evaluate_shift(shift_code)
     except HTTPException:
@@ -221,7 +275,11 @@ async def _require_solve_config_readiness(db: AsyncSession, institution_id: int,
 
         from sqlalchemy.orm import selectinload
         from app.models.section_subject import SectionSubject
-        from app.services.solver_scope import select_sections_for_solver_scope
+        from app.services.solver_scope import (
+            load_configured_shift_codes,
+            resolve_section_shifts,
+            select_sections_for_solver_scope,
+        )
 
         stmt = select(Section).where(
             Section.institution_id == institution_id,
@@ -231,18 +289,40 @@ async def _require_solve_config_readiness(db: AsyncSession, institution_id: int,
             stmt = stmt.where(Section.academic_year_id == int(academic_year_id))
         sections = list((await db.execute(stmt)).scalars().all())
         selected_shift = str(shift_code or "").strip().upper()
-        if selected_shift:
+        if selected_shift and sections:
             profiles = list((await db.execute(
                 select(SectionProfile).where(
                     SectionProfile.institution_id == institution_id,
                     SectionProfile.section_id.in_([int(section.id) for section in sections]),
                 )
-            )).scalars().all()) if sections else []
-            profiles_by_section = {int(row.section_id): row for row in profiles}
+            )).scalars().all())
+            resolved_shifts, invalid_profiles, unresolved_sections, duplicate_section_ids, _ = (
+                resolve_section_shifts(sections, profiles, ())
+            )
+            if duplicate_section_ids:
+                raise HTTPException(status_code=409, detail={
+                    "code": "DUPLICATE_SECTION_SHIFT_PROFILE",
+                    "message": "A section has more than one shift profile.",
+                    "section_id": duplicate_section_ids[0],
+                    "remediation_target": "/configure",
+                })
+            if not invalid_profiles and unresolved_sections:
+                configured_shift_codes = await load_configured_shift_codes(
+                    db, institution_id, int(academic_year_id) if academic_year_id is not None else None,
+                )
+                resolved_shifts, invalid_profiles, unresolved_sections, duplicate_section_ids, _ = (
+                    resolve_section_shifts(sections, profiles, configured_shift_codes)
+                )
+            if invalid_profiles:
+                raise HTTPException(status_code=409, detail={
+                    "code": "SECTION_SHIFT_REQUIRED",
+                    "message": "Every section profile must specify a non-empty shift code.",
+                    "invalid_profiles": invalid_profiles,
+                    "remediation_target": "/configure",
+                })
             sections = [
                 section for section in sections
-                if str(getattr(profiles_by_section.get(int(section.id)), "shift_code", None) or "REGULAR").strip().upper()
-                == selected_shift
+                if resolved_shifts.get(int(section.id)) == selected_shift
             ]
 
         selected = select_sections_for_solver_scope(sections, scope)
