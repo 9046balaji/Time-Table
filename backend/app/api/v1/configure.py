@@ -53,12 +53,16 @@ async def _authorize_master_data_mutation(
     request: Request,
     user: Dict[str, Any] = Depends(get_current_user),
 ) -> None:
-    """Limit master-data mutations to institutional administrators.
+    """Limit master-data mutations to admins; allow scoped academic reads.
 
     Configure endpoints share service dependencies, so enforce the write role
     once at the router boundary. CSV preview remains a read-only POST.
+    HOD and DEPT_COORDINATOR may read academic/calendar reference data needed
+    by scheduling and policy workflows, while sensitive reads and all writes
+    remain strictly restricted to institutional administrators.
     """
     if request.method.upper() not in _MASTER_DATA_WRITE_METHODS:
+        require_roles(["ADMIN", "INSTITUTION_ADMIN", "HOD", "DEPT_COORDINATOR"])(user)
         return
     path = request.url.path.rstrip("/")
     if any(path.endswith(suffix) for suffix in _MASTER_DATA_READ_ONLY_POST_SUFFIXES):
@@ -77,7 +81,7 @@ async def _read_limited_csv_upload(file: UploadFile) -> bytes:
     content = await file.read(limit + 1)
     if len(content) > limit:
         raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            status_code=413,
             detail=f"Uploaded CSV exceeds the maximum allowed size of {limit} bytes.",
         )
     return content
@@ -89,13 +93,21 @@ async def get_master_data_readiness(db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/reconciliation-preview")
-async def get_master_data_reconciliation_preview(db: AsyncSession = Depends(get_db)):
+async def get_master_data_reconciliation_preview(
+    db: AsyncSession = Depends(get_db),
+    _actor: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])),
+):
     """Return a tenant-scoped proposal report; this endpoint never writes rows."""
     return await master_data_reconciliation_preview(db)
 
 
 @router.get("/impact")
-async def get_master_data_impact(entity_type: str, entity_id: int, db: AsyncSession = Depends(get_db)):
+async def get_master_data_impact(
+    entity_type: str,
+    entity_id: int,
+    db: AsyncSession = Depends(get_db),
+    _actor: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])),
+):
     return await master_data_impact(db, entity_type, entity_id)
 
 
@@ -108,10 +120,11 @@ async def update_bulk_master_state(request: Request, payload: BulkMasterStateReq
 
 async def get_configure_service(request: Request, db: AsyncSession = Depends(get_db), user: Dict[str, Any] = Depends(get_current_user)) -> ConfigureService:
     """Dependency injection helper providing ConfigureService instance."""
-    db.info["master_data_actor"] = user.get("sub", "unknown")
+    actor_id = str(user.get("id") or user.get("sub") or "unknown")
+    db.info["master_data_actor"] = actor_id
     await guard_master_write(request, db)
     await check_master_revision(request, db)
-    return ConfigureService(db)
+    return ConfigureService(db, actor_user_id=actor_id)
 
 
 async def get_institutional_configure_service(request: Request, db: AsyncSession = Depends(get_db), user: Dict[str, Any] = Depends(get_current_user)) -> InstitutionalConfigureService:
@@ -142,6 +155,7 @@ from app.schemas.multi_campus import (  # noqa: E402
     SectionBatchCreate,
     SectionBatchResponse,
     SectionBatchUpdate,
+    SectionProfileBulkShiftRequest,
     SectionProfileUpsert,
     SubjectProfileUpsert,
     TimeGridPresetRequest,
@@ -161,7 +175,12 @@ async def get_multi_campus_service(
 
 
 @router.get("/history")
-async def master_record_history(entity_type: str, entity_id: int, db: AsyncSession = Depends(get_db)):
+async def master_record_history(
+    entity_type: str,
+    entity_id: int,
+    db: AsyncSession = Depends(get_db),
+    _actor: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])),
+):
     if entity_type not in MASTER_TABLES:
         raise HTTPException(status_code=400, detail="Unknown master entity type.")
     inst_id = db.info.get("institution_id")
@@ -384,10 +403,10 @@ async def delete_subject(
     "/sections",
     response_model=List[SectionResponse],
     summary="List student sections",
-    description="Retrieve list of student sections filtered by year level (II/III/IV Year) or branch ID."
+    description="Retrieve student sections filtered by their persisted year level or branch ID."
 )
 async def list_sections(
-    year_level: Optional[int] = Query(None, description="Filter by year level (1, 2, 3, 4)"),
+    year_level: Optional[int] = Query(None, ge=1, description="Filter by positive persisted institution year level"),
     branch_id: Optional[int] = Query(None, description="Filter by branch ID"),
     search: Optional[str] = Query(None, description="Search by section name"),
     version_id: Optional[int] = Query(None, description="Timetable version ID to aggregate scheduled slots for"),
@@ -440,7 +459,10 @@ async def delete_section(
 
 
 @router.get("/import-csv/template")
-async def get_csv_template(entity_type: str = Query(..., description="faculty | rooms | subjects | sections | assignments")):
+async def get_csv_template(
+    entity_type: str = Query(..., description="faculty | rooms | subjects | sections | assignments"),
+    _actor: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])),
+):
     templates = {
         "faculty": "name,employee_id,dept_id,designation,cadre,admin_role,relief_hours,phone,email,max_hours_per_week,max_daily_classes,is_external,availability\n",
         "rooms": "code,dept_id,room_type,capacity,floor,block,gpu_capable,is_available,aliases\n",
@@ -644,12 +666,15 @@ async def list_time_slots(
 
 
 @router.get("/export-data")
-async def export_master_data(service: InstitutionalConfigureService = Depends(get_institutional_configure_service)):
+async def export_master_data(
+    service: InstitutionalConfigureService = Depends(get_institutional_configure_service),
+    _actor: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])),
+):
     content = json.dumps(jsonable_encoder(await service.export_master_data()), ensure_ascii=False, indent=2)
     return Response(
         content=content,
         media_type="application/json",
-        headers={"Content-Disposition": 'attachment; filename="vfstr-master-data-backup.json"'},
+        headers={"Content-Disposition": 'attachment; filename="master-data-backup.json"'},
     )
 
 
@@ -1040,6 +1065,14 @@ async def upsert_room_profile(
 @router.get("/sections/profiles")
 async def list_section_profiles(service: MultiCampusTimeGridService = Depends(get_multi_campus_service)):
     return await service.list_section_profiles()
+
+
+@router.put("/sections/profiles/bulk")
+async def bulk_upsert_section_shifts(
+    payload: SectionProfileBulkShiftRequest,
+    service: MultiCampusTimeGridService = Depends(get_multi_campus_service),
+):
+    return await service.bulk_upsert_section_shifts(payload.section_ids, payload.shift_code)
 
 
 @router.get("/sections/{section_id}/profile")

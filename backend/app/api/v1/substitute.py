@@ -68,10 +68,36 @@ async def _version_teaching_periods_for_day(
     if has_year_calendar is not None:
         calendar_filters.append(TimeSlot.academic_year_id == version.academic_year_id)
     else:
-        calendar_filters.extend((
-            TimeSlot.academic_year_id.is_(None),
-            TimeSlot.shift_code == "REGULAR",
-        ))
+        calendar_filters.append(TimeSlot.academic_year_id.is_(None))
+        snapshot_shift = (
+            str(snapshot.get("shift_code") or snapshot.get("shift_id") or "").strip().upper()
+            if isinstance(snapshot, dict)
+            else ""
+        )
+        if snapshot_shift:
+            calendar_filters.append(TimeSlot.shift_code == snapshot_shift)
+        else:
+            distinct_shifts = (
+                await db.execute(
+                    select(TimeSlot.shift_code)
+                    .where(
+                        TimeSlot.institution_id == institution_id,
+                        TimeSlot.academic_year_id.is_(None),
+                        TimeSlot.is_blocked.is_(False),
+                    )
+                    .distinct()
+                )
+            ).scalars().all()
+            non_empty_shifts = {str(s).strip().upper() for s in distinct_shifts if s and str(s).strip()}
+            if len(non_empty_shifts) == 1:
+                calendar_filters.append(TimeSlot.shift_code == next(iter(non_empty_shifts)))
+            elif "REGULAR" in non_empty_shifts:
+                calendar_filters.append(TimeSlot.shift_code == "REGULAR")
+            else:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Cannot determine the canonical shift calendar for this legacy timetable version; configure an academic-year shift snapshot.",
+                )
     rows = (await db.execute(select(TimeSlot.period).where(*calendar_filters))).scalars().all()
     return {int(period) for period in rows if period is not None and int(period) > 0}
 

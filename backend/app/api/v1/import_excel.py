@@ -2,17 +2,20 @@ import asyncio
 import hashlib
 import os
 import io
+import json
 import logging
 import re
 import tempfile
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Query, status, Depends, Body
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from app.core.config import settings
 from app.core.auth import require_roles
 from app.core.database import get_db
+from app.core.workbook_security import WorkbookSecurityError, validate_xlsx_bytes
 from app.services.college_workbook_import_service import CollegeWorkbookImportService
+from app.services.generic_workbook_evidence_service import GenericWorkbookEvidenceService
 from app.services.institution_service import _activate_tenant_scope
 from backend.parser.college_approval_mapping_report import extract_approval_mapping_package
 from backend.parser.excel_parser import ExcelTimetableParser
@@ -20,6 +23,13 @@ from backend.solver.conflict_checker import ConflictChecker, faculty_identity_ke
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+def _authenticated_institution_id(actor: Dict[str, Any]) -> int:
+    institution_id = actor.get("institution_id")
+    if type(institution_id) is not int or institution_id < 1:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authenticated institution scope is unavailable.")
+    return institution_id
 
 
 class CSE4ApprovalReviewDecisionRequest(BaseModel):
@@ -58,12 +68,11 @@ def _validated_excel_extension(filename: str) -> str:
 
 
 def _validate_excel_container_header(content: bytes) -> None:
-    """Accept only the ZIP container used by OOXML .xlsx workbooks."""
-    if not content.startswith(b"PK\x03\x04"):
-        raise HTTPException(
-            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-            detail="Security Error: File header does not match a valid .xlsx workbook.",
-        )
+    """Delegate workbook archive validation to the centralized security validator."""
+    try:
+        validate_xlsx_bytes(content)
+    except WorkbookSecurityError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
 @router.post("", response_model=Dict[str, Any])
@@ -223,6 +232,12 @@ async def import_excel_timetable(file: UploadFile = File(...)):
             if s.subject_code and s.subject_code not in ["BREAK", "LUNCH"]:
                 rooms_map[rm]["subjects"].add(s.subject_code)
 
+        observed_calendar_coords = {
+            (str(s.day).strip().upper(), int(s.period))
+            for s in parsed_res.raw_entries
+            if getattr(s, "day", None) and getattr(s, "period", None) is not None and s.subject_code not in ["BREAK", "LUNCH"]
+        }
+        preview_weekly_capacity = len(observed_calendar_coords)
         rooms_report = [
             {
                 "code": rm_info["code"],
@@ -230,7 +245,7 @@ async def import_excel_timetable(file: UploadFile = File(...)):
                 "sections_count": len(rm_info["sections"]),
                 "sections": sorted(list(rm_info["sections"])),
                 "subjects": sorted(list(rm_info["subjects"])),
-                "occupancy_rate": min(100, round((rm_info["total_slots"] / 48) * 100)),
+                "occupancy_rate": min(100, round((rm_info["total_slots"] / preview_weekly_capacity) * 100)) if preview_weekly_capacity > 0 else None,
                 "has_clash": rm_info["code"] in clash_rooms,
             }
             for rm_info in rooms_map.values()
@@ -374,6 +389,262 @@ async def import_excel_timetable(file: UploadFile = File(...)):
                 os.remove(temp_filepath)
             except Exception:
                 pass
+
+
+@router.post("/evidence/commit", response_model=Dict[str, Any])
+async def commit_generic_workbook_evidence(
+    file: UploadFile = File(...),
+    expected_sha256: str = Form(..., min_length=64, max_length=64),
+    proposed_column_mapping: str = Form("{}", max_length=5000),
+    db: AsyncSession = Depends(get_db),
+    actor: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])),
+) -> Dict[str, Any]:
+    """Store raw workbook rows as pending evidence for the authenticated tenant.
+
+    This generic path never applies mapped values to operational master data.
+    """
+    filename = sanitize_filename(file.filename or "institution_workbook.xlsx")
+    _validated_excel_extension(filename)
+    content = await _read_upload_content(file, settings.MAX_UPLOAD_SIZE_BYTES)
+    if len(content) > settings.MAX_UPLOAD_SIZE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Uploaded workbook exceeds the configured size limit.",
+        )
+    if len(content) < 100:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded workbook is empty or corrupted.")
+    _validate_excel_container_header(content)
+    fingerprint = hashlib.sha256(content).hexdigest()
+    if expected_sha256.strip().lower() != fingerprint:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The workbook changed after preview. Preview the current file again before committing.",
+        )
+    try:
+        mapping = json.loads(proposed_column_mapping)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Proposed column mapping must be valid JSON.") from exc
+    if not isinstance(mapping, dict):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Proposed column mapping must be a JSON object.")
+
+    institution_id = _authenticated_institution_id(actor)
+    prior_tenant = db.info.get("institution_id")
+    try:
+        return await GenericWorkbookEvidenceService.persist(
+            db,
+            institution_id=institution_id,
+            workbook_bytes=content,
+            filename=filename,
+            fingerprint=fingerprint,
+            proposed_column_mapping=mapping,
+        )
+    except HTTPException:
+        await db.rollback()
+        raise
+    except (ValueError, KeyError) as exc:
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except Exception as exc:
+        await db.rollback()
+        original = getattr(exc, "orig", None)
+        diagnostic = getattr(original, "diag", None)
+        logger.error(
+            "Generic workbook evidence import failed (error_type=%s, sqlstate=%s, constraint=%s)",
+            type(exc).__name__,
+            getattr(original, "sqlstate", None),
+            getattr(diagnostic, "constraint_name", None),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Workbook evidence could not be confirmed; check the institution's latest pending import batch before retrying.",
+        ) from exc
+    finally:
+        if prior_tenant is None:
+            db.info.pop("institution_id", None)
+        else:
+            db.info["institution_id"] = prior_tenant
+
+
+@router.get("/evidence/latest", response_model=Dict[str, Any] | None)
+async def get_latest_generic_workbook_evidence(
+    db: AsyncSession = Depends(get_db),
+    actor: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])),
+) -> Dict[str, Any] | None:
+    institution_id = _authenticated_institution_id(actor)
+    prior_tenant = db.info.get("institution_id")
+    try:
+        return await GenericWorkbookEvidenceService.get_latest(db, institution_id=institution_id)
+    finally:
+        if prior_tenant is None:
+            db.info.pop("institution_id", None)
+        else:
+            db.info["institution_id"] = prior_tenant
+
+
+@router.get("/evidence/batches/{batch_id}", response_model=Dict[str, Any])
+async def get_generic_workbook_evidence_batch(
+    batch_id: int,
+    db: AsyncSession = Depends(get_db),
+    actor: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])),
+) -> Dict[str, Any]:
+    institution_id = _authenticated_institution_id(actor)
+    prior_tenant = db.info.get("institution_id")
+    try:
+        return await GenericWorkbookEvidenceService.get_by_id(
+            db,
+            institution_id=institution_id,
+            batch_id=batch_id,
+        )
+    finally:
+        if prior_tenant is None:
+            db.info.pop("institution_id", None)
+        else:
+            db.info["institution_id"] = prior_tenant
+
+
+@router.patch("/evidence/batches/{batch_id}/mapping", response_model=Dict[str, Any])
+async def review_generic_workbook_mapping(
+    batch_id: int,
+    payload: Dict[str, Any] = Body(...),
+    db: AsyncSession = Depends(get_db),
+    actor: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])),
+) -> Dict[str, Any]:
+    institution_id = _authenticated_institution_id(actor)
+    prior_tenant = db.info.get("institution_id")
+    try:
+        return await GenericWorkbookEvidenceService.review_mapping(
+            db,
+            institution_id=institution_id,
+            batch_id=batch_id,
+            target_entity=str(payload.get("target_entity") or ""),
+            target_worksheet=str(payload.get("target_worksheet") or ""),
+            column_mapping=dict(payload.get("column_mapping") or {}),
+            approved=bool(payload.get("approved", False)),
+        )
+    finally:
+        if prior_tenant is None:
+            db.info.pop("institution_id", None)
+        else:
+            db.info["institution_id"] = prior_tenant
+
+
+@router.post("/evidence/batches/{batch_id}/apply", response_model=Dict[str, Any])
+async def apply_generic_workbook_evidence_batch(
+    batch_id: int,
+    payload: Optional[Dict[str, Any]] = Body(default=None),
+    db: AsyncSession = Depends(get_db),
+    actor: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])),
+) -> Dict[str, Any]:
+    institution_id = _authenticated_institution_id(actor)
+    body = dict(payload or {})
+    raw_digest = body.get("expected_approval_digest")
+    raw_rev = body.get("expected_mapping_revision")
+    expected_digest = str(raw_digest).strip() if raw_digest is not None and str(raw_digest).strip() else None
+    if not expected_digest:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="expected_approval_digest is required for multi-sheet apply.",
+        )
+    if raw_rev is None or str(raw_rev).strip() == "":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="expected_mapping_revision is required for multi-sheet apply.",
+        )
+    try:
+        expected_rev = int(raw_rev)
+    except (TypeError, ValueError):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="expected_mapping_revision must be an integer.",
+        )
+    prior_tenant = db.info.get("institution_id")
+    try:
+        return await GenericWorkbookEvidenceService.apply_batch(
+            db,
+            institution_id=institution_id,
+            batch_id=batch_id,
+            actor_email=str(actor.get("email") or actor.get("sub") or ""),
+            expected_approval_digest=expected_digest,
+            expected_mapping_revision=expected_rev,
+        )
+    finally:
+        if prior_tenant is None:
+            db.info.pop("institution_id", None)
+        else:
+            db.info["institution_id"] = prior_tenant
+
+
+@router.patch("/evidence/batches/{batch_id}/multi-sheet-mapping", response_model=Dict[str, Any])
+async def review_generic_workbook_multi_sheet_mapping(
+    batch_id: int,
+    payload: Dict[str, Any] = Body(...),
+    db: AsyncSession = Depends(get_db),
+    actor: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])),
+) -> Dict[str, Any]:
+    institution_id = _authenticated_institution_id(actor)
+    prior_tenant = db.info.get("institution_id")
+    try:
+        return await GenericWorkbookEvidenceService.review_multi_sheet_plan(
+            db,
+            institution_id=institution_id,
+            batch_id=batch_id,
+            sheets=list(payload.get("sheets") or []),
+            approved=bool(payload.get("approved", False)),
+        )
+    finally:
+        if prior_tenant is None:
+            db.info.pop("institution_id", None)
+        else:
+            db.info["institution_id"] = prior_tenant
+
+
+@router.post("/evidence/batches/{batch_id}/apply-multi-sheet", response_model=Dict[str, Any])
+async def apply_generic_workbook_multi_sheet(
+    batch_id: int,
+    payload: Dict[str, Any] = Body(...),
+    db: AsyncSession = Depends(get_db),
+    actor: Dict[str, Any] = Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])),
+) -> Dict[str, Any]:
+    institution_id = _authenticated_institution_id(actor)
+    sheets = list(payload.get("sheets") or [])
+    expected_fp = payload.get("expected_source_fingerprint")
+    raw_digest = payload.get("expected_approval_digest")
+    raw_rev = payload.get("expected_mapping_revision")
+    expected_digest = str(raw_digest).strip() if raw_digest is not None and str(raw_digest).strip() else None
+    if not expected_digest:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="expected_approval_digest is required for multi-sheet apply.",
+        )
+    if raw_rev is None or str(raw_rev).strip() == "":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="expected_mapping_revision is required for multi-sheet apply.",
+        )
+    try:
+        expected_rev = int(raw_rev)
+    except (TypeError, ValueError):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="expected_mapping_revision must be an integer.",
+        )
+    prior_tenant = db.info.get("institution_id")
+    try:
+        return await GenericWorkbookEvidenceService.apply_multi_sheet_plan(
+            db,
+            institution_id=institution_id,
+            batch_id=batch_id,
+            sheets=sheets,
+            actor_email=str(actor.get("email") or actor.get("sub") or ""),
+            expected_source_fingerprint=str(expected_fp).strip() if expected_fp else None,
+            expected_approval_digest=expected_digest,
+            expected_mapping_revision=expected_rev,
+        )
+    finally:
+        if prior_tenant is None:
+            db.info.pop("institution_id", None)
+        else:
+            db.info["institution_id"] = prior_tenant
 
 
 @router.post("/approval-mappings/preview", response_model=Dict[str, Any])

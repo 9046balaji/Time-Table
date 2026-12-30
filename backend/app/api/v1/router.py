@@ -19,7 +19,7 @@ from app.api.v1.auth import router as auth_router
 from app.api.v1.agent import router as agent_router
 from app.api.v1.analytics import router as analytics_router
 from app.api.v1.analytics_reports import router as analytics_reports_router
-from app.api.v1.calendar import router as calendar_router
+from app.api.v1.calendar import router as calendar_router, signed_router as signed_calendar_router
 from app.api.v1.scenario import router as scenario_router
 from app.api.v1.substitute import router as substitute_router
 from app.api.v1.constraints import (
@@ -32,6 +32,9 @@ from app.api.v1.master_data_preflight import router as master_data_preflight_rou
 from app.api.v1.solve_jobs import router as solve_jobs_router
 from app.api.v1.institutions import router as institutions_router
 from app.api.v1.dashboard import router as dashboard_router
+from app.api.v1.notifications import router as notifications_router
+from app.api.v1.self_service import router as self_service_router
+from app.api.v1.users import router as users_router
 
 api_v1_router = APIRouter()
 
@@ -41,6 +44,7 @@ api_v1_router.include_router(auth_router, prefix="/auth", tags=["Authentication"
 # Protected Core Institutional Resource Endpoints
 tenant_dependencies = [Depends(establish_tenant_context)]
 api_v1_router.include_router(institutions_router, prefix="/institutions", tags=["Institutions & Multi-College Lifecycle"], dependencies=tenant_dependencies)
+api_v1_router.include_router(users_router, prefix="/users", tags=["User Management & RBAC"], dependencies=tenant_dependencies)
 api_v1_router.include_router(academic_policy_router, prefix="/academic-policies", tags=["Academic Policy Approvals"], dependencies=tenant_dependencies)
 api_v1_router.include_router(master_data_preflight_router, prefix="/master-data", tags=["Master Data Preflight"], dependencies=[Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])), Depends(establish_tenant_context)])
 api_v1_router.include_router(constraints_read_router, prefix="/constraints", tags=["Rules & Constraints Engine"], dependencies=tenant_dependencies)
@@ -53,23 +57,29 @@ api_v1_router.include_router(validate_router, prefix="/validate", tags=["Validat
 api_v1_router.include_router(export_router, prefix="/export", tags=["Export"], dependencies=tenant_dependencies)
 api_v1_router.include_router(analytics_router, prefix="/analytics", tags=["Visual Analytics"], dependencies=tenant_dependencies)
 api_v1_router.include_router(dashboard_router, prefix="/dashboard", tags=["Dashboard"], dependencies=tenant_dependencies)
+api_v1_router.include_router(notifications_router, prefix="/notifications", tags=["Notifications"], dependencies=tenant_dependencies)
+api_v1_router.include_router(self_service_router, prefix="/self-service", tags=["Self-Service Lifecycle"], dependencies=tenant_dependencies)
 api_v1_router.include_router(analytics_reports_router, prefix="/analytics/reports", tags=["Scheduled Analytics Reports"], dependencies=tenant_dependencies)
 api_v1_router.include_router(scenario_router, prefix="/scenario", tags=["What-If Scenario Sandbox"], dependencies=tenant_dependencies)
 
-# Administrative Configuration & Import Endpoints (Role Restricted)
-api_v1_router.include_router(configure_router, prefix="/configure", tags=["Master Configuration"], dependencies=[Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])), Depends(establish_tenant_context)])
+# Administrative Configuration & Reference Data Endpoints (Reads allowed for HOD/DEPT_COORDINATOR; mutations & sensitive reads strictly ADMIN/INSTITUTION_ADMIN inside configure.py)
+api_v1_router.include_router(configure_router, prefix="/configure", tags=["Master Configuration"], dependencies=[Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN", "HOD", "DEPT_COORDINATOR"])), Depends(establish_tenant_context)])
 api_v1_router.include_router(faculty_subject_competency_router, prefix="/configure", tags=["Faculty Competencies"], dependencies=[Depends(require_roles(["ADMIN", "INSTITUTION_ADMIN"])), Depends(establish_tenant_context)])
 configure_direct_alias_router = APIRouter()
 _canonical_master_list_paths = {"/faculty", "/rooms", "/sections"}
+_canonical_managed_room_routes = {
+    ("/rooms", "POST"),
+    ("/rooms/{room_id}", "PUT"),
+    ("/rooms/{room_id}", "DELETE"),
+}
 for _route in configure_router.routes:
-    if (
-        isinstance(_route, APIRoute)
-        and _route.path in _canonical_master_list_paths
-        and "GET" in _route.methods
+    if isinstance(_route, APIRoute) and (
+        (_route.path in _canonical_master_list_paths and "GET" in _route.methods)
+        or any((_route.path, method) in _canonical_managed_room_routes for method in (_route.methods or ()))
     ):
-        # These list APIs are already mounted from the canonical resource
-        # routers above. Omitting only their duplicate aliases keeps the
-        # remaining direct configuration aliases available.
+        # These canonical endpoints are already mounted from the resource
+        # routers above. Omitting their duplicate direct aliases ensures a
+        # single authoritative handler, auth dependency, and audit path.
         continue
     configure_direct_alias_router.routes.append(_route)
 
@@ -92,9 +102,10 @@ api_v1_router.include_router(wizard_solve_router, prefix="/wizard", tags=["Wizar
 api_v1_router.include_router(agent_router, prefix="/agent", tags=["Agent"], dependencies=tenant_dependencies)
 api_v1_router.include_router(telemetry_router, prefix="/telemetry", tags=["Telemetry & Health"], dependencies=tenant_dependencies)
 
-# Intentionally Public External Integration Endpoints
-api_v1_router.include_router(calendar_router, prefix="/calendar", tags=["Calendar iCal Feeds"])
-api_v1_router.include_router(substitute_router, prefix="/substitute", tags=["WhatsApp Substitute Gateway"])
+# Legacy fail-closed calendar routes, HMAC-signed calendar feed, and role-protected substitute routes
+api_v1_router.include_router(signed_calendar_router, prefix="/calendar", tags=["Calendar Signed Feeds"])
+api_v1_router.include_router(calendar_router, prefix="/calendar", tags=["Calendar iCal Feeds"], dependencies=tenant_dependencies)
+api_v1_router.include_router(substitute_router, prefix="/substitute", tags=["WhatsApp Substitute Gateway"], dependencies=tenant_dependencies)
 
 
 

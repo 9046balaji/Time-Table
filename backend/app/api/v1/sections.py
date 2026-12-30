@@ -10,7 +10,7 @@ router = APIRouter()
 @router.get("", response_model=Dict[str, Any])
 async def list_sections(
     branch: Optional[str] = Query(None, description="Filter by branch code (e.g. AIML, CS)"),
-    year: Optional[int] = Query(None, description="Filter by year (2, 3, 4)"),
+    year: Optional[int] = Query(None, ge=1, description="Filter by positive persisted institution year level"),
     is_active: Optional[bool] = Query(None, description="Filter by active status"),
     db: AsyncSession = Depends(get_db)
 ):
