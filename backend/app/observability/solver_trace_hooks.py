@@ -114,9 +114,9 @@ def record_laya_inference(
         return
     try:
         try:
-            from app.services.telemetry_service import TelemetryService
+            from app.services.telemetry_service import agent_runtime_counters
 
-            TelemetryService.record_laya_inference(
+            agent_runtime_counters.record_laya_inference(
                 latency_ms=float(result_summary.get("latency_ms") or 0.0),
                 confidence=float(result_summary.get("confidence") or (0.85 if used_neural else 0.5)),
                 used_fast_path=bool(used_neural),

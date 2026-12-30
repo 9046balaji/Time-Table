@@ -131,9 +131,11 @@ def resolve_git_revision() -> Optional[str]:
 
 
 def _current_rss_mb() -> Optional[float]:
-    if resource is not None:
+    getrusage = getattr(resource, "getrusage", None)
+    rusage_self = getattr(resource, "RUSAGE_SELF", None)
+    if getrusage is not None and rusage_self is not None:
         try:
-            ru = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            ru = getrusage(rusage_self).ru_maxrss
             # Linux ru_maxrss is KiB; macOS is bytes
             return round(float(ru) / 1024.0, 2) if ru > 10_000 else round(float(ru), 2)
         except Exception:

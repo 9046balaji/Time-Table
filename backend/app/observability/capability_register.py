@@ -222,9 +222,9 @@ CAPABILITY_CATALOG: List[CapabilitySpec] = [
 
     # === C. AI & Machine Learning ===
     CapabilitySpec(
-        "CAP-AIML-01", "C_AI_ML", "Laya / Von 1.3 System 1 ModernBERT Engine",
+        "CAP-AIML-01", "C_AI_ML", "Laya System 1 ModernBERT Engine",
         "Typed natural-language classification & repair risk scoring",
-        "backend/app/services/laya_service.py", "LayaDecisionEngine / VonDecisionRouter / RemoteLayaRouter",
+        "backend/app/services/laya_service.py", "LayaDecisionEngine / RemoteLayaRouter",
         "agent_service / write_tools / substitute_dispatcher", "STANDALONE_REPAIR",
         "wizard_solve calls LayaCPSATIntegrator.compute_objective_weights without passing laya_router",
         "Gate explicit System-1 invocation with logged prompt/decision schema & calibration bounds",
@@ -274,12 +274,12 @@ CAPABILITY_CATALOG: List[CapabilitySpec] = [
         "Expose explicit objective directive provenance and active weight vector",
     ),
     CapabilitySpec(
-        "CAP-AIML-08", "C_AI_ML", "Campus Digital Twin + 1D Kalman Filter",
-        "IoT occupancy smoothing (Q=0.1, R=5.0) & spatial diffusion forecasting",
+        "CAP-AIML-08", "C_AI_ML", "Campus Digital Twin",
+        "Room occupancy & spatial diffusion forecasting (advisory only)",
         "backend/app/services/campus_digital_twin_service.py", "CampusDigitalTwinService",
         "ToolRegistry.forecast_campus_digital_twin (0 external callers)", "UNWIRED",
-        "Physical IoT telemetry disabled; TelemetryService hardcodes DISABLED Kalman state",
-        "Explicitly mark unavailable until real edge telemetry feeds resume",
+        "Physical IoT telemetry disabled; unused 1D Kalman filter removed",
+        "Explicitly mark unavailable until real edge telemetry feeds are wired",
     ),
 
     # === D. Agents & Tools ===

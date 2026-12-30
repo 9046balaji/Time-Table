@@ -14,7 +14,7 @@ def record_quota_and_normalization(
     sections_list: List[Dict[str, Any]],
     sec_db_subjects: Dict[str, List[Dict[str, Any]]],
     database_source_components: List[Dict[str, Any]],
-    canonical_source_demand_by_section: Dict[str, int],
+    canonical_source_demand_by_section: Dict[Any, int],
     section_subjects: List[Dict[str, Any]],
     faculty_map: Dict[str, List[str]],
     staffing_findings: Optional[List[Dict[str, Any]]] = None,
@@ -56,23 +56,35 @@ def record_quota_and_normalization(
         # Build raw vs normalized section ledger
         raw_by_sec: Dict[str, int] = defaultdict(int)
         for row in (database_source_components or []):
-            sn = str(row.get("section_name") or row.get("section_id") or "")
-            raw_by_sec[sn] += int(row.get("total_slots_needed") or row.get("slots_needed") or 0)
+            identity = row.get("section_record_id") or row.get("section_id")
+            section_key = str(identity if identity is not None else row.get("section_name") or "")
+            raw_by_sec[section_key] += int(row.get("total_slots_needed") or row.get("slots_needed") or 0)
 
         norm_by_sec: Dict[str, int] = defaultdict(int)
         for row in (section_subjects or []):
-            sn = str(row.get("section_name") or row.get("section_id") or "")
-            norm_by_sec[sn] += int(row.get("total_slots_needed") or row.get("slots_needed") or 0)
+            identity = row.get("section_record_id") or row.get("section_id")
+            section_key = str(identity if identity is not None else row.get("section_name") or "")
+            norm_by_sec[section_key] += int(row.get("total_slots_needed") or row.get("slots_needed") or 0)
 
         ledger: List[Dict[str, Any]] = []
         for sec in sections_list:
             sn = str(sec.get("name") or sec.get("id") or "")
+            section_record_id = sec.get("section_record_id") or sec.get("id")
+            section_key = str(section_record_id if section_record_id is not None else sn)
+            canonical_demand = (canonical_source_demand_by_section or {}).get(section_record_id)
+            if canonical_demand is None:
+                canonical_demand = (canonical_source_demand_by_section or {}).get(section_key)
+            if canonical_demand is None:
+                # Older name-keyed traces remain readable when the label is unique.
+                canonical_demand = (canonical_source_demand_by_section or {}).get(sn)
             ledger.append({
                 "section": sn,
-                "raw_db_demand": raw_by_sec.get(sn, 0),
-                "canonical_source_demand": (canonical_source_demand_by_section or {}).get(sn),
-                "normalized_solver_demand": norm_by_sec.get(sn, 0),
-                "delta_norm_minus_raw": norm_by_sec.get(sn, 0) - raw_by_sec.get(sn, 0),
+                "section_record_id": section_record_id,
+                "raw_db_demand": raw_by_sec.get(section_key, raw_by_sec.get(sn, 0)),
+                "canonical_source_demand": canonical_demand,
+                "normalized_solver_demand": norm_by_sec.get(section_key, norm_by_sec.get(sn, 0)),
+                "delta_norm_minus_raw": norm_by_sec.get(section_key, norm_by_sec.get(sn, 0))
+                - raw_by_sec.get(section_key, raw_by_sec.get(sn, 0)),
             })
         sess.raw_to_normalized_ledger = ledger
         sess.normalized_curriculum = [
@@ -432,9 +444,9 @@ def record_validation_agents_and_persistence(
             votes_rows.append(row)
         if votes_rows:
             try:
-                from app.services.telemetry_service import TelemetryService
+                from app.services.telemetry_service import agent_runtime_counters
 
-                TelemetryService.record_consensus_vote(approved=bool(is_validated and unanimous))
+                agent_runtime_counters.record_consensus_vote(approved=bool(is_validated and unanimous))
             except Exception:
                 pass
             sess.mark_capability(
@@ -498,137 +510,38 @@ async def verify_database_readback_parity(
     if sess is None or not db_version_id:
         return
     try:
-        from sqlalchemy import select
-        from sqlalchemy.orm import selectinload
-        from app.models.timetable import TimetableEntry, TimetableVersion
-        from app.models.timetable_entry_faculty import TimetableEntryFaculty
+        from app.services.persistence_parity import verify_persistence_parity
 
-        version_result = await db_session.execute(
-            select(TimetableVersion).where(
-                TimetableVersion.id == db_version_id,
-                TimetableVersion.institution_id == institution_id,
-            )
+        report = await verify_persistence_parity(
+            db_session=db_session,
+            institution_id=institution_id,
+            db_version_id=db_version_id,
+            all_candidate_slots=all_candidate_slots,
+            locked_sections=locked_sections,
+            room_pending_mode=room_pending_mode,
+            raise_on_mismatch=False,
+            max_mapping_rows=100000 if sess.is_deep else 250,
         )
-        version_obj = version_result.scalar_one_or_none()
-        entries_q = await db_session.execute(
-            select(TimetableEntry)
-            .options(
-                selectinload(TimetableEntry.section),
-                selectinload(TimetableEntry.subject),
-                selectinload(TimetableEntry.room),
-                selectinload(TimetableEntry.time_slot),
-                selectinload(TimetableEntry.faculty_assignments).selectinload(TimetableEntryFaculty.faculty),
-            )
-            .where(
-                TimetableEntry.timetable_version_id == db_version_id,
-                TimetableEntry.institution_id == institution_id,
-            )
-        )
-        db_entries = entries_q.scalars().all()
-
-        cand_by_coord: Dict[Tuple[str, str, int, str], Dict[str, Any]] = {}
-        for slot in (all_candidate_slots or []):
-            sec_k = str(slot.get("section") or slot.get("section_id") or "").strip()
-            day_k = str(slot.get("day") or "").strip().upper()
-            per_k = int(slot.get("period") or 0)
-            sub_k = str(slot.get("subject_code") or slot.get("subject") or "").strip().upper()
-            cand_by_coord[(sec_k, day_k, per_k, sub_k)] = slot
-
-        db_by_coord: Dict[Tuple[str, str, int, str], Dict[str, Any]] = {}
-        junction_links_count = 0
-        mismatches: List[Dict[str, Any]] = []
-        mapping_rows: List[Dict[str, Any]] = []
-        sec_counts: Counter[str] = Counter()
-
-        for row in db_entries:
-            sec_name = str(row.section.name if row.section else row.section_id).strip()
-            day_str = str(row.time_slot.day if row.time_slot else "").strip().upper()
-            period_int = int(row.time_slot.period if row.time_slot else 0)
-            sub_txt = str(row.raw_subject_text or (row.subject.code if row.subject else "") or "").strip().upper()
-            room_txt = str(row.room.code if row.room else (row.raw_room_text or "")).strip().upper()
-            fa_names = sorted(
-                str(fa.faculty.name).strip()
-                for fa in (row.faculty_assignments or [])
-                if fa.faculty and fa.faculty.name
-            )
-            junction_links_count += len(row.faculty_assignments or [])
-            sec_counts[sec_name] += 1
-
-            key = (sec_name, day_str, period_int, sub_txt)
-            db_rec = {
-                "entry_id": int(row.id),
-                "section": sec_name,
-                "day": day_str,
-                "period": period_int,
-                "subject_code": sub_txt,
-                "room": room_txt,
-                "room_id": row.room_id,
-                "subject_id": row.subject_id,
-                "faculty_junction": fa_names,
-                "faculty_ids": list(row.faculty_ids or []),
-                "is_global_sync": bool(row.is_global_sync),
-            }
-            db_by_coord[key] = db_rec
-            cand_match = cand_by_coord.get(key)
-            if cand_match is not None and not room_pending_mode:
-                cand_room = str(cand_match.get("room") or "").strip().upper()
-                if cand_room and room_txt and cand_room != room_txt:
-                    mismatches.append({
-                        "type": "ROOM_MISMATCH",
-                        "coord": list(key),
-                        "candidate_room": cand_room,
-                        "db_room": room_txt,
-                    })
-            if sess.is_deep or len(mapping_rows) < 250:
-                mapping_rows.append({
-                    "coord": list(key),
-                    "entry_id": int(row.id),
-                    "matched_candidate": cand_match is not None,
-                    "db_room": room_txt,
-                    "junction_faculty_count": len(row.faculty_assignments or []),
-                })
-
-        missing_in_db = [list(k) for k in cand_by_coord.keys() if k not in db_by_coord]
-        extra_in_db = [list(k) for k in db_by_coord.keys() if k not in cand_by_coord]
-        parity_passed = (not missing_in_db and not extra_in_db and not mismatches and len(db_entries) == len(all_candidate_slots))
+        mapping_rows = report.pop("mapping_rows", [])
+        persisted_snapshot = report.pop("persisted_version_snapshot", {})
+        parity_passed = bool(report.get("parity_passed"))
+        junction_links_count = int(report.get("junction_links_count") or 0)
 
         sess.candidate_to_database_mapping = mapping_rows
-        sess.persisted_version_snapshot = {
-            "version_id": int(db_version_id),
-            "institution_id": institution_id,
-            "version_label": getattr(version_obj, "version_label", None),
-            "is_current": getattr(version_obj, "is_current", None),
-            "total_db_entries": len(db_entries),
-            "total_junction_links": junction_links_count,
-            "sections_counts": dict(sec_counts),
-            "locked_sections": sorted(str(s) for s in (locked_sections or [])),
-        }
-        sess.database_readback_parity = {
-            "executed": True,
-            "parity_ok": parity_passed,
-            "parity_passed": parity_passed,
-            "candidate_slots_count": len(all_candidate_slots or []),
-            "db_entries_count": len(db_entries),
-            "junction_links_count": junction_links_count,
-            "missing_in_db_count": len(missing_in_db),
-            "extra_in_db_count": len(extra_in_db),
-            "field_mismatches_count": len(mismatches),
-            "missing_in_db_sample": missing_in_db[:20],
-            "extra_in_db_sample": extra_in_db[:20],
-            "mismatches_sample": mismatches[:20],
-        }
+        sess.persisted_version_snapshot = persisted_snapshot
+        sess.database_readback_parity = report
         sess.mark_capability(
             "CAP-SYS-05",
             invoked=True,
             completed=True,
             output_produced=True,
-            runtime_caller="app.observability.wizard_trace_hooks.verify_database_readback_parity",
+            runtime_caller="app.services.persistence_parity.verify_persistence_parity",
             output_summary=f"junction_links={junction_links_count}, parity_passed={parity_passed}",
         )
         sess.emit(
             "DATABASE_PARITY_VERIFIED",
             phase="persistence_readback",
-            component="wizard_trace_hooks.verify_database_readback_parity",
+            component="persistence_parity.verify_persistence_parity",
             status="PASSED" if parity_passed else "MISMATCH",
             metadata=sess.database_readback_parity,
         )
