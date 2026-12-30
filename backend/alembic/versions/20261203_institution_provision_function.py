@@ -112,8 +112,12 @@ $$
 
 def upgrade() -> None:
     op.execute(
+        "DO $$ BEGIN "
+        "IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'timetable_institution_provision') THEN "
         "CREATE ROLE timetable_institution_provision "
-        "NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT"
+        "NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT; "
+        "END IF; "
+        "END $$;"
     )
     op.execute("GRANT USAGE ON SCHEMA public TO timetable_institution_provision")
     op.execute(
@@ -156,4 +160,15 @@ def downgrade() -> None:
         "DROP FUNCTION public.provision_institution(text, text, text, text, text, integer, jsonb, integer, integer, time)"
     )
     op.execute("REVOKE USAGE ON SCHEMA public FROM timetable_institution_provision")
-    op.execute("DROP ROLE timetable_institution_provision")
+    op.execute(
+        "DO $$ BEGIN "
+        "IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'timetable_institution_provision') "
+        "AND NOT EXISTS ("
+        "    SELECT 1 FROM pg_shdepend "
+        "    WHERE refclassid = 'pg_authid'::regclass "
+        "      AND refobjid = (SELECT oid FROM pg_roles WHERE rolname = 'timetable_institution_provision')"
+        ") THEN "
+        "DROP ROLE timetable_institution_provision; "
+        "END IF; "
+        "END $$;"
+    )
