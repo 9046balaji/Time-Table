@@ -24,9 +24,7 @@ def _load_verifier():
 def _copy_fixture(dst: Path) -> None:
     for rel in [
         "README.md",
-        "PRODUCT.md",
         "RELEASE_CHECKLIST.md",
-        "AGENTS.md",
         "backend/requirements.txt",
         "frontend/package.json",
         "docs/zensical.toml",
