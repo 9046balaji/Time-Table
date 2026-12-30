@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { TimetableGrid, SlotEntry } from '@/components/timetable/TimetableGrid';
 import { formatVersionStatusTag } from '@/lib/versionSort';
+import type { ScheduleFilterOption } from '@/lib/scheduleSectionOptions';
 
 export interface ComparisonInsights {
   sharedFaculty: string[];
@@ -49,6 +50,8 @@ export interface CompareViewProps {
   onSelectYearFilter?: (val: string) => void;
   sectionBranchFilter?: string;
   onSelectBranchFilter?: (val: string) => void;
+  yearFilterOptions?: ScheduleFilterOption[];
+  branchFilterOptions?: ScheduleFilterOption[];
   sectionSortBy?: string;
   onSelectSortBy?: (val: string) => void;
   filteredAndSortedSections?: any[];
@@ -77,12 +80,14 @@ export function CompareView({
   onSelectYearFilter,
   sectionBranchFilter,
   onSelectBranchFilter,
+  yearFilterOptions,
+  branchFilterOptions,
   sectionSortBy,
   onSelectSortBy,
   filteredAndSortedSections,
   searchQuery: externalSearchQuery,
   setSearchQuery,
-  onOpenInspector,
+  onOpenInspector: _onOpenInspector,
   onExportICal,
   onDownloadPdf,
   onPrint,
@@ -107,7 +112,7 @@ export function CompareView({
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[10px] font-black uppercase tracking-wider text-purple-300 bg-purple-900/70 px-2 py-0.5 rounded border border-purple-700/70">
-                VFSTR ACSE • COHORT COMPARISON MATRIX
+                COHORT COMPARISON MATRIX
               </span>
               <span className="text-slate-500 text-xs">•</span>
               <span className="text-xs font-semibold text-slate-300">
@@ -210,10 +215,9 @@ export function CompareView({
               aria-label="Filter by Academic Year"
             >
               <option value="ALL">All Years</option>
-              <option value="I">I Year</option>
-              <option value="II">II Year</option>
-              <option value="III">III Year</option>
-              <option value="IV">IV Year</option>
+              {yearFilterOptions?.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
             </select>
           )}
 
@@ -227,15 +231,9 @@ export function CompareView({
               aria-label="Filter by Branch"
             >
               <option value="ALL">All Branches</option>
-              <option value="AIML">AIML</option>
-              <option value="CS">CS</option>
-              <option value="DS">DS</option>
-              <option value="CSBS">CSBS</option>
-              <option value="IOT">IOT</option>
-              <option value="BS(DS)">BS(DS)</option>
-              <option value="MSC(DS)">MSC(DS)</option>
-              <option value="M.TECH">M.TECH</option>
-              <option value="MINORHONORS">Minors</option>
+              {branchFilterOptions?.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
             </select>
           )}
 

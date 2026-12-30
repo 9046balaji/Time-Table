@@ -2,7 +2,6 @@
 
 import React, { useState, useMemo } from 'react';
 import {
-  AlertTriangle,
   Filter,
   Search,
   ShieldAlert,
@@ -13,7 +12,6 @@ import {
   Layers,
   Users,
   CheckCircle2,
-  AlertCircle
 } from 'lucide-react';
 import { ClashDetail, ImportConstraintMatrix } from '@/lib/types';
 import { getSavedState, saveState } from '@/lib/persistence';
@@ -63,13 +61,13 @@ export function ClashInspector({
   filename,
   totalSections,
   totalSlots,
-  hardViolations,
-  roomClashes,
-  facultyClashes,
+  hardViolations: _hardViolations,
+  roomClashes: _roomClashes,
+  facultyClashes: _facultyClashes,
   clashDetails,
   constraintMatrix,
-  physicalRoomClashes,
-  jointSectionSlots,
+  physicalRoomClashes: _physicalRoomClashes,
+  jointSectionSlots: _jointSectionSlots,
   totalFaculty = 0,
   totalRooms = 0,
   totalSubjects = 0,
@@ -860,7 +858,7 @@ export function ClashInspector({
                 <div className="text-xs text-slate-500 space-y-1">
                   <div className="flex justify-between">
                     <span>Weekly Slots:</span>
-                    <strong className="text-slate-800 dark:text-slate-200">{rm.total_slots} / 48</strong>
+                    <strong className="text-slate-800 dark:text-slate-200">{rm.available_slots ? `${rm.total_slots} / ${rm.available_slots}` : `${rm.total_slots} slots`}</strong>
                   </div>
                   <div>
                     <span className="font-semibold text-slate-700 dark:text-slate-300">Sections:</span>{" "}

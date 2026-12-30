@@ -1,36 +1,13 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
-import Link from "next/link";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { sortVersionsByOrder, pickDefaultVersion } from "@/lib/versionSort";
 import {
-  Grid,
-  Sparkles,
-  AlertTriangle,
-  Layers,
-  UserCheck,
-  Download,
   Loader2,
-  RefreshCw,
-  LayoutList,
-  Bot,
   CheckCircle2,
   Wand2,
-  Search,
-  Calendar,
-  Columns,
   Undo2,
-  FileSpreadsheet,
-  Printer,
-  X,
-  Maximize2,
-  PanelRightOpen,
-  PanelRightClose,
-  Users,
-  Building2,
-  FlaskConical,
-  ArrowRightLeft,
-  Send
+  Send,
 } from "lucide-react";
 import { TimetableGrid, SlotEntry } from "@/components/timetable/TimetableGrid";
 import { SlotEditorModal } from "@/components/timetable/SlotEditorModal";
@@ -40,7 +17,7 @@ import { describeTimetableNotificationOutcome, resolveTimetableChangeSetState } 
 import { toast } from "@/hooks/useToast";
 
 
-import { ConfiguredTimeSlot, Faculty, PeriodConfigSlot } from "@/lib/types";
+import { BranchMaster, ConfiguredTimeSlot, DepartmentMaster, Faculty, PeriodConfigSlot } from "@/lib/types";
 import { useSolver } from "@/hooks/useSolver";
 import { SolverProgress } from "@/components/solver/SolverProgress";
 import { useSearchParams } from "next/navigation";
@@ -50,6 +27,7 @@ import { FreeVenueInspector } from "@/components/schedule/FreeVenueInspector";
 import { VenueInspectorView } from "@/components/schedule/VenueInspectorView";
 import { ScheduleToolbar } from "@/components/schedule/ScheduleToolbar";
 import { StackScheduleView } from "@/components/schedule/StackScheduleView";
+import { ScheduleDataLoadNotice } from "@/components/schedule/ScheduleDataLoadNotice";
 import {
   mapRawSlotsToSlotEntries,
   getFacultyGridEntries,
@@ -61,6 +39,16 @@ import {
 
 import { initializeSubjectCatalog } from "@/lib/constants/curriculumCatalog";
 import { getSavedState, saveState, saveActiveVersion, getActiveVersion } from "@/lib/persistence";
+import {
+  getScheduleBranchValue,
+  getScheduleCohortKey,
+  getScheduleCohortOptions,
+  getScheduleFacultyDepartmentOptions,
+  getScheduleScopeOptions,
+  getScheduleYearSortValue,
+  getScheduleYearValue,
+  matchesScheduleFacultyDepartmentFilter,
+} from "@/lib/scheduleSectionOptions";
 
 export default function SchedulePage() {
   const [selectedSection, setSelectedSectionState] = useState("");
@@ -77,6 +65,8 @@ export default function SchedulePage() {
   const [isSlotEditorOpen, setIsSlotEditorOpen] = useState(false);
   const [roomList, setRoomList] = useState<any[]>([]);
   const [subjectList, setSubjectList] = useState<any[]>([]);
+  const [masterDataLoadFailures, setMasterDataLoadFailures] = useState<string[]>([]);
+  const [masterDataRetryKey, setMasterDataRetryKey] = useState(0);
 
   // Versions tracking
   const [versions, setVersions] = useState<any[]>([]);
@@ -124,6 +114,8 @@ export default function SchedulePage() {
   const urlAction = searchParams?.get("action");
   const urlMode = searchParams?.get("mode");
   const urlFacultyId = searchParams?.get("faculty_id");
+  const urlRoomCode = searchParams?.get("room_code");
+  const urlSearch = searchParams?.get("search");
   const {
     state: solverState,
     startSolver,
@@ -132,6 +124,8 @@ export default function SchedulePage() {
     reconnectSolver,
   } = useSolver();
   const [facultyList, setFacultyList] = useState<Faculty[]>([]);
+  const [departmentList, setDepartmentList] = useState<DepartmentMaster[]>([]);
+  const [branchMasterList, setBranchMasterList] = useState<BranchMaster[]>([]);
   const [selectedFacultyId, setSelectedFacultyIdState] = useState<number | null>(null);
   const [configuredTimeSlots, setConfiguredTimeSlots] = useState<ConfiguredTimeSlot[]>([]);
   const [periodConfigs, setPeriodConfigs] = useState<PeriodConfigSlot[]>([]);
@@ -144,7 +138,7 @@ export default function SchedulePage() {
   };
 
   const [facultyTimetableData, setFacultyTimetableData] = useState<any>(null);
-  const [loadingFacultyTimetable, setLoadingFacultyTimetable] = useState(false);
+  const [, setLoadingFacultyTimetable] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [notificationChangeSet, setNotificationChangeSetState] = useState<number | null>(null);
   const [notificationOutcomeUnknown, setNotificationOutcomeUnknown] = useState(false);
@@ -275,9 +269,78 @@ export default function SchedulePage() {
   const [sectionYearFilter, setSectionYearFilter] = useState<string>("ALL");
   const [sectionBranchFilter, setSectionBranchFilter] = useState<string>("ALL");
   const [sectionSortBy, setSectionSortBy] = useState<string>("NAME_ASC");
+  const workbenchPrefsHydrated = useRef(false);
+
+  // Restore all persisted Workbench view/filter/sort/search preferences on mount
+  useEffect(() => {
+    setCompareSection(getSavedState('vfstr_schedule_compare_section', undefined, ''));
+    setSelectedCohort(getSavedState('vfstr_schedule_selected_cohort', undefined, ''));
+    setIsSidePanelCollapsed(getSavedState<string>('vfstr_schedule_side_panel_collapsed', undefined, 'false') === 'true');
+    const savedDay = getSavedState('vfstr_schedule_inspect_day', undefined, 'MON');
+    if (['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'].includes(savedDay)) setInspectDay(savedDay);
+    const savedPeriod = Number(getSavedState('vfstr_schedule_inspect_period', undefined, '1'));
+    if (Number.isInteger(savedPeriod) && savedPeriod >= 1 && savedPeriod <= 16) setInspectPeriod(savedPeriod);
+    const savedRoomType = getSavedState('vfstr_schedule_inspector_room_type', undefined, 'ALL');
+    if (['ALL', 'CLASSROOM', 'LAB', 'GPU'].includes(savedRoomType)) {
+      setInspectorRoomTypeFilter(savedRoomType as 'ALL' | 'CLASSROOM' | 'LAB' | 'GPU');
+    }
+    setGridSearchQuery(getSavedState('vfstr_schedule_grid_search', undefined, ''));
+    setFacultySearchQuery(getSavedState('vfstr_schedule_faculty_search', undefined, ''));
+    setFacultySortBy(getSavedState('vfstr_schedule_faculty_sort', undefined, 'NAME_ASC'));
+    setFacultyCadreFilter(getSavedState('vfstr_schedule_faculty_cadre', undefined, 'ALL'));
+    setFacultyDeptFilter(getSavedState('vfstr_schedule_faculty_dept', undefined, 'ALL'));
+    setInspectorSearchQuery(getSavedState('vfstr_schedule_inspector_search', undefined, ''));
+    const savedInspSort = getSavedState('vfstr_schedule_inspector_sort', undefined, 'CODE_ASC');
+    if (['CODE_ASC', 'CODE_DESC', 'CAP_DESC', 'CAP_ASC'].includes(savedInspSort)) {
+      setInspectorSortBy(savedInspSort as 'CODE_ASC' | 'CODE_DESC' | 'CAP_DESC' | 'CAP_ASC');
+    }
+    setSectionYearFilter(getSavedState('vfstr_schedule_year_filter', undefined, 'ALL'));
+    setSectionBranchFilter(getSavedState('vfstr_schedule_branch_filter', undefined, 'ALL'));
+    setSectionSortBy(getSavedState('vfstr_schedule_section_sort', undefined, 'NAME_ASC'));
+    workbenchPrefsHydrated.current = true;
+  }, []);
+
+  // Persist every Workbench option until the user explicitly changes it
+  useEffect(() => {
+    if (!workbenchPrefsHydrated.current) return;
+    saveState('vfstr_schedule_compare_section', compareSection);
+    saveState('vfstr_schedule_selected_cohort', selectedCohort);
+    saveState('vfstr_schedule_side_panel_collapsed', String(isSidePanelCollapsed));
+    saveState('vfstr_schedule_inspect_day', inspectDay);
+    saveState('vfstr_schedule_inspect_period', String(inspectPeriod));
+    saveState('vfstr_schedule_inspector_room_type', inspectorRoomTypeFilter);
+    saveState('vfstr_schedule_grid_search', gridSearchQuery);
+    saveState('vfstr_schedule_faculty_search', facultySearchQuery);
+    saveState('vfstr_schedule_faculty_sort', facultySortBy);
+    saveState('vfstr_schedule_faculty_cadre', facultyCadreFilter);
+    saveState('vfstr_schedule_faculty_dept', facultyDeptFilter);
+    saveState('vfstr_schedule_inspector_search', inspectorSearchQuery);
+    saveState('vfstr_schedule_inspector_sort', inspectorSortBy);
+    saveState('vfstr_schedule_year_filter', sectionYearFilter);
+    saveState('vfstr_schedule_branch_filter', sectionBranchFilter);
+    saveState('vfstr_schedule_section_sort', sectionSortBy);
+  }, [
+    compareSection,
+    selectedCohort,
+    isSidePanelCollapsed,
+    inspectDay,
+    inspectPeriod,
+    inspectorRoomTypeFilter,
+    gridSearchQuery,
+    facultySearchQuery,
+    facultySortBy,
+    facultyCadreFilter,
+    facultyDeptFilter,
+    inspectorSearchQuery,
+    inspectorSortBy,
+    sectionYearFilter,
+    sectionBranchFilter,
+    sectionSortBy,
+  ]);
 
   const selectedSectionCalendarScope = useMemo(() => {
-    const section = dbSectionsList.find((item) => (item.name || item.section_name) === selectedSection);
+    const matches = dbSectionsList.filter((item) => (item.name || item.section_name) === selectedSection);
+    const section = matches.length === 1 ? matches[0] : undefined;
     const profile = sectionProfiles.find((item) => String(item.section_id) === String(section?.id));
     return {
       academicYearId: Number(section?.academic_year_id) || undefined,
@@ -288,10 +351,20 @@ export default function SchedulePage() {
   useEffect(() => {
     let cancelled = false;
     timetableApi.getSectionProfiles()
-      .then((res) => { if (!cancelled) setSectionProfiles(Array.isArray(res.data) ? res.data : []); })
-      .catch(() => { if (!cancelled) setSectionProfiles([]); });
+      .then((res) => {
+        if (cancelled) return;
+        setSectionProfiles(Array.isArray(res.data) ? res.data : []);
+        setMasterDataLoadFailures((current) => current.filter((resource) => resource !== 'section shift profiles'));
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSectionProfiles([]);
+          setMasterDataLoadFailures((current) => current.includes('section shift profiles')
+            ? current : [...current, 'section shift profiles']);
+        }
+      });
     return () => { cancelled = true; };
-  }, []);
+  }, [masterDataRetryKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -307,11 +380,14 @@ export default function SchedulePage() {
       try {
         const response = await timetableApi.getVersionCalendar(selectedVersionId);
         if (cancelled) return;
-        const calendar = response.data.status === 'VERIFIED' && response.data.snapshot
+        const versionAcademicYearId = Number(response.data.academic_year_id);
+        const calendar = response.data.status === 'VERIFIED'
+          && response.data.snapshot
+          && versionAcademicYearId === selectedSectionCalendarScope.academicYearId
           ? periodConfigsFromHistoricalSnapshot(
               response.data.snapshot,
               selectedSectionCalendarScope.shiftCode,
-              response.data.academic_year_id,
+              versionAcademicYearId,
             )
           : null;
         if (calendar) {
@@ -328,11 +404,23 @@ export default function SchedulePage() {
     setHistoricalCalendarStatus('LOADING');
     void loadHistoricalCalendar();
     return () => { cancelled = true; };
-  }, [selectedVersionId, selectedSectionCalendarScope.shiftCode]);
+  }, [selectedVersionId, selectedSectionCalendarScope.academicYearId, selectedSectionCalendarScope.shiftCode]);
 
   // Load versions, faculty list, and sections list
   useEffect(() => {
+    let cancelled = false;
+    setMasterDataLoadFailures([]);
+    const reportFailure = (resource: string) => {
+      if (cancelled) return;
+      setMasterDataLoadFailures((current) => current.includes(resource) ? current : [...current, resource]);
+    };
+    const clearFailure = (resource: string) => {
+      if (cancelled) return;
+      setMasterDataLoadFailures((current) => current.filter((item) => item !== resource));
+    };
     timetableApi.getSections().then(res => {
+      if (cancelled) return;
+      clearFailure('sections');
       const secs = Array.isArray(res.data) ? res.data : ((res.data as any)?.items || []);
       setDbSectionsList(secs);
 
@@ -349,22 +437,19 @@ export default function SchedulePage() {
         const sec2 = secs.find((s: any) => (s.name || s.section_name) !== activeName) || secs[0];
         setCompareSection(sec2?.name || sec2?.section_name || activeName);
 
-        const branch = activeName.includes('AIML') ? 'AIML' :
-          activeName.includes('CSBS') ? 'CSBS' :
-            activeName.includes('BS(DS)') ? 'BS(DS)' :
-              activeName.includes('MSC(DS)') ? 'MSC(DS)' :
-                activeName.includes('MTECH') ? 'MTECH' :
-                  activeName.includes('DS') ? 'DS' :
-                    activeName.includes('IOT') ? 'IOT' : 'CS';
-        const year = activeName.startsWith('I ') ? 'I' : activeName.startsWith('II ') ? 'II' : activeName.startsWith('III ') ? 'III' : 'IV';
-        setSelectedCohort(`${year}_${branch}`);
+        const selectedSectionRecord = secs.find((s: any) => (s.name || s.section_name) === activeName);
+        setSelectedCohort(getScheduleCohortKey(selectedSectionRecord));
       }
     }).catch(() => {
+      if (cancelled) return;
       setDbSectionsList([]);
+      reportFailure('sections');
     });
 
     timetableApi.getVersions()
       .then(res => {
+        if (cancelled) return;
+        clearFailure('timetable versions');
         const vList = Array.isArray(res.data) && res.data.length > 0 ? res.data : [];
         if (!vList.length) { setVersions([]); return; }
 
@@ -398,10 +483,14 @@ export default function SchedulePage() {
         }
       })
       .catch(() => {
+        if (cancelled) return;
         setVersions([]);
+        reportFailure('timetable versions');
       });
 
     timetableApi.getFaculty().then(res => {
+      if (cancelled) return;
+      clearFailure('faculty');
       const facs = Array.isArray(res.data) ? res.data : ((res.data as any)?.items || []);
       setFacultyList(facs);
       if (facs.length > 0) {
@@ -412,21 +501,40 @@ export default function SchedulePage() {
         saveState('vfstr_selected_faculty_id', String(activeFacId), 'faculty_id');
       }
     }).catch(() => {
+      if (cancelled) return;
       setFacultyList([]);
+      reportFailure('faculty');
     });
 
+    timetableApi.getDepartments().then((res) => {
+      if (cancelled) return;
+      clearFailure('departments');
+      setDepartmentList(Array.isArray(res.data) ? res.data : []);
+    }).catch(() => { if (!cancelled) { setDepartmentList([]); reportFailure('departments'); } });
+
+    timetableApi.getBranches().then((res) => {
+      if (cancelled) return;
+      clearFailure('branches');
+      setBranchMasterList(Array.isArray(res.data) ? res.data : []);
+    }).catch(() => { if (!cancelled) { setBranchMasterList([]); reportFailure('branches'); } });
+
     timetableApi.getRooms().then(res => {
+      if (cancelled) return;
+      clearFailure('rooms');
       const rms = Array.isArray(res.data) ? res.data : ((res.data as any)?.items || []);
       setRoomList(rms);
       updateRoomsRuntimeCache(rms);
-    }).catch(() => setRoomList([]));
+    }).catch(() => { if (!cancelled) { setRoomList([]); reportFailure('rooms'); } });
 
     timetableApi.getSubjects().then(res => {
+      if (cancelled) return;
+      clearFailure('subjects');
       const subs = Array.isArray(res.data) ? res.data : ((res.data as any)?.items || []);
       setSubjectList(subs);
       initializeSubjectCatalog();
-    }).catch(() => setSubjectList([]));
-  }, [urlVersionId]);
+    }).catch(() => { if (!cancelled) { setSubjectList([]); reportFailure('subjects'); } });
+    return () => { cancelled = true; };
+  }, [urlVersionId, masterDataRetryKey]);
 
   // The matrix view fetches only its selected section below. Fetch the full
   // timetable only when a view that needs cross-section data is active.
@@ -437,6 +545,7 @@ export default function SchedulePage() {
     timetableApi.getTimetable(selectedVersionId, 'ALL')
       .then((res) => {
         if (cancelled) return;
+        setMasterDataLoadFailures((current) => current.filter((resource) => resource !== 'all-section timetable'));
         const rawSlots = res.data.entries || res.data.slots || (Array.isArray(res.data) ? res.data : []);
         setAllVersionSlots(rawSlots);
         setCohortAllSlots((prev) => (prev.length === 0 ? rawSlots : prev));
@@ -451,46 +560,59 @@ export default function SchedulePage() {
           }
         }
       })
-      .catch(() => { if (!cancelled) setAllVersionSlots([]); });
+      .catch(() => {
+        if (cancelled) return;
+        setAllVersionSlots([]);
+        setMasterDataLoadFailures((current) => current.includes('all-section timetable')
+          ? current : [...current, 'all-section timetable']);
+      });
     return () => { cancelled = true; };
-  }, [selectedVersionId, urlSection, mode]);
+  }, [selectedVersionId, urlSection, mode, masterDataRetryKey]);
 
-  // Roman numeral rank mapping for robust cohort sorting
-  const ROMAN_YEAR_RANK: Record<string, number> = { I: 1, II: 2, III: 3, IV: 4 };
+  const sectionProfilesById = useMemo(() => {
+    const profileEntries: Array<[string, Record<string, unknown>]> = sectionProfiles
+      .filter((profile) => profile.section_id !== null && profile.section_id !== undefined)
+      .map((profile) => [String(profile.section_id), profile]);
+    return new Map(profileEntries);
+  }, [sectionProfiles]);
+  const scheduleCohortSections = useMemo(() => dbSectionsList.map((section) => {
+    const profile = section.id !== null && section.id !== undefined
+      ? sectionProfilesById.get(String(section.id))
+      : undefined;
+    return { ...section, shift_code: profile?.shift_code };
+  }), [dbSectionsList, sectionProfilesById]);
 
-  // Helper to extract true academic year cohort from section name or properties
+  // Slot editing is limited to sections whose persisted year and shift match
+  // the verified calendar snapshot for this version. Name-only section rows
+  // cannot establish that relationship and are intentionally excluded.
+  const slotEditorAcademicYearId = Number(periodConfigs[0]?.academic_year_id);
+  const slotEditorScopeVerified = historicalCalendarStatus === 'VERIFIED'
+    && Number.isInteger(slotEditorAcademicYearId)
+    && slotEditorAcademicYearId === selectedSectionCalendarScope.academicYearId
+    && String(historicalCalendarShift || '').trim().toUpperCase() === selectedSectionCalendarScope.shiftCode;
+  const slotEditorSections = useMemo(() => {
+    const calendarShift = String(historicalCalendarShift || '').trim().toUpperCase();
+    if (!slotEditorScopeVerified
+      || !Number.isInteger(slotEditorAcademicYearId)
+      || slotEditorAcademicYearId <= 0
+      || !calendarShift) return [];
+    return scheduleCohortSections.filter((section) =>
+      Number(section.academic_year_id) === slotEditorAcademicYearId
+      && String(section.shift_code || '').trim().toUpperCase() === calendarShift,
+    );
+  }, [historicalCalendarShift, scheduleCohortSections, slotEditorAcademicYearId, slotEditorScopeVerified]);
+
+  // Year, branch, and cohort options stay scoped to this institution's loaded section records.
+  const scheduleScopeOptions = useMemo(() => getScheduleScopeOptions(dbSectionsList), [dbSectionsList]);
+  const scheduleCohortOptions = useMemo(() => getScheduleCohortOptions(scheduleCohortSections), [scheduleCohortSections]);
+
+  // Read configured values from section metadata; missing values stay explicitly unassigned.
   const getSectionYearLevel = (s: any): string => {
-    const sName = typeof s === 'string' ? s : (s?.name || s?.section_name || s?.sectionName || '');
-    const cleanName = sName.trim().toUpperCase();
-    if (typeof s === 'object' && s !== null) {
-      const explicitYear = `${s.year ?? ''} ${s.year_level ?? ''}`.trim().toUpperCase();
-      const yearToken = explicitYear.match(/\b(IV|III|II|I|4(?:TH)?|3(?:RD)?|2(?:ND)?|1(?:ST)?)\b/);
-      if (yearToken) {
-        const token = yearToken[1];
-        if (token === 'IV' || token.startsWith('4')) return 'IV';
-        if (token === 'III' || token.startsWith('3')) return 'III';
-        if (token === 'II' || token.startsWith('2')) return 'II';
-        return 'I';
-      }
-    }
-
-    const sectionYear = cleanName.match(/^(IV|III|II|I)(?=$|[\s\-_])/);
-    return sectionYear?.[1] || '';
+    return getScheduleYearValue(s);
   };
 
-  // Helper to extract true branch specialization from section name or properties
   const getSectionBranch = (s: any): string => {
-    const sName = typeof s === 'string' ? s : (s?.name || s?.section_name || s?.sectionName || '');
-    const cleanName = sName.trim().toUpperCase().replace(/\s+/g, '');
-    if (cleanName.includes('BS(DS)')) return 'BS(DS)';
-    if (cleanName.includes('MSC(DS)')) return 'MSC(DS)';
-    if (cleanName.includes('MTECH') || cleanName.includes('M.TECH')) return 'M.TECH';
-    if (cleanName.includes('CSBS')) return 'CSBS';
-    if (cleanName.includes('AIML')) return 'AIML';
-    if (cleanName.includes('IOT')) return 'IOT';
-    if (cleanName.includes('DS')) return 'DS';
-    if (cleanName.includes('CS')) return 'CS';
-    return typeof s === 'object' && s?.branch ? String(s.branch).toUpperCase() : 'OTHER';
+    return getScheduleBranchValue(s);
   };
 
   // Filtered & Sorted Sections List — 100% DB driven with strict cohort equality
@@ -506,14 +628,7 @@ export default function SchedulePage() {
       if (sectionYearFilter !== "ALL" && sYear !== sectionYearFilter) return false;
 
       // Branch filter matching
-      if (sectionBranchFilter !== "ALL") {
-        const cleanSName = sName.toUpperCase().replace(/\s+/g, '');
-        const cleanFilter = sectionBranchFilter.toUpperCase().replace(/\s+/g, '');
-        const matchesBranch = sBranch === sectionBranchFilter ||
-          cleanSName.includes(cleanFilter) ||
-          (sectionBranchFilter === "DS" && (sBranch === "DS" || sBranch === "BS(DS)" || sBranch === "MSC(DS)"));
-        if (!matchesBranch) return false;
-      }
+      if (sectionBranchFilter !== "ALL" && sBranch !== sectionBranchFilter) return false;
 
       // Filter by global gridSearchQuery across section name and branch
       if (gridSearchQuery && gridSearchQuery.trim()) {
@@ -531,8 +646,8 @@ export default function SchedulePage() {
       const nameB = typeof b === 'string' ? b : (b.name || b.section_name || String(b));
       const yearA = getSectionYearLevel(a);
       const yearB = getSectionYearLevel(b);
-      const rankA = ROMAN_YEAR_RANK[yearA] || 5;
-      const rankB = ROMAN_YEAR_RANK[yearB] || 5;
+      const rankA = getScheduleYearSortValue(yearA);
+      const rankB = getScheduleYearSortValue(yearB);
 
       if (sectionSortBy === "NAME_ASC") return nameA.localeCompare(nameB, undefined, { numeric: true });
       if (sectionSortBy === "NAME_DESC") return nameB.localeCompare(nameA, undefined, { numeric: true });
@@ -549,12 +664,7 @@ export default function SchedulePage() {
       const sYear = getSectionYearLevel(s);
       if (val !== "ALL" && sYear !== val) return false;
       if (sectionBranchFilter !== "ALL") {
-        const sBranch = getSectionBranch(s);
-        const sName = (typeof s === 'string' ? s : (s.name || s.section_name || "")).toUpperCase().replace(/\s+/g, '');
-        const cleanFilter = sectionBranchFilter.toUpperCase().replace(/\s+/g, '');
-        if (sBranch !== sectionBranchFilter && !sName.includes(cleanFilter) && !(sectionBranchFilter === "DS" && (sBranch === "BS(DS)" || sBranch === "MSC(DS)"))) {
-          return false;
-        }
+        if (getSectionBranch(s) !== sectionBranchFilter) return false;
       }
       return true;
     });
@@ -572,14 +682,7 @@ export default function SchedulePage() {
     const newFiltered = dbSectionsList.filter((s) => {
       const sYear = getSectionYearLevel(s);
       if (sectionYearFilter !== "ALL" && sYear !== sectionYearFilter) return false;
-      if (val !== "ALL") {
-        const sBranch = getSectionBranch(s);
-        const sName = (typeof s === 'string' ? s : (s.name || s.section_name || "")).toUpperCase().replace(/\s+/g, '');
-        const cleanFilter = val.toUpperCase().replace(/\s+/g, '');
-        if (sBranch !== val && !sName.includes(cleanFilter) && !(val === "DS" && (sBranch === "BS(DS)" || sBranch === "MSC(DS)"))) {
-          return false;
-        }
-      }
+      if (val !== "ALL" && getSectionBranch(s) !== val) return false;
       return true;
     });
     if (newFiltered.length > 0) {
@@ -606,12 +709,22 @@ export default function SchedulePage() {
     }
   }, [filteredAndSortedSections, selectedSection, compareSection]);
 
+  useEffect(() => {
+    if (sectionYearFilter !== "ALL" && !scheduleScopeOptions.years.some((option) => option.value === sectionYearFilter)) {
+      setSectionYearFilter("ALL");
+    }
+    if (sectionBranchFilter !== "ALL" && !scheduleScopeOptions.branches.some((option) => option.value === sectionBranchFilter)) {
+      setSectionBranchFilter("ALL");
+    }
+  }, [scheduleScopeOptions, sectionYearFilter, sectionBranchFilter]);
+
 
 
   // Fetch primary section slots (reuse allVersionSlots when already loaded for this version)
   useEffect(() => {
     if (!selectedVersionId || selectedVersionId <= 0) return;
     if (mode !== 'stack' && !selectedSection) return;
+    let cancelled = false;
 
     if (mode === 'matrix' || mode === 'stack' || mode === 'compare') {
       if (allVersionSlots.length > 0) {
@@ -620,9 +733,9 @@ export default function SchedulePage() {
           setLoading(false);
           return;
         }
-        const targetClean = selectedSection.replace(/[\s\-]/g, '').toUpperCase();
+        const targetClean = selectedSection.replace(/[\s-]/g, '').toUpperCase();
         const sliced = allVersionSlots.filter((s: any) => {
-          const sec = String(s.section || s.section_name || '').replace(/[\s\-]/g, '').toUpperCase();
+          const sec = String(s.section || s.section_name || '').replace(/[\s-]/g, '').toUpperCase();
           return sec === targetClean;
         });
         if (sliced.length > 0) {
@@ -636,6 +749,8 @@ export default function SchedulePage() {
       const targetSecName = mode === 'stack' ? 'ALL' : selectedSection;
       timetableApi.getTimetable(selectedVersionId, targetSecName)
         .then((res) => {
+          if (cancelled) return;
+          setMasterDataLoadFailures((current) => current.filter((resource) => resource !== 'selected section timetable'));
           const rawSlots = res.data.slots || res.data.entries || [];
           if (targetSecName === 'ALL') {
             setCohortAllSlots(rawSlots);
@@ -644,21 +759,26 @@ export default function SchedulePage() {
           setEntries(mapRawSlotsToSlotEntries(rawSlots));
         })
         .catch((err) => {
+          if (cancelled) return;
           console.error("Failed to load primary section slots:", err);
           setEntries([]);
+          setMasterDataLoadFailures((current) => current.includes('selected section timetable')
+            ? current : [...current, 'selected section timetable']);
         })
-        .finally(() => setLoading(false));
+        .finally(() => { if (!cancelled) setLoading(false); });
     }
-  }, [selectedSection, selectedVersionId, mode, allVersionSlots]);
+    return () => { cancelled = true; };
+  }, [selectedSection, selectedVersionId, mode, allVersionSlots, masterDataRetryKey]);
 
   // Fetch comparison section slots when in compare mode (slice from allVersionSlots when available)
   useEffect(() => {
     if (!selectedVersionId || selectedVersionId <= 0) return;
     if (mode === 'compare' && compareSection) {
+      let cancelled = false;
       if (allVersionSlots.length > 0) {
-        const targetClean = compareSection.replace(/[\s\-]/g, '').toUpperCase();
+        const targetClean = compareSection.replace(/[\s-]/g, '').toUpperCase();
         const sliced = allVersionSlots.filter((s: any) => {
-          const sec = String(s.section || s.section_name || '').replace(/[\s\-]/g, '').toUpperCase();
+          const sec = String(s.section || s.section_name || '').replace(/[\s-]/g, '').toUpperCase();
           return sec === targetClean;
         });
         if (sliced.length > 0) {
@@ -668,32 +788,45 @@ export default function SchedulePage() {
       }
       timetableApi.getTimetable(selectedVersionId, compareSection)
         .then((res) => {
+          if (cancelled) return;
+          setMasterDataLoadFailures((current) => current.filter((resource) => resource !== 'comparison timetable'));
           const rawSlots = res.data.slots || res.data.entries || [];
           setCompareEntries(mapRawSlotsToSlotEntries(rawSlots));
         })
         .catch((err) => {
+          if (cancelled) return;
           console.error("Failed to load compare section slots:", err);
           setCompareEntries([]);
+          setMasterDataLoadFailures((current) => current.includes('comparison timetable')
+            ? current : [...current, 'comparison timetable']);
         });
+      return () => { cancelled = true; };
     }
-  }, [compareSection, selectedVersionId, mode, allVersionSlots]);
+  }, [compareSection, selectedVersionId, mode, allVersionSlots, masterDataRetryKey]);
 
   // Fetch faculty timetable slots — pre-fetched on facultyId/versionId change regardless of mode
   // so data is ready instantly when user switches to faculty view
   useEffect(() => {
     if (!selectedVersionId || selectedVersionId <= 0) return;
     if (!selectedFacultyId) return;
+    let cancelled = false;
     setLoadingFacultyTimetable(true);
     timetableApi.getFacultyTimetable(selectedFacultyId, selectedVersionId)
       .then((res) => {
+        if (cancelled) return;
+        setMasterDataLoadFailures((current) => current.filter((resource) => resource !== 'faculty timetable'));
         setFacultyTimetableData(res.data);
       })
       .catch((err) => {
+        if (cancelled) return;
         console.error("Failed to load faculty timetable:", err);
         setFacultyTimetableData(null);
+        setMasterDataLoadFailures((current) => current.includes('faculty timetable')
+          ? current : [...current, 'faculty timetable']);
       })
-      .finally(() => setLoadingFacultyTimetable(false));
-  }, [selectedFacultyId, selectedVersionId]);
+      .finally(() => { if (!cancelled) setLoadingFacultyTimetable(false); });
+    return () => { cancelled = true; };
+  }, [selectedFacultyId, selectedVersionId, masterDataRetryKey]);
 
   const requestCascadeSuggestions = async (
     targetEntry: SlotEntry,
@@ -836,12 +969,13 @@ export default function SchedulePage() {
         faculty_names: facNames,
       }).catch(() => null);
 
-      if (valRes && valRes.data && valRes.data.is_valid === false) {
-        // Rollback Optimistic Change on Conflict
+      if (!valRes || !valRes.data || valRes.data.is_valid === false) {
+        // Rollback Optimistic Change on Conflict or unavailable validation
+        const conflictReason = valRes?.data?.conflict_reason || 'Move validation service unavailable; change rolled back.';
         setEntries((prevEntries) =>
           prevEntries.map((e) => {
             if (e.id === draggedEntryId) {
-              return { ...targetEntry, day: oldDay, period: oldPeriod, hasClash: true, clashReason: valRes.data.conflict_reason };
+              return { ...targetEntry, day: oldDay, period: oldPeriod, hasClash: true, clashReason: conflictReason };
             }
             if (companionEntry && e.id === companionEntry.id) {
               return { ...companionEntry, day: oldDay, period: oldPeriod + 1 };
@@ -849,7 +983,7 @@ export default function SchedulePage() {
             return e;
           })
         );
-        const reason = valRes.data.conflict_reason || "Room or Faculty double-booked";
+        const reason = valRes?.data?.conflict_reason || conflictReason;
         toast.warning("Conflict Detected", `${reason}. Slot swap rolled back!`);
         requestCascadeSuggestions(targetEntry, targetDay, targetPeriod, reason);
         return;
@@ -920,7 +1054,10 @@ export default function SchedulePage() {
           setAllVersionSlots(rawSlots);
           setCohortAllSlots(rawSlots);
         })
-        .catch(() => { });
+        .catch((err) => {
+          console.warn('Failed to refresh full timetable slots after move:', err);
+          toast.warning('View Refresh Delayed', 'Slot move saved, but Inspector/Compare views could not refresh.');
+        });
 
       toast.success(
         "Slot Moved",
@@ -1005,7 +1142,10 @@ export default function SchedulePage() {
           setAllVersionSlots(rawSlots);
           setCohortAllSlots(rawSlots);
         })
-        .catch(() => { });
+        .catch((err) => {
+          console.warn('Failed to refresh full timetable slots after undo:', err);
+          toast.warning('View Refresh Delayed', 'Slot revert saved, but Inspector/Compare views could not refresh.');
+        });
 
       toast.info(
         "Slot Move Reverted",
@@ -1045,6 +1185,20 @@ export default function SchedulePage() {
   const { facultyHoursMap, facultyBranchesMap } = useMemo(() => {
     const hoursMap = new Map<number, number>();
     const branchesMap = new Map<number, Set<string>>();
+    const branchBySectionId = new Map<string, string>();
+    const branchesBySectionName = new Map<string, Set<string>>();
+    const normalizeSectionName = (value: unknown) => String(value ?? '').trim().toLocaleLowerCase();
+
+    for (const section of dbSectionsList) {
+      const branch = getSectionBranch(section);
+      if (section.id !== null && section.id !== undefined) branchBySectionId.set(String(section.id), branch);
+      const sectionName = normalizeSectionName(section.name || section.section_name);
+      if (!sectionName) continue;
+      const branches = branchesBySectionName.get(sectionName) || new Set<string>();
+      branches.add(branch);
+      branchesBySectionName.set(sectionName, branches);
+    }
+
     const slots = allVersionSlots.length > 0 ? allVersionSlots : cohortAllSlots;
     for (const s of slots) {
       const fids: any[] = Array.isArray(s.faculty_ids)
@@ -1053,16 +1207,14 @@ export default function SchedulePage() {
           ? [s.faculty_id]
           : [];
 
-      const secName = String(s.section || s.section_name || s.sectionName || "").toUpperCase();
-      let sBranch = "AIML";
-      if (secName.includes("CSBS")) sBranch = "CSBS";
-      else if (secName.includes("BS(DS)") || secName.includes("BS (DS)")) sBranch = "DS";
-      else if (secName.includes("MSC(DS)") || secName.includes("MSC (DS)")) sBranch = "DS";
-      else if (secName.includes("MTECH") || secName.includes("M.TECH")) sBranch = "DS";
-      else if (secName.includes("DS")) sBranch = "DS";
-      else if (secName.includes("IOT")) sBranch = "IOT";
-      else if (secName.includes("CS")) sBranch = "CS";
-      else if (secName.includes("AIML")) sBranch = "AIML";
+      const sectionId = s.section_id ?? s.sectionId;
+      const sectionName = normalizeSectionName(s.section || s.section_name || s.sectionName);
+      const nameMatches = branchesBySectionName.get(sectionName);
+      const sBranch = sectionId !== null && sectionId !== undefined && branchBySectionId.has(String(sectionId))
+        ? branchBySectionId.get(String(sectionId))!
+        : nameMatches?.size === 1
+          ? [...nameMatches][0]
+          : 'UNKNOWN';
 
       for (const fid of fids) {
         const numId = Number(fid);
@@ -1076,7 +1228,18 @@ export default function SchedulePage() {
       }
     }
     return { facultyHoursMap: hoursMap, facultyBranchesMap: branchesMap };
-  }, [allVersionSlots, cohortAllSlots]);
+  }, [allVersionSlots, cohortAllSlots, dbSectionsList]);
+
+  const facultyDepartmentOptions = useMemo(
+    () => getScheduleFacultyDepartmentOptions(facultyList, dbSectionsList, departmentList, branchMasterList),
+    [facultyList, dbSectionsList, departmentList, branchMasterList],
+  );
+
+  useEffect(() => {
+    if (facultyDeptFilter !== 'ALL' && !facultyDepartmentOptions.some((option) => option.value === facultyDeptFilter)) {
+      setFacultyDeptFilter('ALL');
+    }
+  }, [facultyDeptFilter, facultyDepartmentOptions]);
 
   // Auto-switch to an active faculty member on initial load if current selected faculty has 0 hours
   useEffect(() => {
@@ -1120,21 +1283,12 @@ export default function SchedulePage() {
         if (facultyCadreFilter === "ASST" && !desig.includes("ASST")) return false;
         if (facultyCadreFilter === "HOD_DEAN" && !desig.includes("HOD") && !desig.includes("DEAN") && !desig.includes("HEAD")) return false;
       }
-      // Department / Specialization filter: support department name or taught branch specialization
-      if (facultyDeptFilter !== "ALL") {
-        if (facultyDeptFilter === "ACSE") {
-          const dept = (f.department || (f.dept_id === 1 ? "ACSE" : "")).toUpperCase();
-          if (!dept.includes("ACSE")) return false;
-        } else {
-          // For AIML, DS, CSBS: Check if instructor teaches in sections of that branch or has branch in metadata
-          const taughtBranches = facultyBranchesMap.get(f.id);
-          const hasTaught = taughtBranches ? taughtBranches.has(facultyDeptFilter) : false;
-          const dept = (f.department || "").toUpperCase();
-          const desig = (f.designation || "").toUpperCase();
-          const matchesMeta = dept.includes(facultyDeptFilter) || desig.includes(facultyDeptFilter);
-          if (!hasTaught && !matchesMeta) return false;
-        }
-      }
+      if (!matchesScheduleFacultyDepartmentFilter(
+        f,
+        facultyDeptFilter,
+        facultyDepartmentOptions,
+        facultyBranchesMap.get(f.id),
+      )) return false;
       return true;
     });
 
@@ -1148,7 +1302,7 @@ export default function SchedulePage() {
       if (b.hours !== a.hours) return b.hours - a.hours;
       return nameOrder;
     });
-  }, [facultyList, facultyHoursMap, facultyBranchesMap, facultySearchQuery, facultyCadreFilter, facultyDeptFilter, facultySortBy]);
+  }, [facultyList, facultyHoursMap, facultyBranchesMap, facultySearchQuery, facultyCadreFilter, facultyDeptFilter, facultyDepartmentOptions, facultySortBy]);
 
   // Auto-sync selectedFacultyId if current selection is filtered out
   useEffect(() => {
@@ -1165,11 +1319,11 @@ export default function SchedulePage() {
   // Active entries filtered strictly to selectedSection with instant fallback to allVersionSlots
   const activeEntries = useMemo(() => {
     if (!selectedSection) return [];
-    const targetClean = selectedSection.replace(/[\s\-]/g, '').toUpperCase();
+    const targetClean = selectedSection.replace(/[\s-]/g, '').toUpperCase();
 
     // 1. If entries are loaded and match selectedSection
     const matchingEntries = entries.filter((e) => {
-      const sec = String((e as any).section || e.sectionName || '').replace(/[\s\-]/g, '').toUpperCase();
+      const sec = String((e as any).section || e.sectionName || '').replace(/[\s-]/g, '').toUpperCase();
       return !sec || sec === targetClean;
     });
     if (matchingEntries.length > 0 && (mode !== 'stack' || matchingEntries.length < entries.length)) {
@@ -1179,7 +1333,7 @@ export default function SchedulePage() {
     // 2. Instant slice from pre-fetched allVersionSlots
     if (allVersionSlots.length > 0) {
       const filtered = allVersionSlots.filter((s: any) => {
-        const sec = String(s.section || s.section_name || '').replace(/[\s\-]/g, '').toUpperCase();
+        const sec = String(s.section || s.section_name || '').replace(/[\s-]/g, '').toUpperCase();
         return sec === targetClean;
       });
       if (filtered.length > 0) return mapRawSlotsToSlotEntries(filtered);
@@ -1189,17 +1343,17 @@ export default function SchedulePage() {
 
   const activeCompareEntries = useMemo(() => {
     if (!compareSection) return [];
-    const targetClean = compareSection.replace(/[\s\-]/g, '').toUpperCase();
+    const targetClean = compareSection.replace(/[\s-]/g, '').toUpperCase();
 
     const matching = compareEntries.filter((e) => {
-      const sec = String((e as any).section || e.sectionName || '').replace(/[\s\-]/g, '').toUpperCase();
+      const sec = String((e as any).section || e.sectionName || '').replace(/[\s-]/g, '').toUpperCase();
       return !sec || sec === targetClean;
     });
     if (matching.length > 0) return matching;
 
     if (allVersionSlots.length > 0) {
       const filtered = allVersionSlots.filter((s: any) => {
-        const sec = String(s.section || s.section_name || '').replace(/[\s\-]/g, '').toUpperCase();
+        const sec = String(s.section || s.section_name || '').replace(/[\s-]/g, '').toUpperCase();
         return sec === targetClean;
       });
       if (filtered.length > 0) return mapRawSlotsToSlotEntries(filtered);
@@ -1285,7 +1439,10 @@ export default function SchedulePage() {
           setAllVersionSlots(allRaw);
           setCohortAllSlots(allRaw);
         })
-        .catch(() => { });
+        .catch((err) => {
+          console.warn('Failed to refresh full timetable slots after edit:', err);
+          toast.warning('View Refresh Delayed', 'Slot edit saved, but Inspector/Compare views could not refresh.');
+        });
     } catch (err) {
       console.error("Failed to update slot:", err);
       toast.error(
@@ -1381,7 +1538,7 @@ export default function SchedulePage() {
       const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
       const link = document.createElement('a');
       link.href = url;
-      link.setAttribute('download', `VFSTR_V${selectedVersionId}_Schedule_${fnameClean}.pdf`);
+      link.setAttribute('download', `Timetable_V${selectedVersionId}_Schedule_${fnameClean}.pdf`);
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -1397,32 +1554,31 @@ export default function SchedulePage() {
   // Cohort→Sections map built dynamically from DB sections list — no hardcoded section names
   const cohortSectionsMap = useMemo(() => {
     const map: Record<string, string[]> = {};
-    dbSectionsList.forEach((s: any) => {
-      const sName: string = s.name || s.section_name || '';
-      const yearLevel: string = s.year_level ? String(s.year_level) : '';
-      const yearNum: string = s.year ? String(s.year) : '';
-      const branch: string = s.branch || (
-        sName.includes('AIML') ? 'AIML' :
-          sName.includes('CSBS') ? 'CSBS' :
-            sName.includes('BS(DS)') ? 'BS(DS)' :
-              sName.includes('MSC(DS)') ? 'MSC(DS)' :
-                sName.includes('MTECH') ? 'MTECH' :
-                  sName.includes('DS') ? 'DS' :
-                    sName.includes('IOT') ? 'IOT' :
-                      sName.includes('CS') ? 'CS' : 'OTHER'
-      );
-      const year: string = (yearNum === '1' || yearLevel.includes('1') || sName.startsWith('I ')) ? 'I' :
-        (yearNum === '2' || yearLevel.includes('2') || sName.startsWith('II ')) ? 'II' :
-          (yearNum === '3' || yearLevel.includes('3') || sName.startsWith('III ')) ? 'III' :
-            (yearNum === '4' || yearLevel.includes('4') || sName.startsWith('IV ')) ? 'IV' : 'II';
-      const key = `${year}_${branch}`;
+    scheduleCohortSections.forEach((s: any) => {
+      const key = getScheduleCohortKey(s);
       if (!map[key]) map[key] = [];
-      map[key].push(sName);
+      const name = s.name || s.section_name || '';
+      if (name) map[key].push(name);
     });
     return map;
-  }, [dbSectionsList]);
+  }, [scheduleCohortSections]);
 
-  const stackSections = cohortSectionsMap[selectedCohort] || Object.values(cohortSectionsMap)[0] || [];
+  const stackSections = cohortSectionsMap[selectedCohort] || [];
+
+  const selectedSectionCohortKey = useMemo(() => {
+    const section = dbSectionsList.find((item) => (item.name || item.section_name) === selectedSection);
+    const profile = section?.id !== null && section?.id !== undefined
+      ? sectionProfilesById.get(String(section.id))
+      : undefined;
+    return section ? getScheduleCohortKey({ ...section, shift_code: profile?.shift_code }) : '';
+  }, [dbSectionsList, sectionProfilesById, selectedSection]);
+
+  useEffect(() => {
+    const available = scheduleCohortOptions.map((option) => option.value);
+    if (!available.includes(selectedCohort)) {
+      setSelectedCohort(available.includes(selectedSectionCohortKey) ? selectedSectionCohortKey : available[0] || '');
+    }
+  }, [scheduleCohortOptions, selectedCohort, selectedSectionCohortKey]);
 
   return (
     <div className="space-y-2 w-full max-w-full pb-4">
@@ -1554,6 +1710,11 @@ export default function SchedulePage() {
         processedFacultyList={processedFacultyList}
       />
 
+      <ScheduleDataLoadNotice
+        resources={masterDataLoadFailures}
+        onRetry={() => setMasterDataRetryKey((current) => current + 1)}
+      />
+
       {(urlAction === "solve" || solverState.runId !== null) && (
         <SolverProgress
           state={solverState}
@@ -1598,6 +1759,8 @@ export default function SchedulePage() {
                 onSelectYearFilter={handleSelectYearFilter}
                 sectionBranchFilter={sectionBranchFilter}
                 onSelectBranchFilter={handleSelectBranchFilter}
+                yearFilterOptions={scheduleScopeOptions.years}
+                branchFilterOptions={scheduleScopeOptions.branches}
                 sectionSortBy={sectionSortBy}
                 onSelectSortBy={handleSelectSectionSortBy}
                 selectedSection={selectedSection}
@@ -1635,6 +1798,8 @@ export default function SchedulePage() {
           onSelectYearFilter={handleSelectYearFilter}
           sectionBranchFilter={sectionBranchFilter}
           onSelectBranchFilter={handleSelectBranchFilter}
+          yearFilterOptions={scheduleScopeOptions.years}
+          branchFilterOptions={scheduleScopeOptions.branches}
           sectionSortBy={sectionSortBy}
           onSelectSortBy={handleSelectSectionSortBy}
           filteredAndSortedSections={filteredAndSortedSections}
@@ -1656,8 +1821,14 @@ export default function SchedulePage() {
           stackSections={stackSections}
           entries={entries}
           onCellClick={handleCellClick}
-          availableCohorts={Object.keys(cohortSectionsMap)}
+          availableCohorts={scheduleCohortOptions}
+          sectionRecords={scheduleCohortSections}
+          yearFilterOptions={scheduleScopeOptions.years}
+          branchFilterOptions={scheduleScopeOptions.branches}
+          initialSearch={urlSearch || undefined}
           subjectList={subjectList}
+          timeSlots={configuredTimeSlots}
+          periodConfigs={periodConfigs}
         />
       )}
 
@@ -1676,6 +1847,7 @@ export default function SchedulePage() {
           setFacultyCadreFilter={setFacultyCadreFilter}
           facultyDeptFilter={facultyDeptFilter}
           setFacultyDeptFilter={setFacultyDeptFilter}
+          facultyDepartmentOptions={facultyDepartmentOptions}
           activeFacultyObject={activeFacultyObject}
           facultyGridEntries={facultyGridEntries}
           downloadingPdf={downloadingPdf}
@@ -1687,6 +1859,8 @@ export default function SchedulePage() {
           onOpenInspector={() => setMode('inspector')}
           onExportICal={handleExportICalFeed}
           subjectList={subjectList}
+          timeSlots={configuredTimeSlots}
+          periodConfigs={periodConfigs}
         />
       )}
 
@@ -1698,9 +1872,12 @@ export default function SchedulePage() {
           roomList={roomList}
           facultyList={facultyList}
           subjectList={subjectList}
+          timeSlots={configuredTimeSlots}
+          periodConfigs={periodConfigs}
           versions={versions}
           selectedVersionId={selectedVersionId}
           onSelectVersionId={setSelectedVersionId}
+          initialRoomCode={urlRoomCode || undefined}
           inspectDay={inspectDay}
           setInspectDay={setInspectDay}
           inspectPeriod={inspectPeriod}
@@ -1714,6 +1891,43 @@ export default function SchedulePage() {
             setSelectedFacultyId(facId);
             setMode('faculty');
           }}
+          calendarDays={(() => {
+            const source = Array.isArray(periodConfigs) && periodConfigs.length > 0
+              ? periodConfigs.filter((s: any) => !s?.is_blocked)
+              : Array.isArray(configuredTimeSlots) && configuredTimeSlots.length > 0
+                ? configuredTimeSlots.filter((s: any) => !s?.is_blocked)
+                : [];
+            return Array.from(new Set(source.map((s: any) => String(s?.day || '').trim().toUpperCase()).filter(Boolean)));
+          })()}
+          calendarPeriods={(() => {
+            const source = Array.isArray(periodConfigs) && periodConfigs.length > 0
+              ? periodConfigs.filter((s: any) => !s?.is_blocked)
+              : Array.isArray(configuredTimeSlots) && configuredTimeSlots.length > 0
+                ? configuredTimeSlots.filter((s: any) => !s?.is_blocked)
+                : [];
+            return Array.from(new Set(source.map((s: any) => Number(s?.period)).filter((p: number) => Number.isFinite(p) && p > 0))).sort((a: number, b: number) => a - b);
+          })()}
+          bookableCoordinates={(() => {
+            const raw = Array.isArray(periodConfigs) && periodConfigs.length > 0
+              ? periodConfigs
+              : Array.isArray(configuredTimeSlots) && configuredTimeSlots.length > 0
+                ? configuredTimeSlots
+                : null;
+            if (!raw) return undefined;
+            const source = raw.filter((s: any) => !s?.is_blocked);
+            return Array.from(
+              new Map(
+                source
+                  .map((s: any) => ({
+                    day: String(s?.day || '').trim().toUpperCase(),
+                    period: Number(s?.period),
+                    shift_code: String(s?.shift_code || s?.shift_id || '').trim().toUpperCase() || null,
+                  }))
+                  .filter((c: { day: string; period: number; shift_code: string | null }) => Boolean(c.day) && Number.isFinite(c.period) && c.period > 0)
+                  .map((c: { day: string; period: number; shift_code: string | null }) => [`${c.shift_code || ''}|${c.day}-${c.period}`, c])
+              ).values()
+            );
+          })()}
         />
       )}
 
@@ -1740,7 +1954,11 @@ export default function SchedulePage() {
         onClose={() => setIsSlotEditorOpen(false)}
         slot={editingSlot}
         versionId={selectedVersionId}
-        sectionsList={filteredAndSortedSections}
+        calendarState={historicalCalendarStatus === 'LOADING' ? 'loading' : slotEditorScopeVerified ? 'verified' : 'unavailable'}
+        calendarShiftCode={historicalCalendarShift}
+        calendarAcademicYearId={slotEditorAcademicYearId}
+        calendarCoordinates={periodConfigs}
+        sectionsList={slotEditorSections}
         facultyList={facultyList}
         roomList={roomList}
         subjectList={subjectList}

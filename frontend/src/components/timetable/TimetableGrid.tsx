@@ -1,43 +1,25 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { getSavedState, saveState } from '@/lib/persistence';
 import {
-  Download,
-  Maximize2,
-  Minimize2,
-  Filter,
-  Search,
   AlertTriangle,
   BookOpen,
   FlaskConical,
   Bookmark,
   Building2,
-  Printer,
-  Sparkles,
   CheckCircle2,
   GraduationCap,
-  Layers,
-  ChevronDown,
-  ChevronUp,
   Clock,
-  Eye,
-  ArrowRightLeft,
-  X,
-  Info,
-  Calendar,
-  Zap,
-  Check,
-  LayoutGrid,
   Users,
-  MapPin,
-  FileSpreadsheet,
 } from 'lucide-react';
 import { VfstrLogo } from '@/components/ui/VfstrLogo';
-import { formatIndian12Hour } from '@/lib/dateUtils';
+import { formatIndian12Hour, getInstitutionTimezone } from '@/lib/dateUtils';
 import { TimetableToolbar } from './TimetableToolbar';
 import { TimetableRoster, SubjectEntry } from './TimetableRoster';
 import { resolveSubjectTitle } from '@/lib/constants/curriculumCatalog';
 import { ConfiguredTimeSlot, PeriodConfigSlot, Subject } from '@/lib/types';
+import type { ScheduleFilterOption } from '@/lib/scheduleSectionOptions';
 export type { SubjectEntry };
 
 export interface SlotEntry {
@@ -91,6 +73,8 @@ interface TimetableGridProps {
   onSelectYearFilter?: (val: string) => void;
   sectionBranchFilter?: string;
   onSelectBranchFilter?: (val: string) => void;
+  yearFilterOptions?: ScheduleFilterOption[];
+  branchFilterOptions?: ScheduleFilterOption[];
   sectionSortBy?: string;
   onSelectSortBy?: (val: string) => void;
   selectedSection?: string;
@@ -104,6 +88,7 @@ interface TimetableGridProps {
   onSelectCadreFilter?: (cadre: string) => void;
   facultyDeptFilter?: string;
   onSelectDeptFilter?: (dept: string) => void;
+  facultyDepartmentOptions?: ScheduleFilterOption[];
   selectedFacultyId?: number | null;
   onSelectFacultyId?: (id: number) => void;
   processedFacultyList?: any[];
@@ -175,6 +160,8 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
   onSelectYearFilter,
   sectionBranchFilter,
   onSelectBranchFilter,
+  yearFilterOptions,
+  branchFilterOptions,
   sectionSortBy,
   onSelectSortBy,
   selectedSection,
@@ -187,6 +174,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
   onSelectCadreFilter,
   facultyDeptFilter,
   onSelectDeptFilter,
+  facultyDepartmentOptions,
   selectedFacultyId,
   onSelectFacultyId,
   processedFacultyList,
@@ -210,6 +198,31 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
   const [showRoster, setShowRoster] = useState<boolean>(true);
   const [selectedSlot, setSelectedSlot] = useState<SlotEntry | null>(null);
   const [highlightSubject, setHighlightSubject] = useState<string | null>(null);
+  const prefsHydratedRef = useRef(false);
+
+  useEffect(() => {
+    const savedFilter = getSavedState('vfstr_grid_active_filter', undefined, 'ALL');
+    if (['ALL', 'LECTURE', 'LAB', 'TUTORIAL', 'LIBRARY', 'CLASH'].includes(savedFilter)) {
+      setActiveFilter(savedFilter);
+    }
+    const savedDensity = getSavedState('vfstr_grid_density', undefined, 'normal');
+    if (['compact', 'normal', 'spacious'].includes(savedDensity)) {
+      setDensity(savedDensity as 'compact' | 'normal' | 'spacious');
+    }
+    const savedRoster = getSavedState<string>('vfstr_grid_show_roster', undefined, 'true');
+    setShowRoster(savedRoster !== 'false');
+    const savedHighlight = getSavedState('vfstr_grid_highlight_subject', undefined, '');
+    setHighlightSubject(savedHighlight || null);
+    prefsHydratedRef.current = true;
+  }, []);
+
+  useEffect(() => {
+    if (!prefsHydratedRef.current) return;
+    saveState('vfstr_grid_active_filter', activeFilter);
+    saveState('vfstr_grid_density', density);
+    saveState('vfstr_grid_show_roster', String(showRoster));
+    saveState('vfstr_grid_highlight_subject', highlightSubject ?? '');
+  }, [activeFilter, density, showRoster, highlightSubject]);
 
   const calendarMeta = useMemo(() => {
     const DAY_LABELS: Record<string, string> = {
@@ -358,10 +371,11 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
   }, [versions, selectedVersionId]);
 
   const createdTimeDisplay = useMemo(() => {
+    const tz = getInstitutionTimezone();
     const firstEntryCreated = entries && entries.length > 0 ? (entries[0] as any).created_at_ist : null;
-    if (firstEntryCreated) return formatIndian12Hour(firstEntryCreated);
-    if (currentVersion?.created_at_ist) return formatIndian12Hour(currentVersion.created_at_ist);
-    if (currentVersion?.created_at) return formatIndian12Hour(currentVersion.created_at);
+    if (firstEntryCreated) return formatIndian12Hour(firstEntryCreated, true, tz);
+    if (currentVersion?.created_at_ist) return formatIndian12Hour(currentVersion.created_at_ist, true, tz);
+    if (currentVersion?.created_at) return formatIndian12Hour(currentVersion.created_at, true, tz);
     if (currentVersion?.effective_date) return currentVersion.effective_date;
     return null;
   }, [entries, currentVersion]);
@@ -405,7 +419,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
       }
     });
     return map;
-  }, [entries]);
+  }, [entries, calendarMeta.periodGroups]);
 
   // Compute multi-period spans per day so labs render as one seamless wide cell (colSpan)
   const daySpans = useMemo(() => {
@@ -461,7 +475,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
     });
 
     return map;
-  }, [slotMap]);
+  }, [slotMap, calendarMeta.activeDays, calendarMeta.periodGroups, calendarMeta.periodsByDay]);
 
   // Extract distinct subject codes for Quick-Highlight Pills
   const distinctSubjects = useMemo(() => {
@@ -640,7 +654,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[10px] font-black uppercase tracking-wider text-indigo-300 bg-indigo-900/70 px-2 py-0.5 rounded border border-indigo-700/70">
-                  VFSTR ACSE • {mode === 'faculty' ? 'FACULTY MASTER SCHEDULE' : mode === 'room' ? 'ROOM UTILIZATION MATRIX' : 'ACADEMIC OPERATIONS'}
+                  {mode === 'faculty' ? 'FACULTY MASTER SCHEDULE' : mode === 'room' ? 'ROOM UTILIZATION MATRIX' : 'ACADEMIC OPERATIONS'}
                 </span>
                 <span className="text-slate-500 text-xs">•</span>
                 <span className="text-xs font-semibold text-slate-300">
@@ -673,7 +687,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
                 {createdTimeDisplay && (
                   <span
                     className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-white/10 text-indigo-200 border border-white/15 flex items-center gap-1.5 shadow-2xs"
-                    title="Schedule Creation Timestamp (IST)"
+                    title={`Schedule Creation Timestamp (${getInstitutionTimezone()})`}
                   >
                     <Clock className="w-3 h-3 text-indigo-300 shrink-0" />
                     <span>
@@ -774,6 +788,8 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
           onSelectYearFilter={onSelectYearFilter}
           sectionBranchFilter={sectionBranchFilter}
           onSelectBranchFilter={onSelectBranchFilter}
+          yearFilterOptions={yearFilterOptions}
+          branchFilterOptions={branchFilterOptions}
           sectionSortBy={sectionSortBy}
           onSelectSortBy={onSelectSortBy}
           selectedSection={selectedSection || sectionName}
@@ -786,6 +802,7 @@ export const TimetableGrid: React.FC<TimetableGridProps> = ({
           onSelectCadreFilter={onSelectCadreFilter}
           facultyDeptFilter={facultyDeptFilter}
           onSelectDeptFilter={onSelectDeptFilter}
+          facultyDepartmentOptions={facultyDepartmentOptions}
           selectedFacultyId={selectedFacultyId}
           onSelectFacultyId={onSelectFacultyId}
           processedFacultyList={processedFacultyList}

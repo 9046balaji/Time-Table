@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { GraduationCap, ChevronUp, ChevronDown, ArrowUpDown, ArrowUp, ArrowDown } from 'lucide-react';
+import { getSavedState, saveState } from '@/lib/persistence';
 
 export interface SubjectEntry {
   code: string;
@@ -28,6 +29,25 @@ export const TimetableRoster = React.memo(function TimetableRoster({
 }: TimetableRosterProps) {
   const [sortColumn, setSortColumn] = useState<SortColumn>('index');
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
+  const hydratedRef = useRef(false);
+
+  useEffect(() => {
+    const savedCol = getSavedState('vfstr_roster_sort_column', undefined, 'index');
+    if (['index', 'code', 'title', 'type', 'faculty'].includes(savedCol)) {
+      setSortColumn(savedCol as SortColumn);
+    }
+    const savedDir = getSavedState<string>('vfstr_roster_sort_dir', undefined, 'asc');
+    if (savedDir === 'asc' || savedDir === 'desc') {
+      setSortDirection(savedDir);
+    }
+    hydratedRef.current = true;
+  }, []);
+
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    saveState('vfstr_roster_sort_column', sortColumn);
+    saveState('vfstr_roster_sort_dir', sortDirection);
+  }, [sortColumn, sortDirection]);
 
   const handleSort = (col: SortColumn) => {
     if (sortColumn === col) {
@@ -178,7 +198,7 @@ export const TimetableRoster = React.memo(function TimetableRoster({
                         </span>
                         <span>
                           {row.faculty || (
-                            <span className="italic text-slate-400 font-normal">Department Instructor</span>
+                            <span className="italic text-slate-600 dark:text-slate-400 font-normal">Department Instructor</span>
                           )}
                         </span>
                       </td>

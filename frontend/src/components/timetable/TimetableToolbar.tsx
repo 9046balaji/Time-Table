@@ -13,9 +13,10 @@ import {
   Calendar,
   Grid,
 } from 'lucide-react';
-import { formatIndian12Hour } from '@/lib/dateUtils';
+import { formatIndian12Hour, getInstitutionTimezone } from '@/lib/dateUtils';
 import { saveActiveVersion } from '@/lib/persistence';
 import { formatVersionStatusTag } from '@/lib/versionSort';
+import type { ScheduleFilterOption } from '@/lib/scheduleSectionOptions';
 
 interface TimetableToolbarProps {
   activeFilter: string;
@@ -45,6 +46,8 @@ interface TimetableToolbarProps {
   onSelectYearFilter?: (val: string) => void;
   sectionBranchFilter?: string;
   onSelectBranchFilter?: (val: string) => void;
+  yearFilterOptions?: ScheduleFilterOption[];
+  branchFilterOptions?: ScheduleFilterOption[];
   sectionSortBy?: string;
   onSelectSortBy?: (val: string) => void;
   selectedSection?: string;
@@ -59,6 +62,7 @@ interface TimetableToolbarProps {
   onSelectCadreFilter?: (cadre: string) => void;
   facultyDeptFilter?: string;
   onSelectDeptFilter?: (dept: string) => void;
+  facultyDepartmentOptions?: ScheduleFilterOption[];
   selectedFacultyId?: number | null;
   onSelectFacultyId?: (id: number) => void;
   processedFacultyList?: any[];
@@ -89,6 +93,8 @@ export const TimetableToolbar = React.memo(function TimetableToolbar({
   onSelectYearFilter,
   sectionBranchFilter,
   onSelectBranchFilter,
+  yearFilterOptions,
+  branchFilterOptions,
   sectionSortBy,
   onSelectSortBy,
   selectedSection,
@@ -100,6 +106,7 @@ export const TimetableToolbar = React.memo(function TimetableToolbar({
   onSelectCadreFilter,
   facultyDeptFilter,
   onSelectDeptFilter,
+  facultyDepartmentOptions,
   selectedFacultyId,
   onSelectFacultyId,
   processedFacultyList,
@@ -111,9 +118,9 @@ export const TimetableToolbar = React.memo(function TimetableToolbar({
   return (
     <div className="px-3 sm:px-4 py-2 bg-slate-50/95 dark:bg-slate-900/95 border-b border-border flex flex-col gap-2 text-xs">
       {/* 1. TIER 1: Scope Selectors (Left) & Search + Global Actions (Right) */}
-      <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 pb-1.5 border-b border-border">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-border">
         {/* Left: Scope Selectors */}
-        <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap">
+        <div className="flex items-center gap-1.5 flex-wrap">
           {/* Version Selector */}
           {versions && versions.length > 0 && onSelectVersionId && (
             <div className="flex items-center gap-1 bg-card border border-border px-2.5 py-1 rounded-xl shadow-2xs shrink-0">
@@ -125,14 +132,14 @@ export const TimetableToolbar = React.memo(function TimetableToolbar({
                   const v = versions?.find((ver: any) => ver.id === newId);
                   if (onSelectVersionId) onSelectVersionId(newId);
                   const label = v?.version_label ? `V-${v.version_label}` : `V#${newId}`;
-                  const ts = v?.created_at_ist ? formatIndian12Hour(v.created_at_ist, false) : '';
+                  const ts = v?.created_at_ist ? formatIndian12Hour(v.created_at_ist, false, getInstitutionTimezone()) : '';
                   saveActiveVersion(newId, 'version_id', label, ts || undefined);
                 }}
                 className="bg-transparent text-slate-800 dark:text-slate-100 font-bold text-xs outline-none cursor-pointer max-w-[210px] truncate"
                 title="Select Timetable Version Track"
               >
                 {versions.map((v) => {
-                  const timeStr = v.created_at_ist ? ` • ${formatIndian12Hour(v.created_at_ist, false)}` : '';
+                  const timeStr = v.created_at_ist ? ` • ${formatIndian12Hour(v.created_at_ist, false, getInstitutionTimezone())}` : '';
                   const isActive = Boolean(v.is_current || v.is_active);
                   return (
                     <option key={v.id} value={v.id} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100">
@@ -169,13 +176,13 @@ export const TimetableToolbar = React.memo(function TimetableToolbar({
                   value={facultyDeptFilter || 'ALL'}
                   onChange={(e) => onSelectDeptFilter(e.target.value)}
                   className="bg-card border border-border text-slate-800 dark:text-slate-200 px-2.5 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer max-w-[110px] truncate shrink-0"
-                  title="Filter by Department"
+                  title="Filter by Department or Branch"
+                  aria-label="Filter Faculty by Department or Branch"
                 >
-                  <option value="ALL">All Depts</option>
-                  <option value="ACSE">ACSE</option>
-                  <option value="AIML">AIML</option>
-                  <option value="DS">DS</option>
-                  <option value="CSBS">CSBS</option>
+                  <option value="ALL">All Departments and Branches</option>
+                  {facultyDepartmentOptions?.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
                 </select>
               )}
 
@@ -219,10 +226,9 @@ export const TimetableToolbar = React.memo(function TimetableToolbar({
                   title="Filter by Academic Year"
                 >
                   <option value="ALL">All Years</option>
-                  <option value="I">I Year</option>
-                  <option value="II">II Year</option>
-                  <option value="III">III Year</option>
-                  <option value="IV">IV Year</option>
+                  {yearFilterOptions?.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
                 </select>
               )}
 
@@ -235,15 +241,9 @@ export const TimetableToolbar = React.memo(function TimetableToolbar({
                   title="Filter by Branch"
                 >
                   <option value="ALL">All Branches</option>
-                  <option value="AIML">AIML</option>
-                  <option value="CS">CS</option>
-                  <option value="DS">DS</option>
-                  <option value="CSBS">CSBS</option>
-                  <option value="IOT">IOT</option>
-                  <option value="BS(DS)">BS(DS)</option>
-                  <option value="MSC(DS)">MSC(DS)</option>
-                  <option value="M.TECH">M.TECH</option>
-                  <option value="MINORHONORS">Minors</option>
+                  {branchFilterOptions?.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
                 </select>
               )}
 
@@ -282,7 +282,7 @@ export const TimetableToolbar = React.memo(function TimetableToolbar({
         </div>
 
         {/* Right: Search Input & Sort & Actions Cluster */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5">
           {/* Quick Search */}
           <div className="relative">
             <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -344,8 +344,8 @@ export const TimetableToolbar = React.memo(function TimetableToolbar({
                   aria-pressed={density === d}
                   className={`px-2 py-1 rounded-lg capitalize transition-all cursor-pointer ${
                     density === d
-                      ? 'bg-card text-text-primary shadow-xs font-black'
-                      : 'text-text-muted hover:text-text-primary'
+                      ? 'bg-primary text-primary-foreground shadow-xs font-black'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-foreground'
                   }`}
                   title={`${d[0].toUpperCase()} - ${d} row height`}
                 >
@@ -400,7 +400,7 @@ export const TimetableToolbar = React.memo(function TimetableToolbar({
       <div className="flex flex-wrap items-center justify-between gap-2">
         {/* Category Filter Pills */}
         <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto scrollbar-none shrink-0">
-          <span className="font-extrabold text-slate-400 dark:text-slate-500 mr-1 flex items-center gap-1 text-[11px] uppercase tracking-wider shrink-0">
+          <span className="font-extrabold text-slate-600 dark:text-slate-400 mr-1 flex items-center gap-1 text-[11px] uppercase tracking-wider shrink-0">
             <Filter className="w-3 h-3 text-blue-600 dark:text-blue-400" /> Filter:
           </span>
           {[
@@ -431,7 +431,7 @@ export const TimetableToolbar = React.memo(function TimetableToolbar({
       {/* 3. TIER 3: Quick Subject Highlight Pills (Clean Inline Strip) */}
       {distinctSubjects.length > 0 && (
         <div className="flex items-center gap-1 pt-1.5 border-t border-border overflow-x-auto scrollbar-none py-0.5 text-xs">
-          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 shrink-0">
+          <span className="text-[10px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-400 shrink-0">
             Quick Focus:
           </span>
           {highlightSubject && (

@@ -3,7 +3,8 @@
 import React from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { TimetableGrid, SlotEntry } from '@/components/timetable/TimetableGrid';
-import { Faculty } from '@/lib/types';
+import { Faculty, ConfiguredTimeSlot, PeriodConfigSlot } from '@/lib/types';
+import type { ScheduleFilterOption } from '@/lib/scheduleSectionOptions';
 
 export interface FacultyScheduleViewProps {
   facultyList: Faculty[];
@@ -18,6 +19,7 @@ export interface FacultyScheduleViewProps {
   setFacultyCadreFilter?: (c: string) => void;
   facultyDeptFilter?: string;
   setFacultyDeptFilter?: (d: string) => void;
+  facultyDepartmentOptions?: ScheduleFilterOption[];
   activeFacultyObject: Faculty | null;
   facultyGridEntries: SlotEntry[];
   downloadingPdf: boolean;
@@ -31,10 +33,12 @@ export interface FacultyScheduleViewProps {
   onOpenInspector?: () => void;
   onExportICal?: () => void;
   subjectList?: any[];
+  timeSlots?: ConfiguredTimeSlot[];
+  periodConfigs?: PeriodConfigSlot[];
 }
 
 export function FacultyScheduleView({
-  facultyList,
+  facultyList: _facultyList,
   processedFacultyList,
   selectedFacultyId,
   setSelectedFacultyId,
@@ -46,9 +50,10 @@ export function FacultyScheduleView({
   setFacultyCadreFilter,
   facultyDeptFilter = 'ALL',
   setFacultyDeptFilter,
+  facultyDepartmentOptions,
   activeFacultyObject,
   facultyGridEntries,
-  downloadingPdf,
+  downloadingPdf: _downloadingPdf,
   onDownloadPdf,
   onCellClick,
   versions,
@@ -57,6 +62,8 @@ export function FacultyScheduleView({
   onOpenInspector,
   onExportICal,
   subjectList,
+  timeSlots,
+  periodConfigs,
 }: FacultyScheduleViewProps) {
   const activeVersion = versions?.find((v) => v.id === selectedVersionId);
   const versionLabel = activeVersion?.version_label ? `V-${activeVersion.version_label}` : `V#${selectedVersionId || ''}`;
@@ -94,6 +101,7 @@ export function FacultyScheduleView({
             onSelectCadreFilter={setFacultyCadreFilter}
             facultyDeptFilter={facultyDeptFilter}
             onSelectDeptFilter={setFacultyDeptFilter}
+            facultyDepartmentOptions={facultyDepartmentOptions}
             selectedFacultyId={selectedFacultyId}
             onSelectFacultyId={setSelectedFacultyId}
             processedFacultyList={processedFacultyList}
@@ -104,6 +112,8 @@ export function FacultyScheduleView({
             onOpenInspector={onOpenInspector}
             onExportICal={onExportICal}
             subjectList={subjectList}
+            timeSlots={timeSlots}
+            periodConfigs={periodConfigs}
           />
         </div>
       ) : (

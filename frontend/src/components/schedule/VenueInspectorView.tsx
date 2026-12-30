@@ -7,7 +7,6 @@ import {
   Search,
   Filter,
   CheckCircle2,
-  AlertTriangle,
   FlaskConical,
   Sparkles,
   Layers,
@@ -16,24 +15,16 @@ import {
   Printer,
   Download,
   LayoutGrid,
-  Radio,
-  Tv,
   Cpu,
-  Wind,
-  Wifi,
-  Eye,
-  ShieldCheck,
   ChevronRight,
-  TrendingUp,
-  MapPin,
 } from 'lucide-react';
 import { TimetableGrid, SlotEntry } from '@/components/timetable/TimetableGrid';
-import { Faculty } from '@/lib/types';
+import { Faculty, ConfiguredTimeSlot, PeriodConfigSlot } from '@/lib/types';
 import { mapRawSlotsToSlotEntries } from './scheduleUtils';
-import { getVenueEnrichedMetadata, normalizeRoomCodeKey } from '@/lib/constants/venueFeatures';
+import { getVenueEnrichedMetadata } from '@/lib/constants/venueFeatures';
 
-const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
-const PERIODS_LIST = [1, 2, 3, 4, 5, 6, 7, 8];
+const DEFAULT_DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+const DEFAULT_PERIODS_LIST = [1, 2, 3, 4, 5, 6, 7, 8];
 
 export interface VenueInspectorViewProps {
   allVersionSlots: any[];
@@ -54,6 +45,12 @@ export interface VenueInspectorViewProps {
   setSortBy?: (s: any) => void;
   onCellClick?: (slot: SlotEntry) => void;
   onSelectFaculty?: (id: number) => void;
+  calendarDays?: string[];
+  calendarPeriods?: number[];
+  bookableCoordinates?: Array<{ day: string; period: number; shift_code?: string | null }>;
+  timeSlots?: ConfiguredTimeSlot[];
+  periodConfigs?: PeriodConfigSlot[];
+  initialRoomCode?: string;
 }
 
 export function VenueInspectorView({
@@ -63,6 +60,9 @@ export function VenueInspectorView({
   versions,
   selectedVersionId,
   onSelectVersionId,
+  calendarDays,
+  calendarPeriods,
+  bookableCoordinates,
   inspectDay,
   setInspectDay,
   inspectPeriod,
@@ -72,12 +72,24 @@ export function VenueInspectorView({
   sortBy: externalSortBy,
   setSortBy,
   onCellClick,
+  timeSlots,
+  periodConfigs,
+  initialRoomCode,
 }: VenueInspectorViewProps) {
   // View sub-mode: Slot Availability Inspector vs Weekly Room Schedule Matrix
-  const [viewSubMode, setViewSubMode] = useState<'availability' | 'matrix'>('availability');
+  const [viewSubMode, setViewSubMode] = useState<'availability' | 'matrix'>(() =>
+    initialRoomCode ? 'matrix' : 'availability'
+  );
 
   // Selected Room for Weekly Room Schedule Matrix
-  const [selectedRoomCode, setSelectedRoomCode] = useState<string>('601');
+  const [selectedRoomCode, setSelectedRoomCode] = useState<string>(() => initialRoomCode || '');
+
+  React.useEffect(() => {
+    const trimmed = String(initialRoomCode || '').trim();
+    if (!trimmed) return;
+    setViewSubMode('matrix');
+    setSelectedRoomCode(trimmed);
+  }, [initialRoomCode]);
 
   // Filter & Search states
   const [categoryFilter, setCategoryFilter] = useState<'ALL_FREE' | 'ALL_VENUES' | 'CLASSROOM' | 'LAB' | 'GPU' | 'PROJECT' | 'OCCUPIED'>('ALL_FREE');
@@ -351,7 +363,7 @@ export function VenueInspectorView({
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[10px] font-black uppercase tracking-wider text-emerald-300 bg-emerald-900/70 px-2 py-0.5 rounded border border-emerald-700/70">
-                VFSTR ACSE • PHYSICAL VENUE &amp; ROOM INSPECTOR
+                PHYSICAL VENUE &amp; ROOM INSPECTOR
               </span>
               <span className="text-slate-500 text-xs">•</span>
               <span className="text-xs font-semibold text-slate-300">
@@ -419,16 +431,16 @@ export function VenueInspectorView({
       {/* 2. Unified Command & Scope Toolbar */}
       <div className="px-3 sm:px-4 py-2 bg-muted/30 border-b border-border flex flex-col gap-2 text-xs">
         {/* Tier 1: Submode Switcher & Day/Period Selectors (Left) + Search & Sorting (Right) */}
-        <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 pb-1.5 border-b border-border/60">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-border/60">
           {/* Left: View Mode & Time Slot Selectors */}
-          <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+          <div className="flex items-center gap-2 flex-wrap min-w-0">
             {/* View Submode Switcher Pills */}
             <div className="flex items-center gap-0.5 bg-muted p-0.5 rounded-xl border border-border shadow-2xs shrink-0">
               <button
                 onClick={() => setViewSubMode('availability')}
                 className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                   viewSubMode === 'availability'
-                    ? 'bg-emerald-600 text-white shadow-xs font-black'
+                    ? 'bg-emerald-700 text-white shadow-xs font-black'
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
@@ -439,7 +451,7 @@ export function VenueInspectorView({
                 onClick={() => setViewSubMode('matrix')}
                 className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
                   viewSubMode === 'matrix'
-                    ? 'bg-emerald-600 text-white shadow-xs font-black'
+                    ? 'bg-emerald-700 text-white shadow-xs font-black'
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
@@ -455,7 +467,7 @@ export function VenueInspectorView({
                 <select
                   value={selectedVersionId}
                   onChange={(e) => onSelectVersionId(Number(e.target.value))}
-                  className="bg-transparent text-foreground font-bold text-xs outline-none cursor-pointer max-w-[130px] truncate"
+                  className="bg-transparent text-foreground font-bold text-xs outline-none cursor-pointer max-w-[200px] truncate"
                   title="Select Timetable Version Track"
                   aria-label="Select Timetable Version"
                 >
@@ -482,7 +494,10 @@ export function VenueInspectorView({
                   title="Select Day of the Week"
                   aria-label="Select Day of Week"
                 >
-                  {DAYS.map((d) => (
+                  {(calendarDays && calendarDays.length > 0
+                    ? calendarDays.map((d) => d.trim().toUpperCase())
+                    : Array.from(new Set([...DEFAULT_DAYS, ...allVersionSlots.map((s) => String(s?.day || '').trim().toUpperCase()).filter(Boolean)]))
+                  ).map((d) => (
                     <option key={d} value={d} className="bg-background text-foreground font-bold">
                       {d}
                     </option>
@@ -505,7 +520,15 @@ export function VenueInspectorView({
                   title="Select Period Slot"
                   aria-label="Select Period Slot"
                 >
-                  {PERIODS_LIST.map((p) => (
+                  {(calendarPeriods && calendarPeriods.length > 0
+                    ? [...calendarPeriods].sort((a, b) => a - b)
+                    : (() => {
+                        const maxP = allVersionSlots.reduce((m, s) => Math.max(m, Number(s?.period) || 0), 0);
+                        return maxP > DEFAULT_PERIODS_LIST.length
+                          ? Array.from({ length: maxP }, (_, i) => i + 1)
+                          : DEFAULT_PERIODS_LIST;
+                      })()
+                  ).map((p) => (
                     <option key={p} value={p} className="bg-background text-foreground font-bold">
                       Period {p}
                     </option>
@@ -524,7 +547,7 @@ export function VenueInspectorView({
                 <select
                   value={selectedRoomCode}
                   onChange={(e) => setSelectedRoomCode(e.target.value)}
-                  className="bg-transparent text-foreground font-black text-xs outline-none cursor-pointer max-w-[210px] truncate"
+                  className="bg-transparent text-foreground font-black text-xs outline-none cursor-pointer max-w-[260px] truncate"
                   title="Select Target Venue"
                   aria-label="Select Target Venue"
                 >
@@ -543,43 +566,47 @@ export function VenueInspectorView({
           </div>
 
           {/* Right: Quick Search, Sort & Print Actions */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            {/* Quick Search */}
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                placeholder="Search venue or feature..."
-                value={activeSearchQuery}
-                onChange={(e) => activeSetSearchQuery(e.target.value)}
-                aria-label="Search venue"
-                className="pl-7 pr-3 py-1 bg-background border border-border rounded-xl text-xs font-semibold text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-emerald-500 w-36 sm:w-48 shadow-2xs"
-              />
-              {activeSearchQuery && (
-                <button
-                  onClick={() => activeSetSearchQuery('')}
-                  aria-label="Clear search"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground text-xs font-bold"
-                >
-                  ✕
-                </button>
-              )}
-            </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {viewSubMode === 'availability' && (
+              <>
+                {/* Quick Search */}
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    placeholder="Search venue or feature..."
+                    value={activeSearchQuery}
+                    onChange={(e) => activeSetSearchQuery(e.target.value)}
+                    aria-label="Search venue"
+                    className="!pl-8 !pr-7 h-8 bg-background border border-border rounded-xl text-xs font-semibold text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-emerald-500 w-48 sm:w-56 shadow-2xs"
+                  />
+                  {activeSearchQuery && (
+                    <button
+                      onClick={() => activeSetSearchQuery('')}
+                      aria-label="Clear search"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground text-xs font-bold cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
 
-            {/* 5-Way Sorting */}
-            <select
-              value={activeSortBy}
-              onChange={(e) => activeSetSortBy(e.target.value as any)}
-              className="bg-background border border-border text-foreground px-2.5 py-1 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer max-w-[130px] truncate shrink-0"
-              title="Sort Venues"
-              aria-label="Sort Venues"
-            >
-              <option value="CODE_ASC">Room Code (A-Z)</option>
-              <option value="CODE_DESC">Room Code (Z-A)</option>
-              <option value="CAP_DESC">Cap (High→Low)</option>
-              <option value="CAP_ASC">Cap (Low→High)</option>
-              <option value="UTIL_DESC">Util (High→Low)</option>
-            </select>
+                {/* 5-Way Sorting */}
+                <select
+                  value={activeSortBy}
+                  onChange={(e) => activeSetSortBy(e.target.value as any)}
+                  className="h-8 bg-background border border-border text-foreground px-2.5 rounded-xl text-xs font-bold shadow-2xs outline-none cursor-pointer shrink-0"
+                  title="Sort Venues"
+                  aria-label="Sort Venues"
+                >
+                  <option value="CODE_ASC">Room Code (A-Z)</option>
+                  <option value="CODE_DESC">Room Code (Z-A)</option>
+                  <option value="CAP_DESC">Cap (High→Low)</option>
+                  <option value="CAP_ASC">Cap (Low→High)</option>
+                  <option value="UTIL_DESC">Util (High→Low)</option>
+                </select>
+              </>
+            )}
 
             <button
               onClick={handlePrint}
@@ -592,7 +619,7 @@ export function VenueInspectorView({
             <button
               onClick={handlePrint}
               title="Export Inspection PDF"
-              className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-black text-xs shadow-md shadow-emerald-500/20 cursor-pointer transition-all whitespace-nowrap"
+              className="flex items-center gap-1 px-2.5 py-1 rounded-xl bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-800 hover:to-teal-800 text-white font-black text-xs shadow-md shadow-emerald-500/20 cursor-pointer transition-all whitespace-nowrap"
             >
               <Download className="w-3 h-3" />
               <span>PDF</span>
@@ -614,7 +641,7 @@ export function VenueInspectorView({
                 onClick={() => setCategoryFilter('ALL_FREE')}
                 className={`px-2.5 py-1 rounded-xl font-bold transition-all cursor-pointer shrink-0 flex items-center gap-1.5 text-xs ${
                   categoryFilter === 'ALL_FREE'
-                    ? 'bg-emerald-600 text-white shadow-xs font-black'
+                    ? 'bg-emerald-700 text-white shadow-xs font-black'
                     : 'bg-background border border-border text-foreground hover:bg-muted'
                 }`}
               >
@@ -644,7 +671,7 @@ export function VenueInspectorView({
                 onClick={() => setCategoryFilter('CLASSROOM')}
                 className={`px-2.5 py-1 rounded-xl font-bold transition-all cursor-pointer shrink-0 flex items-center gap-1.5 text-xs ${
                   categoryFilter === 'CLASSROOM'
-                    ? 'bg-emerald-600 text-white shadow-xs font-black'
+                    ? 'bg-emerald-700 text-white shadow-xs font-black'
                     : 'bg-background border border-border text-foreground hover:bg-muted'
                 }`}
               >
@@ -723,7 +750,7 @@ export function VenueInspectorView({
                   onClick={() => setStatusFilter('ALL')}
                   className={`px-2 py-0.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
                     statusFilter === 'ALL'
-                      ? 'bg-background text-foreground shadow-2xs font-extrabold'
+                      ? 'bg-primary text-primary-foreground shadow-2xs font-extrabold'
                       : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
@@ -733,7 +760,7 @@ export function VenueInspectorView({
                   onClick={() => setStatusFilter('FREE')}
                   className={`px-2 py-0.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
                     statusFilter === 'FREE'
-                      ? 'bg-emerald-600 text-white shadow-2xs font-extrabold'
+                      ? 'bg-emerald-700 text-white shadow-2xs font-extrabold'
                       : 'text-muted-foreground hover:text-emerald-600'
                   }`}
                 >
@@ -769,7 +796,7 @@ export function VenueInspectorView({
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3.5">
                 {processedAvailabilityList.map((item, idx) => {
                   const meta = getVenueEnrichedMetadata(item);
                   const code = meta.code;
@@ -806,28 +833,28 @@ export function VenueInspectorView({
 
                         {/* Top: Header & Badges */}
                         <div className="space-y-2">
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="flex items-center gap-2.5">
-                              <div className="p-2 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 shrink-0">
-                                <Building2 className="w-4 h-4" />
-                              </div>
-                              <div>
-                                <div className="flex items-center gap-1.5">
-                                  <h4 className="font-black text-sm text-foreground">Room {code}</h4>
-                                  <span className="text-[10px] font-bold text-muted-foreground bg-muted px-1.5 py-0.2 rounded border border-border">
-                                    {meta.floorLabel}
-                                  </span>
-                                </div>
-                                <span className="text-[10px] font-semibold text-muted-foreground block truncate max-w-[150px]">
-                                  {meta.block}
+                        <div className="flex items-start justify-between gap-2 min-w-0">
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <div className="p-2 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 shrink-0">
+                              <Building2 className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <h4 className="font-black text-sm text-foreground whitespace-nowrap">Room {code}</h4>
+                                <span className="text-[10px] font-bold text-muted-foreground bg-muted px-1.5 py-0.2 rounded border border-border whitespace-nowrap">
+                                  {meta.floorLabel}
                                 </span>
                               </div>
+                              <span className="text-[10.5px] font-semibold text-muted-foreground block truncate">
+                                {meta.block}
+                              </span>
                             </div>
-
-                            <span className="text-[9px] font-black px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 shrink-0 uppercase tracking-wider">
-                              OCCUPIED
-                            </span>
                           </div>
+
+                          <span className="text-[9px] font-black px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 shrink-0 uppercase tracking-wider whitespace-nowrap">
+                            OCCUPIED
+                          </span>
+                        </div>
 
                           {/* Room Typology Chip */}
                           <div className="flex items-center gap-1.5">
@@ -873,7 +900,12 @@ export function VenueInspectorView({
                               <div className="flex items-center justify-between text-[10px] text-muted-foreground">
                                 <span>Weekly Utilization:</span>
                                 <span className="font-bold text-foreground">
-                                  {utilPct}% ({occSlots}/48)
+                                  {utilPct}% ({occSlots}/{(() => {
+                                    if (bookableCoordinates !== undefined) {
+                                      return new Set(bookableCoordinates.map((c) => `${String(c.shift_code || '').trim().toUpperCase()}|${String(c.day).trim().toUpperCase()}-${Number(c.period)}`)).size;
+                                    }
+                                    return 'calendar unavailable';
+                                  })()})
                                 </span>
                               </div>
                               <div className="w-full h-1 bg-muted rounded-full overflow-hidden">
@@ -929,8 +961,8 @@ export function VenueInspectorView({
 
                       {/* Header: Room Code + Floor + Live Status */}
                       <div className="space-y-2">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2.5">
+                        <div className="flex items-start justify-between gap-2 min-w-0">
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
                             <div
                               className={`p-2 rounded-xl shrink-0 ${
                                 isGpu
@@ -952,14 +984,14 @@ export function VenueInspectorView({
                                 <Building2 className="w-4 h-4" />
                               )}
                             </div>
-                            <div>
-                              <div className="flex items-center gap-1.5">
-                                <h4 className="font-black text-sm text-foreground">Room {code}</h4>
-                                <span className="text-[10px] font-bold text-muted-foreground bg-muted px-1.5 py-0.2 rounded border border-border">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <h4 className="font-black text-sm text-foreground whitespace-nowrap">Room {code}</h4>
+                                <span className="text-[10px] font-bold text-muted-foreground bg-muted px-1.5 py-0.2 rounded border border-border whitespace-nowrap">
                                   {meta.floorLabel}
                                 </span>
                               </div>
-                              <span className="text-[10px] font-semibold text-muted-foreground block truncate max-w-[150px]">
+                              <span className="text-[10.5px] font-semibold text-muted-foreground block truncate">
                                 {meta.block}
                               </span>
                             </div>
@@ -968,7 +1000,7 @@ export function VenueInspectorView({
                           {/* Free Status Pill */}
                           <div className="flex flex-col items-end gap-1 shrink-0">
                             <span
-                              className={`text-[9px] font-black px-2 py-0.5 rounded-md uppercase tracking-wider ${
+                              className={`text-[9px] font-black px-2 py-0.5 rounded-md uppercase tracking-wider whitespace-nowrap ${
                                 isGpu
                                   ? 'bg-purple-500/20 text-purple-700 dark:text-purple-300'
                                   : isProj
@@ -980,7 +1012,7 @@ export function VenueInspectorView({
                             >
                               {isGpu ? 'GPU AI LAB' : isProj ? 'PROJECT' : isLab ? 'COMP LAB' : 'CLASSROOM'}
                             </span>
-                            <span className="text-[9.5px] font-extrabold text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
+                            <span className="text-[9.5px] font-extrabold text-emerald-700 dark:text-emerald-300 flex items-center gap-1 whitespace-nowrap">
                               <CheckCircle2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400" /> FREE
                             </span>
                           </div>
@@ -1016,20 +1048,23 @@ export function VenueInspectorView({
                         <div className="flex items-center justify-between font-bold text-muted-foreground text-[11px]">
                           <span>{cap} Capacity</span>
                           <span className="text-[10px] text-muted-foreground font-medium">
-                            {utilPct > 0 ? `${utilPct}% Weekly booked (${occSlots}/48)` : '100% Vacant'}
+                            {(() => {
+                              if (bookableCoordinates === undefined) return utilPct > 0 ? `${utilPct}% Weekly booked (${occSlots}/calendar unavailable)` : 'Calendar unavailable';
+                              const total = new Set(bookableCoordinates.map((c) => `${String(c.shift_code || '').trim().toUpperCase()}|${String(c.day).trim().toUpperCase()}-${Number(c.period)}`)).size;
+                              if (total === 0) return '0 bookable slots';
+                              return utilPct > 0 ? `${utilPct}% Weekly booked (${occSlots}/${total})` : `0 / ${total} booked`;
+                            })()}
                           </span>
                         </div>
 
-                        {utilPct > 0 && (
-                          <div className="w-full h-1 bg-muted rounded-full overflow-hidden">
-                            <div
-                              className={`h-full rounded-full ${
-                                isGpu ? 'bg-purple-500' : isLab ? 'bg-blue-500' : 'bg-emerald-500'
-                              }`}
-                              style={{ width: `${Math.min(100, utilPct)}%` }}
-                            ></div>
-                          </div>
-                        )}
+                        <div className="w-full h-1.5 bg-muted rounded-full overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all ${
+                              isGpu ? 'bg-purple-500' : isProj ? 'bg-amber-500' : isLab ? 'bg-blue-500' : 'bg-emerald-500'
+                            }`}
+                            style={{ width: `${Math.min(100, Math.max(0, utilPct))}%` }}
+                          ></div>
+                        </div>
 
                         <button
                           onClick={() => {
@@ -1103,6 +1138,8 @@ export function VenueInspectorView({
               hideHeader={false}
               showDownloadBtn={true}
               isFullWidth={true}
+              timeSlots={timeSlots}
+              periodConfigs={periodConfigs}
             />
           </div>
         )}

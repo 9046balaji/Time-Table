@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   X,
-  AlertTriangle,
   CheckCircle2,
   Calendar,
   Clock,
@@ -12,7 +11,6 @@ import {
   BookOpen,
   Users,
   Trash2,
-  Sparkles,
   Save,
   Loader2,
   ShieldAlert,
@@ -21,11 +19,27 @@ import { SlotEntry } from './TimetableGrid';
 import { Faculty, Room, Subject, Section } from '@/lib/types';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
 
+export interface SlotEditorCalendarCoordinate {
+  day: string;
+  period: number;
+  start_time: string;
+  end_time: string;
+  is_blocked?: boolean;
+}
+
+export type SlotEditorCalendarState = 'loading' | 'verified' | 'unavailable';
+
 interface SlotEditorModalProps {
   isOpen: boolean;
   onClose: () => void;
   slot: SlotEntry | null;
+  /** Active tenant-owned version; omitted versions cannot be edited. */
   versionId?: number;
+  /** Teaching and blocked coordinates from the selected version snapshot and shift. */
+  calendarCoordinates?: SlotEditorCalendarCoordinate[];
+  calendarState?: SlotEditorCalendarState;
+  calendarShiftCode?: string;
+  calendarAcademicYearId?: number;
   sectionsList?: (Section | string)[];
   facultyList?: Faculty[];
   roomList?: Room[];
@@ -35,23 +49,30 @@ interface SlotEditorModalProps {
   onDeleteSlot?: (entryId: string) => Promise<void> | void;
 }
 
-const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
-const PERIODS = [
-  { id: 1, label: 'Period 1 (8:15 - 9:05)' },
-  { id: 2, label: 'Period 2 (9:05 - 9:55)' },
-  { id: 3, label: 'Period 3 (10:10 - 11:00)' },
-  { id: 4, label: 'Period 4 (11:00 - 11:50)' },
-  { id: 5, label: 'Period 5 (11:50 - 12:40)' },
-  { id: 6, label: 'Period 6 (1:40 - 2:30)' },
-  { id: 7, label: 'Period 7 (2:30 - 3:20)' },
-  { id: 8, label: 'Period 8 (3:20 - 4:05)' },
-];
+function normalizeCode(value: unknown): string {
+  return String(value ?? '').trim().toUpperCase();
+}
+
+function formatClock(value: string): string {
+  return value.slice(0, 5);
+}
+
+function clockSeconds(value: unknown): number | undefined {
+  if (typeof value !== 'string' || !/^\d{2}:\d{2}(?::\d{2})?$/.test(value)) return undefined;
+  const [hours, minutes, seconds = 0] = value.split(':').map(Number);
+  if (hours > 23 || minutes > 59 || seconds > 59) return undefined;
+  return hours * 3600 + minutes * 60 + seconds;
+}
 
 export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
   isOpen,
   onClose,
   slot,
-  versionId = 5,
+  versionId,
+  calendarCoordinates = [],
+  calendarState = 'unavailable',
+  calendarShiftCode,
+  calendarAcademicYearId,
   sectionsList = [],
   facultyList = [],
   roomList = [],
@@ -60,17 +81,113 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
   onSaveSlot,
   onDeleteSlot,
 }) => {
-  const [day, setDay] = useState<string>('MON');
-  const [period, setPeriod] = useState<number>(1);
-  const [sectionName, setSectionName] = useState<string>('II AIML-A');
-  const [subjectCode, setSubjectCode] = useState<string>('DS');
-  const [subjectType, setSubjectType] = useState<string>('L');
-  const [roomCode, setRoomCode] = useState<string>('601');
+  const [day, setDay] = useState<string>('');
+  const [period, setPeriod] = useState<number | ''>('');
+  const [sectionName, setSectionName] = useState<string>('');
+  const [subjectCode, setSubjectCode] = useState<string>('');
+  const [subjectType, setSubjectType] = useState<string>('');
+  const [roomCode, setRoomCode] = useState<string>('');
   const [selectedFacultyNames, setSelectedFacultyNames] = useState<string[]>([]);
 
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [facultyFilter, setFacultyFilter] = useState('');
+
+  const sectionOptions = useMemo(() => {
+    const names = sectionsList
+      .map((section) => (typeof section === 'string' ? section : section.name))
+      .map((name) => String(name || '').trim())
+      .filter(Boolean);
+    const nameCounts = new Map<string, number>();
+    names.forEach((name) => nameCounts.set(name, (nameCounts.get(name) || 0) + 1));
+    return names.map((name) => ({ name, ambiguous: (nameCounts.get(name) || 0) > 1 }));
+  }, [sectionsList]);
+  const selectedSectionIsValid = sectionOptions.filter((option) => option.name === sectionName && !option.ambiguous).length === 1;
+  const selectedSectionRecord = sectionsList.find((section) =>
+    typeof section !== 'string' && String(section.name || '').trim() === sectionName,
+  );
+  const selectedSectionShift = normalizeCode(
+    (selectedSectionRecord as (Section & { shift_code?: string }) | undefined)?.shift_code,
+  );
+  const selectedSectionAcademicYearId = Number(
+    (selectedSectionRecord as (Section & { academic_year_id?: number }) | undefined)?.academic_year_id,
+  );
+  const normalizedCalendarShift = normalizeCode(calendarShiftCode);
+  const shiftMatches = Boolean(selectedSectionShift && normalizedCalendarShift && selectedSectionShift === normalizedCalendarShift);
+  const academicYearMatches = Boolean(
+    Number.isInteger(calendarAcademicYearId)
+    && Number(calendarAcademicYearId) > 0
+    && Number.isInteger(selectedSectionAcademicYearId)
+    && selectedSectionAcademicYearId === Number(calendarAcademicYearId),
+  );
+  const activeCoordinates = useMemo(() => {
+    const usableCoordinates = calendarCoordinates
+      .filter((coordinate) => coordinate && coordinate.is_blocked !== true)
+      .map((coordinate) => ({
+        ...coordinate,
+        // Preserve configured day identifiers verbatim after normalization; they
+        // are not guaranteed to be three-letter weekday abbreviations.
+        day: normalizeCode(coordinate.day),
+        period: Number(coordinate.period),
+      }))
+      .filter((coordinate) => {
+        const start = clockSeconds(coordinate.start_time);
+        const end = clockSeconds(coordinate.end_time);
+        return Boolean(
+          coordinate.day
+          && Number.isInteger(coordinate.period)
+          && coordinate.period > 0
+          && start !== undefined
+          && end !== undefined
+          && end > start,
+        );
+      });
+    const coordinateCounts = new Map<string, number>();
+    usableCoordinates.forEach((coordinate) => {
+      const key = `${coordinate.day}:${coordinate.period}`;
+      coordinateCounts.set(key, (coordinateCounts.get(key) || 0) + 1);
+    });
+    // A duplicated day/period cannot identify one canonical calendar interval.
+    return usableCoordinates.filter((coordinate) => coordinateCounts.get(`${coordinate.day}:${coordinate.period}`) === 1);
+  }, [calendarCoordinates]);
+  const availableDays = useMemo(() => [...new Set(activeCoordinates.map((coordinate) => coordinate.day))].sort(), [activeCoordinates]);
+  const availablePeriods = useMemo(() => {
+    const periods = new Map<number, SlotEditorCalendarCoordinate>();
+    activeCoordinates
+      .filter((coordinate) => coordinate.day === day)
+      .forEach((coordinate) => periods.set(coordinate.period, coordinate));
+    return [...periods.entries()]
+      .sort(([left], [right]) => left - right)
+      .map(([value, coordinate]) => ({
+        value,
+        label: `Period ${value} (${formatClock(coordinate.start_time)}–${formatClock(coordinate.end_time)})`,
+      }));
+  }, [activeCoordinates, day]);
+  const coordinateIsValid = period !== '' && availablePeriods.some((option) => option.value === period);
+  const selectedCoordinate = period === '' ? undefined : activeCoordinates.find((coordinate) => coordinate.day === day && coordinate.period === period);
+  const nextCoordinate = period === '' ? undefined : activeCoordinates.find((coordinate) => coordinate.day === day && coordinate.period === period + 1);
+  const practicalSpanIsValid = subjectType !== 'P'
+    || Boolean(
+      selectedCoordinate
+      && nextCoordinate
+      && clockSeconds(selectedCoordinate.end_time) === clockSeconds(nextCoordinate.start_time),
+    );
+  const selectedSubjectIsValid = subjectList.some((subject) => normalizeCode(subject.code) === normalizeCode(subjectCode));
+  const selectedRoomIsValid = roomList.some((room) => normalizeCode(room.code || room.id) === normalizeCode(roomCode));
+  const selectedSubjectTypeIsValid = ['L', 'P', 'T', 'LIBRARY'].includes(subjectType);
+  const requiredConfigurationIsValid = Boolean(
+    Number.isInteger(versionId) && Number(versionId) > 0
+    && calendarState === 'verified'
+    && shiftMatches
+    && academicYearMatches
+    && availableDays.includes(day)
+    && coordinateIsValid
+    && selectedSectionIsValid
+    && selectedSubjectIsValid
+    && selectedRoomIsValid
+    && selectedSubjectTypeIsValid
+    && practicalSpanIsValid,
+  );
 
   const modalRef = useFocusTrap<HTMLDivElement>({
     isOpen,
@@ -79,14 +196,15 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
 
   // Initialize form when slot opens
   useEffect(() => {
+    if (!isOpen) return;
     if (slot) {
-      setDay(slot.day || 'MON');
-      setPeriod(Number(slot.period || 1));
-      setSectionName(slot.sectionName || 'II AIML-A');
-      const baseSubjCode = (slot.subjectCode || 'DS').replace(/\s*\((P|T|T&P)\)\s*$/i, '').trim();
-      setSubjectCode(baseSubjCode || 'DS');
-      setSubjectType(slot.subjectType || 'L');
-      setRoomCode(slot.roomCode || '601');
+      setDay(String(slot.day || '').trim().toUpperCase());
+      setPeriod(Number.isInteger(Number(slot.period)) && Number(slot.period) > 0 ? Number(slot.period) : '');
+      setSectionName(String(slot.sectionName || '').trim());
+      const baseSubjCode = String(slot.subjectCode || '').replace(/\s*\((P|T|T&P)\)\s*$/i, '').trim();
+      setSubjectCode(baseSubjCode);
+      setSubjectType(String(slot.subjectType || '').trim().toUpperCase());
+      setRoomCode(String(slot.roomCode || '').trim());
 
       const facs: string[] =
         Array.isArray(slot.facultyNames) && slot.facultyNames.length > 0
@@ -95,26 +213,50 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
           ? [slot.facultyName]
           : [];
       setSelectedFacultyNames(facs);
+    } else {
+      // A new slot has no institution-owned values until the user selects them.
+      setDay('');
+      setPeriod('');
+      setSectionName('');
+      setSubjectCode('');
+      setSubjectType('');
+      setRoomCode('');
+      setSelectedFacultyNames([]);
     }
-  }, [slot]);
+  }, [isOpen, slot]);
+
+  useEffect(() => {
+    if (calendarState !== 'verified') return;
+    if (!availableDays.includes(day)) {
+      setDay('');
+      setPeriod('');
+    }
+  }, [availableDays, calendarState, day]);
+
+  useEffect(() => {
+    if (calendarState !== 'verified') return;
+    if (period !== '' && !availablePeriods.some((option) => option.value === period)) {
+      setPeriod('');
+    }
+  }, [availablePeriods, calendarState, period]);
 
   // Real-Time Local Conflict Detection
-  const clashDiagnosis = useMemo(() => {
+  const currentEntryId = slot?.id;
+  const clashDiagnosis = (() => {
     if (!cohortAllSlots || cohortAllSlots.length === 0) {
       return { hasClash: false, message: 'No conflicts detected.' };
     }
 
     const tDay = day.trim().toUpperCase();
     const tPeriod = Number(period);
-    const currentEntryId = slot?.id;
 
     // 1. Room Clash Check (HC-01)
-    const normTargetRoom = roomCode.replace(/[\s\-]/g, '').toUpperCase();
+    const normTargetRoom = roomCode.replace(/[\s-]/g, '').toUpperCase();
     if (normTargetRoom && !['', 'LIBRARY', 'BREAK', 'LUNCH', 'VIRTUALLIBRARY'].includes(normTargetRoom)) {
       const roomConflict = cohortAllSlots.find((s: any) => {
         const sId = String(s.id || '');
         if (currentEntryId && sId === String(currentEntryId)) return false;
-        const sRoom = String(s.room || s.room_code || '').replace(/[\s\-]/g, '').toUpperCase();
+        const sRoom = String(s.room || s.room_code || '').replace(/[\s-]/g, '').toUpperCase();
         const sDay = String(s.day || '').trim().toUpperCase();
         const sPeriod = Number(s.period);
         return sRoom === normTargetRoom && sDay === tDay && sPeriod === tPeriod;
@@ -183,12 +325,13 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
       hasClash: false,
       message: 'Assignment Verified — Zero room, faculty, or section clashes.',
     };
-  }, [day, period, roomCode, selectedFacultyNames, sectionName, cohortAllSlots, slot]);
+  })();
 
   if (!isOpen) return null;
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!requiredConfigurationIsValid) return;
     setSaving(true);
     try {
       const cleanBaseCode = subjectCode.replace(/\s*\((P|T|T&P)\)\s*$/i, '').trim();
@@ -285,6 +428,37 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
 
         {/* Form Body */}
         <form onSubmit={handleSave} className="p-6 space-y-5 overflow-y-auto flex-1">
+          {calendarState === 'loading' && (
+            <p role="status" className="rounded-xl border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+              Loading the selected timetable version’s calendar…
+            </p>
+          )}
+          {calendarState === 'unavailable' && (
+            <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100">
+              A verified calendar for this timetable version and section shift is required before a slot can be assigned.
+            </p>
+          )}
+          {calendarState === 'verified' && selectedSectionIsValid && !shiftMatches && (
+            <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100">
+              The selected section has no matching shift calendar loaded. Choose a section in the active calendar scope or load its version-bound calendar.
+            </p>
+          )}
+          {calendarState === 'verified' && selectedSectionIsValid && shiftMatches && !academicYearMatches && (
+            <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100">
+              The selected section belongs to a different or unverified academic period than this timetable version.
+            </p>
+          )}
+          {calendarState === 'verified' && shiftMatches && availableDays.length === 0 && (
+            <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100">
+              This shift calendar has no teaching coordinates available for slot assignment.
+            </p>
+          )}
+          {(!versionId || versionId < 1) && (
+            <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100">
+              Select a tenant-owned timetable version before editing a slot.
+            </p>
+          )}
+
           {/* Day & Period Selectors */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -293,14 +467,17 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
               </label>
               <select
                 id="slot-day"
-                value={day}
-                onChange={(e) => setDay(e.target.value)}
+                value={availableDays.includes(day) ? day : ''}
+                onChange={(e) => {
+                  setDay(e.target.value);
+                  setPeriod('');
+                }}
+                disabled={calendarState !== 'verified' || !shiftMatches || availableDays.length === 0}
                 className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
               >
-                {DAYS.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
+                <option value="" disabled>Select a configured day</option>
+                {availableDays.map((calendarDay) => (
+                  <option key={calendarDay} value={calendarDay}>{calendarDay}</option>
                 ))}
               </select>
             </div>
@@ -311,14 +488,14 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
               </label>
               <select
                 id="slot-period"
-                value={period}
-                onChange={(e) => setPeriod(Number(e.target.value))}
+                value={coordinateIsValid ? period : ''}
+                onChange={(e) => setPeriod(e.target.value ? Number(e.target.value) : '')}
+                disabled={calendarState !== 'verified' || !shiftMatches || availablePeriods.length === 0}
                 className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
               >
-                {PERIODS.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
+                <option value="" disabled>Select a configured period</option>
+                {availablePeriods.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
                 ))}
               </select>
             </div>
@@ -336,15 +513,37 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
                 onChange={(e) => setSectionName(e.target.value)}
                 className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
               >
-                {sectionsList.map((s, idx) => {
-                  const secStr = typeof s === 'string' ? s : s.name || (s as any).section_name || String(s);
+                <option value="" disabled>
+                  {sectionOptions.length ? 'Select a section' : 'No active sections available'}
+                </option>
+                {sectionOptions.map(({ name, ambiguous }, idx) => {
+                  const section = sectionsList.find((item) => typeof item !== 'string' && String(item.name || '').trim() === name);
+                  const sectionShift = normalizeCode((section as (Section & { shift_code?: string }) | undefined)?.shift_code);
+                  const sectionYearId = Number((section as (Section & { academic_year_id?: number }) | undefined)?.academic_year_id);
+                  const calendarShiftIsDifferent = Boolean(calendarShiftCode && sectionShift && sectionShift !== normalizedCalendarShift);
+                  const calendarYearIsDifferent = Boolean(calendarAcademicYearId && Number.isInteger(sectionYearId) && sectionYearId !== calendarAcademicYearId);
                   return (
-                    <option key={idx} value={secStr}>
-                      {secStr}
+                    <option key={`${name}-${idx}`} value={name} disabled={ambiguous || calendarShiftIsDifferent || calendarYearIsDifferent}>
+                      {ambiguous ? `${name} — duplicate name; selection unavailable` : calendarShiftIsDifferent ? `${name} — different shift calendar` : calendarYearIsDifferent ? `${name} — different academic period` : name}
                     </option>
                   );
                 })}
               </select>
+              {!selectedSectionIsValid && sectionName && sectionOptions.some((option) => option.name === sectionName && option.ambiguous) && (
+                <p role="alert" className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+                  This section name is shared by multiple records. The current timetable action accepts names only, so it cannot safely identify the intended section.
+                </p>
+              )}
+              {!sectionOptions.length && (
+                <p role="status" className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Load active sections before assigning this slot.
+                </p>
+              )}
+              {sectionName && !selectedSectionShift && (
+                <p role="alert" className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+                  This section has no configured shift profile, so its version calendar cannot be verified.
+                </p>
+              )}
             </div>
 
             <div>
@@ -357,26 +556,24 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
                 onChange={(e) => setSubjectCode(e.target.value)}
                 className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
               >
-                {subjectList.length > 0 ? (
-                  subjectList.map((sub) => (
-                    <option key={sub.id} value={sub.code}>
-                      {sub.code} - {sub.full_name}
-                    </option>
-                  ))
-                ) : (
-                  <>
-                    <option value="DS">DS - Data Structures</option>
-                    <option value="DBMS">DBMS - Data Base Management Systems</option>
-                    <option value="AI">AI - Artificial Intelligence</option>
-                    <option value="SFCDS">SFCDS - Statistical Foundations</option>
-                    <option value="DL">DL - Deep Learning</option>
-                    <option value="WT">WT - Web Technologies</option>
-                    <option value="LIBRARY">LIBRARY - Library Hours</option>
-                  </>
+                <option value="" disabled>{subjectList.length ? 'Select a configured subject' : 'No configured subjects available'}</option>
+                {subjectCode && !selectedSubjectIsValid && (
+                  <option value={subjectCode} disabled>{subjectCode} — not active in this institution</option>
                 )}
+                {subjectList.map((sub) => (
+                  <option key={sub.id} value={sub.code}>{sub.code} - {sub.full_name}</option>
+                ))}
               </select>
+              {subjectList.length === 0 && (
+                <p role="status" className="mt-1 text-xs text-slate-500 dark:text-slate-400">Load configured subjects before assigning a slot.</p>
+              )}
             </div>
           </div>
+          {subjectType === 'P' && selectedCoordinate && !practicalSpanIsValid && (
+            <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100">
+              This practical slot requires the next configured teaching period to be adjacent with no break or blocked interval between periods.
+            </p>
+          )}
 
           {/* Room Venue & Subject Type */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -390,16 +587,19 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
                 onChange={(e) => setRoomCode(e.target.value)}
                 className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
               >
-                {roomList.length > 0 ? (
-                  roomList.map((rm) => (
-                    <option key={rm.id || rm.code} value={rm.code || rm.id}>
-                      {rm.code || rm.id} ({rm.room_type || rm.type || 'room'}) - Cap: {rm.capacity || 60}
-                    </option>
-                  ))
-                ) : (
-                  <option value={roomCode || '601'}>{roomCode || 'Select Venue'}</option>
+                <option value="" disabled>{roomList.length ? 'Select a configured room' : 'No configured rooms available'}</option>
+                {roomCode && !selectedRoomIsValid && (
+                  <option value={roomCode} disabled>{roomCode} — not active in this institution</option>
                 )}
+                {roomList.map((rm) => (
+                  <option key={rm.id || rm.code} value={rm.code || rm.id}>
+                    {rm.code || rm.id} ({rm.room_type || rm.type || 'type not recorded'}) - Cap: {rm.capacity ?? 'not recorded'}
+                  </option>
+                ))}
               </select>
+              {roomList.length === 0 && (
+                <p role="status" className="mt-1 text-xs text-slate-500 dark:text-slate-400">Load configured rooms before assigning a slot.</p>
+              )}
             </div>
 
             <div>
@@ -412,6 +612,7 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
                 onChange={(e) => setSubjectType(e.target.value)}
                 className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
               >
+                <option value="" disabled>Select a slot type</option>
                 <option value="L">Lecture (1 Period)</option>
                 <option value="P">Practical Lab (2 Consecutive Periods)</option>
                 <option value="T">Tutorial (1 Period)</option>
@@ -506,7 +707,7 @@ export const SlotEditorModal: React.FC<SlotEditorModalProps> = ({
 
               <button
                 type="submit"
-                disabled={saving}
+                disabled={saving || !requiredConfigurationIsValid}
                 className="inline-flex items-center gap-1.5 px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer disabled:opacity-50"
               >
                 {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}

@@ -1,9 +1,12 @@
 import React from 'react';
 import { render, screen, fireEvent, within } from '@testing-library/react';
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { TimetableGrid, SlotEntry } from '../TimetableGrid';
 
 describe('TimetableGrid Component', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
   const sampleEntries: SlotEntry[] = [
     {
       id: '1',
@@ -150,5 +153,19 @@ describe('TimetableGrid Component', () => {
     expect(screen.getByText('10')).toBeInTheDocument();
     expect(within(screen.getByTestId('slot-cell-SUN-1')).getByText('CS101')).toBeInTheDocument();
     expect(within(screen.getByTestId('slot-cell-THU-10')).getByText('AI202')).toBeInTheDocument();
+  });
+
+  it('persists selected filter, density, and roster sort across remount', () => {
+    const first = render(<TimetableGrid sectionName="II AIML-A" entries={sampleEntries} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Labs (P)' }));
+    fireEvent.click(screen.getByRole('button', { name: /C - compact row height/i }));
+    fireEvent.click(screen.getByTitle('Sort by Course Code'));
+    first.unmount();
+
+    render(<TimetableGrid sectionName="II AIML-A" entries={sampleEntries} />);
+    expect(screen.getByRole('button', { name: 'Labs (P)' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /C - compact row height/i })).toHaveAttribute('aria-pressed', 'true');
+    expect(window.localStorage.getItem('vfstr_roster_sort_column')).toBe('code');
+    expect(window.localStorage.getItem('vfstr_roster_sort_dir')).toBe('asc');
   });
 });

@@ -44,7 +44,7 @@ export function updateRoomsRuntimeCache(rooms: any[]) {
     const rType = String(r.room_type || r.type || "").toUpperCase();
     const isLab = Boolean(r.is_lab || rType.includes("LAB") || rType.includes("GPU"));
     map.set(code, { isLab });
-    map.set(code.replace(/[\s\-]/g, ""), { isLab });
+    map.set(code.replace(/[\s-]/g, ""), { isLab });
   }
   runtimeRoomsCache = map;
 }
@@ -52,13 +52,13 @@ export function updateRoomsRuntimeCache(rooms: any[]) {
 export function isLabVenue(roomStr: string, roomList?: any[]): boolean {
   if (!roomStr) return false;
   const clean = roomStr.trim().toUpperCase();
-  const norm = clean.replace(/[\s\-]/g, "");
+  const norm = clean.replace(/[\s-]/g, "");
 
   // 1. Dynamic database room type check from explicit roomList argument
   if (roomList && roomList.length > 0) {
     const found = roomList.find((r: any) => {
       const code = String(r.code || r.room_number || r.name || "").trim().toUpperCase();
-      return code === clean || code.replace(/[\s\-]/g, "") === norm;
+      return code === clean || code.replace(/[\s-]/g, "") === norm;
     });
     if (found) {
       if (found.is_lab !== undefined) return Boolean(found.is_lab);
@@ -326,8 +326,8 @@ export function computeComparisonInsights(
       }
 
       if (a && b) {
-        const roomA = (a.roomCode || '').replace(/[\s\-]/g, '').toUpperCase();
-        const roomB = (b.roomCode || '').replace(/[\s\-]/g, '').toUpperCase();
+        const roomA = (a.roomCode || '').replace(/[\s-]/g, '').toUpperCase();
+        const roomB = (b.roomCode || '').replace(/[\s-]/g, '').toUpperCase();
         if (roomA && roomB && roomA === roomB && roomA !== "VIRTUALLIBRARY") {
           roomClashes++;
         }
@@ -467,9 +467,9 @@ export function computeFreeRoomsAndFaculty(params: FreeVenueParams): FreeVenueRe
       const typeStr = String(rm.room_type || rm.type || "").toUpperCase();
       const codeStr = String(rm.code || rm.room_code || "").toUpperCase();
       if (inspectorRoomTypeFilter === 'LAB') return typeStr.includes("LAB") || codeStr.includes("LAB");
-      if (inspectorRoomTypeFilter === 'GPU') return typeStr.includes("GPU") || codeStr.includes("AFTF") || Boolean(rm.gpu_capable);
-      if (inspectorRoomTypeFilter === 'PROJECT') return typeStr.includes("PROJECT") || codeStr.includes("AFF");
-      if (inspectorRoomTypeFilter === 'CLASSROOM') return typeStr.includes("CLASS") || (!typeStr.includes("LAB") && !codeStr.includes("AFTF") && !typeStr.includes("PROJECT"));
+      if (inspectorRoomTypeFilter === 'GPU') return typeStr.includes("GPU") || Boolean(rm.gpu_capable);
+      if (inspectorRoomTypeFilter === 'PROJECT') return typeStr.includes("PROJECT");
+      if (inspectorRoomTypeFilter === 'CLASSROOM') return typeStr.includes("CLASS") || (!typeStr.includes("LAB") && !rm.gpu_capable && !typeStr.includes("PROJECT"));
       return true;
     });
   }
@@ -504,7 +504,22 @@ export function computeFreeRoomsAndFaculty(params: FreeVenueParams): FreeVenueRe
 /**
  * Triggers client-side download of a standards-compliant iCal (.ics) weekly recurring calendar feed.
  */
-export function exportICalFeed(entries: SlotEntry[], sectionName: string) {
+export function exportICalFeed(
+  entries: SlotEntry[],
+  sectionName: string,
+  options?: { institutionShortName?: string; timezone?: string },
+) {
+  const institutionShortName = options?.institutionShortName?.trim() || 'Campus';
+  const slug =
+    institutionShortName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'campus';
+  const filePrefix =
+    institutionShortName
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'Campus';
+  const timezone = options?.timezone?.trim() || 'UTC';
   const DAY_META: Record<string, { byDay: string; jsDay: number }> = {
     MON: { byDay: 'MO', jsDay: 1 },
     TUE: { byDay: 'TU', jsDay: 2 },
@@ -529,7 +544,7 @@ export function exportICalFeed(entries: SlotEntry[], sectionName: string) {
     `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
 
   let icsContent =
-    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//VFSTR ACSE Timetable//EN\r\nCALSCALE:GREGORIAN\r\nX-WR-TIMEZONE:Asia/Kolkata\r\n";
+    `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//${institutionShortName} Timetable//EN\r\nCALSCALE:GREGORIAN\r\nX-WR-TIMEZONE:${timezone}\r\n`;
 
   entries.forEach((e, idx) => {
     const dayInfo = DAY_META[String(e.day || 'MON').toUpperCase()] || DAY_META.MON;
@@ -545,13 +560,13 @@ export function exportICalFeed(entries: SlotEntry[], sectionName: string) {
     const dateStr = formatDate(eventDate);
 
     icsContent += "BEGIN:VEVENT\r\n";
-    icsContent += `UID:vfstr-${e.id || idx}-${dayInfo.byDay}-P${periodNum}@acse.vfstr\r\n`;
-    icsContent += `DTSTART;TZID=Asia/Kolkata:${dateStr}T${times[0]}\r\n`;
-    icsContent += `DTEND;TZID=Asia/Kolkata:${dateStr}T${endTimes[1]}\r\n`;
+    icsContent += `UID:${slug}-${e.id || idx}-${dayInfo.byDay}-P${periodNum}@${slug}\r\n`;
+    icsContent += `DTSTART;TZID=${timezone}:${dateStr}T${times[0]}\r\n`;
+    icsContent += `DTEND;TZID=${timezone}:${dateStr}T${endTimes[1]}\r\n`;
     icsContent += `RRULE:FREQ=WEEKLY;BYDAY=${dayInfo.byDay}\r\n`;
     icsContent += `SUMMARY:${e.subjectCode}${e.roomCode ? ` (${e.roomCode})` : ''}\r\n`;
-    icsContent += `DESCRIPTION:Faculty: ${e.facultyName || 'VFSTR Faculty'}\\nSection: ${sectionName}\r\n`;
-    icsContent += `LOCATION:VFSTR Room ${e.roomCode || 'TBD'}\r\n`;
+    icsContent += `DESCRIPTION:Faculty: ${e.facultyName || `${institutionShortName} Faculty`}\\nSection: ${sectionName}\r\n`;
+    icsContent += `LOCATION:${institutionShortName} Room ${e.roomCode || 'TBD'}\r\n`;
     icsContent += "END:VEVENT\r\n";
   });
   icsContent += "END:VCALENDAR\r\n";
@@ -560,7 +575,7 @@ export function exportICalFeed(entries: SlotEntry[], sectionName: string) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `VFSTR_${sectionName.replace(/\s+/g, '_')}_Schedule.ics`;
+  link.download = `${filePrefix}_${sectionName.replace(/\s+/g, '_')}_Schedule.ics`;
   document.body.appendChild(link);
   link.click();
   link.remove();

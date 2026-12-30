@@ -9,12 +9,10 @@ import {
   Layers,
   Calendar,
   Sparkles,
-  Search,
   CheckCircle2,
   AlertTriangle,
   Radio,
 } from 'lucide-react';
-import { formatIndian12Hour } from '@/lib/dateUtils';
 
 interface ScheduleToolbarProps {
   mode: 'matrix' | 'stack' | 'faculty' | 'compare' | 'inspector';
@@ -54,10 +52,10 @@ export const ScheduleToolbar: React.FC<ScheduleToolbarProps> = ({
   setMode,
   versions,
   selectedVersionId,
-  setSelectedVersionId,
+  setSelectedVersionId: _setSelectedVersionId,
   onExportICal,
-  gridSearchQuery,
-  setGridSearchQuery,
+  gridSearchQuery: _gridSearchQuery,
+  setGridSearchQuery: _setGridSearchQuery,
 }) => {
   const activeVersion = versions?.find((v) => v.id === selectedVersionId) || versions?.[0];
   const clashCount = activeVersion?.hard_violations_count ?? 0;
@@ -140,7 +138,7 @@ export const ScheduleToolbar: React.FC<ScheduleToolbarProps> = ({
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
-                VFSTR ACSE • Academic Operations
+                Academic Operations
               </span>
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-mono tabular-nums font-bold bg-muted text-foreground border border-border">
                 <Sparkles className="w-3 h-3 text-primary" />
@@ -182,7 +180,11 @@ export const ScheduleToolbar: React.FC<ScheduleToolbarProps> = ({
 
       {/* Compact Options Row */}
       <div className="flex flex-col gap-1.5 border-t border-border pt-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex min-w-0 items-center gap-1 overflow-x-auto rounded-xl border border-border bg-muted/70 p-0.5 scrollbar-none">
+        <div
+          role="tablist"
+          aria-label="Schedule workbench views"
+          className="flex min-w-0 items-center gap-1 overflow-x-auto rounded-xl border border-border bg-muted p-1 scrollbar-none"
+        >
           {modes.map((m) => {
             const Icon = m.icon;
             const isActive = mode === m.id;
@@ -190,15 +192,17 @@ export const ScheduleToolbar: React.FC<ScheduleToolbarProps> = ({
               <button
                 key={m.id}
                 type="button"
+                role="tab"
+                aria-selected={isActive}
                 onClick={() => setMode(m.id as any)}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-colors shrink-0 cursor-pointer ${
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors shrink-0 cursor-pointer ${
                   isActive
-                    ? 'bg-card text-foreground shadow-xs border border-border'
-                    : 'text-muted-foreground hover:text-foreground hover:bg-card/60'
+                    ? 'bg-primary text-primary-foreground shadow-xs font-extrabold'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-foreground hover:bg-background/70'
                 }`}
                 title={m.desc}
               >
-                <Icon className={`w-3.5 h-3.5 ${isActive ? m.badgeColor : 'text-muted-foreground'}`} />
+                <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-primary-foreground' : m.badgeColor}`} />
                 <span>{m.label}</span>
               </button>
             );

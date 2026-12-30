@@ -6,7 +6,7 @@ import { Faculty } from '@/lib/types';
 import { getVenueEnrichedMetadata } from '@/lib/constants/venueFeatures';
 import { useFocusTrap } from '@/hooks/useFocusTrap';
 
-const DAYS = ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+const DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
 const PERIODS_LIST = [1, 2, 3, 4, 5, 6, 7, 8];
 
 interface FreeVenueInspectorProps {
