@@ -90,7 +90,7 @@ class CalendarSyncService:
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         lines = [
             "BEGIN:VCALENDAR", "VERSION:2.0",
-            "PRODID:-//VFSTR University//Canonical Timetable Sessions 1.0//EN",
+            "PRODID:-//Timetable Platform//Canonical Timetable Sessions 1.0//EN",
             "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
             f"X-WR-CALNAME:{cls._ics_escape(cal_name)}",
             f"X-WR-TIMEZONE:{snapshot.calendar.timezone}",
@@ -167,7 +167,7 @@ class CalendarSyncService:
             if target_norm in str(e.get("section", "")).upper().replace("-", " ") or str(e.get("section_id")) == section_identifier
         ]
 
-        cal_name = f"VFSTR {section_identifier} Timetable"
+        cal_name = f"{section_identifier} Timetable"
         snapshot = CalendarSyncService._require_verified_snapshot(tt_res)
         from app.services.session_compatibility_bridge import SessionContractSnapshot
         typed = SessionContractSnapshot.model_validate(snapshot)
@@ -194,50 +194,48 @@ class CalendarSyncService:
     ) -> str:
         """Generates dynamic .ics calendar for an entire academic year cohort (e.g. 'YEAR_2', 'YEAR_3', 'YEAR_4')."""
         tt_res = await TimetableService.get_version_timetable(db, version_id=version_id, section_name="ALL")
-        all_entries = tt_res.get("entries", [])
-
-        import re as _re
-        def _sec_yr_tok(sec_str: Any) -> Optional[str]:
-            m = _re.search(r"(?:^|[^A-Z])(IV|III|II)(?:$|[^A-Z])", str(sec_str or "").upper())
-            return m.group(1) if m else None
-
-        c_key = cohort_key.upper()
-        _ck_yr = _sec_yr_tok(c_key)
-        if _ck_yr == "IV" or "4" in c_key:
-            cohort_entries = [e for e in all_entries if _sec_yr_tok(e.get("section")) == "IV"]
-            label = "4th Year Cohort"
-            year_token = "IV"
-        elif _ck_yr == "III" or "3" in c_key:
-            cohort_entries = [e for e in all_entries if _sec_yr_tok(e.get("section")) == "III"]
-            label = "3rd Year Cohort"
-            year_token = "III"
-        elif _ck_yr == "II" or "2" in c_key:
-            cohort_entries = [e for e in all_entries if _sec_yr_tok(e.get("section")) == "II"]
-            label = "2nd Year Cohort"
-            year_token = "II"
+        from app.services.export_service import ExportService
+        canonical_key = ExportService._parse_cohort_group_key(cohort_key)
+        if canonical_key is not None:
+            group = await ExportService._resolve_cohort_export_group(db, cohort_key, version_id)
+            selected_section_ids = {int(section_id) for section_id in group["section_ids"]}
+            label = group["label"]
+            year_level = int(group["year_level"])
         else:
-            cohort_entries = all_entries
-            label = "All Cohorts"
-            year_token = None
+            import re
+            legacy_match = re.fullmatch(r"YEAR_([1-9][0-9]*)", str(cohort_key or "").strip().upper())
+            if legacy_match is None:
+                raise ValueError("Unknown cohort key. Reload tenant cohorts for the selected timetable version.")
+            year_level = int(legacy_match.group(1))
+            selected_section_ids = set()
+            label = f"Year {year_level} Cohort"
 
         snapshot = CalendarSyncService._require_verified_snapshot(tt_res)
         from app.services.session_compatibility_bridge import SessionContractSnapshot
         typed = SessionContractSnapshot.model_validate(snapshot)
-        year_level = 2 if year_token == "II" else 3 if year_token == "III" else 4 if year_token == "IV" else None
-        if year_level is not None and any(binding.year_level is None for binding in typed.entity_bindings.sections):
-            raise ValueError("canonical cohort export is unavailable: one or more section bindings lack explicit year_level")
+        bindings_by_id = {int(binding.section_id): binding for binding in typed.entity_bindings.sections}
+        if selected_section_ids:
+            missing_bindings = sorted(selected_section_ids - set(bindings_by_id))
+            if missing_bindings:
+                raise ValueError(f"canonical cohort export is unavailable: section bindings are missing for IDs {missing_bindings}")
+        elif any(binding.year_level is None for binding in typed.entity_bindings.sections):
+            raise ValueError("canonical year cohort export is unavailable: one or more section bindings lack explicit year_level")
         allowed = {
             session.teaching_session_id for session in typed.sessions
-            if not year_token or not session.participating_section_ids
-            or any(
-                binding.year_level == year_level
-                for section_id in session.participating_section_ids
-                for binding in typed.entity_bindings.sections
-                if binding.section_id == section_id
+            if (
+                any(int(section_id) in selected_section_ids for section_id in session.participating_section_ids)
+                if selected_section_ids
+                else any(
+                    bindings_by_id.get(int(section_id)) is not None
+                    and bindings_by_id[int(section_id)].year_level == year_level
+                    for section_id in session.participating_section_ids
+                )
             )
         }
+        if not allowed:
+            raise ValueError("No published timetable sessions match the selected cohort.")
         sequences = await CalendarSyncService._published_series_sequences(db, version_id)
-        return CalendarSyncService._build_session_contract_ical(f"VFSTR {label} Master Calendar", snapshot, allowed, sequences)
+        return CalendarSyncService._build_session_contract_ical(f"{label} Timetable", snapshot, allowed, sequences)
 
     @staticmethod
     async def generate_master_ical(
@@ -249,7 +247,7 @@ class CalendarSyncService:
         snapshot = CalendarSyncService._require_verified_snapshot(tt_res)
         sequences = await CalendarSyncService._published_series_sequences(db, version_id)
         return CalendarSyncService._build_session_contract_ical(
-            f"VFSTR ACSE Master Timetable V{version_id}", snapshot, sequence_by_session_id=sequences
+            f"Master Timetable V{version_id}", snapshot, sequence_by_session_id=sequences
         )
 
     @classmethod
@@ -265,7 +263,7 @@ class CalendarSyncService:
         sequence: int = 2,
         reason: str = "Emergency Faculty Substitution",
         summary_prefix: str = "[RESCHEDULED] ",
-        timezone_name: str = "Asia/Kolkata",
+        timezone_name: str = "UTC",
         start_time: Optional[str] = None,
         end_time: Optional[str] = None,
     ) -> str:
@@ -273,7 +271,7 @@ class CalendarSyncService:
         RFC 5545 & RFC 5546 (iTIP) Exception Synchronization.
         Generates a delta exception VEVENT with:
         - Exact matching master UID
-        - RECURRENCE-ID;TZID=Asia/Kolkata indicating the exact occurrence modified
+        - RECURRENCE-ID;TZID=<timezone_name> indicating the exact occurrence modified
         - Monotonically incremented SEQUENCE (e.g. 2)
         - METHOD:REQUEST for calendar client delta updates without clobbering recurring series.
         """
@@ -284,8 +282,10 @@ class CalendarSyncService:
             parsed_date = date.fromisoformat(occurrence_date)
         except (TypeError, ValueError) as exc:
             raise ValueError("occurrence_date must be a valid ISO date (YYYY-MM-DD)") from exc
-        if type(period) is not int or period not in cls.PERIOD_TIMES:
-            raise ValueError("period must be an integer from 1 through 8")
+        if type(period) is not int or period < 1:
+            raise ValueError("period must be a positive integer")
+        if (start_time is None or end_time is None) and period not in cls.PERIOD_TIMES:
+            raise ValueError("start_time and end_time are required for periods outside default schedule")
         if type(sequence) is not int or sequence < 0:
             raise ValueError("sequence must be a non-negative integer")
         if not isinstance(event_uid, str) or not event_uid.strip() or any(ch in event_uid for ch in "\r\n"):
@@ -324,10 +324,10 @@ class CalendarSyncService:
         lines = [
             "BEGIN:VCALENDAR",
             "VERSION:2.0",
-            "PRODID:-//VFSTR University//Timetable Scheduler V2.1//EN",
+            "PRODID:-//Timetable Platform//Timetable Scheduler V2.1//EN",
             "CALSCALE:GREGORIAN",
             "METHOD:REQUEST",
-            "X-WR-CALNAME:VFSTR Timetable Update",
+            "X-WR-CALNAME:Timetable Update",
             f"X-WR-TIMEZONE:{timezone_name}",
             "BEGIN:VEVENT",
             f"UID:{event_uid}",

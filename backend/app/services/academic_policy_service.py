@@ -202,6 +202,12 @@ class AcademicPolicyService:
         if payload.action in {"REVIEWED", "APPROVED"} and actor.id == version.proposer_user_id:
             raise HTTPException(403, "A different authorized member must review/approve the proposal")
         if payload.action == "APPROVED":
+            reviewer_ids = {int(e.actor_user_id) for e in events if e.action == "REVIEWED"}
+            if int(actor.id) in reviewer_ids:
+                raise HTTPException(
+                    403,
+                    "A distinct authorized approver (different from the proposer and reviewer) must approve the proposal",
+                )
             current = []
             for other in series:
                 other_events = await self._events(other.id)

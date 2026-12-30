@@ -22,6 +22,7 @@ from app.models.time_slot import TimeSlot
 from app.models.timetable import TimetableVersion
 from app.models.timetable_backup import TimetableVersionBackup
 from app.services.wizard_generation_provenance import verify_period_config_snapshot
+from app.core.calendar_limits import MAX_CALENDAR_PERIODS
 
 
 _DAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
@@ -71,7 +72,7 @@ class CalendarCompletenessService:
             if (
                 not isinstance(periods, list)
                 or not periods
-                or any(type(period) is not int or period < 1 or period > 16 for period in periods)
+                or any(type(period) is not int or period < 1 or period > MAX_CALENDAR_PERIODS for period in periods)
                 or len(set(periods)) != len(periods)
             ):
                 return "INVALID", None, None
@@ -226,7 +227,8 @@ class CalendarCompletenessService:
         grouped: Dict[Tuple[Optional[int], str], List[InstitutionPeriodConfig]] = defaultdict(list)
         for row in period_rows:
             shift = str(row.shift_id or "REGULAR").strip().upper()
-            grouped[(row.academic_year_id, shift)].append(row)
+            year_id = int(row.academic_year_id) if row.academic_year_id is not None else None
+            grouped[(year_id, shift)].append(row)
 
         shifts = list((await db.execute(
             select(CalendarShift).where(CalendarShift.institution_id == institution_id)
@@ -315,14 +317,15 @@ class CalendarCompletenessService:
         legacy_by_scope: Dict[Tuple[Optional[int], str], int] = defaultdict(int)
         for slot in legacy_slots:
             code = str(slot.shift_code or "REGULAR").strip().upper()
-            legacy_by_scope[(slot.academic_year_id, code)] += 1
+            slot_year_id = int(slot.academic_year_id) if slot.academic_year_id is not None else None
+            legacy_by_scope[(slot_year_id, code)] += 1
 
         unprofiled_sections: List[Dict[str, Any]] = []
         section_calendar_bindings: List[Dict[str, Any]] = []
         for section in active_sections:
             profile = profile_by_section.get(section.id)
-            shift_code = str((profile.shift_code if profile else None) or "REGULAR").strip().upper()
-            year_id = section.academic_year_id
+            shift_code = str(profile.shift_code or "").strip().upper() if profile is not None else ""
+            year_id = int(section.academic_year_id) if section.academic_year_id is not None else None
             if profile is None:
                 unprofiled_sections.append({
                     "section_id": section.id,
@@ -330,8 +333,10 @@ class CalendarCompletenessService:
                     "academic_year_id": year_id,
                 })
 
-            shift = shift_by_scope.get((year_id, shift_code)) or shift_by_scope.get((None, shift_code))
-            if shift is None:
+            shift = (shift_by_scope.get((year_id, shift_code)) or shift_by_scope.get((None, shift_code))) if shift_code else None
+            if profile is None or not shift_code:
+                shift_status = "SHIFT_PROFILE_MISSING"
+            elif shift is None:
                 shift_status = "SHIFT_NOT_REGISTERED"
             elif not shift.is_active:
                 shift_status = "SHIFT_INACTIVE"

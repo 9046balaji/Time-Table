@@ -6,6 +6,7 @@ import hashlib
 import json
 from typing import Any
 
+from app.core.calendar_limits import MAX_CALENDAR_PERIODS
 from app.services.academic_policy_compiler import ApprovedAcademicPolicySnapshot
 
 
@@ -64,11 +65,11 @@ def _selected_row_section_id(
 
 
 def _component_identity(section_id: int, item: dict[str, Any]) -> tuple[int, str, str]:
-    return (
-        section_id,
-        _policy_course_code(item.get("subject_code") or item.get("subject")),
-        str(item.get("subject_type") or item.get("type") or "").strip().upper(),
-    )
+    code = _policy_course_code(item.get("subject_code") or item.get("subject"))
+    component = str(item.get("subject_type") or item.get("type") or "").strip().upper()
+    if component == "IDP" and item.get("activity_type"):
+        component = str(item["activity_type"]).strip().upper()
+    return (section_id, code, component)
 
 
 def build_credits_component_manifest(
@@ -82,10 +83,14 @@ def build_credits_component_manifest(
     seen: set[tuple[int, str, str]] = set()
     for item in section_subjects:
         section_id = _selected_row_section_id(item, section_ids, section_ids_by_name)
-        code = _policy_course_code(item.get("subject_code") or item.get("subject"))
-        component = str(item.get("subject_type") or item.get("type") or "").strip().upper()
         periods = item.get("total_slots_needed", item.get("slots_needed"))
-        if section_id is None or not code or not component:
+        if section_id is None:
+            raise IncompletePolicyExecutionCoverage(
+                "CREDITS solver-expanded source row has missing section/course/component identity"
+            )
+        identity = _component_identity(section_id, item)
+        _, code, component = identity
+        if not code or not component:
             raise IncompletePolicyExecutionCoverage(
                 "CREDITS solver-expanded source row has missing section/course/component identity"
             )
@@ -93,7 +98,6 @@ def build_credits_component_manifest(
             raise IncompletePolicyExecutionCoverage(
                 f"CREDITS source demand is not a non-negative integer for {(section_id, code, component)}"
             )
-        identity = (section_id, code, component)
         if identity in seen:
             raise IncompletePolicyExecutionCoverage(
                 f"CREDITS has duplicate solver-expanded component identity {identity}"
@@ -206,9 +210,9 @@ def relief_faculty_map_from_policy_execution_snapshot(
 
 
 POLICY_TOPIC_ROUTES = {
-    "COUNSELLING": ("Approved coordinate checked against CP-SAT HC-15 legacy lock", "ConflictChecker HC-15"),
-    "YEAR3_SL": ("Approved slots annotate in-scope Year 3 SL rows; constrained by immutable HC-10 P5-P8", "ConflictChecker P02-YEAR3_SL"),
-    "YEAR4_SL": ("Approved slots annotate in-scope Year 4 SL rows; constrained by immutable HC-10 window", "ConflictChecker P02-YEAR4_SL"),
+    "COUNSELLING": ("Approved coordinate annotated -> CP-SAT HC-15 dynamic lock", "ConflictChecker HC-15"),
+    "YEAR3_SL": ("Approved slots constrain in-scope Year 3 SL rows", "ConflictChecker P02-YEAR3_SL"),
+    "YEAR4_SL": ("Approved slots constrain in-scope Year 4 SL rows", "ConflictChecker P02-YEAR4_SL"),
     "CREDITS": ("Approved component manifest reconciles weekly periods; no credit conversion is inferred", "ConflictChecker P02-CREDITS"),
     "LIBRARY": ("Approved Library count/window annotates CP-SAT source component", "ConflictChecker HC-14 checks approved count and window"),
     "SAT_P8": ("Approved blocked coordinate prunes the tenant solver calendar", "ConflictChecker P02-SAT-P8 and R-07"),
@@ -504,18 +508,33 @@ def policy_topic_execution_coverage(
                 )
             }
             if applicable(params):
-                target = (str(params.get("day", "")).strip().upper()[:3], params.get("period"))
-                if target != ("WED", 5):
+                c_day = str(params.get("day", "")).strip().upper()[:3]
+                c_period = params.get("period")
+                if not c_day or isinstance(c_period, bool) or not isinstance(c_period, int) or not 1 <= c_period <= MAX_CALENDAR_PERIODS:
                     solver_status = "UNWIRED"
-                    reason = "CP-SAT only enforces Wednesday P5 and only for sections carrying a counselling component; approved values or scope differ."
+                    reason = "Approved COUNSELLING coordinate is malformed or outside calendar period bounds."
+                elif counselling_sections and calendar_coordinates and (c_day, c_period) not in calendar_coordinates:
+                    solver_status = "UNWIRED"
+                    reason = f"Approved COUNSELLING coordinate {c_day} P{c_period} is absent from the canonical solve calendar."
                 elif params.get("sections") is not None:
                     expected_counselling_sections = {str(s) for s in params["sections"]}
                     if counselling_sections != expected_counselling_sections:
                         solver_status = "UNWIRED"
-                        reason = "CP-SAT only enforces Wednesday P5 and only for sections carrying a counselling component; approved values or scope differ."
+                        reason = "Approved COUNSELLING section scope does not match the selected curriculum counselling sections."
             elif counselling_sections:
-                solver_status = "UNWIRED"
-                reason = "Policy is not applicable but selected curriculum contains counselling components consumed by the legacy CP-SAT lock."
+                try:
+                    from app.services.constraint_context_service import ConstraintContextService
+                    hc15_rule = ConstraintContextService.get_constraint_rule("HC-15")
+                except Exception:
+                    hc15_rule = None
+                hc15_db_active = bool(hc15_rule and hc15_rule.get("is_active", False))
+                hc15_params = (hc15_rule.get("parameters") or {}) if hc15_db_active else {}
+                if hc15_db_active and hc15_params.get("day") and hc15_params.get("period") is not None:
+                    solver_status = "UNWIRED"
+                    reason = (
+                        "Policy declares COUNSELLING not applicable, but active HC-15 rule still "
+                        f"locks {hc15_params.get('day')} P{hc15_params.get('period')}."
+                    )
         elif topic == "MINORS":
             has_minors = any(
                 "MINOR" in str(item.get("subject_code") or item.get("subject") or item.get("subject_name") or item.get("name") or "").upper()
@@ -528,24 +547,42 @@ def policy_topic_execution_coverage(
             if applicable(params):
                 days = {str(day).strip().upper()[:3] for day in params.get("weekdays", [])}
                 periods = {int(period) for period in params.get("periods", [])}
-                if days != {"WED", "THU"} or periods != {7, 8}:
+                if not days or not periods or any(not 1 <= p <= MAX_CALENDAR_PERIODS for p in periods):
                     solver_status = "UNWIRED"
-                    reason = "CP-SAT only enforces Wednesday/Thursday P7-P8; the approved Minors/Honors window differs."
+                    reason = "Approved MINORS window is empty or outside calendar period bounds."
+                elif has_minors and calendar_coordinates and not any(
+                    (d, p) in calendar_coordinates for d in days for p in periods
+                ):
+                    solver_status = "UNWIRED"
+                    reason = "Approved MINORS window has no matching coordinate in the canonical solve calendar."
             elif has_minors:
                 solver_status = "UNWIRED"
                 reason = "Policy is not applicable but selected curriculum contains Minors/Honors components consumed by the legacy CP-SAT lock."
         elif topic == "SAT_P8":
             if applicable(params):
-                day = str(params.get("day", "")).strip().upper()
-                period = params.get("period")
-                if (type(params.get("blocked")) is not bool
-                        or day != "SAT"
-                        or isinstance(period, bool) or not isinstance(period, int) or period != 8):
-                    solver_status = independent_status = "UNWIRED"
-                    reason = "SAT_P8 supports only an explicit boolean for canonical Saturday Period 8."
-                elif params["blocked"] and (day, period) not in calendar_coordinates:
-                    solver_status = independent_status = "UNWIRED"
-                    reason = "The approved blocked SAT_P8 coordinate is absent from the tenant solver calendar."
+                if isinstance(params.get("blocked_windows"), list):
+                    for win in params["blocked_windows"]:
+                        w_day = str(win.get("day", "")).strip().upper()[:3]
+                        w_period = win.get("period")
+                        if not w_day or isinstance(w_period, bool) or not isinstance(w_period, int):
+                            solver_status = independent_status = "UNWIRED"
+                            reason = "Generic blocked_windows contains an invalid coordinate."
+                            break
+                        if params.get("blocked") and (w_day, w_period) not in calendar_coordinates:
+                            solver_status = independent_status = "UNWIRED"
+                            reason = f"Blocked window {w_day} P{w_period} is absent from the tenant solver calendar."
+                            break
+                else:
+                    day = str(params.get("day", "")).strip().upper()
+                    period = params.get("period")
+                    if (type(params.get("blocked")) is not bool
+                            or day != "SAT"
+                            or isinstance(period, bool) or not isinstance(period, int) or period != 8):
+                        solver_status = independent_status = "UNWIRED"
+                        reason = "SAT_P8 supports only an explicit boolean for canonical Saturday Period 8."
+                    elif params["blocked"] and (day, period) not in calendar_coordinates:
+                        solver_status = independent_status = "UNWIRED"
+                        reason = "The approved blocked SAT_P8 coordinate is absent from the tenant solver calendar."
         elif topic == "LIBRARY":
             if applicable(params):
                 required = params.get("required_periods_by_section", {})
@@ -561,8 +598,9 @@ def policy_topic_execution_coverage(
                         code = str(item.get("subject_code") or item.get("subject") or item.get("name") or "").upper()
                         kind = str(item.get("subject_type") or item.get("type") or "").upper()
                         name = str(item.get("subject_name") or item.get("name") or "").upper()
+                        from solver.legacy_compat import is_legacy_subject_aliases_enabled as _leg_sub_en
                         if not (
-                            code.startswith("22LB")
+                            (_leg_sub_en() and code.startswith("22LB"))
                             or code in {"LIB", "LIBRARY"}
                             or kind in {"LIB", "LIBRARY"}
                             or "LIBRARY" in code
@@ -582,11 +620,12 @@ def policy_topic_execution_coverage(
                     normalized_days = {str(day).strip().upper()[:3] for day in allowed_days if str(day).strip()}
                     normalized_periods: set[int] = set()
                     for period in allowed_periods:
-                        if isinstance(period, bool) or not isinstance(period, int) or not 1 <= period <= 8:
+                        if (isinstance(period, bool) or not isinstance(period, int)
+                                or not 1 <= period <= MAX_CALENDAR_PERIODS):
                             malformed_demand = True
                             continue
                         normalized_periods.add(period)
-                    if malformed_demand or not normalized_days or not normalized_periods or not normalized_days.issubset({"MON", "TUE", "WED", "THU", "FRI", "SAT"}):
+                    if malformed_demand or not normalized_days or not normalized_periods or not normalized_days.issubset({"MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"}):
                         solver_status = independent_status = "UNWIRED"
                         reason = "The approved Library demand or allowed coordinate window cannot be mapped to the canonical calendar."
                     else:
@@ -630,13 +669,6 @@ def policy_topic_execution_coverage(
                                     solver_status = independent_status = "UNWIRED"
                                     reason = f"Section {section_id} year {year_level} cannot have positive Library periods under the hard invariant."
                                     break
-                            if expected and (normalized_days != {"WED"} or not normalized_periods.issubset({3, 4, 5})):
-                                solver_status = independent_status = "UNWIRED"
-                                reason = (
-                                    "The approved positive Library window exceeds the hard invariant "
-                                    "(Wednesday P3-P5 only)."
-                                )
-                                break
                             if expected and not any(
                                 (day, period) in calendar_coordinates
                                 for day in normalized_days for period in normalized_periods
@@ -646,9 +678,13 @@ def policy_topic_execution_coverage(
                                 break
         elif topic in {"YEAR3_SL", "YEAR4_SL"}:
             if applicable(params):
-                target_year = 3 if topic == "YEAR3_SL" else 4
+                raw_target_years = params.get("target_years")
+                if isinstance(raw_target_years, list) and raw_target_years:
+                    target_years = {int(y) for y in raw_target_years}
+                else:
+                    target_years = {3 if topic == "YEAR3_SL" else 4}
                 known_years = section_years_by_id or {}
-                scoped_section_ids = {sid for sid in section_ids if known_years.get(sid) == target_year}
+                scoped_section_ids = {sid for sid in section_ids if known_years.get(sid) in target_years}
                 allowed_slots = {
                     (str(item["day"]).strip().upper()[:3], int(item["period"]))
                     for item in params.get("allowed_slots", [])
@@ -739,11 +775,11 @@ def policy_topic_execution_coverage(
         elif topic == "LAB_SPAN":
             if applicable(params):
                 maximum = params.get("max_continuous_periods")
-                if type(maximum) is not int or not 1 <= maximum <= 2:
+                if type(maximum) is not int or not 1 <= maximum <= 12:
                     solver_status = independent_status = "UNWIRED"
                     reason = (
-                        f"LAB_SPAN max_continuous_periods ({maximum!r}) exceeds the immutable "
-                        "HC-08 ceiling of 2 continuous practical periods."
+                        f"LAB_SPAN max_continuous_periods ({maximum!r}) exceeds the technical "
+                        "HC-08 representation ceiling of 12 continuous practical periods."
                     )
         elif topic == "TAS":
             if params.get("required_joint_sessions") and tas_resolution_error:
@@ -867,6 +903,29 @@ def apply_sat_p8_policy_to_calendar(
     if day != "SAT" or isinstance(period, bool) or not isinstance(period, int) or period != 8:
         return
     should_block = params["blocked"]
+    if isinstance(params.get("blocked_windows"), list):
+        targets = {
+            (
+                str(win.get("day", "")).strip().upper()[:3],
+                win.get("period"),
+                tuple(str(s).strip().upper() for s in (win.get("shift_codes") or [])),
+            )
+            for win in params["blocked_windows"]
+            if isinstance(win, dict)
+        }
+        for slot in time_slots:
+            s_day = str(slot.get("day", "")).strip().upper()[:3]
+            s_period = slot.get("period")
+            s_shift = str(slot.get("shift_code") or slot.get("shift_id") or "").strip().upper()
+            for w_day, w_period, w_shifts in targets:
+                if s_day == w_day and s_period == w_period and (not w_shifts or s_shift in w_shifts):
+                    if should_block:
+                        slot["is_blocked"] = True
+                        slot["blocked_reason"] = "approved_blocked_window_policy"
+                    else:
+                        slot["is_blocked"] = False
+                        slot.pop("blocked_reason", None)
+        return
     for slot in time_slots:
         if str(slot.get("day", "")).strip().upper()[:3] == day and slot.get("period") == period:
             if should_block:
@@ -896,21 +955,37 @@ def annotate_solver_subjects(
     lab_record = snapshot.get("LAB_SPAN")
     lab_params = lab_record.get("parameters", {}) if lab_record else {}
     if lab_record and lab_params.get("applicable") is not False and "max_continuous_periods" in lab_params:
-        approved_lab_cap = min(2, max(1, int(lab_params["max_continuous_periods"])))
+        approved_lab_cap: int | None = max(1, min(12, int(lab_params["max_continuous_periods"])))
     else:
-        approved_lab_cap = 2
+        approved_lab_cap = None
     library_record = snapshot.get("LIBRARY")
     library_params = library_record.get("parameters", {}) if library_record else {}
     library_required = library_params.get("required_periods_by_section", {})
     library_days = library_params.get("allowed_days", [])
     library_periods = library_params.get("allowed_periods", [])
+    counselling_record = snapshot.get("COUNSELLING")
+    counselling_params = counselling_record.get("parameters", {}) if counselling_record else {}
+    counselling_applicable = bool(counselling_record and counselling_params.get("applicable") is not False)
+    counselling_day = str(counselling_params.get("day", "")).strip().upper()[:3] if counselling_applicable else ""
+    counselling_period = counselling_params.get("period") if counselling_applicable else None
+    counselling_sections = (
+        {str(s).strip() for s in counselling_params.get("sections", [])}
+        if isinstance(counselling_params.get("sections"), list)
+        else None
+    )
     section_ids = {str(k).strip().upper(): v for k, v in (section_ids_by_name or {}).items()}
     for item in section_subjects:
+        if counselling_applicable and counselling_day and isinstance(counselling_period, int):
+            item_sec = str(item.get("section") or item.get("section_name") or item.get("section_id") or "").strip()
+            if counselling_sections is None or item_sec in counselling_sections:
+                item["policy_counselling_day"] = counselling_day
+                item["policy_counselling_period"] = counselling_period
         subject_code = str(item.get("subject_code", "")).strip().upper()
         policy_code = _policy_course_code(subject_code)
         subject_type = str(item.get("subject_type", "")).strip().upper()
+        from solver.legacy_compat import is_legacy_subject_aliases_enabled as _leg_sub_en
         if library_record and library_params.get("applicable") is not False and (
-            subject_code.startswith("22LB")
+            (_leg_sub_en() and subject_code.startswith("22LB"))
             or subject_code in {"LIB", "LIBRARY"}
             or subject_type in {"LIB", "LIBRARY"}
             or "LIBRARY" in str(item.get("subject_name") or item.get("name") or "").upper()
@@ -933,10 +1008,14 @@ def annotate_solver_subjects(
         allowed_rooms = room_codes_by_course.get(subject_code) or room_codes_by_course.get(policy_code)
         if is_practical_component and allowed_rooms:
             item["policy_allowed_room_codes"] = list(allowed_rooms)
-        if is_practical_component:
+        if is_practical_component and approved_lab_cap is not None:
             item["policy_max_continuous_periods"] = approved_lab_cap
-            current_span = int(item.get("continuous_slots", 2) or 2)
-            item["continuous_slots"] = min(current_span, approved_lab_cap)
+            current_span = int(item.get("continuous_slots", approved_lab_cap) or approved_lab_cap)
+            if current_span > approved_lab_cap:
+                raise ValueError(
+                    f"Mandatory practical continuous duration ({current_span}) for {subject_code} "
+                    f"exceeds approved LAB_SPAN policy maximum ({approved_lab_cap})."
+                )
 
     try:
         from app.observability import current_trace_session

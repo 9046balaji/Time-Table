@@ -78,8 +78,20 @@ def get_acse_13_policy_definitions(
     component_count: int = CANONICAL_COMPONENT_COUNT,
     component_manifest_sha256: str = CANONICAL_DEMAND_SHA256,
     faculty_count: int = CANONICAL_FACULTY_COUNT,
+    *,
+    allow_legacy_preset: bool = False,
 ) -> dict[str, dict[str, Any]]:
-    """Return 13 candidate parameter sets with unverified source-description metadata."""
+    """Return 13 legacy ACSE candidate parameter sets (opt-in only; never active default).
+
+    Non-VFSTR tenants must supply their own institutional policy proposals via
+    the policy API rather than calling this legacy preset helper.
+    """
+    from solver.legacy_compat import is_legacy_subject_aliases_enabled
+    if not allow_legacy_preset and not is_legacy_subject_aliases_enabled():
+        raise ValueError(
+            "Legacy ACSE policy preset is disabled for non-legacy tenants. "
+            "Pass allow_legacy_preset=True explicitly only for authorized VFSTR historical preparation."
+        )
     demand = dict(section_demand or load_canonical_section_demand())
 
     # If year2_section_ids not provided, infer from section IDs (typically 681-690 for II AIML, etc.)
@@ -172,15 +184,11 @@ def get_acse_13_policy_definitions(
         },
         "GPU_ROOMS": {
             "parameters": {
-                "applicable": True,
-                "course_room_codes": {
-                    "22AM301": ["AFTF-12", "AFTF-13", "AFTF-14"],
-                    "22AM201": ["AFTF-12", "AFTF-13", "AFTF-14"],
-                    "22AM204": ["AFTF-12", "AFTF-13", "AFTF-14"],
-                },
+                "applicable": False,
+                "not_applicable_reason": "No GPU-only rooms configured by default; configure per-institution room capabilities before enabling.",
             },
-            "source_authority": "ACSE High Performance Computing Lab Directives; SC-06",
-            "reason": "GPU lab affinity for Deep Learning and Machine Learning laboratories in AFTF-12..14",
+            "source_authority": "Institution room capability registry",
+            "reason": "Generic default leaves GPU room affinity disabled until hardware-capable rooms are verified for the institution",
         },
         "RELIEF": {
             "parameters": {

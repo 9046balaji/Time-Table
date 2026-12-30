@@ -97,8 +97,8 @@ BASELINE_CONSTRAINTS: List[Dict[str, Any]] = [
         "weight": 10000,
         "is_active": True,
         "is_locked": True,
-        "description": "Slots at 09:55-10:10 AM (Morning Break) and 12:40-13:40 PM (Lunch) are hard-blocked.",
-        "parameters": {"morning_break": "09:55-10:10", "lunch_break": "12:40-13:40"}
+        "description": "Configured campus break and lunch intervals are hard-blocked.",
+        "parameters": {"morning_break": None, "lunch_break": None}
     },
     {
         "code": "HC-08",
@@ -193,7 +193,7 @@ BASELINE_CONSTRAINTS: List[Dict[str, Any]] = [
         "weight": 10000,
         "is_active": True,
         "is_locked": True,
-        "description": "Wednesday Period 5 (11:50-12:40 PM) is universally locked for Student Counselling.",
+        "description": "Approved institutional slot reserved for Student Counselling / Mentoring.",
         "parameters": {"day": "WED", "period": 5}
     },
 
@@ -267,8 +267,8 @@ BASELINE_CONSTRAINTS: List[Dict[str, Any]] = [
         "weight": 35,
         "is_active": True,
         "is_locked": False,
-        "description": "Route DL, CV, MLOps, and GenAI courses specifically to GPU Labs (AFTF-12..14).",
-        "parameters": {"gpu_labs": ["AFTF-12", "AFTF-13", "AFTF-14"]}
+        "description": "Route GPU-required courses to configured GPU-capable labs.",
+        "parameters": {"gpu_labs": []}
     },
     {
         "code": "SC-07",
@@ -370,39 +370,39 @@ BASELINE_CONSTRAINTS: List[Dict[str, Any]] = [
     },
     {
         "code": "GRID-03",
-        "name": "Period 1 (08:15-09:05 AM)",
+        "name": "Period 1",
         "type": "HARD",
         "category": "TEMPORAL_LOCK",
         "default_weight": 10000,
         "weight": 10000,
         "is_active": True,
         "is_locked": True,
-        "description": "Early morning block. Reserved for SL/EL in Year 4; tutorials preferred.",
-        "parameters": {"start": "08:15", "end": "09:05", "duration_mins": 50}
+        "description": "Opening instructional period configured by the institution's approved time grid.",
+        "parameters": {"period_number": 1}
     },
     {
         "code": "GRID-04",
-        "name": "Period 2 (09:05-09:55 AM)",
+        "name": "Period 2",
         "type": "HARD",
         "category": "TEMPORAL_LOCK",
         "default_weight": 10000,
         "weight": 10000,
         "is_active": True,
         "is_locked": True,
-        "description": "Second morning period. Precedes morning break.",
-        "parameters": {"start": "09:05", "end": "09:55", "duration_mins": 50}
+        "description": "Second instructional period configured by the institution's approved time grid.",
+        "parameters": {"period_number": 2}
     },
     {
         "code": "GRID-05",
-        "name": "Morning Break (09:55-10:10 AM)",
+        "name": "Configured Break Interval",
         "type": "HARD",
         "category": "TEMPORAL_LOCK",
         "default_weight": 10000,
         "weight": 10000,
         "is_active": True,
         "is_locked": True,
-        "description": "Mandatory 15-minute campus tea/coffee break. Standard teaching is forbidden.",
-        "parameters": {"start": "09:55", "end": "10:10", "duration_mins": 15}
+        "description": "Institution-configured non-teaching recess interval. Standard teaching is forbidden.",
+        "parameters": {"start": None, "end": None, "duration_mins": None}
     },
     {
         "code": "GRID-06",
@@ -707,8 +707,8 @@ BASELINE_CONSTRAINTS: List[Dict[str, Any]] = [
         "weight": 10000,
         "is_active": True,
         "is_locked": True,
-        "description": "AFTF-12, AFTF-13, and AFTF-14 reserved exclusively for DL, CV, MLOps, and GenAI courses.",
-        "parameters": {"gpu_labs": ["AFTF-12", "AFTF-13", "AFTF-14"]}
+        "description": "Configured GPU-capable labs reserved for GPU-required courses.",
+        "parameters": {"gpu_labs": []}
     },
     {
         "code": "VENUE-04",

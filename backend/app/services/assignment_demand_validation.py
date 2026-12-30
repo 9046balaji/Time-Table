@@ -1,19 +1,28 @@
 """Shared validation for persisted section-subject slot demand."""
 
+from typing import Optional
+
 DEMAND_COMPONENT_FIELDS = (
     "lecture_slots_needed",
     "tutorial_slots_needed",
     "lab_slots_needed",
 )
-MAX_COMPONENT_SLOTS = 48
+# Physical week technical ceiling (24h * 7d); per-institution calendar limits
+# should be passed explicitly via `max_slots` when known.
+MAX_COMPONENT_SLOTS = 168
 
 
-def invalid_assignment_demand_components(record) -> dict[str, object]:
-    """Return persisted demand components outside the API/model contract."""
+def invalid_assignment_demand_components(
+    record,
+    *,
+    max_slots: Optional[int] = None,
+) -> dict[str, object]:
+    """Return persisted demand components outside the contract or calendar bound."""
+    upper_bound = max_slots if (isinstance(max_slots, int) and not isinstance(max_slots, bool) and max_slots >= 0) else MAX_COMPONENT_SLOTS
     invalid = {}
     for field in DEMAND_COMPONENT_FIELDS:
         value = record.get(field) if isinstance(record, dict) else getattr(record, field, None)
-        if type(value) is not int or not 0 <= value <= MAX_COMPONENT_SLOTS:
+        if type(value) is not int or not 0 <= value <= upper_bound:
             invalid[field] = value
     return invalid
 

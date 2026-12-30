@@ -330,10 +330,13 @@ class ConstraintContextService:
             res_f = await session.execute(f_stmt)
             facs = res_f.scalars().all()
             leaders = set()
+            lab_only = set()
             caps = {}
             caps_by_id: Dict[int, int] = {}
             for f in facs:
                 fname = f.name.strip().upper()
+                if bool(getattr(f, "is_lab_only", False)):
+                    lab_only.add(fname)
                 raw_max = getattr(f, "max_hours_per_week", None)
                 base_cap = int(raw_max) if raw_max is not None else 16
                 relief = max(0, int(getattr(f, "relief_hours", 0) or 0))
@@ -351,6 +354,7 @@ class ConstraintContextService:
                 ):
                     leaders.add(fname)
             state["leadership_faculty"] = leaders
+            state["lab_only_faculty"] = lab_only
             state["faculty_workload_caps"] = caps
             state["faculty_workload_caps_by_id"] = caps_by_id
 
@@ -620,6 +624,9 @@ class ConstraintContextService:
             return state["room_to_block"]
         if current_institution_id() is not None:
             return {}
+        from backend.solver.legacy_compat import is_legacy_room_aliases_enabled
+        if not is_legacy_room_aliases_enabled():
+            return {}
         from backend.solver.campus_spatial_matrix import _DEFAULT_ROOM_TO_BLOCK
         return _DEFAULT_ROOM_TO_BLOCK
 
@@ -629,6 +636,9 @@ class ConstraintContextService:
         if "room_to_floor" in state:
             return state["room_to_floor"]
         if current_institution_id() is not None:
+            return {}
+        from backend.solver.legacy_compat import is_legacy_room_aliases_enabled
+        if not is_legacy_room_aliases_enabled():
             return {}
         from backend.solver.campus_spatial_matrix import _DEFAULT_ROOM_TO_FLOOR
         return _DEFAULT_ROOM_TO_FLOOR
@@ -642,6 +652,13 @@ class ConstraintContextService:
             return set()
         from backend.solver.constraints import ConstraintRules
         return ConstraintRules._DEFAULT_LEADERSHIP_FACULTY_NAMES
+
+    @classmethod
+    def get_lab_only_faculty(cls) -> Set[str]:
+        state = cls._state()
+        if "lab_only_faculty" in state:
+            return state["lab_only_faculty"]
+        return set()
 
     @classmethod
     def get_faculty_max_hours(cls, faculty_name: str, designation: str = "Assistant Professor") -> int:
@@ -753,10 +770,10 @@ class ConstraintContextService:
     @classmethod
     def get_ghost_booking_config(cls) -> Dict[str, Any]:
         """
-        Dynamically fetches ghost booking reclaim parameters from TELEMETRY-01 / VENUE-04.
+        Dynamically fetches ghost booking reclaim parameters from TELEMETRY-01.
         Default: headcount < 5, elapsed >= 10 mins, confidence_gate 0.92.
         """
-        p_cfg = cls.get_constraint_parameters("TELEMETRY-01") or cls.get_constraint_parameters("VENUE-04")
+        p_cfg = cls.get_constraint_parameters("TELEMETRY-01")
         return {
             "headcount_threshold": int(p_cfg.get("headcount_threshold", 5)),
             "elapsed_minutes_threshold": float(p_cfg.get("elapsed_minutes_threshold", 10.0)),

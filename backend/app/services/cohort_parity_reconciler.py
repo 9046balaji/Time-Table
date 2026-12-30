@@ -136,8 +136,13 @@ class CohortParityReconciler:
             member_code_sets = [set(member_courses[m].keys()) for m in all_members]
             shared_codes = sorted(set.intersection(*member_code_sets)) if len(member_code_sets) >= 2 else []
 
-            # Filter out generic institutional codes from recommendation
-            institutional_codes = {"22CN001", "22LB001", "22SL401", "22OE301", "22MH301"}
+            # Filter out generic/legacy institutional codes from recommendation
+            from solver.legacy_compat import is_legacy_subject_aliases_enabled
+            institutional_codes = (
+                {"22CN001", "22LB001", "22SL401", "22OE301", "22MH301"}
+                if is_legacy_subject_aliases_enabled()
+                else {"LIB", "LIBRARY", "COUNSELLING", "MENTORING", "SL", "OE", "MINORS", "HONORS"}
+            )
             academic_shared = [code for code in shared_codes if code.strip().upper() not in institutional_codes]
 
             if academic_shared:

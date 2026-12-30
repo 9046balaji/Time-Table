@@ -143,7 +143,7 @@ def build_single_occurrence_exception(
     lines = (
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
-        "PRODID:-//VFSTR University//Timetable Scheduler//EN",
+        "PRODID:-//Timetable Platform//Timetable Scheduler//EN",
         "CALSCALE:GREGORIAN",
         "METHOD:REQUEST",
         "BEGIN:VEVENT",

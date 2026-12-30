@@ -8,9 +8,18 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+# Preserve the solver's activity identity, including aliases, in the digest.
+PlacementComponent = Literal[
+    "L", "T", "P", "LIBRARY", "LIB", "SL_EL", "SL", "MINORS", "HONORS", "M_H",
+    "COUNSELLING", "MENTORING", "CRT", "OE", "OPEN_ELECTIVE", "IKS", "NPTEL",
+    "MOOC", "IIC", "IDP",
+]
+_COMPONENTS = frozenset(get_args(PlacementComponent))
 
 
 class RoomlessClassPlacement(BaseModel):
@@ -21,7 +30,7 @@ class RoomlessClassPlacement(BaseModel):
     section_id: int = Field(gt=0)
     subject_id: int = Field(gt=0)
     section_subject_id: int = Field(gt=0)
-    component_type: str = Field(pattern=r"^(L|T|P)$")
+    component_type: PlacementComponent
     time_slot_id: int = Field(gt=0)
     day: str = Field(min_length=1, max_length=16)
     period: int = Field(gt=0)
@@ -113,12 +122,12 @@ def build_roomless_class_placement_snapshot(
             if persisted_value is None or candidate_value != int(persisted_value):
                 raise ValueError(f"roomless placement candidate {field} does not match persisted row")
         source_id = candidate.get("section_subject_record_id")
-        activity = str(candidate.get("activity_type") or candidate.get("entry_type") or "").upper()
+        activity = str(candidate.get("activity_type", candidate.get("entry_type")) or "").upper()
         day = str(candidate.get("day") or "").upper()
         period = candidate.get("period")
         if any(value is None for value in (entry_id, institution_id, section_id, subject_id, time_slot_id, source_id, period)):
             raise ValueError("roomless placement is missing persisted or source identity")
-        if activity not in {"L", "T", "P"}:
+        if activity not in _COMPONENTS:
             raise ValueError("roomless placement has an unsupported component type")
         if not day or int(period) <= 0:
             raise ValueError("roomless placement has invalid day/period identity")

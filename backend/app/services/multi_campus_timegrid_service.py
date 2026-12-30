@@ -508,9 +508,10 @@ class MultiCampusTimeGridService:
         ).order_by(CalendarShift.id.asc()))).scalars().all()
         by_code: Dict[str, CalendarShift] = {}
         for row in rows:
-            current = by_code.get(row.code)
+            code = str(row.code)
+            current = by_code.get(code)
             if current is None or row.academic_year_id == academic_year_id:
-                by_code[row.code] = row
+                by_code[code] = row
         return list(by_code.values())
 
     async def create_shift(self, payload: CalendarShiftCreate) -> CalendarShift:
@@ -565,8 +566,6 @@ class MultiCampusTimeGridService:
             raise ConflictException("Assign another shift as default before clearing the current default.")
 
         if changes.get("is_active") is False:
-            if row.code == "REGULAR":
-                raise ConflictException("The REGULAR calendar shift cannot be deactivated.")
             if row.is_default:
                 raise ConflictException("Assign another shift as default before deactivating this shift.")
             assigned_stmt = select(func.count(SectionProfile.id)).select_from(SectionProfile).join(
@@ -584,6 +583,12 @@ class MultiCampusTimeGridService:
                 raise ConflictException(
                     f"Cannot deactivate shift '{row.code}' while {assigned_sections} section profile(s) use it."
                 )
+            if row.is_active and not await self._has_other_active_shift_scope(row):
+                if await self._room_profiles_reference_shift(row.code):
+                    raise ConflictException(
+                        f"Cannot deactivate shift '{row.code}' while room profiles allow it; "
+                        "update those room profiles or keep an active scope for the shift."
+                    )
 
         for key, value in changes.items():
             setattr(row, key, value)
@@ -597,8 +602,6 @@ class MultiCampusTimeGridService:
             self.db, self.institution_id, academic_year_id, norm_code,
         )
         await self._validate_academic_year(academic_year_id)
-        if norm_code == "REGULAR":
-            raise ConflictException("The default REGULAR calendar shift cannot be deleted.")
         row = (await self.db.execute(select(CalendarShift).where(
             CalendarShift.institution_id == self.institution_id,
             CalendarShift.code == norm_code,
@@ -623,6 +626,12 @@ class MultiCampusTimeGridService:
             raise ConflictException(
                 f"Cannot delete shift '{norm_code}' while {assigned_sections} section profile(s) use it."
             )
+        if not await self._has_other_active_shift_scope(row):
+            if await self._room_profiles_reference_shift(norm_code):
+                raise ConflictException(
+                    f"Cannot delete shift '{norm_code}' while room profiles allow it; "
+                    "update those room profiles or keep an active scope for the shift."
+                )
         await self.db.execute(delete(InstitutionPeriodConfig).where(
             InstitutionPeriodConfig.institution_id == self.institution_id,
             InstitutionPeriodConfig.shift_id == norm_code,
@@ -724,6 +733,42 @@ class MultiCampusTimeGridService:
             )
         return shift
 
+    async def _lock_shift_code_scopes(
+        self,
+        scopes: List[tuple[Optional[int], str]],
+    ) -> None:
+        """Serialize configuration writes with shift activation/deletion in every referenced scope."""
+        normalized = {
+            (year_id, str(code).strip().upper())
+            for year_id, code in scopes
+        }
+        for year_id, code in sorted(
+            normalized,
+            key=lambda scope: (-1 if scope[0] is None else scope[0], scope[1]),
+        ):
+            await lock_period_config_scope(self.db, self.institution_id, year_id, code)
+
+    async def _room_profiles_reference_shift(self, shift_code: str) -> bool:
+        """Return whether a tenant room profile currently depends on a shift code."""
+        rows = (await self.db.execute(select(RoomProfile.allowed_shift_codes).where(
+            RoomProfile.institution_id == self.institution_id,
+        ))).scalars().all()
+        normalized_code = shift_code.strip().upper()
+        return any(
+            isinstance(codes, list)
+            and normalized_code in {str(code).strip().upper() for code in codes if str(code).strip()}
+            for codes in rows
+        )
+
+    async def _has_other_active_shift_scope(self, shift: CalendarShift) -> bool:
+        other_id = await self.db.scalar(select(CalendarShift.id).where(
+            CalendarShift.institution_id == self.institution_id,
+            CalendarShift.code == shift.code,
+            CalendarShift.is_active.is_(True),
+            CalendarShift.id != shift.id,
+        ).limit(1))
+        return other_id is not None
+
     async def upsert_period_slot(self, payload: PeriodConfigSlotInput) -> PeriodConfigResponse:
         # Keep this invariant at the persistence boundary as well as in the
         # request schema; internal callers can construct or mutate Pydantic
@@ -738,7 +783,7 @@ class MultiCampusTimeGridService:
         await lock_period_config_scope(
             self.db, self.institution_id, payload.academic_year_id, payload.shift_id,
         )
-        await self._validate_period_config_shift(
+        shift_row = await self._validate_period_config_shift(
             shift_code=payload.shift_id,
             academic_year_id=payload.academic_year_id,
         )
@@ -765,6 +810,7 @@ class MultiCampusTimeGridService:
         encoded_reason = _encode_block_reason(payload.interval_type, payload.block_reason)
 
         if existing is not None:
+            existing.shift_profile_id = shift_row.id
             existing.slot_label = payload.slot_label
             existing.start_time = payload.start_time
             existing.end_time = payload.end_time
@@ -778,6 +824,7 @@ class MultiCampusTimeGridService:
                 institution_id=self.institution_id,
                 academic_year_id=payload.academic_year_id,
                 shift_id=payload.shift_id,
+                shift_profile_id=shift_row.id,
                 day=payload.day,
                 period=payload.period,
                 slot_label=payload.slot_label,
@@ -989,6 +1036,7 @@ class MultiCampusTimeGridService:
                     await self.db.delete(existing)
                     continue
                 incoming = rows_by_coordinate[coordinate]
+                existing.shift_profile_id = scope_shift.id
                 existing.slot_label = incoming.slot_label
                 existing.start_time = incoming.start_time
                 existing.end_time = incoming.end_time
@@ -1009,6 +1057,7 @@ class MultiCampusTimeGridService:
                     institution_id=self.institution_id,
                     academic_year_id=payload.academic_year_id,
                     shift_id=payload.shift_id,
+                    shift_profile_id=scope_shift.id,
                     day=incoming.day,
                     period=incoming.period,
                     slot_label=incoming.slot_label,
@@ -1084,7 +1133,7 @@ class MultiCampusTimeGridService:
         ).order_by(InstitutionPeriodConfig.id.asc()).with_for_update())).scalars().all()
         existing_by_coordinate: Dict[tuple[str, int], InstitutionPeriodConfig] = {}
         for existing_config in existing_configs:
-            coordinate = (existing_config.day, existing_config.period)
+            coordinate = (str(existing_config.day), int(existing_config.period))
             if coordinate in existing_by_coordinate:
                 raise ConflictException(
                     "Saved calendar has duplicate day/period rows; resolve the existing records before editing it."
@@ -1249,7 +1298,7 @@ class MultiCampusTimeGridService:
                 for field in fields:
                     setattr(existing_config, field, getattr(candidate, field))
         if shift_row is None:
-            self.db.add(CalendarShift(
+            shift_row = CalendarShift(
                 institution_id=self.institution_id,
                 academic_year_id=payload.academic_year_id,
                 code=shift_code,
@@ -1263,7 +1312,8 @@ class MultiCampusTimeGridService:
                 expected_periods_by_day=payload.expected_periods_by_day,
                 is_default=(shift_code == "REGULAR"),
                 is_active=True,
-            ))
+            )
+            self.db.add(shift_row)
             # The PostgreSQL period-config insert guard requires the calendar
             # shift owner to exist before its period rows are inserted.
             await self.db.flush()
@@ -1272,6 +1322,13 @@ class MultiCampusTimeGridService:
             shift_row.end_time = latest_end
             shift_row.expected_working_days = payload.expected_working_days
             shift_row.expected_periods_by_day = payload.expected_periods_by_day
+        if payload.replace_existing_shift:
+            for coordinate in generated_by_coordinate:
+                existing_config = existing_by_coordinate.get(coordinate)
+                if existing_config is not None:
+                    existing_config.shift_profile_id = shift_row.id
+        for row in rows_to_add:
+            row.shift_profile_id = shift_row.id
         if rows_to_add:
             self.db.add_all(rows_to_add)
         for row in removed_rows:
@@ -1279,10 +1336,24 @@ class MultiCampusTimeGridService:
 
         inst = (await self.db.execute(select(Institution).where(Institution.id == self.institution_id))).scalar_one_or_none()
         if inst is not None and payload.academic_year_id is None and shift_code in {"REGULAR", "MORNING"}:
-            inst.working_days = working_days
-            inst.daily_periods = daily_periods
-            inst.period_duration_minutes = period_dur
-            inst.morning_start = morning_start
+            # Restricted runtime roles (`timetable_app`) may have read-only access
+            # on the root `institutions` catalog; persist the tenant's generated
+            # calendar_shifts/institution_period_configs unconditionally and only
+            # mirror root catalog defaults when the active DB role permits UPDATE.
+            from sqlalchemy.exc import ProgrammingError
+            try:
+                async with self.db.begin_nested():
+                    inst.working_days = working_days
+                    inst.daily_periods = daily_periods
+                    inst.period_duration_minutes = period_dur
+                    inst.morning_start = morning_start
+                    await self.db.flush()
+            except ProgrammingError as exc:
+                orig = getattr(exc, "orig", None)
+                cause = getattr(orig, "__cause__", None) if orig is not None else None
+                if "InsufficientPrivilege" not in type(orig).__name__ and "InsufficientPrivilege" not in type(cause).__name__ and "permission denied" not in str(exc).lower():
+                    raise
+                self.db.expire(inst)
 
         synced_legacy_slots = 0
         if payload.sync_legacy_time_slots and shift_code == "REGULAR":
@@ -1295,6 +1366,8 @@ class MultiCampusTimeGridService:
                 for row in created_rows:
                     self.db.add(TimeSlot(
                         institution_id=self.institution_id,
+                        shift_code=shift_code,
+                        shift_profile_id=shift_row.id,
                         day=row.day,
                         period=(row.period if row.period > 0 else None),
                         slot_label=row.slot_label,
@@ -1559,6 +1632,28 @@ class MultiCampusTimeGridService:
         ))).scalar_one_or_none()
         if room is None:
             raise ConflictException(f"Room #{payload.room_id} does not exist in this institution.")
+        if payload.allowed_shift_codes:
+            shift_scopes = (await self.db.execute(select(
+                CalendarShift.academic_year_id, CalendarShift.code,
+            ).where(
+                CalendarShift.institution_id == self.institution_id,
+                CalendarShift.code.in_(payload.allowed_shift_codes),
+            ))).all()
+            await self._lock_shift_code_scopes([
+                (year_id, code) for year_id, code in shift_scopes
+            ])
+            configured_codes = set((await self.db.execute(select(CalendarShift.code).where(
+                CalendarShift.institution_id == self.institution_id,
+                CalendarShift.code.in_(payload.allowed_shift_codes),
+                CalendarShift.is_active.is_(True),
+            ))).scalars().all())
+            unknown_codes = sorted(set(payload.allowed_shift_codes) - configured_codes)
+            if unknown_codes:
+                raise ConflictException(
+                    "Room shift eligibility references shift code(s) that are not active in this institution: "
+                    + ", ".join(unknown_codes)
+                    + ". Configure the shift before assigning it to a room."
+                )
         if payload.campus_id is not None:
             c = (await self.db.execute(select(Campus.id).where(
                 Campus.id == payload.campus_id, Campus.institution_id == self.institution_id
@@ -1599,11 +1694,19 @@ class MultiCampusTimeGridService:
         }
 
     async def upsert_section_profile(self, payload: SectionProfileUpsert) -> Dict[str, Any]:
-        sec = (await self.db.execute(select(Section.id).where(
+        sec = (await self.db.execute(select(Section.id, Section.academic_year_id).where(
             Section.id == payload.section_id, Section.institution_id == self.institution_id
-        ))).scalar_one_or_none()
+        ))).one_or_none()
         if sec is None:
             raise ConflictException(f"Section #{payload.section_id} does not exist in this institution.")
+        shift_scopes = [(None, payload.shift_code)]
+        if sec.academic_year_id is not None:
+            shift_scopes.append((int(sec.academic_year_id), payload.shift_code))
+        await self._lock_shift_code_scopes(shift_scopes)
+        shift_row = await self._validate_period_config_shift(
+            shift_code=payload.shift_code,
+            academic_year_id=int(sec.academic_year_id) if sec.academic_year_id is not None else None,
+        )
         if payload.campus_id is not None:
             if (await self.db.execute(select(Campus.id).where(
                 Campus.id == payload.campus_id, Campus.institution_id == self.institution_id
@@ -1624,11 +1727,16 @@ class MultiCampusTimeGridService:
             SectionProfile.institution_id == self.institution_id, SectionProfile.section_id == payload.section_id
         ))).scalar_one_or_none()
         if prof is None:
-            prof = SectionProfile(institution_id=self.institution_id, **payload.model_dump())
+            prof = SectionProfile(
+                institution_id=self.institution_id,
+                shift_profile_id=shift_row.id,
+                **payload.model_dump(),
+            )
             self.db.add(prof)
         else:
             for k, v in payload.model_dump().items():
                 setattr(prof, k, v)
+            prof.shift_profile_id = shift_row.id
         await self.db.commit()
         await self.db.refresh(prof)
         return {
@@ -1638,6 +1746,82 @@ class MultiCampusTimeGridService:
             "program_id": prof.program_id,
             "regulation_id": prof.regulation_id,
             "shift_code": prof.shift_code,
+        }
+
+    async def bulk_upsert_section_shifts(self, section_ids: List[int], shift_code: str) -> Dict[str, Any]:
+        norm_shift = str(shift_code or "").strip().upper()
+        if not norm_shift:
+            raise ConflictException("A non-empty shift_code is required.")
+        unique_ids = sorted({int(sid) for sid in section_ids if int(sid) > 0})
+        if not unique_ids:
+            raise ConflictException("Select at least one section to assign a shift.")
+
+        sec_rows = (await self.db.execute(
+            select(Section.id, Section.academic_year_id)
+            .where(Section.institution_id == self.institution_id, Section.id.in_(unique_ids))
+            .with_for_update()
+        )).all()
+        found_ids = {int(row.id) for row in sec_rows}
+        missing_ids = sorted(set(unique_ids) - found_ids)
+        if missing_ids:
+            raise ConflictException(
+                f"Section(s) {missing_ids} do not exist in this institution."
+            )
+
+        year_ids = {int(row.academic_year_id) for row in sec_rows if row.academic_year_id is not None}
+        scopes = [(None, norm_shift)] + [(year_id, norm_shift) for year_id in sorted(year_ids)]
+        await self._lock_shift_code_scopes(scopes)
+
+        shift_by_year: Dict[Optional[int], Any] = {}
+        distinct_years: List[Optional[int]] = sorted(year_ids) if year_ids else [None]
+        if any(row.academic_year_id is None for row in sec_rows) and None not in distinct_years:
+            distinct_years.append(None)
+        for year_id in distinct_years:
+            shift_by_year[year_id] = await self._validate_period_config_shift(
+                shift_code=norm_shift,
+                academic_year_id=year_id,
+            )
+
+        existing_rows = (await self.db.execute(
+            select(SectionProfile)
+            .where(
+                SectionProfile.institution_id == self.institution_id,
+                SectionProfile.section_id.in_(unique_ids),
+            )
+            .with_for_update()
+        )).scalars().all()
+        existing_by_section = {int(prof.section_id): prof for prof in existing_rows}
+
+        created_count = 0
+        updated_count = 0
+        result_profiles: List[SectionProfile] = []
+        for row in sec_rows:
+            sid = int(row.id)
+            year_id = int(row.academic_year_id) if row.academic_year_id is not None else None
+            shift_row = shift_by_year[year_id]
+            prof = existing_by_section.get(sid)
+            if prof is None:
+                prof = SectionProfile(
+                    institution_id=self.institution_id,
+                    section_id=sid,
+                    shift_code=norm_shift,
+                    shift_profile_id=shift_row.id,
+                )
+                self.db.add(prof)
+                created_count += 1
+            else:
+                prof.shift_code = norm_shift
+                prof.shift_profile_id = shift_row.id
+                updated_count += 1
+            result_profiles.append(prof)
+
+        await self.db.commit()
+        return {
+            "shift_code": norm_shift,
+            "section_ids": unique_ids,
+            "created_count": created_count,
+            "updated_count": updated_count,
+            "total_count": len(unique_ids),
         }
 
     async def list_room_profiles(self) -> List[Dict[str, Any]]:

@@ -1,6 +1,6 @@
 import logging
 from datetime import time as datetime_time
-from typing import Any, Dict, Iterable, Tuple
+from typing import Any, Dict, Iterable, Tuple, cast
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -68,20 +68,14 @@ async def ensure_version_calendar_time_slots(
         ),
     ).limit(1))
     if shift_owner is None and config_owner is None:
-        any_shift = await db.scalar(select(CalendarShift.id).where(
-            CalendarShift.institution_id == institution_id,
-        ).limit(1))
-        any_calendar_row = await db.scalar(select(InstitutionPeriodConfig.id).where(
-            InstitutionPeriodConfig.institution_id == institution_id,
-        ).limit(1))
-        # Backward-compatible path for installations that still have only the
-        # original institution-wide REGULAR TimeSlot grid. Once a tenant has
-        # any explicit shift/calendar configuration, an unowned code fails.
-        if normalized_shift != "REGULAR" or any_shift is not None or any_calendar_row is not None:
-            raise ValueError(
-                f"Calendar shift {normalized_shift!r} is not configured for institution {institution_id} "
-                f"and academic year {academic_year_id}"
-            )
+        # Scoped TimeSlots are guarded in PostgreSQL and must have a tenant/year
+        # calendar owner. A legacy institution-wide REGULAR grid cannot own a
+        # new academic-year row, so reject here instead of leaking the DB
+        # trigger's IntegrityError during persistence.
+        raise ValueError(
+            f"Calendar shift {normalized_shift!r} is not configured for institution {institution_id} "
+            f"and academic year {academic_year_id}"
+        )
 
     by_coordinate: dict[tuple[str, int, datetime_time, datetime_time], Dict[str, Any]] = {}
     for slot in teaching_slots:
@@ -108,8 +102,13 @@ async def ensure_version_calendar_time_slots(
             TimeSlot.shift_code == normalized_shift,
         )
     )
-    existing = {
-        (str(row.day).upper(), int(row.period), row.start_time, row.end_time): row
+    existing: dict[tuple[str, int, datetime_time, datetime_time], TimeSlot] = {
+        (
+            str(row.day).upper(),
+            int(row.period),
+            cast(datetime_time, row.start_time),
+            cast(datetime_time, row.end_time),
+        ): row
         for row in existing_result.scalars().all()
         if row.period is not None
     }
@@ -136,13 +135,14 @@ async def ensure_version_calendar_time_slots(
             raise ValueError(
                 f"Persisted calendar coordinate span differs from the selected snapshot at {key[:2]}"
             )
-        result[(key[0], key[1])] = row.id
+        if row.id is not None:
+            result[(key[0], key[1])] = int(row.id)
     if rows_to_add:
         db.add_all(rows_to_add)
         await db.flush()
         for key, row in existing.items():
-            if key in by_coordinate:
-                result[(key[0], key[1])] = row.id
+            if key in by_coordinate and row.id is not None:
+                result[(key[0], key[1])] = int(row.id)
     return result
 
 
@@ -227,7 +227,12 @@ async def resolve_version_calendar_time_slots(
     for row in rows:
         if row.period is None:
             continue
-        key = (str(row.day).upper()[:3], int(row.period), row.start_time, row.end_time)
+        key = (
+            str(row.day).upper()[:3],
+            int(row.period),
+            cast(datetime_time, row.start_time),
+            cast(datetime_time, row.end_time),
+        )
         if key in by_key:
             raise ValueError(f"Version calendar has duplicate persisted slot identity {key[:2]}")
         by_key[key] = row
