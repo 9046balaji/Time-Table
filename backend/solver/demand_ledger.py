@@ -15,20 +15,35 @@ from dataclasses import dataclass, field
 from typing import List, Dict, Any, Optional, Set, Tuple
 
 logger = logging.getLogger(__name__)
+_NON_ALPHANUMERIC_ASCII_RE = re.compile(r"[^A-Z0-9]")
 
 
-def canonical_component_identity(section_id: Any, subject_code: Any, component_type: Any) -> Tuple[int, str, str, Optional[str]]:
-    """Normalize one candidate identity using only explicit source-backed aliases.
+# Explicit, opt-in legacy component alias map (NEVER applied automatically to generic institutions).
+VFSTR_LEGACY_COMPONENT_ALIASES: Dict[Tuple[str, str], Tuple[str, str]] = {
+    ("22AM302", "IDP"): ("L", "22AM302:IDP->L"),
+}
 
-    The return tuple is (section_id, subject_code, component_type, alias_used).
-    Currently the sole supported component alias is the exact historical
-    22AM302 IDP output mapped to its source-manifest L component.
+
+def canonical_component_identity(
+    section_id: Any,
+    subject_code: Any,
+    component_type: Any,
+    *,
+    legacy_aliases: Optional[Dict[Tuple[str, str], Tuple[str, str]]] = None,
+) -> Tuple[int, str, str, Optional[str]]:
+    """Normalize one candidate identity using only explicitly provided scoped aliases.
+
+    Returns (section_id, subject_code, component_type, alias_used). When
+    ``legacy_aliases`` is omitted/None, no institution-specific alias is applied.
     """
     sid = int(section_id)
     code = str(subject_code or "").strip().upper()
     kind = str(component_type or "").strip().upper()
-    if code == "22AM302" and kind == "IDP":
-        return sid, code, "L", "22AM302:IDP->L"
+    if legacy_aliases:
+        hit = legacy_aliases.get((code, kind))
+        if hit is not None:
+            mapped_kind, alias_label = hit
+            return sid, code, mapped_kind, alias_label
     return sid, code, kind, None
 
 
@@ -53,6 +68,7 @@ class DemandItem:
     deduplicated_override_slots: int = 0
     assigned_slots: List[Dict[str, Any]] = field(default_factory=list)
     is_mandatory: bool = True
+    section_record_id: Any = None
     is_joint_cohort: bool = False
     joint_cohort_partner: Optional[str] = None
     span_periods: int = 1
@@ -77,6 +93,7 @@ class DemandItem:
 @dataclass
 class SectionDemandSummary:
     section_name: str
+    section_id: Any
     year_level: int
     raw_periods_needed: int
     normalized_solver_demand: int
@@ -187,6 +204,7 @@ class CurriculumDemandReport:
             "unexplained_demand_reductions": self.unexplained_demand_reductions,
             "section_details": [
                 {
+                    "section_id": section.section_id,
                     "section_name": section.section_name,
                     "year_level": section.year_level,
                     "raw_required_periods": section.raw_periods_needed,
@@ -221,11 +239,17 @@ class CurriculumDemandReport:
                         for item in section.items
                     ],
                 }
-                for section in sorted(self.section_summaries.values(), key=lambda value: value.section_name)
+                for section in sorted(
+                    self.section_summaries.values(),
+                    key=lambda value: (value.section_name, str(value.section_id or "")),
+                )
             ],
             "unscheduled_by_year_component": [
                 {"year_level": year, "component": component, **totals}
-                for (year, component), totals in sorted(component_totals.items())
+                for (year, component), totals in sorted(
+                    component_totals.items(),
+                    key=lambda kv: (kv[0][0] is None, kv[0][0] or 0, str(kv[0][1])),
+                )
             ],
             "discrepancies_count": len(self.discrepancies),
             # Keep the complete component-level ledger in audit artifacts.
@@ -251,18 +275,25 @@ class CurriculumDemandLedger:
         subject_key = self._clean(item.subject_code)
         activity_key = self._clean(item.activity_type)
         institution_key = self._clean(item.institution_id)
-        key = (institution_key, self._clean(item.section_name), subject_key, activity_key)
         self.items.append(item)
-        self._item_by_key[key] = item
         section_id_key = self._clean(item.section_id)
         if section_id_key:
-            self._item_by_key[(institution_key, section_id_key, subject_key, activity_key)] = item
+            identity_key = f"ID:{section_id_key}"
+        else:
+            identity_key = f"NAME:{self._clean(item.section_name)}"
+        self._item_by_key[(institution_key, identity_key, subject_key, activity_key)] = item
+
+    @classmethod
+    def _section_identity_key(cls, section_id: Any, section_name: Any) -> str:
+        """Use the stable section record ID as identity, falling back to its label."""
+        clean_id = cls._clean(section_id)
+        return f"ID:{clean_id}" if clean_id else f"NAME:{cls._clean(section_name)}"
 
     @staticmethod
     def _clean(val: Any) -> str:
         if not val:
             return ""
-        return re.sub(r"[^A-Z0-9]", "", str(val).upper())
+        return _NON_ALPHANUMERIC_ASCII_RE.sub("", str(val).upper())
 
     @staticmethod
     def _infer_year_level(section_name: Any) -> Optional[int]:
@@ -295,46 +326,90 @@ class CurriculumDemandLedger:
         from solver.constraints import ConstraintRules
 
         ledger = cls(institution_id=institution_id)
-        # Accept either stable database IDs or display names in assignment rows.
-        # Solver output is normalized to the display name, so resolving an
-        # ID-only section_subjects record here is required for reconciliation.
-        sec_meta_map: Dict[str, Dict[str, Any]] = {}
+        # Stable IDs are authoritative. Display labels are only a safe lookup
+        # fallback when they identify exactly one section; duplicate labels
+        # must never redirect a curriculum row to whichever section was loaded
+        # last.
+        sec_meta_by_id: Dict[str, Dict[str, Any]] = {}
+        section_meta_by_name_candidates: Dict[str, List[Dict[str, Any]]] = {}
         for section_meta in sections:
-            for alias in (section_meta.get("id"), section_meta.get("name")):
-                clean_alias = cls._clean(alias)
-                if clean_alias:
-                    sec_meta_map[clean_alias] = section_meta
+            clean_id = cls._clean(section_meta.get("id"))
+            if clean_id:
+                sec_meta_by_id[clean_id] = section_meta
+            clean_name = cls._clean(section_meta.get("name"))
+            if clean_name:
+                section_meta_by_name_candidates.setdefault(clean_name, []).append(section_meta)
+        sec_meta_by_name = {
+            name: candidates[0]
+            for name, candidates in section_meta_by_name_candidates.items()
+            if len(candidates) == 1
+        }
 
         # Track existing items per section to detect if institutional slots need injecting
         sec_has_slel: Set[str] = set()
         sec_has_lib: Set[str] = set()
 
         for ss in section_subjects:
-            section_refs = (
-                ss.get("section_id"),
-                ss.get("sectionId"),
-                ss.get("section_name"),
-                ss.get("section"),
+            explicit_section_id = ss.get("section_id") or ss.get("sectionId")
+            s_meta = sec_meta_by_id.get(cls._clean(explicit_section_id), {}) if explicit_section_id else {}
+            name_refs = []
+            if not s_meta:
+                # Never let a mismatched stable ID be redirected by a matching
+                # display label. Name resolution is for rows without an ID, or
+                # legacy rows that put the label in section_id itself.
+                name_refs = [] if explicit_section_id else [ss.get("section_name"), ss.get("section")]
+                if (not name_refs and explicit_section_id
+                        and cls._clean(explicit_section_id) not in sec_meta_by_id
+                        and not str(explicit_section_id).strip().isdigit()):
+                    # Legacy snapshots sometimes put the display name in
+                    # section_id. Resolve only if that label is unique.
+                    clean_ref = cls._clean(explicit_section_id)
+                    if clean_ref in section_meta_by_name_candidates:
+                        name_refs.append(explicit_section_id)
+                for name_ref in name_refs:
+                    clean_name = cls._clean(name_ref)
+                    if clean_name and clean_name in sec_meta_by_name:
+                        s_meta = sec_meta_by_name[clean_name]
+                        break
+                    if (clean_name and clean_name in section_meta_by_name_candidates
+                            and len(section_meta_by_name_candidates[clean_name]) > 1
+                            and (not explicit_section_id or not str(explicit_section_id).strip().isdigit())):
+                        raise ValueError(
+                            f"Ambiguous section label {name_ref!r} requires a stable section ID"
+                        )
+            if not s_meta and explicit_section_id is not None and sections is not None:
+                clean_explicit = cls._clean(explicit_section_id)
+                if clean_explicit and clean_explicit not in sec_meta_by_id and not name_refs:
+                    raise ValueError(
+                        f"Unknown section_id {explicit_section_id!r} does not match any selected section"
+                    )
+            resolved_sec_name = str(
+                s_meta.get("name") or ss.get("section_name") or ss.get("section")
+                or explicit_section_id or ""
             )
-            s_name = next((str(ref) for ref in section_refs if ref), "")
-            s_meta = next(
-                (sec_meta_map[cls._clean(ref)] for ref in section_refs
-                 if ref and cls._clean(ref) in sec_meta_map),
-                {},
-            )
-            resolved_sec_name = str(s_meta.get("name") or s_name)
-            clean_s = cls._clean(resolved_sec_name)
+            s_id = s_meta.get("id") or explicit_section_id
+            if not s_id and not resolved_sec_name.strip():
+                raise ValueError("Curriculum demand rows require a stable section ID or display name")
+            section_identity = cls._section_identity_key(s_id, resolved_sec_name)
             explicit_year_level = s_meta.get("year_level") or ss.get("year_level")
-            inferred_year_level = cls._infer_year_level(resolved_sec_name or s_name)
-            y_lvl = int(explicit_year_level or inferred_year_level or 2)
-            s_id = s_meta.get("id") or ss.get("section_id") or ss.get("sectionId")
+            inferred_year_level = cls._infer_year_level(resolved_sec_name)
+            raw_year_level = explicit_year_level or inferred_year_level
+            y_lvl = int(raw_year_level) if raw_year_level is not None else None
 
             sub_code = str(ss.get("subject_code") or ss.get("subjectCode") or "")
             sub_name = str(ss.get("subject_name") or ss.get("subjectName") or sub_code)
             sub_id = ss.get("subject_id") or sub_code
             explicit_component = str(ss.get("component") or ss.get("activity_type") or "").strip().upper()
             raw_sub_type = str(ss.get("subject_type") or ss.get("type") or "L").strip().upper()
-            sub_type = explicit_component if explicit_component in ("L", "T", "P", "IDP", "LIB", "SL_EL") else raw_sub_type
+            _special_modalities = {
+                "LIBRARY", "LIB", "SL_EL", "SL", "MINORS", "HONORS", "M_H",
+                "COUNSELLING", "MENTORING", "CRT", "OE", "OPEN_ELECTIVE",
+                "IKS", "NPTEL", "MOOC", "IIC", "IDP",
+            }
+            if raw_sub_type in _special_modalities:
+                sub_type = raw_sub_type
+            else:
+                sub_type = explicit_component if explicit_component in ("L", "T", "P", "IDP", "LIB", "SL_EL") else raw_sub_type
 
             raw_needed = int(next(
                 (ss[key] for key in ("slots_needed", "total_slots_needed", "required_slots", "weekly_hours")
@@ -368,6 +443,15 @@ class CurriculumDemandLedger:
             # Reconciliation below accepts either spelling from legacy rows.
             activity_type = "LIB" if is_lib else sub_type
 
+            has_approved_sl_window = (
+                isinstance(ss.get("policy_sl_allowed_days"), list)
+                and isinstance(ss.get("policy_sl_allowed_periods"), list)
+            )
+            has_approved_library_window = (
+                isinstance(ss.get("policy_library_allowed_days"), list)
+                and isinstance(ss.get("policy_library_allowed_periods"), list)
+            )
+
             span = 1
             if is_lab:
                 span = int(ss.get("continuous_slots") or 2)
@@ -375,8 +459,11 @@ class CurriculumDemandLedger:
             elif is_idp:
                 span = 2
                 reason = "Inter-Departmental Project (2h block)"
+            elif is_slel and has_approved_sl_window:
+                norm_needed = raw_needed
+                reason = "Approved P02 self-learning window policy preserves source demand"
             elif is_slel and y_lvl == 4 and apply_academic_normalizations:
-                sec_has_slel.add(clean_s)
+                sec_has_slel.add(section_identity)
                 norm_needed = 12  # HC-10: one SL period in P1 and P2, Monday-Saturday
                 span = 1
                 reason = "HC-10: 12 individual 4th-Year SL/EL periods (P1 and P2 MON-SAT)"
@@ -386,8 +473,11 @@ class CurriculumDemandLedger:
                 # the senior override there invents demand that is not in the
                 # selected curriculum snapshot.
                 reason = "Source SL/EL demand outside Year 4 (HC-10 not applicable)"
+            elif is_lib and has_approved_library_window:
+                norm_needed = raw_needed
+                reason = "Approved P02 library window policy preserves source demand"
             elif is_lib and apply_academic_normalizations:
-                sec_has_lib.add(clean_s)
+                sec_has_lib.add(section_identity)
                 if y_lvl == 1:
                     norm_needed = 0
                     reason = "Library is represented as empty timetable time; no scheduled Library activity"
@@ -405,6 +495,7 @@ class CurriculumDemandLedger:
                 institution_id=institution_id,
                 section_id=s_id,
                 section_name=resolved_sec_name,
+                section_record_id=s_meta.get("section_record_id") or ss.get("section_record_id"),
                 year_level=y_lvl,
                 subject_id=sub_id,
                 subject_code=sub_code,
@@ -425,12 +516,12 @@ class CurriculumDemandLedger:
         if inject_institutional_slots and apply_academic_normalizations:
             for s in sections:
                 s_name = str(s.get("name") or s.get("id"))
-                clean_s = cls._clean(s_name)
+                section_identity = cls._section_identity_key(s.get("id"), s_name)
                 y_lvl = int(s.get("year_level") or cls._infer_year_level(s_name) or 2)
                 s_id = s.get("id")
 
                 # 4th Year SL_EL injection
-                if y_lvl == 4 and clean_s not in sec_has_slel:
+                if y_lvl == 4 and section_identity not in sec_has_slel:
                     ledger.add_demand_item(
                         DemandItem(
                             institution_id=institution_id,
@@ -451,7 +542,7 @@ class CurriculumDemandLedger:
                     )
 
                 # 2nd Year Library injection
-                if y_lvl == 2 and clean_s not in sec_has_lib:
+                if y_lvl == 2 and section_identity not in sec_has_lib:
                     ledger.add_demand_item(
                         DemandItem(
                             institution_id=institution_id,
@@ -478,6 +569,7 @@ class CurriculumDemandLedger:
         solution_entries: List[Dict[str, Any]],
         *,
         approved_exemption_ids: Optional[Set[str]] = None,
+        legacy_aliases: Optional[Dict[Tuple[str, str], Tuple[str, str]]] = None,
     ) -> CurriculumDemandReport:
         """
         Reconciles candidate timetable entries against the canonical demand ledger.
@@ -509,7 +601,7 @@ class CurriculumDemandLedger:
         seen_ids: Set[str] = set()
         seen_slots: Set[Tuple[Any, ...]] = set()
         unmapped_findings: List[Dict[str, Any]] = []
-        alias_counts: Dict[Tuple[str, str, str], int] = {}
+        alias_counts: Dict[Tuple[str, str, str, str], int] = {}
 
         # Index canonical items by institution and section identity once.
         # The former nested scan recomputed normalized section/subject aliases
@@ -523,7 +615,13 @@ class CurriculumDemandLedger:
         ] = {}
         for item in self.items:
             institution_key = self._clean(item.institution_id)
-            section_ids = {self._clean(item.section_name), self._clean(item.section_id)}
+            section_ids = {
+                value for value in (
+                    self._clean(item.section_name),
+                    self._clean(item.section_id),
+                    self._clean(item.section_record_id),
+                ) if value
+            }
             subject_ids = {
                 self._clean(item.subject_code),
                 self._clean(item.subject_id),
@@ -532,14 +630,11 @@ class CurriculumDemandLedger:
             activity_type = self._clean(item.activity_type)
             subject_code = self._clean(item.subject_code)
             subject_name = self._clean(item.subject_name)
-            is_idp_source = (
-                activity_type == "L"
-                and (
-                    subject_code in ("22AM302", "22AM306")
-                    or "IDP" in subject_code
-                    or "INTERDISCIPLINARY" in subject_name
-                )
-            )
+            is_idp_source = False
+            if legacy_aliases:
+                hit = legacy_aliases.get((subject_code, "IDP"))
+                if hit is not None and hit[0] == activity_type:
+                    is_idp_source = True
             indexed_item = (
                 item, section_ids, subject_ids, activity_type,
                 subject_code, subject_name, is_idp_source,
@@ -551,16 +646,38 @@ class CurriculumDemandLedger:
 
         for e in solution_entries:
             candidate_count += 1
-            sec_raw = str(e.get("section") or e.get("section_id") or e.get("sectionName") or "")
+            sec_raw = str(
+                e.get("section_name") or e.get("section") or e.get("sectionName")
+                or e.get("section_record_id") or e.get("section_id") or ""
+            )
             sub_raw = str(e.get("subject_code") or e.get("subjectCode") or e.get("subject") or "")
-            type_raw = str(e.get("entry_type") or e.get("type") or e.get("subject_type") or "L").upper()
+            # `activity_type` is the selected curriculum component (L/T/P),
+            # while `entry_type` / `subject_type` may carry a solver category
+            # such as MINORS, OE, COUNSELLING, or SL_EL. Solver output retains
+            # both fields; use the component for demand identity and preserve
+            # Library's explicit modality below.
+            activity_raw = str(e.get("activity_type") or "").strip().upper()
+            entry_type_raw = str(
+                e.get("entry_type") or e.get("type") or e.get("subject_type") or "L"
+            ).strip().upper()
+            if activity_raw in {"L", "T", "P"} and entry_type_raw not in {"LIB", "LIBRARY"}:
+                type_raw = activity_raw
+            else:
+                type_raw = entry_type_raw
             clean_sub = self._clean(sub_raw)
             clean_type = self._clean(type_raw)
-            if clean_type in ("LIBRARY", "LIB") or clean_sub in ("LIBRARY", "LIB") or clean_sub.startswith("22LB") or "LIBRARY" in clean_sub:
+            if clean_type in ("LIBRARY", "LIB") or clean_sub in ("LIBRARY", "LIB") or "LIBRARY" in clean_sub:
                 clean_type = "LIB"
-            inst = e.get("institution_id", e.get("institutionId", self.institution_id))
+            inst_raw = e.get("institution_id")
+            if inst_raw is None:
+                inst_raw = e.get("institutionId")
+            inst = inst_raw if inst_raw is not None else self.institution_id
             inst_key = self._clean(inst)
-            section_refs = [e.get(k) for k in ("section_id", "sectionId", "section", "sectionName") if e.get(k) is not None]
+            section_refs = [
+                e.get(k) for k in (
+                    "section_record_id", "section_id", "sectionId", "section", "section_name", "sectionName",
+                ) if e.get(k) is not None and str(e.get(k)).strip()
+            ]
             section_ref_keys = [self._clean(ref) for ref in section_refs]
             subjects = {clean_sub} if clean_sub else set()
             for key in ("subject_id", "subjectId"):
@@ -628,7 +745,10 @@ class CurriculumDemandLedger:
                 matched_item.assigned_periods += 1
                 if matched_alias:
                     e = {**e, "demand_identity_alias": matched_alias}
-                    alias_key = (matched_item.section_name, matched_item.subject_code, matched_alias)
+                    alias_key = (
+                        str(matched_item.section_id or ""), matched_item.section_name,
+                        matched_item.subject_code, matched_alias,
+                    )
                     alias_counts[alias_key] = alias_counts.get(alias_key, 0) + 1
                 matched_item.assigned_slots.append(e)
 
@@ -661,6 +781,7 @@ class CurriculumDemandLedger:
             if it.unscheduled_periods > 0:
                 discrepancies.append({
                     "section": it.section_name,
+                    "section_id": it.section_id,
                     "year_level": it.year_level,
                     "subject_code": it.subject_code,
                     "subject_name": it.subject_name,
@@ -675,18 +796,21 @@ class CurriculumDemandLedger:
             if it.excess_periods > 0:
                 discrepancies.append({
                     "section": it.section_name,
+                    "section_id": it.section_id,
                     "subject_code": it.subject_code,
                     "activity_type": it.activity_type,
                     "excess": it.excess_periods,
                     "reason": "candidate exceeds exact mandatory demand",
                 })
 
-            # Aggregate per section
-            s_name = it.section_name
-            if s_name not in sec_summaries:
-                expected_quota = 36 if it.year_level == 2 else (45 if it.year_level == 3 else 39)
-                sec_summaries[s_name] = SectionDemandSummary(
-                    section_name=s_name,
+            # Aggregate by stable section identity. Labels remain descriptive
+            # output and may legitimately repeat.
+            section_key = self._section_identity_key(it.section_id, it.section_name)
+            if section_key not in sec_summaries:
+                expected_quota = int(getattr(it, "expected_weekly_quota", 0) or 0)
+                sec_summaries[section_key] = SectionDemandSummary(
+                    section_name=it.section_name,
+                    section_id=it.section_id,
                     year_level=it.year_level,
                     raw_periods_needed=0,
                     normalized_solver_demand=0,
@@ -697,7 +821,7 @@ class CurriculumDemandLedger:
                     is_complete=False,
                     items=[],
                 )
-            summ = sec_summaries[s_name]
+            summ = sec_summaries[section_key]
             summ.raw_periods_needed += it.raw_required_periods
             summ.normalized_solver_demand += it.normalized_solver_demand
             summ.assigned_periods += it.assigned_periods
@@ -707,7 +831,7 @@ class CurriculumDemandLedger:
         # Check section quota compliance
         complete_secs = 0
         incomplete_secs = 0
-        for s_name, summ in sec_summaries.items():
+        for summ in sec_summaries.values():
             summ.is_complete = (summ.unscheduled_periods == 0 and all(
                 item.excess_periods == 0
                 and item.duplicate_periods == 0
@@ -786,7 +910,8 @@ class CurriculumDemandLedger:
             total_duplicate_periods=duplicate_count,
             total_exempt_periods=exempt_count,
             identity_alias_matches=[
-                {"section": section, "subject_code": code, "alias": alias, "periods": periods}
-                for (section, code, alias), periods in sorted(alias_counts.items())
+                {"section_id": section_id or None, "section": section, "subject_code": code,
+                 "alias": alias, "periods": periods}
+                for (section_id, section, code, alias), periods in sorted(alias_counts.items())
             ],
         )

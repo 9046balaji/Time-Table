@@ -12,16 +12,35 @@ DayCode = Literal["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
 SubjectTypeCode = Literal["L", "T", "P", "IDP"]
 
 
+from functools import lru_cache
+
+_RE_NON_ALNUM = re.compile(r"[^A-Z0-9]+")
+_RE_LEGACY_ROOM_PFX = re.compile(r"^(?:NB|ROOM|HALL|LH)[-_ ]*")
+
+
+@lru_cache(maxsize=4096)
 def normalize_section_token(value: Optional[str]) -> str:
-    return re.sub(r"[^A-Z0-9]+", "", str(value or "").strip().upper())
+    return _RE_NON_ALNUM.sub("", str(value or "").strip().upper())
 
 
-def normalize_room_token(value: Optional[str]) -> str:
+@lru_cache(maxsize=4096)
+def _normalize_room_token_cached(norm: str, use_legacy: bool) -> str:
+    if not use_legacy:
+        return _RE_NON_ALNUM.sub("", norm)
+    stripped = _RE_LEGACY_ROOM_PFX.sub("", norm).strip()
+    return _RE_NON_ALNUM.sub("", stripped or norm)
+
+
+def normalize_room_token(value: Optional[str], *, allow_legacy_prefixes: Optional[bool] = None) -> str:
     norm = str(value or "").strip().upper()
     if not norm:
         return ""
-    stripped = re.sub(r"^(?:NB|ROOM|HALL|LH)[-_ ]*", "", norm).strip()
-    return re.sub(r"[^A-Z0-9]+", "", stripped or norm)
+    try:
+        from backend.solver.legacy_compat import is_legacy_room_aliases_enabled
+    except ImportError:
+        from solver.legacy_compat import is_legacy_room_aliases_enabled
+    use_legacy = is_legacy_room_aliases_enabled(explicit=allow_legacy_prefixes)
+    return _normalize_room_token_cached(norm, use_legacy)
 
 
 def normalize_subject_type(value: Optional[str]) -> str:
@@ -37,14 +56,24 @@ def normalize_subject_type(value: Optional[str]) -> str:
     return tok
 
 
-def normalize_building_token(value: Optional[str], room_code: Optional[str] = None) -> str:
+def normalize_building_token(
+    value: Optional[str],
+    room_code: Optional[str] = None,
+    *,
+    allow_legacy_prefixes: Optional[bool] = None,
+) -> str:
+    from solver.legacy_compat import is_legacy_room_aliases_enabled
     tok = re.sub(r"[^A-Z0-9]+", "", str(value or "").strip().upper())
-    if tok in {"NB", "NEWBLOCK", "NBLOCK", "NEW"}:
-        return "NB"
-    if tok in {"AF", "AFTF", "AFF", "APPLIEDFACILITIES", "APPLIED"}:
-        return "AF"
+    use_legacy = is_legacy_room_aliases_enabled(explicit=allow_legacy_prefixes)
     if tok:
+        if use_legacy:
+            if tok in {"NB", "NEWBLOCK", "NBLOCK", "NEW"}:
+                return "NB"
+            if tok in {"AF", "AFTF", "AFF", "APPLIEDFACILITIES", "APPLIED"}:
+                return "AF"
         return tok
+    if not use_legacy:
+        return ""
     rm = str(room_code or "").strip().upper()
     if not rm:
         return ""
@@ -64,7 +93,7 @@ def _normalize_str_list(values: list[str], label: str) -> list[str]:
 
 class _TargetScopeMixin(BaseModel):
     section: Optional[str] = None
-    year_level: Optional[int] = Field(default=None, ge=1, le=8)
+    year_level: Optional[int] = Field(default=None, ge=1)
     subject_code: Optional[str] = None
     subject_type: Optional[SubjectTypeCode] = None
     faculty_name: Optional[str] = None
@@ -204,7 +233,7 @@ class RequireRoomType(BaseModel):
     subject_code: Optional[str] = None
     subject_type: Optional[SubjectTypeCode] = None
     section: Optional[str] = None
-    year_level: Optional[int] = Field(default=None, ge=1, le=8)
+    year_level: Optional[int] = Field(default=None, ge=1)
     faculty_name: Optional[str] = None
 
     @model_validator(mode="after")
@@ -225,7 +254,7 @@ class _RoomSelectionRule(BaseModel):
 
     allowed_rooms: list[str] = Field(min_length=1)
     section: Optional[str] = None
-    year_level: Optional[int] = Field(default=None, ge=1, le=8)
+    year_level: Optional[int] = Field(default=None, ge=1)
     subject_code: Optional[str] = None
     subject_type: Optional[SubjectTypeCode] = None
     faculty_name: Optional[str] = None
@@ -265,7 +294,7 @@ class RequireBuilding(BaseModel):
     kind: Literal["require_building"]
     allowed_buildings: list[str] = Field(min_length=1)
     section: Optional[str] = None
-    year_level: Optional[int] = Field(default=None, ge=1, le=8)
+    year_level: Optional[int] = Field(default=None, ge=1)
     subject_code: Optional[str] = None
     subject_type: Optional[SubjectTypeCode] = None
     faculty_name: Optional[str] = None
@@ -297,7 +326,7 @@ class MinimumRoomCapacity(BaseModel):
     kind: Literal["minimum_room_capacity"]
     minimum_capacity: int = Field(strict=True, gt=0)
     section: Optional[str] = None
-    year_level: Optional[int] = Field(default=None, ge=1, le=8)
+    year_level: Optional[int] = Field(default=None, ge=1)
     subject_code: Optional[str] = None
     subject_type: Optional[SubjectTypeCode] = None
     faculty_name: Optional[str] = None

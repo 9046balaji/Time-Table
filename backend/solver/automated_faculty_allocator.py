@@ -64,6 +64,26 @@ class AutomatedFacultyAllocator:
             clean = clean.replace(suffix, "")
         return clean.strip()
 
+    @staticmethod
+    async def load_exempt_subject_ids(db, institution_id):
+        """Resolve exemptions from the tenant curriculum, never request labels."""
+        from sqlalchemy import select
+        from app.models.subject import Subject
+        from app.services.config_package_service import load_faculty_exempt_activity_codes
+        codes = await load_faculty_exempt_activity_codes(db, institution_id)
+        if not codes:
+            return frozenset()
+        rows = await db.execute(select(Subject.id, Subject.slot_type).where(
+            Subject.institution_id == institution_id))
+        return frozenset(sid for sid, kind in rows
+                         if str(kind or "").strip().upper().replace(" ", "_") in codes)
+
+    @staticmethod
+    def faculty_exempt(req, exempt_subject_ids):
+        """Only trusted curriculum subject IDs can add a tenant exemption."""
+        return (req.get("subject_id") is not None and req["subject_id"] in exempt_subject_ids
+                or ConstraintRules.is_self_directed_subject(req.get("subject_type", "L"), req["subject_code"]))
+
     def allocate(
         self,
         sections: List[Dict[str, Any]],
@@ -72,6 +92,8 @@ class AutomatedFacultyAllocator:
         existing_allocations: Optional[Dict[str, int]] = None,
         enforce_ltp_bundling: bool = True,
         preference_engine: Optional[Any] = None,
+        *,
+        exempt_subject_ids: frozenset = frozenset(),
     ) -> Dict[str, Any]:
         """
         Executes automated faculty allocation.
@@ -133,7 +155,7 @@ class AutomatedFacultyAllocator:
         family_to_indices: Dict[str, List[int]] = defaultdict(list)
         for r_idx, req in enumerate(curriculum_requirements):
             stype = req.get("subject_type", "L")
-            is_self_directed = ConstraintRules.is_self_directed_subject(stype, req["subject_code"])
+            is_self_directed = self.faculty_exempt(req, exempt_subject_ids)
             if not is_self_directed:
                 fam = self.get_course_family(req["subject_code"])
                 family_to_indices[fam].append(r_idx)
@@ -164,7 +186,7 @@ class AutomatedFacultyAllocator:
                 scode = req["subject_code"]
                 stype = req.get("subject_type", "L")
                 hours = req.get("weekly_hours", 1)
-                is_self_directed = ConstraintRules.is_self_directed_subject(stype, scode)
+                is_self_directed = self.faculty_exempt(req, exempt_subject_ids)
 
                 if is_self_directed:
                     continue  # Self-directed subjects do not require faculty allocation
@@ -245,7 +267,8 @@ class AutomatedFacultyAllocator:
                                     obj_terms.append(match_var * -100)  # Strong reward for continuity
 
         # 4.2 Workload equity: minimize maximum workload across faculty
-        max_workload = model.new_int_var(0, 24, "max_workload")
+        max_cap_bound = max((max(0, int(f.get("max_hours", 16))) for f in faculty_pool), default=0)
+        max_workload = model.new_int_var(0, max_cap_bound, "max_workload")
         for fname in fac_names:
             terms = fac_hour_terms.get(fname, [])
             if terms:
@@ -310,11 +333,73 @@ class AutomatedFacultyAllocator:
 
         is_success = status in (cp_model.OPTIMAL, cp_model.FEASIBLE)
         if not is_success:
+            diagnostics: List[Dict[str, Any]] = []
+            total_required = 0
+            for req in curriculum_requirements:
+                if self.faculty_exempt(req, exempt_subject_ids):
+                    continue
+                scode = req["subject_code"]
+                stype = req.get("subject_type", "L")
+                hours = int(req.get("weekly_hours", 1))
+                eligible = qualified_fac_by_code.get(scode, [])
+                req_copies = len(sections)
+                total_required += hours * req_copies
+                if req.get("requires_co_faculty", False) and stype in ("P", "LAB"):
+                    total_required += hours * req_copies
+                if not eligible:
+                    diagnostics.append({
+                        "code": "ZERO_QUALIFIED_FACULTY",
+                        "subject_code": scode,
+                        "subject_type": stype,
+                        "reason": f"No qualified faculty available for {scode} ({stype})"
+                        + (" after L-T-P bundling intersection." if enforce_ltp_bundling else "."),
+                    })
+                elif req.get("requires_co_faculty", False) and stype in ("P", "LAB") and len(eligible) < 2:
+                    diagnostics.append({
+                        "code": "INSUFFICIENT_CO_FACULTY_CANDIDATES",
+                        "subject_code": scode,
+                        "subject_type": stype,
+                        "eligible_count": len(eligible),
+                        "reason": f"{scode} ({stype}) requires distinct primary and co-faculty, but only {len(eligible)} qualified candidate(s) exist.",
+                    })
+                else:
+                    max_avail = max(
+                        max(0, int(fac_by_name[fn].get("max_hours", 16)) - int(existing_hours.get(fn, 0)))
+                        for fn in eligible
+                    )
+                    if max_avail < hours:
+                        diagnostics.append({
+                            "code": "SINGLE_FACULTY_CAP_EXCEEDED",
+                            "subject_code": scode,
+                            "subject_type": stype,
+                            "required_hours": hours,
+                            "max_eligible_available_hours": max_avail,
+                            "reason": f"{scode} ({stype}) needs {hours}h, exceeding max remaining capacity ({max_avail}h) among qualified faculty.",
+                        })
+            total_avail = sum(
+                max(0, int(f.get("max_hours", 16)) - int(existing_hours.get(f["name"], 0)))
+                for f in faculty_pool
+            )
+            if total_required > total_avail:
+                diagnostics.append({
+                    "code": "TOTAL_CAPACITY_SHORTFALL",
+                    "required_hours": total_required,
+                    "available_hours": total_avail,
+                    "shortfall_hours": total_required - total_avail,
+                    "reason": f"Total required demand ({total_required}h incl. co-faculty) exceeds available faculty capacity ({total_avail}h) by {total_required - total_avail}h.",
+                })
+            if not diagnostics:
+                diagnostics.append({
+                    "code": "SOLVER_CONSTRAINTS_INFEASIBLE",
+                    "reason": f"CP-SAT returned {solver.status_name(status)} under configured caps, bundling, and qualification constraints.",
+                })
             return {
                 "status": solver.status_name(status),
                 "section_subjects": [],
                 "faculty_workloads": {},
                 "allocation_matrix": {},
+                "explanation": "; ".join(d["reason"] for d in diagnostics),
+                "diagnostics": diagnostics,
             }
 
         # 5. Build Resulting section_subjects
@@ -332,7 +417,7 @@ class AutomatedFacultyAllocator:
                 stype = req.get("subject_type", "L")
                 hours = req.get("weekly_hours", 1)
                 c_slots = req.get("continuous_slots", 2 if stype in ("P", "LAB") else 1)
-                is_self_directed = ConstraintRules.is_self_directed_subject(stype, scode)
+                is_self_directed = self.faculty_exempt(req, exempt_subject_ids)
 
                 prim_fac = ""
                 co_facs: List[str] = []
@@ -351,7 +436,7 @@ class AutomatedFacultyAllocator:
                             v_co = y_co.get((sec_id, r_idx, fname))
                             if v_co is not None and solver.value(v_co) == 1:
                                 co_facs.append(fname)
-                                faculty_workloads[fname] += min(hours, 2)
+                                faculty_workloads[fname] += hours
                                 break
 
                 section_subjects.append({
@@ -393,7 +478,7 @@ class AutomatedFacultyAllocator:
                     distinct_sections.add(sec_n)
                     fam = self.get_course_family(ss.get("subject_code", ""))
                     taught_courses[fam + " (Co-Lab)"]["sections"].append(sec_n)
-                    taught_courses[fam + " (Co-Lab)"]["hours"] += min(ss.get("weekly_hours", 2), 2)
+                    taught_courses[fam + " (Co-Lab)"]["hours"] += ss.get("weekly_hours", 0)
                     taught_courses[fam + " (Co-Lab)"]["types"].add("CO_LAB")
 
             faculty_sections_attended[fname] = sorted(distinct_sections)

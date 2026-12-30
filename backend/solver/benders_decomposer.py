@@ -23,6 +23,9 @@ except ImportError:
     from solver.constraints import ConstraintRules
 
 
+from backend.solver.repair_resources import physical_venue_allowed
+
+
 class LBBDTimetableSolver:
     """
     Logic-Based Benders Decomposition (LBBD) Solver.
@@ -34,17 +37,27 @@ class LBBDTimetableSolver:
         self.max_benders_iterations = max_benders_iterations
 
     @staticmethod
-    def _class_coverage_report(sections, section_subjects, schedule):
+    def _class_coverage_report(sections, section_subjects, schedule, *, institution_id: Optional[int] = None):
         """Reconcile an LBBD candidate against the exact supplied demand rows."""
         try:
             from backend.solver.demand_ledger import CurriculumDemandLedger
         except ImportError:
             from solver.demand_ledger import CurriculumDemandLedger
 
+        resolved_inst_id = institution_id
+        if resolved_inst_id is None:
+            for item in (sections or []):
+                raw = item.get("institution_id")
+                if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
+                    resolved_inst_id = raw
+                    break
+        if resolved_inst_id is None:
+            resolved_inst_id = 0
+
         ledger = CurriculumDemandLedger.build_from_section_subjects(
             sections=sections,
             section_subjects=section_subjects,
-            institution_id=1,
+            institution_id=resolved_inst_id,
             inject_institutional_slots=False,
             apply_academic_normalizations=False,
         )
@@ -83,16 +96,45 @@ class LBBDTimetableSolver:
         section_subjects: List[Dict[str, Any]],
         rooms: List[Dict[str, Any]],
         time_slots: List[Dict[str, Any]],
+        *,
+        section_batches: Optional[Dict[Any, List[Dict[str, Any]]]] = None,
+        subject_profiles: Optional[Dict[Any, Dict[str, Any]]] = None,
+        locked_entries: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         """
         Executes the LBBD iteration loop until a feasible room-matched schedule is obtained
         or infeasibility is mathematically proven.
         """
+        # The master currently assigns independent period rows. Reject
+        # requests it cannot bind as sessions before creating any candidate.
+        shifts = {str(t.get("shift_code") or t.get("shift_id") or "").strip().upper()
+                  for t in time_slots if t.get("period") and not t.get("is_blocked")}
+        requested = {str(s.get("shift_code") or s.get("shift_id") or "").strip().upper()
+                     for s in sections}
+        if (len(shifts) > 1 or (requested - {""}) - shifts or any(
+                int(ss.get("continuous_slots") or 1) != 1 or
+                (str(ss.get("subject_type") or ss.get("activity_type")).upper() in {"P", "LAB", "PRACTICAL"}
+                 and "continuous_slots" not in ss)
+                for ss in section_subjects)):
+            return dict(status="REJECTED", schedule=[], entries=[], total_entries=0,
+                        validation_status="NOT_EVALUATED", class_coverage_accepted=False,
+                        message="Benders requires one matching shift and single-period components")
         usable_slots = [
             t for t in time_slots
-            if not t.get("is_blocked", False) and not ConstraintRules.is_break_slot(int(t.get("period", 0)))
+            if not t.get("is_blocked", False)
+            and t.get("period") is not None
+            and not ConstraintRules.is_break_slot(int(t["period"]))
         ]
         slot_ids = [t["id"] for t in usable_slots]
+        pins = {}
+        for entry in locked_entries or ():
+            key = entry["section_id"], entry["subject_id"], entry["slot_id"]
+            room = str(entry["room"]).upper()
+            if key in pins or key[2] not in slot_ids or not any(
+                (s.get("section_id"), s.get("subject_id")) == key[:2] for s in section_subjects
+            ):
+                raise ValueError("Invalid locked assignment")
+            pins[key] = room
 
         # Prepare compatibility lookup for Hopcroft-Karp
         room_by_id = {str(r.get("code") or r.get("id")).upper(): r for r in rooms}
@@ -107,7 +149,7 @@ class LBBDTimetableSolver:
             # Stage 1: Solve Master Problem (Temporal Allocation)
             # -------------------------------------------------------------
             master_res = self._solve_master_problem(
-                sections, section_subjects, usable_slots, benders_cuts
+                sections, section_subjects, usable_slots, benders_cuts, **({"pins": pins} if pins else {})
             )
             if master_res["status"] not in ("OPTIMAL", "FEASIBLE"):
                 return {
@@ -137,12 +179,20 @@ class LBBDTimetableSolver:
                 # Build bipartite compatibility graph: session -> compatible rooms
                 compat_graph: Dict[str, List[str]] = {}
                 for s, key in zip(active_sessions, session_keys):
-                    sec_size = s.get("student_count", 50)
-                    stype = s.get("subject_type", "L")
+                    sec_size = int(s.get("student_count", 50))
+                    stype = str(s.get("subject_type", "L")).upper()
+                    batches = (section_batches or {}).get(s.get("section_id")) or (section_batches or {}).get(str(s.get("section_id")))
+                    sub_prof = (subject_profiles or {}).get(s.get("subject_id")) or (subject_profiles or {}).get(str(s.get("subject_id"))) or {}
+                    if stype == "P" and batches and (sub_prof.get("lab_batch_required", True) is not False):
+                        batch_sizes = [int(b.get("student_count") or 0) for b in batches if int(b.get("student_count") or 0) > 0]
+                        if batch_sizes:
+                            sec_size = max(batch_sizes)
                     compat_rooms = [
                         rcode for rcode, rmeta in room_by_id.items()
-                        if rmeta.get("capacity", 60) >= sec_size
-                        and ConstraintRules.is_room_compatible(stype, rmeta.get("room_type", "classroom"), rmeta.get("code") or rcode)
+                        if pins.get((s["section_id"], s["subject_id"], s["slot_id"]), rcode) == rcode
+                        and rmeta.get("is_available", True) and physical_venue_allowed(
+                            stype, rmeta.get("room_type"), rcode, s.get("subject_code", ""),
+                            capacity=rmeta.get("capacity"), enrollment=sec_size)
                     ]
                     compat_graph[key] = compat_rooms
 
@@ -173,12 +223,18 @@ class LBBDTimetableSolver:
                         item_copy = dict(session)
                         item_copy["room"] = assignments[key]
                         item_copy["room_code"] = assignments[key]
+                        venue = room_by_id[assignments[key]]
+                        item_copy.update(room_id=venue.get("id"), room_type=venue["room_type"],
+                                         room_capacity=venue["capacity"])
                         final_schedule.append(item_copy)
                 else:
                     for s, key in zip(active_sessions, session_keys):
                         item_copy = dict(s)
                         item_copy["room"] = assignments[key]
                         item_copy["room_code"] = assignments[key]
+                        venue = room_by_id[assignments[key]]
+                        item_copy.update(room_id=venue.get("id"), room_type=venue["room_type"],
+                                         room_capacity=venue["capacity"])
                         final_schedule.append(item_copy)
 
             # If all time slots are feasible under Hopcroft-Karp, return solution!
@@ -253,6 +309,7 @@ class LBBDTimetableSolver:
         section_subjects: List[Dict[str, Any]],
         usable_slots: List[Dict[str, Any]],
         benders_cuts: List[Dict[str, Any]],
+        pins=None,
     ) -> Dict[str, Any]:
         """
         CP-SAT Master Problem: Assigns subjects to time slots without room variables.
@@ -285,6 +342,8 @@ class LBBDTimetableSolver:
 
                     var = model.new_bool_var(f"y_{s_id}_{sub_id}_{t_id}")
                     y[(s_id, sub_id, t_id)] = var
+                    if (s_id, sub_id, t_id) in (pins or {}):
+                        model.add(var == 1)
 
                     vars_by_sec_slot.setdefault((s_id, t_id), []).append(var)
                     vars_by_sec_sub.setdefault((s_id, sub_id), []).append(var)

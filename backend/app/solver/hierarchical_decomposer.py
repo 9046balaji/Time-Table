@@ -60,9 +60,16 @@ class HierarchicalDecomposer:
             }
 
         # 2. Phase 1: Macro Global Anchor Extraction
-        # Lock Minors/Honors (WED/THU P7-P8), 4th Yr SL/EL, and GPU Lab sessions (AFTF-12..14)
+        # Lock policy-configured institutional blocks (e.g., Minors/Honors, SL/EL, specialized labs)
         global_locked_entries: List[Dict[str, Any]] = []
         flexible_entries: List[Dict[str, Any]] = []
+
+        gpu_room_codes = {
+            str(r.get("code") or r.get("id") or "").upper()
+            for r in available_rooms
+            if r.get("gpu_capable") is True
+            or str(r.get("room_type") or "").strip().lower() == "gpu_lab"
+        }
 
         for e in all_entries:
             day = str(e.get("day", "")).upper()
@@ -73,8 +80,18 @@ class HierarchicalDecomposer:
 
             is_minors = "MINOR" in code.upper() or "HONOR" in code.upper()
             sec_year = ConstraintRules._get_year_from_section(sec)
-            is_slel = ("SL" in code.upper() or "EL" in code.upper()) and sec_year == "IV"
-            is_gpu = "AFTF" in room
+            try:
+                from backend.solver.activity_classification import is_self_directed_activity
+            except ImportError:
+                from solver.activity_classification import is_self_directed_activity
+            is_slel = is_self_directed_activity(
+                subject_code=code,
+                subject_type=str(e.get("entry_type") or e.get("subject_type") or ""),
+                subject_name=str(e.get("subject_name") or e.get("name") or ""),
+            ) and sec_year == "IV"
+            is_gpu = (room in gpu_room_codes) or bool(e.get("gpu_capable")) or (
+                str(e.get("room_type") or "").strip().lower() == "gpu_lab"
+            )
 
             if is_minors or is_slel or is_gpu:
                 global_locked_entries.append(dict(e))
@@ -96,6 +113,13 @@ class HierarchicalDecomposer:
         }
 
         solver = CPSATSolver()
+        from app.services.repair_inputs import load_repair_inputs
+        inputs = await load_repair_inputs(
+            db, tt_res.get("version_id") or version_id, all_entries, available_rooms,
+            deadline=time.monotonic() + max(0.0, timeout_seconds - (time.perf_counter() - start_time)),
+        )
+        if inputs:
+            inputs.acceptance_context["locked_entry_ids"].update(str(e["id"]) for e in global_locked_entries)
         repaired_components = []
         cumulative_context = list(global_locked_entries)
         gpu_hours_used: Dict[str, int] = {"Year-2": 0, "Year-3": 0, "Year-4": 0}
@@ -110,13 +134,15 @@ class HierarchicalDecomposer:
             if gpu_hours_used[y_label] >= max_gpu:
                 scoped_rooms = [
                     r for r in available_rooms
-                    if "AFTF" not in str(r.get("code") or r.get("id") or "").upper()
+                    if str(r.get("code") or r.get("id") or "").upper() not in gpu_room_codes
                 ]
 
             combined_workload = cumulative_context + y_entries
             micro_res = solver.solve_local_repair(
                 current_entries=combined_workload,
                 available_rooms=scoped_rooms,
+                time_slots=inputs.time_slots if inputs else None,
+                validation_context=inputs.acceptance_context if inputs else None,
                 priority_level="BALANCED"
             )
             solved_all = micro_res.get("entries", combined_workload)
@@ -125,7 +151,9 @@ class HierarchicalDecomposer:
             # Track GPU hours allocated
             gpu_count = sum(
                 1 for e in y_solved
-                if "AFTF" in str(e.get("room") or e.get("roomCode") or "").upper()
+                if str(e.get("room") or e.get("roomCode") or "").upper() in gpu_room_codes
+                or bool(e.get("gpu_capable"))
+                or str(e.get("room_type") or "").strip().lower() == "gpu_lab"
             )
             gpu_hours_used[y_label] += gpu_count
 
@@ -140,10 +168,14 @@ class HierarchicalDecomposer:
         # 6. Verify with Ground-Truth ConflictChecker
         checker = ConflictChecker()
         report = checker.detect(final_entries)
+        gate = inputs.check(all_entries, final_entries) if inputs else {"status": "NOT_EVALUATED"}
+        accepted = report.is_valid and gate["status"] == "VALIDATED"
 
         elapsed_sec = round(max(0.0, time.perf_counter() - start_time), 2)
         return {
-            "status": "COMPLETED",
+            "status": "COMPLETED" if accepted else gate["status"],
+            "accepted": accepted,
+            "validation_status": gate["status"],
             "solver_engine": "Hierarchical Domain Decomposer V2",
             "runtime_seconds": elapsed_sec,
             "total_slots": len(final_entries),
@@ -153,6 +185,6 @@ class HierarchicalDecomposer:
             "room_clashes": report.room_clashes,
             "faculty_clashes": report.faculty_clashes,
             "student_clashes": report.student_clashes,
-            "is_feasible": report.total_hard_violations == 0,
+            "is_feasible": accepted,
             "entries": final_entries
         }

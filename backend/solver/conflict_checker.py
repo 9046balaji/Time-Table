@@ -75,12 +75,15 @@ def faculty_identity_key(raw: Any) -> str:
     # Pure numeric strings (e.g. 418, 514, 606, 607) are room numbers erroneously in faculty fields
     if key.isdigit():
         return ""
-    # Physical room codes (e.g. NB518, NB607, AFTF12, NBL1, LIBLAB1) erroneously placed in faculty fields
-    if any(key.startswith(p) for p in ("NB", "AFTF", "AFF", "NBL", "LIBLAB", "ROOM", "HALL")) and any(c.isdigit() for c in key):
+    # Generic room keywords mistakenly placed in faculty fields; VFSTR wing/section
+    # prefixes are gated behind ENABLE_LEGACY_VFSTR_ROOM_ALIASES.
+    if any(key.startswith(p) for p in ("ROOM", "HALL")) and any(c.isdigit() for c in key):
         return ""
-    # Section codes erroneously placed in faculty fields should not generate false faculty clashes
-    if any(key.startswith(p) for p in ("IIAIML", "IIIAIML", "IVAIML", "IICS", "IIICS", "IVCS", "IIDS", "IIIDS", "IVDS", "IICSBS", "IIICSBS", "IVCSBS", "IIIOT", "IIIIOT", "IVIOT", "IBS", "IIBS", "IMSC", "IIMTECH")):
-        return ""
+    if os.getenv("ENABLE_LEGACY_VFSTR_ROOM_ALIASES", "false").strip().lower() == "true":
+        if any(key.startswith(p) for p in ("NB", "AFTF", "AFF", "NBL", "LIBLAB")) and any(c.isdigit() for c in key):
+            return ""
+        if any(key.startswith(p) for p in ("IIAIML", "IIIAIML", "IVAIML", "IICS", "IIICS", "IVCS", "IIDS", "IIIDS", "IVDS", "IICSBS", "IIICSBS", "IVCSBS", "IIIOT", "IIIIOT", "IVIOT", "IBS", "IIBS", "IMSC", "IIMTECH")):
+            return ""
     return key
 
 
@@ -98,6 +101,8 @@ class ClashDetail:
     # False for informational rows (joint-section teaching), which are reported
     # for transparency but are not hard-constraint violations.
     is_violation: bool = True
+    section_a_id: Optional[int] = None
+    section_b_id: Optional[int] = None
 
     def __init__(
         self,
@@ -111,6 +116,8 @@ class ClashDetail:
         subject_b: str,
         message: str,
         is_violation: bool = True,
+        section_a_id: Optional[int] = None,
+        section_b_id: Optional[int] = None,
     ):
         self.clash_type = clash_type
         self.day = day
@@ -122,6 +129,8 @@ class ClashDetail:
         self.subject_b = subject_b
         self.message = message
         self.is_violation = is_violation
+        self.section_a_id = section_a_id
+        self.section_b_id = section_b_id
 
 
 @dataclass
@@ -157,6 +166,9 @@ class ClashReport:
             and self.custom_rule_unevaluated_items == 0
             and self.candidate_coordinate_unevaluated_items == 0
         )
+
+
+CHECKER_MORNING_PERIODS = (1, 2, 3, 4, 5)
 
 
 class ConflictChecker:
@@ -237,6 +249,92 @@ class ConflictChecker:
             val = slot.get(key)
             return val if val is not None else default
         return getattr(slot, key, default)
+
+    @classmethod
+    def _section_record_id(cls, slot: Any) -> Optional[int]:
+        """Return the stable persisted section ID when the candidate carries one."""
+        for key in ("section_record_id", "section_id"):
+            raw = cls._get_attr(slot, key)
+            if isinstance(raw, bool) or raw is None:
+                continue
+            if isinstance(raw, int) and raw > 0:
+                return raw
+            if key == "section_record_id" and isinstance(raw, str) and re.fullmatch(r"\d+", raw.strip()):
+                parsed = int(raw.strip())
+                if parsed > 0:
+                    return parsed
+        return None
+
+    @classmethod
+    def _hc09_participation_index(cls, values: Any) -> Tuple[Set[int], Set[str]]:
+        """Separate stable section IDs from legacy display-name references."""
+        if values is None:
+            return set(), set()
+        if isinstance(values, (str, int)) and not isinstance(values, bool):
+            values = [values]
+        if not isinstance(values, (list, tuple, set, frozenset)):
+            return set(), set()
+        section_ids: Set[int] = set()
+        section_names: Set[str] = set()
+        for value in values:
+            if isinstance(value, bool) or value is None:
+                continue
+            section_id: Optional[int] = None
+            if isinstance(value, int) and value > 0:
+                section_id = value
+            elif isinstance(value, str) and re.fullmatch(r"\d+", value.strip()):
+                parsed = int(value.strip())
+                if parsed > 0:
+                    section_id = parsed
+            if section_id is not None:
+                section_ids.add(section_id)
+            else:
+                normalized_name = ConstraintRules.normalize_string(value)
+                if normalized_name:
+                    section_names.add(normalized_name)
+        return section_ids, section_names
+
+    @classmethod
+    def _section_has_hc09_enrollment(
+        cls,
+        slot: Any,
+        participant_index: Tuple[Set[int], Set[str]],
+    ) -> bool:
+        """Match stable candidate IDs first; use names only for legacy scopes."""
+        participant_ids, participant_names = participant_index
+        candidate_id = cls._section_record_id(slot)
+        if candidate_id is not None and participant_ids:
+            return candidate_id in participant_ids
+        candidate_name = (
+            cls._get_attr(slot, "section")
+            or cls._get_attr(slot, "section_name")
+            or (cls._get_attr(slot, "section_id") if candidate_id is None else None)
+        )
+        normalized_name = ConstraintRules.normalize_string(candidate_name)
+        return bool(normalized_name and normalized_name in participant_names)
+
+    @classmethod
+    def _section_identity_key(cls, slot: Any) -> str:
+        """Prefer tenant-scoped record identity; retain names for legacy rows."""
+        section_record_id = cls._section_record_id(slot)
+        if section_record_id is not None:
+            return f"ID:{section_record_id}"
+        raw_name = cls._get_attr(slot, "section") or cls._get_attr(slot, "section_name")
+        if raw_name is None or not str(raw_name).strip():
+            raw_name = cls._get_attr(slot, "section_id")
+        normalized = str(raw_name or "").strip().upper()
+        return f"NAME:{normalized}" if normalized else ""
+
+    @classmethod
+    def _section_diagnostic_label(cls, slot: Any) -> str:
+        label = str(
+            cls._get_attr(slot, "section")
+            or cls._get_attr(slot, "section_name")
+            or cls._get_attr(slot, "section_id")
+            or ""
+        ).strip()
+        section_id = cls._section_record_id(slot)
+        return f"{label} [section id {section_id}]" if label and section_id is not None else label
 
     @staticmethod
     def _clock_minutes(value: Any) -> Optional[int]:
@@ -333,6 +431,79 @@ class ConflictChecker:
                 "reasons": ["candidate_entries_not_a_list"],
             })
             return report
+        # Index raw master records once. A candidate cannot override their seat counts.
+        rooms_by_id, rooms_by_code = {}, {}
+        for record in (context or {}).get("rooms") or ():
+            if isinstance(record, dict):
+                if record.get("id") is not None:
+                    rooms_by_id[str(record["id"])] = record
+                code = ConstraintRules.canonical_room_code(str(record.get("code") or record.get("room_code") or ""))
+                if code:
+                    rooms_by_code[code] = record
+        sections_by_id, sections_by_name = {}, {}
+        for record in (context or {}).get("sections") or ():
+            if isinstance(record, dict):
+                if record.get("id") is not None:
+                    sections_by_id[str(record["id"])] = record
+                name = str(record.get("name") or "").strip().upper()
+                if name:
+                    sections_by_name[name] = record
+
+        def capacity_value(source, keys):
+            for key in keys:
+                value = self._get_attr(source, key)
+                if value is None:
+                    continue
+                if isinstance(value, str) and value.strip().isdecimal():
+                    try:
+                        value = int(value)
+                    except ValueError:
+                        return None
+                if isinstance(value, float) and value.is_integer():
+                    value = int(value)
+                return value if type(value) is int and value >= 0 else None
+            return None
+
+        hc09_participant_index = self._hc09_participation_index(
+            (context or {}).get("minors_honors_participating_sections", [])
+        )
+        approved_policy_snapshot = (context or {}).get("approved_policy_snapshot")
+        approved_policy_context_valid = False
+        if approved_policy_snapshot is not None:
+            try:
+                from app.services.academic_policy_compiler import ApprovedAcademicPolicySnapshot as _SnapCanon
+            except ImportError:
+                _SnapCanon = None  # type: ignore[assignment]
+            try:
+                from backend.app.services.academic_policy_compiler import ApprovedAcademicPolicySnapshot as _SnapBackend
+            except ImportError:
+                _SnapBackend = None  # type: ignore[assignment]
+            _snap_types = tuple(t for t in (_SnapCanon, _SnapBackend) if t is not None)
+            candidate_tenants = set()
+            candidate_years = set()
+            complete_scope_identity = True
+            for candidate in slots:
+                raw_tenant = self._get_attr(candidate, "institution_id")
+                raw_year = self._get_attr(candidate, "academic_year_id")
+                try:
+                    candidate_tenants.add(int(raw_tenant))
+                    candidate_years.add(int(raw_year))
+                except (TypeError, ValueError):
+                    complete_scope_identity = False
+                    break
+            approved_policy_context_valid = (
+                bool(_snap_types)
+                and isinstance(approved_policy_snapshot, _snap_types)
+                and bool(approved_policy_snapshot.policy_sha256)
+                and complete_scope_identity
+                and candidate_tenants == {approved_policy_snapshot.institution_id}
+                and candidate_years == {approved_policy_snapshot.academic_year_id}
+            )
+
+        def approved_policy_for_detection(topic: str) -> Optional[Dict[str, Any]]:
+            if not approved_policy_context_valid or approved_policy_snapshot is None:
+                return None
+            return approved_policy_snapshot.get(topic)
 
         def policy_authorizes_joint_pair(slot_a: Any, slot_b: Any, room_code: str) -> bool:
             """Only exact, digest-bound P02 TAS identities can excuse a clash."""
@@ -601,7 +772,7 @@ class ConflictChecker:
             )
             if coordinate_errors or day_norm is None or period is None:
                 continue
-            sec_raw = str(self._get_attr(slot, "section", "") or self._get_attr(slot, "section_id", "") or "").strip().upper()
+            sec_raw = self._section_identity_key(slot)
             sub_raw = str(self._get_attr(slot, "subject_code", "") or self._get_attr(slot, "subject", "") or "")
             explicit_period_coords.add((day_norm, period, sec_raw, ConstraintRules.normalize_string(sub_raw)))
 
@@ -610,6 +781,7 @@ class ConflictChecker:
         faculty_map: Dict[Tuple[str, int, str], List[Any]] = {}
         faculty_display: Dict[Tuple[str, int, str], str] = {}
         section_map: Dict[Tuple[str, int, str], List[Any]] = {}
+        section_display_by_identity: Dict[str, str] = {}
         position_valid_slots: List[Any] = []
 
         for entry_index, slot in enumerate(slots):
@@ -639,7 +811,12 @@ class ConflictChecker:
             position_valid_slots.append(slot)
 
             section = str(self._get_attr(slot, "section", "") or "")
-            norm_sec_key = str(section or self._get_attr(slot, "section_id", "") or "").strip().upper()
+            norm_sec_key = self._section_identity_key(slot)
+            if norm_sec_key:
+                section_display_by_identity.setdefault(
+                    norm_sec_key,
+                    section or str(self._get_attr(slot, "section_name", "") or self._get_attr(slot, "section_id", "")),
+                )
             subject_code = str(self._get_attr(slot, "subject_code", "") or self._get_attr(slot, "subject", "") or "")
             subject_type = str(self._get_attr(slot, "subject_type", "") or self._get_attr(slot, "type", "") or "").strip().upper()
             code_norm = ConstraintRules.normalize_string(subject_code)
@@ -731,23 +908,32 @@ class ConflictChecker:
                 or room_value
             )
             room_code = ConstraintRules.canonical_room_code(str(room_code_value or ""))
-            if ConstraintRules.is_constraint_active("HC-05") and "VIRTUAL" not in room_code:
-                def capacity_value(keys):
-                    for key in keys:
-                        value = self._get_attr(slot, key)
-                        if value is not None:
-                            try:
-                                number = float(value)
-                                if not isinstance(value, bool) and number >= 0 and number.is_integer():
-                                    return int(number)
-                            except (ValueError, TypeError, OverflowError):
-                                pass
-                            return None
-                    return None
-
-                room_capacity = capacity_value(("room_capacity", "capacity"))
-                section_strength = capacity_value(("section_strength", "student_count", "strength"))
-                if room_capacity is None or section_strength is None or not room_code:
+            raw_rid = self._get_attr(slot, "room_id")
+            room_master = rooms_by_id.get(str(raw_rid)) if raw_rid is not None else rooms_by_code.get(room_code)
+            master_code = ConstraintRules.canonical_room_code(str(
+                (room_master or {}).get("code") or (room_master or {}).get("room_code") or ""
+            ))
+            if ConstraintRules.is_constraint_active("HC-05") and "VIRTUAL" not in (master_code or room_code):
+                raw_sid = self._get_attr(slot, "section_record_id") or self._get_attr(slot, "section_id")
+                section_master = (
+                    sections_by_id.get(str(raw_sid)) if raw_sid is not None
+                    else sections_by_name.get(section.strip().upper())
+                )
+                if section_master is None and isinstance(raw_sid, str) and not raw_sid.strip().isdecimal():
+                    section_master = sections_by_name.get(raw_sid.strip().upper())
+                room_capacity = (
+                    capacity_value(room_master or {}, ("capacity",))
+                    if rooms_by_code or rooms_by_id else capacity_value(slot, ("room_capacity", "capacity"))
+                )
+                section_strength = (
+                    capacity_value(section_master or {}, ("student_count", "strength"))
+                    if sections_by_id or sections_by_name
+                    else capacity_value(slot, ("section_strength", "student_count", "strength"))
+                )
+                if master_code and room_code and master_code != room_code and room_code != str(raw_rid):
+                    room_capacity = None
+                room_code = master_code or room_code
+                if room_capacity is None or not section_strength or not room_code:
                     report.capacity_unevaluated_items += 1
                 else:
                     eff_strength = section_strength
@@ -760,7 +946,7 @@ class ConflictChecker:
                             ctx_sub_profs = (context or {}).get("subject_profiles") or {}
                             ctx_batches = (context or {}).get("section_batches") or {}
                         raw_sub_id = self._get_attr(slot, "_raw_subject_id") or self._get_attr(slot, "subject_id")
-                        raw_sec_id = self._get_attr(slot, "section_id")
+                        raw_sec_id = (section_master or {}).get("id", raw_sid)
                         sub_prof = None
                         for sk in (raw_sub_id, str(raw_sub_id) if raw_sub_id is not None else None, code_norm):
                             if sk is not None and sk in ctx_sub_profs:
@@ -768,16 +954,25 @@ class ConflictChecker:
                                 break
                         if isinstance(sub_prof, dict) and sub_prof.get("lab_batch_required"):
                             sec_batch_list = None
+                            has_batch_data = False
                             for seck in (raw_sec_id, str(raw_sec_id) if raw_sec_id is not None else None, norm_sec_key, section):
                                 if seck is not None and seck in ctx_batches:
+                                    has_batch_data = True
                                     sec_batch_list = ctx_batches[seck]
                                     break
-                            if sec_batch_list:
-                                eff_strength = max(int(b.get("student_count") or 0) for b in sec_batch_list) or section_strength
+                            if has_batch_data:
+                                counts = (
+                                    [capacity_value(b, ("student_count",)) for b in sec_batch_list]
+                                    if isinstance(sec_batch_list, list) else []
+                                )
+                                eff_strength = max(counts) if counts and all(counts) else None
                             else:
                                 eff_strength = (section_strength + 1) // 2
-                    report.capacity_evaluated_items += 1
-                    if not ConstraintRules.check_room_capacity_fit(room_capacity, eff_strength):
+                    if eff_strength is None:
+                        report.capacity_unevaluated_items += 1
+                    else:
+                        report.capacity_evaluated_items += 1
+                    if eff_strength is not None and not ConstraintRules.check_room_capacity_fit(room_capacity, eff_strength):
                         report.capacity_clashes += 1
                         report.details.append(ClashDetail(
                             clash_type="CAPACITY", day=day_norm, period=period, key=room_code,
@@ -786,7 +981,7 @@ class ConflictChecker:
                         ))
             if check_extended_rules:
                 if ConstraintRules.is_constraint_active("HC-06"):
-                    is_idp = subject_type == "IDP" or code_norm in ("22AM302", "22AM306") or "IDP" in code_norm or "INTERDISCIPLINARY" in code_norm
+                    is_idp = subject_type == "IDP"
                     room_obj = self._get_attr(slot, "room", None)
                     raw_room_type = (
                         self._get_attr(slot, "room_type")
@@ -828,11 +1023,24 @@ class ConflictChecker:
                             compatible = room_is_classroom or (
                                 room_is_lab and ConstraintRules.is_programming_tutorial(subject_code)
                             )
-                        elif subject_type in {"L", "THEORY", "LECTURE"}:
+                        elif subject_type in {
+                            "L", "THEORY", "LECTURE",
+                            "MINORS", "HONORS", "M_H", "MINOR", "HONOR",
+                            "COUNSELLING", "MENTORING",
+                            "OE", "OPEN_ELECTIVE", "IKS", "NPTEL", "MOOC", "IIC",
+                        }:
                             compatible = room_is_classroom
+                        elif subject_type == "CRT":
+                            compatible = room_is_classroom or room_is_lab
                         else:
                             compatible = False
-                    if not is_idp and not compatible:
+                    deferred_unassigned = (
+                        (context or {}).get("rooms_deferred") is True
+                        and raw_rid is None and not room_code
+                        and not self._get_attr(slot, "roomCode")
+                        and self._get_attr(room_obj, "id") is None
+                    )
+                    if not is_idp and not compatible and not deferred_unassigned:
                         report.room_type_clashes += 1
                         report.details.append(
                             ClashDetail(
@@ -853,35 +1061,121 @@ class ConflictChecker:
 
                 # HC-09 Special slots (Minors/Honors)
                 if ConstraintRules.is_constraint_active("HC-09"):
-                    hc09_scope = str((context or {}).get("minors_honors_scope_mode") or "global")
-                    hc09_participants = {
-                        ConstraintRules.normalize_string(value)
-                        for value in (context or {}).get("minors_honors_participating_sections", [])
-                        if value is not None
-                    }
-                    section_has_minors = (
-                        ConstraintRules.normalize_string(section) in hc09_participants
-                        if hc09_scope == "section_enrollment"
-                        else None
-                    )
-                    for occ_p in occupied_periods:
-                        if not ConstraintRules.check_minors_honors_slot_protection(
-                            day_norm,
-                            occ_p,
-                            subject_code,
-                            section_name=section,
-                            scope_mode=hc09_scope,
-                            section_has_minors=section_has_minors,
-                        ):
-                            report.special_slot_clashes += 1
+                    def record_hc09_violation(protected_period: int) -> None:
+                        report.special_slot_clashes += 1
+                        report.details.append(ClashDetail(
+                            clash_type="HC-09", day=day_norm, period=protected_period,
+                            key=section, section_a=section, subject_a=subject_code,
+                            section_b="N/A", subject_b="N/A",
+                            message=f"[HC-09] Minors/Honors window conflict at {day_norm} P{protected_period}",
+                        ))
+
+                    minors_policy = approved_policy_for_detection("MINORS")
+                    if approved_policy_context_valid:
+                        if minors_policy and minors_policy.get("parameters", {}).get("applicable") is not False:
+                            params = minors_policy.get("parameters", {})
+                            protected_days = {
+                                str(day).strip().upper()[:3]
+                                for day in params.get("weekdays", [])
+                                if isinstance(day, str) and day.strip()
+                            }
+                            protected_periods = {
+                                period for period in params.get("periods", [])
+                                if type(period) is int and period > 0
+                            }
+                            hc09_scope = str(
+                                params.get("scope_mode")
+                                or (context or {}).get("minors_honors_scope_mode")
+                                or "global"
+                            ).strip().lower()
+                            code_upper = str(subject_code or "").strip().upper()
+                            type_upper = str(subject_type or "").strip().upper()
+                            is_minors_subject = (
+                                "MINOR" in code_upper
+                                or "HONOR" in code_upper
+                                or code_upper.startswith(("22MH", "MH"))
+                                or type_upper in {"MINORS", "HONORS", "M_H", "MINOR", "HONOR"}
+                            )
+                            section_has_minors = (
+                                self._section_has_hc09_enrollment(slot, hc09_participant_index)
+                                if hc09_scope == "section_enrollment"
+                                else True
+                            )
+                            for occ_p in occupied_periods:
+                                in_window = day_norm[:3].upper() in protected_days and occ_p in protected_periods
+                                violates = (is_minors_subject and not in_window) or (
+                                    not is_minors_subject
+                                    and hc09_scope in {"global", "section_enrollment"}
+                                    and section_has_minors
+                                    and in_window
+                                )
+                                if violates:
+                                    record_hc09_violation(occ_p)
+                    elif not approved_policy_context_valid:
+                        hc09_scope = str((context or {}).get("minors_honors_scope_mode") or "global")
+                        section_has_minors = (
+                            self._section_has_hc09_enrollment(slot, hc09_participant_index)
+                            if hc09_scope == "section_enrollment"
+                            else None
+                        )
+                        for occ_p in occupied_periods:
+                            if not ConstraintRules.check_minors_honors_slot_protection(
+                                day_norm,
+                                occ_p,
+                                subject_code,
+                                section_name=section,
+                                scope_mode=hc09_scope,
+                                section_has_minors=section_has_minors,
+                            ):
+                                record_hc09_violation(occ_p)
 
                 # HC-10 4th Year & Senior SL/EL block (Rule G9 & G8)
                 is_4th_yr = _year_from_section_id(section) == 4
+                section_id = self._section_record_id(slot)
+                if approved_policy_context_valid:
+                    section_years = (context or {}).get("section_years_by_id", {})
+                    year_value = section_years.get(section_id, section_years.get(str(section_id))) if section_id is not None else None
+                    try:
+                        is_4th_yr = int(year_value) == 4 if year_value is not None else False
+                    except (TypeError, ValueError):
+                        is_4th_yr = False
+                year4_sl_policy = approved_policy_for_detection("YEAR4_SL")
+                year4_sl_params = year4_sl_policy.get("parameters", {}) if year4_sl_policy else {}
+                year4_sl_allowed = {
+                    (str(item.get("day", "")).strip().upper()[:3], item.get("period"))
+                    for item in year4_sl_params.get("allowed_slots", [])
+                    if isinstance(item, dict)
+                    and isinstance(item.get("day"), str)
+                    and type(item.get("period")) is int
+                }
+                is_sl_subject = ConstraintRules.is_sl_subject(subject_code, subject_type)
                 for occ_p in occupied_periods:
                     if ConstraintRules.is_constraint_active("HC-10"):
-                        if not ConstraintRules.check_4th_year_slel_slot_protection(
-                            day_norm, occ_p, subject_code, is_4th_year=is_4th_yr, section_name=section
-                        ):
+                        if approved_policy_context_valid and is_4th_yr:
+                            if year4_sl_policy is not None and year4_sl_params.get("applicable") is False and not is_sl_subject:
+                                # Explicitly approved NOT_APPLICABLE YEAR4_SL lifts the legacy
+                                # Year-4 morning blank reservation so solver and checker agree.
+                                valid_hc10_slot = True
+                            elif is_sl_subject:
+                                valid_hc10_slot = (
+                                    year4_sl_policy is not None
+                                    and year4_sl_params.get("applicable") is not False
+                                    and (day_norm[:3].upper(), occ_p) in year4_sl_allowed
+                                )
+                            else:
+                                # The Year-4 morning reservation remains an HC-10 rule;
+                                # only the approved SL/EL execution window is policy-driven.
+                                valid_hc10_slot = occ_p not in (1, 2)
+                        elif self.allow_dynamic_calendar and not approved_policy_context_valid:
+                            # Align with CPSATSolver: dynamic-calendar runs without an approved
+                            # YEAR4_SL policy do not apply legacy hardcoded VFSTR morning blanks.
+                            valid_hc10_slot = True
+                        else:
+                            valid_hc10_slot = ConstraintRules.check_4th_year_slel_slot_protection(
+                                day_norm, occ_p, subject_code, is_4th_year=is_4th_yr,
+                                section_name=section if not approved_policy_context_valid else None,
+                            )
+                        if not valid_hc10_slot:
                             report.special_slot_clashes += 1
                             report.hc10_protection_clashes += 1
                             report.details.append(ClashDetail(
@@ -890,10 +1184,16 @@ class ConflictChecker:
                                 message=f"[HC-10] Protected SL/EL placement violation: {section} {subject_code} at {day_norm} P{occ_p}",
                             ))
 
-                    # Rule: Open Elective (OE) and Self-Learning (SL) classes must NOT come first (Period 1 banned for Yr 1-3)
-                    if not ConstraintRules.check_oe_sl_not_first_period(
-                        occ_p, subject_code, subject_type, is_4th_year=is_4th_yr, section_name=section, day=day_norm
-                    ):
+                    # Rule: Open Elective (OE) classes must NOT come first (Period 1 banned);
+                    # legacy SL/LIBRARY P1 bans only apply outside policy-free dynamic-calendar mode.
+                    _check_first_period_ok = (
+                        not (occ_p == 1 and ConstraintRules.is_oe_subject(subject_code, subject_type))
+                        if (self.allow_dynamic_calendar and not approved_policy_context_valid)
+                        else ConstraintRules.check_oe_sl_not_first_period(
+                            occ_p, subject_code, subject_type, is_4th_year=is_4th_yr, section_name=section, day=day_norm
+                        )
+                    )
+                    if not _check_first_period_ok:
                         report.special_slot_clashes += 1
                         report.details.append(
                             ClashDetail(
@@ -979,7 +1279,7 @@ class ConflictChecker:
             # ---------------------------------------------------------
             # 3. Bucket Student Section Assignments (HC-03)
             # ---------------------------------------------------------
-            norm_sec = str(section or self._get_attr(slot, "section_id", "") or "").strip().upper()
+            norm_sec = norm_sec_key
             if norm_sec:
                 for occ_p in occupied_periods:
                     sec_key = (day_norm, occ_p, norm_sec)
@@ -999,7 +1299,8 @@ class ConflictChecker:
             return self._clock_intervals_overlap(intervals_a, intervals_b)
 
         def candidate_pair_key(slot_a: Any, slot_b: Any) -> Tuple[int, int]:
-            return tuple(sorted((id(slot_a), id(slot_b))))
+            a_id, b_id = id(slot_a), id(slot_b)
+            return (a_id, b_id) if a_id <= b_id else (b_id, a_id)
 
         room_bucket_pair_ids: Set[Tuple[int, int]] = set()
         faculty_bucket_pair_ids: Set[Tuple[int, int]] = set()
@@ -1014,7 +1315,7 @@ class ConflictChecker:
             # Deduplicate by normalized section to find distinct section collisions
             distinct_slots_by_section: Dict[str, Any] = {}
             for s in occupied_slots:
-                sec = str(self._get_attr(s, "section", "") or self._get_attr(s, "section_id", "") or "").strip().upper()
+                sec = self._section_identity_key(s)
                 if sec not in distinct_slots_by_section:
                     distinct_slots_by_section[sec] = s
 
@@ -1076,8 +1377,14 @@ class ConflictChecker:
                                 subject_a=sub_a_code,
                                 section_b=sec_b,
                                 subject_b=sub_b_code,
-                                message=f"[{clash_label}] {day} Period-{period}, Room {room} → {sec_a}: {sub_a_code} AND {sec_b}: {sub_b_code}",
+                                message=(
+                                    f"[{clash_label}] {day} Period-{period}, Room {room} → "
+                                    f"{self._section_diagnostic_label(sa)}: {sub_a_code} AND "
+                                    f"{self._section_diagnostic_label(sb)}: {sub_b_code}"
+                                ),
                                 is_violation=is_physical_clash,
+                                section_a_id=self._section_record_id(sa),
+                                section_b_id=self._section_record_id(sb),
                             )
                         )
 
@@ -1092,7 +1399,7 @@ class ConflictChecker:
 
             distinct_slots_by_section = {}
             for s in occupied_slots:
-                sec = self._get_attr(s, "section", "")
+                sec = self._section_identity_key(s)
                 if sec not in distinct_slots_by_section:
                     distinct_slots_by_section[sec] = s
 
@@ -1140,7 +1447,13 @@ class ConflictChecker:
                                 subject_a=sub_a_code,
                                 section_b=self._get_attr(sb, "section", ""),
                                 subject_b=sub_b_code,
-                                message=f"[FACULTY_CLASH] {day} Period-{period}, Faculty {fac} → {self._get_attr(sa, 'section', '')}: {sub_a_code} AND {self._get_attr(sb, 'section', '')}: {sub_b_code}",
+                                message=(
+                                    f"[FACULTY_CLASH] {day} Period-{period}, Faculty {fac} → "
+                                    f"{self._section_diagnostic_label(sa)}: {sub_a_code} AND "
+                                    f"{self._section_diagnostic_label(sb)}: {sub_b_code}"
+                                ),
+                                section_a_id=self._section_record_id(sa),
+                                section_b_id=self._section_record_id(sb),
                             )
                         )
 
@@ -1228,6 +1541,7 @@ class ConflictChecker:
                 shift_a = str(self._get_attr(slot_a, "shift_code", "") or "").strip().upper()
                 shift_b = str(self._get_attr(slot_b, "shift_code", "") or "").strip().upper()
                 day_a, period_a = candidate_day_period(slot_a)
+                _day_b, period_b = candidate_day_period(slot_b)
                 sec_a = str(self._get_attr(slot_a, "section", "") or self._get_attr(slot_a, "section_id", ""))
                 sec_b = str(self._get_attr(slot_b, "section", "") or self._get_attr(slot_b, "section_id", ""))
                 subject_a = str(self._get_attr(slot_a, "subject_code", "") or self._get_attr(slot_a, "subject", ""))
@@ -1264,8 +1578,12 @@ class ConflictChecker:
                             subject_b=subject_b,
                             message=(
                                 f"[ROOM_CLASH] {day_a} overlapping clock intervals across shifts "
-                                f"{shift_a} P{period_a} and {shift_b} P{period_b} use Room {room_a}"
+                                f"{shift_a} P{period_a} and {shift_b} P{period_b} use Room {room_a} "
+                                f"for {self._section_diagnostic_label(slot_a)} and "
+                                f"{self._section_diagnostic_label(slot_b)}"
                             ),
+                            section_a_id=self._section_record_id(slot_a),
+                            section_b_id=self._section_record_id(slot_b),
                         ))
 
                 faculty_a = candidate_faculty_ids(slot_a)
@@ -1289,8 +1607,12 @@ class ConflictChecker:
                         message=(
                             f"[FACULTY_CLASH] {day_a} overlapping clock intervals across shifts "
                             f"{shift_a} P{period_a} and {shift_b} P{period_b} assign "
-                            f"{faculty_a[shared_faculty_id]} to both sections"
+                            f"{faculty_a[shared_faculty_id]} to "
+                            f"{self._section_diagnostic_label(slot_a)} and "
+                            f"{self._section_diagnostic_label(slot_b)}"
                         ),
+                        section_a_id=self._section_record_id(slot_a),
+                        section_b_id=self._section_record_id(slot_b),
                     ))
 
         # =============================================================
@@ -1318,11 +1640,17 @@ class ConflictChecker:
                             day=day,
                             period=period,
                             key=sec,
-                            section_a=sec,
+                            section_a=section_display_by_identity.get(sec, sec),
                             subject_a=sub_a_code,
-                            section_b=sec,
+                            section_b=section_display_by_identity.get(sec, sec),
                             subject_b=sub_b_code,
-                            message=f"[STUDENT_CLASH] {day} Period-{period}, Section {sec} double-booked in Room {room_a} ({sub_a_code}) AND Room {room_b} ({sub_b_code})",
+                            message=(
+                                f"[STUDENT_CLASH] {day} Period-{period}, Section "
+                                f"{self._section_diagnostic_label(sa)} double-booked in Room "
+                                f"{room_a} ({sub_a_code}) AND Room {room_b} ({sub_b_code})"
+                            ),
+                            section_a_id=self._section_record_id(sa),
+                            section_b_id=self._section_record_id(sb),
                         )
                     )
 
@@ -1379,7 +1707,19 @@ class ConflictChecker:
                 )
 
             # HC-08: Laboratory Starting Period & Continuity Invariant Audit
-            lab_audit = ConstraintRules.audit_lab_starting_periods(dict_slots)
+            _hc08_lab_rec = approved_policy_for_detection("LAB_SPAN")
+            _hc08_lab_params = _hc08_lab_rec.get("parameters", {}) if isinstance(_hc08_lab_rec, dict) else {}
+            _hc08_max_lab = (
+                max(1, min(12, int(_hc08_lab_params.get("max_continuous_periods") or 12)))
+                if (_hc08_lab_rec and _hc08_lab_params.get("applicable") is not False)
+                else (12 if eff_dynamic else 2)
+            )
+            lab_audit = ConstraintRules.audit_lab_starting_periods(
+                dict_slots,
+                max_lab_periods=_hc08_max_lab,
+                time_slots=ctx_time_slots if isinstance(ctx_time_slots, list) else None,
+                allow_dynamic_calendar=eff_dynamic,
+            )
             for v in lab_audit.get("violations", []):
                 reason = v.get("reason", "")
                 reason_lower = reason.lower()
@@ -1419,13 +1759,60 @@ class ConflictChecker:
                     )
                 )
 
-            # HC-10: Faculty Consecutive Teaching Limit Audit (max 3 hours; morning break is not a gap, lunch break is)
+            # HC-10: Faculty Consecutive Teaching Limit Audit
+            # Strictly enforces legacy <=3 cap unless an approved policy or dynamic-calendar
+            # practical configuration explicitly permits a longer continuous session.
+            _hc10_fac_caps: Dict[str, int] = {}
+            _hc10_policy_cap = 3
+            if isinstance(_hc08_lab_params, dict) and _hc08_lab_rec and _hc08_lab_params.get("applicable") is not False:
+                raw_morn_cap = (
+                    _hc08_lab_params.get("max_consecutive_morning_periods")
+                    or _hc08_lab_params.get("morning_max_continuous")
+                )
+                if raw_morn_cap is not None:
+                    try:
+                        _hc10_policy_cap = max(3, min(12, int(raw_morn_cap)))
+                    except (TypeError, ValueError):
+                        _hc10_policy_cap = 3
+            if eff_dynamic and isinstance(context, dict):
+                raw_ctx_morn = context.get("max_consecutive_morning_periods") or context.get("morning_max_continuous")
+                if raw_ctx_morn is not None:
+                    try:
+                        _hc10_policy_cap = max(_hc10_policy_cap, min(12, int(raw_ctx_morn)))
+                    except (TypeError, ValueError):
+                        pass
+                for ss_item in (context.get("section_subjects") or ()):
+                    if not isinstance(ss_item, dict):
+                        continue
+                    st_val = str(ss_item.get("subject_type") or ss_item.get("activity_type") or "").strip().upper()
+                    if st_val not in ("P", "LAB", "PRACTICAL"):
+                        continue
+                    try:
+                        c_span = max(1, min(12, int(ss_item.get("continuous_slots") or 1)))
+                    except (TypeError, ValueError):
+                        continue
+                    if c_span > 3:
+                        for fn_raw in ([ss_item.get("faculty_name") or ss_item.get("faculty")] + list(ss_item.get("co_faculty") or [])):
+                            fk_item = faculty_identity_key(fn_raw)
+                            if fk_item and c_span > _hc10_fac_caps.get(fk_item, 3):
+                                _hc10_fac_caps[fk_item] = c_span
+
             fac_day_periods: Dict[Tuple[str, str], List[int]] = defaultdict(list)
             fac_day_names: Dict[str, str] = {}
             for s in dict_slots:
                 day_norm = ConstraintRules.normalize_string(s.get("day", ""))
                 p = s.get("period")
                 f = s.get("faculty") or s.get("facultyName") or ""
+                r_raw = s.get("room") or s.get("roomCode") or s.get("room_code") or ""
+                # Disambiguate dirty-import rows where a room code (containing digits) leaked into faculty.
+                if (
+                    not s.get("faculty_id")
+                    and f
+                    and r_raw
+                    and str(f).strip().upper() == str(r_raw).strip().upper()
+                    and any(ch.isdigit() for ch in str(f))
+                ):
+                    continue
                 f_id = faculty_identity_key(f)
                 st = s.get("subject_type") or s.get("type") or ""
                 sc = s.get("subject_code") or s.get("subject") or ""
@@ -1438,7 +1825,7 @@ class ConflictChecker:
                 p_set = set(p_list)
                 morn_streaks = []
                 cur_streak = []
-                for p in (1, 2, 3, 4, 5):
+                for p in CHECKER_MORNING_PERIODS:
                     if p in p_set:
                         cur_streak.append(p)
                     else:
@@ -1460,8 +1847,9 @@ class ConflictChecker:
                 if cur_streak:
                     aft_streaks.append(cur_streak)
 
+                fac_cap = max(_hc10_policy_cap, _hc10_fac_caps.get(f_id, 3))
                 for streak in morn_streaks + aft_streaks:
-                    if len(streak) > 3:
+                    if len(streak) > fac_cap:
                         report.faculty_consecutive_clashes += 1
                         display_name = fac_day_names.get(f_id, f_id)
                         report.details.append(
@@ -1474,7 +1862,7 @@ class ConflictChecker:
                                 subject_a="",
                                 section_b="",
                                 subject_b="",
-                                message=f"[FACULTY_CONSECUTIVE_LIMIT] Faculty {display_name} scheduled for {len(streak)} consecutive periods on {day_norm} (Periods {streak[0]}-{streak[-1]}), exceeding max 3-hour limit (morning break is not a gap).",
+                                message=f"[FACULTY_CONSECUTIVE_LIMIT] Faculty {display_name} scheduled for {len(streak)} consecutive periods on {day_norm} (Periods {streak[0]}-{streak[-1]}), exceeding max {fac_cap}-hour limit (morning break is not a gap).",
                                 is_violation=True,
                             )
                         )
@@ -1540,6 +1928,8 @@ class ConflictChecker:
                 "day": self._get_attr(s, "day"),
                 "period": self._get_attr(s, "period"),
                 "section": self._get_attr(s, "section"),
+                "section_id": self._get_attr(s, "section_id"),
+                "section_record_id": self._get_attr(s, "section_record_id"),
                 "sectionName": self._get_attr(s, "section"),
                 "subject": self._get_attr(s, "subject_code") or self._get_attr(s, "subject"),
                 "subject_code": self._get_attr(s, "subject_code") or self._get_attr(s, "subject"),
@@ -1555,8 +1945,21 @@ class ConflictChecker:
 
         raw_candidate_rows = len(raw_slots)
         dict_slots = []
+        is_dynamic = bool(
+            getattr(self, "allow_dynamic_calendar", False)
+            or (context or {}).get("allow_dynamic_calendar")
+            or int(getattr(self, "max_period", 8)) != 8
+            or tuple(getattr(self, "operating_days", ())) != ("MON", "TUE", "WED", "THU", "FRI", "SAT")
+        )
+        eff_days = set(getattr(self, "operating_days", ())) or (self._ALL_DAYS if is_dynamic else self._LEGACY_DAYS)
+        eff_max_p = int(getattr(self, "max_period", 16 if is_dynamic else 8))
         for candidate in raw_slots:
-            day_norm, period, coordinate_errors = self._normalize_candidate_coordinates(candidate)
+            day_norm, period, coordinate_errors = self._normalize_candidate_coordinates(
+                candidate,
+                allowed_days=eff_days,
+                max_period=eff_max_p,
+                dynamic_mode=is_dynamic,
+            )
             if coordinate_errors:
                 continue
             candidate["day"] = day_norm
@@ -1564,7 +1967,14 @@ class ConflictChecker:
             dict_slots.append(candidate)
         total_slots = len(dict_slots)
         sections = sorted(set(str(s.get("section") or "") for s in dict_slots if s.get("section")))
-        section_ids = sorted(set(str(s.get("section_id")) for s in dict_slots if s.get("section_id") is not None))
+        section_ids = sorted({
+            str(s.get("section_record_id") or s.get("section_id"))
+            for s in dict_slots
+            if s.get("section_record_id") is not None or s.get("section_id") is not None
+        })
+        hc09_participant_index = self._hc09_participation_index(
+            (context or {}).get("minors_honors_participating_sections", [])
+        )
         rooms = sorted(set(str(s.get("room") or "") for s in dict_slots if s.get("room")))
         faculty_members = sorted(set(faculty_identity_key(s.get("faculty")) for s in dict_slots if s.get("faculty")))
 
@@ -1573,19 +1983,47 @@ class ConflictChecker:
         policy_context_valid = False
         if approved_policy_snapshot is not None:
             from app.services.academic_policy_compiler import ApprovedAcademicPolicySnapshot
-            candidate_tenants = {int(s["institution_id"]) for s in dict_slots if s.get("institution_id") is not None}
-            candidate_years = {int(s["academic_year_id"]) for s in dict_slots if s.get("academic_year_id") is not None}
+            candidate_tenants = set()
+            candidate_years = set()
+            complete_scope_identity = True
+            for candidate in dict_slots:
+                try:
+                    candidate_tenants.add(int(candidate["institution_id"]))
+                    candidate_years.add(int(candidate["academic_year_id"]))
+                except (KeyError, TypeError, ValueError):
+                    complete_scope_identity = False
+                    break
             policy_context_valid = (
                 isinstance(approved_policy_snapshot, ApprovedAcademicPolicySnapshot)
+                and bool(approved_policy_snapshot.policy_sha256)
+                and complete_scope_identity
                 and candidate_tenants == {approved_policy_snapshot.institution_id}
                 and candidate_years == {approved_policy_snapshot.academic_year_id}
-                and bool(approved_policy_snapshot.policy_sha256)
             )
 
         def approved_policy(topic: str) -> dict[str, Any] | None:
             if not policy_context_valid or approved_policy_snapshot is None:
                 return None
             return approved_policy_snapshot.get(topic)
+
+        def selected_section_year(section_or_slot: Any) -> Optional[int]:
+            if isinstance(section_or_slot, dict):
+                raw_section_id = section_or_slot.get("section_record_id") or section_or_slot.get("section_id")
+                if policy_context_valid:
+                    years = (context or {}).get("section_years_by_id", {})
+                    try:
+                        section_id = int(raw_section_id)
+                    except (TypeError, ValueError):
+                        return None
+                    raw_year = years.get(section_id, years.get(str(section_id)))
+                    try:
+                        return int(raw_year) if raw_year is not None else None
+                    except (TypeError, ValueError):
+                        return None
+                return _year_from_section_id(section_or_slot.get("section") or section_or_slot.get("section_name"))
+            if policy_context_valid:
+                return None
+            return _year_from_section_id(section_or_slot)
 
         def policy_not_applicable(topic: str) -> tuple[bool, str]:
             record = approved_policy(topic)
@@ -1643,22 +2081,22 @@ class ConflictChecker:
         # HC-04: Subject Frequency / Quotas (Curriculum Demand)
         # -------------------------------------------------------------
         if demand_ledger is not None:
-            unscheduled = getattr(
-                demand_ledger, "total_unscheduled_periods", getattr(demand_ledger, "unscheduled_periods", 0)
-            )
-            comp_rate = getattr(
-                demand_ledger, "overall_completion_rate", getattr(demand_ledger, "completion_rate", 100.0)
-            )
-            total_req = getattr(
-                demand_ledger, "total_normalized_demand", getattr(demand_ledger, "total_required_periods", 0)
-            )
-            total_sched = getattr(
-                demand_ledger, "total_assigned_periods", getattr(demand_ledger, "total_scheduled_periods", 0)
-            )
             def ledger_value(key, default=0):
                 if isinstance(demand_ledger, dict):
                     return demand_ledger.get(key, default)
                 return getattr(demand_ledger, key, default)
+            unscheduled = int(
+                ledger_value("total_unscheduled_periods", ledger_value("unscheduled_periods", 0)) or 0
+            )
+            comp_rate = float(
+                ledger_value("overall_completion_rate", ledger_value("completion_rate", 100.0)) or 0.0
+            )
+            total_req = int(
+                ledger_value("total_normalized_demand", ledger_value("total_required_periods", 0)) or 0
+            )
+            total_sched = int(
+                ledger_value("total_assigned_periods", ledger_value("total_scheduled_periods", 0)) or 0
+            )
             ledger_is_complete = bool(ledger_value("is_complete", False))
             integrity_failures = sum(int(ledger_value(key, 0) or 0) for key in (
                 "total_excess_periods", "total_unmapped_periods", "total_duplicate_periods"
@@ -1666,7 +2104,7 @@ class ConflictChecker:
             unexplained_reductions = int(ledger_value("unexplained_demand_reductions", 0) or 0)
             is_valid_hc04 = (unscheduled == 0 and total_req > 0 and ledger_is_complete and integrity_failures == 0)
             is_valid_hc04 = is_valid_hc04 and unexplained_reductions == 0
-            discrepancy_list = getattr(demand_ledger, "discrepancies", [])
+            discrepancy_list = ledger_value("discrepancies", []) or []
             detail_msgs = []
             for d in discrepancy_list[:10]:
                 if isinstance(d, dict):
@@ -1756,7 +2194,7 @@ class ConflictChecker:
             "status": "FAIL" if report.break_clashes > 0 else "PASS",
             "violations_count": report.break_clashes,
             "evaluated_items_count": total_slots,
-            "evidence": f"Evaluated institutional break blocks (09:55-10:10 & 12:40-13:40); {report.break_clashes} prohibited bookings found.",
+            "evidence": f"Evaluated configured institutional break blocks; {report.break_clashes} prohibited bookings found.",
             "details": [d.message for d in report.details if d.clash_type in ("BREAK", "BREAK_CLASH", "LAB_BREAK_CROSSING", "LAB_LUNCH_CROSSING")][:10],
         }
         rules["R-07"] = {
@@ -1801,11 +2239,6 @@ class ConflictChecker:
                 or params.get("scope_mode")
                 or "global"
             ).strip().lower()
-            hc09_participants = {
-                ConstraintRules.normalize_string(value)
-                for value in (context or {}).get("minors_honors_participating_sections", [])
-                if value is not None
-            }
             for slot in dict_slots:
                 is_minor = (
                     "MINOR" in str(slot.get("subject_code") or slot.get("subject") or "").upper()
@@ -1814,7 +2247,7 @@ class ConflictChecker:
                 )
                 in_window = str(slot.get("day", "")).upper()[:3] in protected_days and int(slot.get("period") or 0) in protected_periods
                 section_has_minors = (
-                    ConstraintRules.normalize_string(slot.get("section")) in hc09_participants
+                    self._section_has_hc09_enrollment(slot, hc09_participant_index)
                     if hc09_scope == "section_enrollment"
                     else True
                 )
@@ -1836,7 +2269,7 @@ class ConflictChecker:
             "status": hc09_status,
             "violations_count": hc09_violations if hc09_policy and not hc09_na else report.special_slot_clashes,
             "evaluated_items_count": total_slots if hc09_policy else 0,
-            "evidence": (f"Approved P02 policy {hc09_policy['version_id']} evaluated {total_slots} candidate periods; {hc09_violations} findings."
+            "evidence": (f"Approved P02 policy {hc09_policy.get('version_id', 'approved')} evaluated {total_slots} candidate periods; {hc09_violations} findings."
                          if hc09_policy and not hc09_na else
                          f"Approved P02 policy declares Minors/Honors protection not applicable: {hc09_na_reason}."
                          if hc09_na else
@@ -1848,8 +2281,18 @@ class ConflictChecker:
         # -------------------------------------------------------------
         # HC-10: 4th Year SL/EL Protection
         # -------------------------------------------------------------
-        iv_year_sections = [s for s in sections if _year_from_section_id(s) == 4]
-        hc10_status = "NOT_APPLICABLE" if not iv_year_sections else (
+        iv_section_ids = {
+            str(s.get("section_record_id") or s.get("section_id"))
+            for s in dict_slots
+            if (s.get("section_record_id") is not None or s.get("section_id") is not None)
+            and selected_section_year(s) == 4
+        }
+        unresolved_section_years = bool(policy_context_valid) and any(
+            selected_section_year(s) is None for s in dict_slots
+        )
+        hc10_status = (
+            "NOT_EVALUATED" if unresolved_section_years else
+            "NOT_APPLICABLE" if not iv_section_ids else
             "FAIL" if report.hc10_protection_clashes > 0 else "PASS"
         )
         rules["HC-10"] = {
@@ -1858,8 +2301,12 @@ class ConflictChecker:
             "category": "HARD",
             "status": hc10_status,
             "violations_count": report.hc10_protection_clashes,
-            "evaluated_items_count": sum(1 for s in dict_slots if _year_from_section_id(s.get("section", "")) == 4),
-            "evidence": f"Evaluated senior candidate periods; {report.hc10_protection_clashes} HC-10 placement violations across {len(iv_year_sections)} senior sections.",
+            "evaluated_items_count": sum(1 for s in dict_slots if selected_section_year(s) == 4),
+            "evidence": (
+                "Section-year identity is incomplete; HC-10 was not evaluated for every candidate section."
+                if unresolved_section_years else
+                f"Evaluated approved Year-4 section metadata; {report.hc10_protection_clashes} HC-10 placement violations across {len(iv_section_ids)} senior sections."
+            ),
             "details": [d.message for d in report.details if d.clash_type == "HC-10"][:10],
         }
 
@@ -2127,10 +2574,10 @@ class ConflictChecker:
         # -------------------------------------------------------------
         # HC-14: Mid-Week Library Placement
         # -------------------------------------------------------------
-        ii_year_sections = [s for s in sections if _year_from_section_id(s) == 2]
         library_policy = approved_policy("LIBRARY")
+        hc14_na, hc14_na_reason = policy_not_applicable("LIBRARY")
         hc14_violations = []
-        if library_policy:
+        if library_policy and not hc14_na:
             params = library_policy["parameters"]
             raw_required = params.get("required_periods_by_section", {})
             required_by_section = {}
@@ -2147,47 +2594,26 @@ class ConflictChecker:
             allowed_days = {str(day).strip().upper()[:3] for day in raw_allowed_days if str(day).strip()} if isinstance(raw_allowed_days, list) else set()
             allowed_periods = {
                 period for period in raw_allowed_periods
-                if isinstance(period, int) and not isinstance(period, bool)
+                if type(period) is int
             } if isinstance(raw_allowed_periods, list) else set()
-            section_name_by_id = {
-                str(slot.get("section_id")): str(slot.get("section") or slot.get("sectionName") or "")
-                for slot in dict_slots if slot.get("section_id") is not None
-            }
             for section_id in (section_ids or sections):
                 if section_id not in required_by_section:
                     hc14_violations.append(f"Section {section_id} has no approved library requirement")
                     continue
                 expected_library_count = required_by_section[section_id]
-                section_name = section_name_by_id.get(section_id, "")
-                section_prefix = section_name.strip().upper().split(maxsplit=1)[0] if section_name.strip() else ""
-                is_pg = any(pg_tag in section_name.strip().upper() for pg_tag in ("MSC", "MTECH", "M.SC", "M.TECH"))
-                if section_prefix == "II" and not is_pg and expected_library_count != 1:
+                if expected_library_count > 0 and (not allowed_days or not allowed_periods):
                     hc14_violations.append(
-                        f"Section {section_id} year 2 requires exactly 1 Library period under HC-14; approved count is {expected_library_count}"
-                    )
-                elif section_prefix in {"III", "IV"} and expected_library_count != 0:
-                    hc14_violations.append(
-                        f"Section {section_id} year {section_prefix} requires zero Library periods under HC-14; approved count is {expected_library_count}"
-                    )
-                elif expected_library_count > 0 and (section_prefix != "II" or is_pg):
-                    hc14_violations.append(
-                        f"Section {section_id} has positive Library demand but is not identified as year 2"
-                    )
-                if expected_library_count > 0 and (
-                    allowed_days != {"WED"} or not allowed_periods or not allowed_periods.issubset({3, 4, 5})
-                ):
-                    hc14_violations.append(
-                        f"Section {section_id} approved Library window exceeds the HC-14 invariant (Wednesday P3-P5 only)"
+                        f"Section {section_id} has positive approved Library demand but no usable approved window"
                     )
                 def is_library_component(slot: dict[str, Any]) -> bool:
                     # Keep independent HC-14 classification in parity with
-                    # CPSATSolver.is_library_subject: 22LB* curriculum codes
-                    # are Library demand even when their component type is L.
+                    # CPSATSolver.is_library_subject; legacy 22LB* prefixes require opt-in.
+                    from solver.legacy_compat import is_legacy_subject_aliases_enabled
                     code = str(slot.get("subject_code") or slot.get("subject") or "").strip().upper()
                     kind = str(slot.get("subject_type") or slot.get("type") or "").strip().upper()
                     name = str(slot.get("subject_name") or slot.get("name") or "").strip().upper()
                     return (
-                        code.startswith("22LB")
+                        (is_legacy_subject_aliases_enabled() and code.startswith("22LB"))
                         or code in {"LIB", "LIBRARY"}
                         or kind in {"LIB", "LIBRARY"}
                         or "LIBRARY" in code
@@ -2196,7 +2622,7 @@ class ConflictChecker:
 
                 library_rows = [
                     slot for slot in dict_slots
-                    if str(slot.get("section_id") or "") == section_id
+                    if str(slot.get("section_record_id") or slot.get("section_id") or "") == section_id
                     and is_library_component(slot)
                 ]
                 if len(library_rows) != expected_library_count:
@@ -2206,33 +2632,28 @@ class ConflictChecker:
                     for row in library_rows
                     if str(row.get("day", "")).upper()[:3] not in allowed_days or int(row.get("period") or 0) not in allowed_periods
                 )
-                if expected_library_count > 0:
-                    hc14_violations.extend(
-                        f"Section {section_id} library period {row.get('day')} P{row.get('period')} is outside the HC-14 invariant (Wednesday P3-P5)"
-                        for row in library_rows
-                        if str(row.get("day", "")).upper()[:3] != "WED" or int(row.get("period") or 0) not in {3, 4, 5}
-                    )
-            if any(
-                required_by_section.get(section_id, 0) > 0
-                for section_id in required_by_section
-            ) and (allowed_days != {"WED"} or not allowed_periods or not allowed_periods.issubset({3, 4, 5})):
-                hc14_violations.append(
-                    "Approved positive Library window exceeds the HC-14 invariant (Wednesday P3-P5 only)"
-                )
         rules["HC-14"] = {
             "code": "HC-14",
             "name": "Mid-Week Library Placement",
             "category": "HARD",
-            "status": ("NOT_EVALUATED" if not library_policy else "FAIL" if hc14_violations else "PASS"),
+            "status": (
+                "NOT_EVALUATED" if not library_policy else
+                "NOT_APPLICABLE" if hc14_na else
+                "FAIL" if hc14_violations else "PASS"
+            ),
             "violations_count": len(hc14_violations),
-            "evaluated_items_count": len(sections) if library_policy else 0,
-            "evidence": (f"Compared library assignment count and placement to the approved P02 policy for {len(sections)} section(s)."
-                         if library_policy else "No trusted approved library policy is available."),
+            "evaluated_items_count": len(sections) if (library_policy and not hc14_na) else 0,
+            "evidence": (
+                f"Approved P02 policy declares library placement not applicable: {hc14_na_reason}."
+                if hc14_na else
+                (f"Compared library assignment count and placement to the approved P02 policy for {len(sections)} section(s)."
+                 if library_policy else "No trusted approved library policy is available.")
+            ),
             "details": hc14_violations[:10],
         }
 
         # -------------------------------------------------------------
-        # HC-15: Wednesday P5 Counselling
+        # HC-15: Approved Counselling Window
         # -------------------------------------------------------------
         counselling_policy = approved_policy("COUNSELLING")
         hc15_na, hc15_na_reason = policy_not_applicable("COUNSELLING")
@@ -2251,7 +2672,7 @@ class ConflictChecker:
             ]
         rules["HC-15"] = {
             "code": "HC-15",
-            "name": "Wednesday P5 Counselling",
+            "name": "Approved Counselling Window",
             "category": "HARD",
             "status": ("NOT_EVALUATED" if not counselling_policy else
                        "NOT_APPLICABLE" if hc15_na else
@@ -2278,20 +2699,44 @@ class ConflictChecker:
         sat_record, sat_params, sat_na, sat_reason = topic_policy_status("SAT_P8")
         sat_day = str(sat_params.get("day", "")).upper()[:3]
         sat_period = sat_params.get("period")
+        sat_windows = sat_params.get("blocked_windows")
+        has_generic_windows = isinstance(sat_windows, list)
         sat_supported = bool(
             sat_record and (sat_na or (
                 type(sat_params.get("blocked")) is bool
-                and sat_day == "SAT"
-                and type(sat_period) is int and sat_period == 8
+                and (
+                    has_generic_windows
+                    or (sat_day == "SAT" and type(sat_period) is int and sat_period == 8)
+                )
             ))
         )
         sat_violations = []
         if sat_supported and not sat_na and sat_params.get("blocked") is True:
-            sat_violations = [
-                f"{row.get('section')} {row.get('subject')} occupies approved blocked slot {sat_day} P{sat_period}"
-                for row in dict_slots
-                if str(row.get("day", "")).strip().upper()[:3] == sat_day and row.get("period") == sat_period
-            ]
+            if has_generic_windows:
+                blocked_targets = [
+                    (
+                        str(w.get("day", "")).strip().upper()[:3],
+                        w.get("period"),
+                        {str(s).strip().upper() for s in (w.get("shift_codes") or []) if str(s).strip()},
+                    )
+                    for w in sat_windows if isinstance(w, dict)
+                ]
+                for row in dict_slots:
+                    r_day = str(row.get("day", "")).strip().upper()[:3]
+                    r_period = row.get("period")
+                    r_shift = str(row.get("shift_code") or row.get("shift_id") or "").strip().upper()
+                    for b_day, b_period, b_shifts in blocked_targets:
+                        if r_day == b_day and r_period == b_period and (not b_shifts or r_shift in b_shifts):
+                            sat_violations.append(
+                                f"{row.get('section')} {row.get('subject')} occupies approved blocked slot {b_day} P{b_period}"
+                            )
+                            break
+            else:
+                sat_violations = [
+                    f"{row.get('section')} {row.get('subject')} occupies approved blocked slot {sat_day} P{sat_period}"
+                    for row in dict_slots
+                    if str(row.get("day", "")).strip().upper()[:3] == sat_day and row.get("period") == sat_period
+                ]
         rules["P02-SAT-P8"] = {
             "code": "P02-SAT-P8", "name": "Approved Saturday P8 policy", "category": "HARD",
             "status": ("NOT_EVALUATED" if not sat_supported else "NOT_APPLICABLE" if sat_na else "FAIL" if sat_violations else "PASS"),
@@ -2313,7 +2758,7 @@ class ConflictChecker:
         }
 
         lab_record, lab_params, lab_na, lab_reason = topic_policy_status("LAB_SPAN")
-        lab_maximum = min(2, int(lab_params.get("max_continuous_periods") or 2)) if lab_record and not lab_na else 2
+        lab_maximum = min(12, max(1, int(lab_params.get("max_continuous_periods") or 12))) if lab_record and not lab_na else 12
         lab_groups: Dict[tuple, set[int]] = {}
         if lab_record and not lab_na:
             for row in dict_slots:
@@ -2340,7 +2785,7 @@ class ConflictChecker:
             "code": "P02-LAB-SPAN", "name": "Approved practical span cap", "category": "HARD",
             "status": ("NOT_EVALUATED" if not lab_record else "NOT_APPLICABLE" if lab_na else "FAIL" if lab_violations else "PASS"),
             "violations_count": len(lab_violations), "evaluated_items_count": len(lab_groups) if lab_record else 0,
-            "evidence": (f"Applied effective practical span cap min(immutable 2, approved {lab_params.get('max_continuous_periods')})={lab_maximum}."
+            "evidence": (f"Applied effective practical span cap min(technical ceiling 12, approved {lab_params.get('max_continuous_periods')})={lab_maximum}."
                          if lab_record and not lab_na else f"Approved policy declares LAB_SPAN not applicable: {lab_reason}."
                          if lab_na else "LAB_SPAN was not independently evaluated."),
             "details": lab_violations[:10],
@@ -2442,8 +2887,14 @@ class ConflictChecker:
 
         section_years = (context or {}).get("section_years_by_id", {})
         from backend.solver.csat_solver import CPSATSolver
-        for topic, target_year in (("YEAR3_SL", 3), ("YEAR4_SL", 4)):
+        for topic, default_year in (("YEAR3_SL", 3), ("YEAR4_SL", 4)):
             record, params, not_applicable, reason = topic_policy_status(topic)
+            raw_target_years = params.get("target_years")
+            target_years = (
+                {int(y) for y in raw_target_years}
+                if isinstance(raw_target_years, list) and raw_target_years
+                else {default_year}
+            )
             allowed = {
                 (str(slot.get("day", "")).strip().upper()[:3], slot.get("period"))
                 for slot in params.get("allowed_slots", []) if isinstance(slot, dict)
@@ -2464,7 +2915,7 @@ class ConflictChecker:
                     year = None
                 if year is None:
                     unresolved = True
-                elif int(year) == target_year:
+                elif int(year) in target_years:
                     relevant.append(row)
             violations = [
                 f"{row.get('section')} {row.get('subject')} at {row.get('day')} P{row.get('period')} is outside the approved window"
@@ -2479,7 +2930,8 @@ class ConflictChecker:
                 rule_status, evidence = "NOT_EVALUATED", f"{topic} allowed slots or selected section-year identities are incomplete."
             else:
                 rule_status = "FAIL" if violations else "PASS"
-                evidence = f"Checked {len(relevant)} Year-{target_year} SL rows against {len(allowed)} exact coordinates."
+                years_label = ",".join(str(y) for y in sorted(target_years))
+                evidence = f"Checked {len(relevant)} Year-{years_label} SL rows against {len(allowed)} exact coordinates."
             rules[f"P02-{topic}"] = {
                 "code": f"P02-{topic}", "name": f"Approved {topic} placement", "category": "HARD",
                 "status": rule_status, "violations_count": len(violations),
@@ -2543,8 +2995,17 @@ class ConflictChecker:
                     code = code[:-len(suffix)].strip()
                     break
             kind = str(row.get("subject_type") or row.get("type") or "").strip().upper()
+            # IDP is the scheduling label. The approved credit manifest binds
+            # the original lecture/practical component rather than that label.
+            if kind == "IDP" and row.get("source_component_type") in ("L", "P"):
+                kind = row["source_component_type"]
             key = (sid, code, kind)
-            canonical_key = canonical_component_identity(sid, code, kind)
+            canonical_key = canonical_component_identity(
+                sid,
+                code,
+                kind,
+                legacy_aliases=(context or {}).get("legacy_component_aliases"),
+            )
             mapped_key = canonical_key[:3]
             alias = canonical_key[3]
             # Reuse the demand ledger's exact alias only when its canonical
@@ -2734,9 +3195,18 @@ class ConflictChecker:
             "Per-section/day Period 8 occupancy is included in raw_metrics; an approved quiet-hour target and scope are required before scoring.",
         )
 
-        # Preserve candidate observations for review without treating them as
-        # approved thresholds or changing the fail-closed soft-rule statuses.
-        soft_metric_report = collect_soft_objective_metrics(dict_slots)
+        # Preserve candidate observations using the checker's calendar/batch context
+        # without treating them as approved thresholds or changing fail-closed statuses.
+        _ctx = context if isinstance(context, dict) else {}
+        soft_metric_report = collect_soft_objective_metrics(
+            dict_slots,
+            operating_days=self.operating_days,
+            max_period=self.max_period,
+            time_slots=getattr(self, "time_slots", None),
+            subject_profiles=_ctx.get("subject_profiles"),
+            section_batches=_ctx.get("section_batches"),
+            policy=_ctx.get("soft_objective_policy"),
+        )
         for code, observation in soft_metric_report["rules"].items():
             if code in rules and rules[code].get("category") == "SOFT":
                 rules[code]["raw_metrics"] = observation

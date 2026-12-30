@@ -90,7 +90,11 @@ except ImportError:
         load_master_subject_catalog_seed,
     )
 
-_RAW_VENUES = load_physical_venues_seed()
+_RAW_VENUES = (
+    load_physical_venues_seed()
+    if os.getenv("ENABLE_LEGACY_VFSTR_ROOM_ALIASES", "false").strip().lower() == "true"
+    else {}
+)
 
 # Populate the dynamic registry
 PHYSICAL_VENUES_39: Dict[str, VenueSpec] = {}
@@ -270,8 +274,12 @@ def classify_course_typology(
             return CourseTypology.STANDARD_APPLIED, total_contact
 
 
-# Cache master catalog subjects by code and aliases
-_MASTER_CATALOG_DATA = load_master_subject_catalog_seed()
+# Cache master catalog subjects by code and aliases only when legacy aliases are opted in
+_MASTER_CATALOG_DATA = (
+    load_master_subject_catalog_seed()
+    if os.getenv("ENABLE_LEGACY_VFSTR_SUBJECT_ALIASES", "false").strip().lower() == "true"
+    else []
+)
 _CATALOG_BY_CODE: Dict[str, Dict[str, Any]] = {}
 _CATALOG_BY_ALIAS: Dict[str, Dict[str, Any]] = {}
 
@@ -315,15 +323,11 @@ def infer_typology_from_code(subject_code: str) -> CourseTypology:
         or clean_sc.startswith("22EN")
     ):
         return CourseTypology.PROFESSIONAL_ANALYTICAL
-    elif (
-        tokens & {"DMS", "DISCRETE", "MFCS", "KRR", "MATHEMATICAL"}
-        or clean_sc.startswith("22MT")
-    ):
+    elif tokens & {"DMS", "DISCRETE", "MFCS", "KRR", "MATHEMATICAL"}:
         return CourseTypology.PURE_THEORETICAL
     elif (
         tokens & {"DS", "DBMS", "DATABASE", "OOP", "OOPS"}
         or "DATA STRUCTURES" in clean_sc
-        or clean_sc.startswith(("22CS201", "22CS203"))
     ):
         return CourseTypology.CORE_COMPREHENSIVE
     else:

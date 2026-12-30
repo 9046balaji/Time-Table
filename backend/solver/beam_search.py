@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import time
+from backend.solver.dispatch_outcome import measured
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -45,9 +46,36 @@ class BeamState:
         return (-self.failed_stages, len(self.entries), -self.total_penalty)
 
 
+def _tight_stages(stages, subjects, solver_cls):
+    """Keep cohorts intact and schedule constrained resource demand first."""
+    loads = {}
+    for row in subjects:
+        key = str(row.get("section_id") or row.get("sectionId") or "").strip()
+        load = loads.setdefault(key, [0, 0, 0])
+        count = int(row.get("total_slots_needed") or 0)
+        typ = str(row.get("subject_type") or row.get("activity_type") or "").upper()
+        classify = getattr(solver_cls, "is_minors_subject", None)
+        if typ in {"MINORS", "HONORS", "M_H", "MINOR", "HONOR"} or (
+            classify and classify(row.get("subject_code"), typ, row.get("name") or row.get("subject_name"))
+        ):
+            load[0] += count
+        if row.get("activity_type") == "P" or typ in ("P", "LAB", "IDP"):
+            load[1] += count
+        load[2] += count
+    def priority(stage):
+        values = [loads.get(str(s.get("id") or s.get("name") or "").strip(), (0, 0, 0)) for s in stage]
+        # Place the least flexible protected cohorts before competing
+        # cohorts can reserve their room or faculty coordinates.
+        if any(v[0] for v in values):
+            return (0, -sum(v[0] for v in values), -sum(v[1] for v in values))
+        return (1, -sum(v[1] for v in values))
+    return sorted(stages, key=priority)
+
+
 def _reserve_entries_into_state(
     state: BeamState,
     new_entries: List[Dict[str, Any]],
+    overlaps=None,
 ) -> None:
     """Record room and faculty occupancy for new_entries into a BeamState."""
     # CP-SAT emits one row per occupied period (so a 2-period lab appears as
@@ -138,6 +166,8 @@ def _reserve_entries_into_state(
                     state.occupied_room_slots.add((rk, day_period))
                 if offset == 0 and time_val:
                     state.occupied_room_slots.add((rk, time_val))
+                    for other in (overlaps or {}).get(time_val, ()):
+                        state.occupied_room_slots.add((rk, other))
             for fv in facs:
                 fu = fv.upper()
                 f_keys = {
@@ -150,6 +180,8 @@ def _reserve_entries_into_state(
                         state.occupied_faculty_slots.add((fk, day_period))
                     if offset == 0 and time_val:
                         state.occupied_faculty_slots.add((fk, time_val))
+                        for other in (overlaps or {}).get(time_val, ()):
+                            state.occupied_faculty_slots.add((fk, other))
 
 
 class HierarchicalBeamSearch:
@@ -159,6 +191,7 @@ class HierarchicalBeamSearch:
         self.beam_width = max(1, int(beam_width))
         self.branch_seeds = max(1, int(branch_seeds))
 
+    @measured("BEAM")
     def solve(
         self,
         solver_cls: Any,
@@ -174,11 +207,29 @@ class HierarchicalBeamSearch:
         timeout_seconds: float = 30.0,
         global_minors_honors_scope: bool = False,
         extra_solver_kwargs: Optional[Dict[str, Any]] = None,
+        warm_start_hints: Optional[List[Dict[str, Any]]] = None,
+        *, _allow_frontier_restart: bool = True,
     ) -> Dict[str, Any]:
         """Run stage-by-stage beam search and return the best assembled schedule."""
         start_t = time.monotonic()
-        deadline = start_t + max(1.0, float(timeout_seconds))
+        deadline = start_t + max(0.0, float(timeout_seconds))
         extra_kw = dict(extra_solver_kwargs or {})
+        if extra_kw.get("deadline_monotonic") is not None:
+            deadline = min(deadline, float(extra_kw["deadline_monotonic"]))
+        extra_kw["deadline_monotonic"] = deadline
+        cancel = extra_kw.get("cancel_check")
+        def cancelled():
+            return callable(cancel) and cancel()
+
+        def interrupted():
+            return dict(status="CANCELLED", entries=[], beam_width=self.beam_width,
+                        is_complete=False, optimality_scope="NONE",
+                        solver_diagnostics={"dispatch":dict(actual_executed_solver="BEAM",fallback_reason=None)})
+        if cancelled():
+            return interrupted()
+        if warm_start_hints == []:
+            # Retry and per-section fallback solves inherit this setting too.
+            base_config = base_config.model_copy(update={"auto_warm_start": False})
         cache = RedisBeamCache()
         run_id = uuid.uuid4().hex[:12]
         cpu_total = os.cpu_count() or 8
@@ -190,29 +241,38 @@ class HierarchicalBeamSearch:
             )
         ]
 
+        # Beam owns decomposition. Children solve flat models by design.
+        base_config = base_config.model_copy(update={"use_beam_search": False})
         base_seed = int(getattr(base_config, "random_seed", 42) or 42)
-        # Generate Laya warm-start hints ONCE for the entire run instead of
-        # re-connecting to Laya GPU on every stage.
-        hints_by_section: Dict[Any, List[Dict[str, Any]]] = {}
-        try:
-            from app.services.laya_cpsat_integrator import LayaCPSATIntegrator
-            from app.services.laya_service import laya_engine
+        from .csat_solver import _cross_shift_overlap_pairs
+        overlaps = {}
+        for left, right in _cross_shift_overlap_pairs(time_slots):
+            overlaps.setdefault(str(left), set()).add(str(right))
+            overlaps.setdefault(str(right), set()).add(str(left))
+        # The hint generator does not use a router. Importing the service here
+        # eagerly probes remote endpoints before the first stage can run.
+        hints_by_section: Dict[str, List[Dict[str, Any]]] = {}
+        global_hints = warm_start_hints
+        if global_hints is None and getattr(base_config, "auto_warm_start", True) and deadline - time.monotonic() > 1:
+            try:
+                from app.services.laya_cpsat_integrator import LayaCPSATIntegrator
 
-            all_secs = [s for stg in stages for s in stg]
-            global_hints = LayaCPSATIntegrator.generate_warm_start_hints(
-                sections=all_secs,
-                section_subjects=section_subjects,
-                rooms=rooms,
-                time_slots=time_slots,
-                laya_router=getattr(laya_engine, "_router", None),
-            ) or []
-            for h in global_hints:
-                hints_by_section.setdefault(h.get("section_id"), []).append(h)
-        except Exception:
-            pass
+                global_hints = LayaCPSATIntegrator.generate_warm_start_hints(
+                    sections=[s for stg in stages for s in stg],
+                    section_subjects=section_subjects,
+                    rooms=rooms,
+                    time_slots=time_slots,
+                    run_id=run_id,
+                    caller="beam_search",
+                )
+            except Exception:
+                logger.debug("Beam hint generation failed", exc_info=True)
+        for hint in global_hints or []:
+            hints_by_section.setdefault(str(hint.get("section_id")), []).append(hint)
 
         total_sections_count = getattr(base_config, "total_sections", None) or sum(len(s) for s in stages)
         inject_inst_cfg = getattr(base_config, "inject_institutional_slots", None)
+        stages = _tight_stages(stages, section_subjects, solver_cls)
         stage_subj_counts: List[int] = []
         for _stg in stages:
             _ids = {str(s.get("id") or s.get("name") or "").strip() for s in _stg}
@@ -335,6 +395,8 @@ class HierarchicalBeamSearch:
             return emitted_locks
 
         for stage_idx, stage_secs in enumerate(stages):
+            if cancelled():
+                return interrupted()
             stage_sec_ids = {str(s.get("id") or s.get("name") or "").strip() for s in stage_secs}
             stage_sec_names_u = {
                 str(tok).strip().upper()
@@ -355,7 +417,12 @@ class HierarchicalBeamSearch:
 
             stage_hints: List[Dict[str, Any]] = []
             for s in stage_secs:
-                stage_hints.extend(hints_by_section.get(s.get("id"), []))
+                stage_hints.extend(hints_by_section.get(str(s.get("id")), []))
+            cache_context = {
+                **{k: v for k, v in extra_kw.items() if k not in {"deadline_monotonic", "cancel_check"}},
+                "auto_warm_start": getattr(base_config, "auto_warm_start", True),
+                "stage_hints": stage_hints,
+            }
 
             stages_left = max(1, len(stages) - stage_idx)
             rem_now = max(0.0, deadline - time.monotonic())
@@ -368,7 +435,13 @@ class HierarchicalBeamSearch:
             rem_subj_weight = max(1, sum(stage_subj_counts[stage_idx:]))
             weighted_slice = rem_now * (stage_subj_counts[stage_idx] / rem_subj_weight)
             effective_seeds = 1 if stage_slice < 12.0 else self.branch_seeds
-            active_beams = beams[:1] if (len(stage_secs) == 1 and len(stage_subjs) <= 6) else beams
+            staged = getattr(base_config, "solver_mode", None) == "two_stage"
+            if staged:
+                # A small cohort can still consume the last legal faculty or
+                # room window. Keep distinct histories even on cheap stages.
+                # Replenish width without changing fan-out at a wall-clock threshold.
+                effective_seeds = min(self.branch_seeds, max(1, (self.beam_width + len(beams) - 1) // len(beams)))
+            active_beams = beams[:1] if (not staged and len(stage_secs) == 1 and len(stage_subjs) <= 6) else beams
             active_branches = max(1, len(active_beams) * effective_seeds)
             max_stage_cap = 24.0 if len(stage_secs) >= 4 else (18.0 if len(stage_secs) >= 2 else 12.0)
             per_solve_budget = max(0.5, min(max(stage_slice, weighted_slice), max_stage_cap))
@@ -378,7 +451,11 @@ class HierarchicalBeamSearch:
             solver_tag = solver_name if solver_name in ("CPSATSolver", "CSATSolver") else f"{solver_name}:{id(solver_cls)}"
 
             def _expand_branch(b_idx: int, beam: BeamState, s_idx: int) -> BeamState:
+                if cancelled() or time.monotonic() >= deadline:
+                    return beam
                 seed = base_seed + stage_idx * 101 + b_idx * 17 + s_idx
+                if staged:
+                    seed = base_seed + b_idx + s_idx
                 stage_locks = [
                     lk for lk in beam.locked_slot_assignments
                     if str(lk.get("section_id") or "").strip().upper() in stage_sec_tokens
@@ -394,7 +471,7 @@ class HierarchicalBeamSearch:
                     soft_slack=False,
                     locked_assignments=stage_locks,
                     solver_tag=solver_tag,
-                    extra_sig=extra_kw,
+                    extra_sig=cache_context,
                 )
                 cached = cache.get_stage_result(cache_key)
                 if cached is not None:
@@ -450,6 +527,8 @@ class HierarchicalBeamSearch:
                     sub_pen = 0.0
                     sub_ok = True
                     for sub_idx, sec_single in enumerate(stage_secs):
+                        if cancelled():
+                            return beam
                         sub_rem = deadline - time.monotonic()
                         if sub_rem <= 0.5:
                             sub_ok = False
@@ -500,25 +579,8 @@ class HierarchicalBeamSearch:
                         )
                         s_ents = sub_res.get("entries", []) or []
                         if not s_ents and sub_res.get("status") == "INFEASIBLE" and (deadline - time.monotonic()) > 1.5:
-                            sub_relax_kw = dict(extra_kw)
-                            sub_relax_kw["max_classes_per_teacher_per_day"] = 8
-                            sub_res = solver_cls(sub_cfg).solve(
-                                sections=[sec_single],
-                                section_subjects=sec_subjs_single,
-                                rooms=rooms,
-                                time_slots=time_slots,
-                                faculty_subject_map=faculty_subject_map or {},
-                                combined_groups=_filter_combined_groups_for_secs([sec_single]),
-                                blocked_room_slots=sub_rooms,
-                                blocked_faculty_slots=sub_facs,
-                                locked_slot_assignments=sec_single_locks or None,
-                                allow_soft_quota_slack=False,
-                                **sub_relax_kw,
-                            )
-                            s_ents = sub_res.get("entries", []) or []
-                        if not s_ents and sub_res.get("status") == "INFEASIBLE" and (deadline - time.monotonic()) > 1.5:
                             logger.warning(
-                                "[BeamSearch] Sub-stage %s hit INFEASIBLE; retrying with soft_quota_slack=True.",
+                                "[BeamSearch] Sub-stage %s hit INFEASIBLE; retrying with soft_quota_slack=True (daily cap frozen).",
                                 sec_single.get("name") or sec_id_single,
                             )
                             sub_res = solver_cls(sub_cfg).solve(
@@ -540,7 +602,7 @@ class HierarchicalBeamSearch:
                             sub_entries.extend(s_ents)
                             sub_pen += float(sub_res.get("soft_violations", 0) or 0.0)
                             tmp_state = BeamState(occupied_room_slots=sub_rooms, occupied_faculty_slots=sub_facs)
-                            _reserve_entries_into_state(tmp_state, s_ents)
+                            _reserve_entries_into_state(tmp_state, s_ents, overlaps)
                             sub_rooms = tmp_state.occupied_room_slots
                             sub_facs = tmp_state.occupied_faculty_slots
                             sub_locks.extend(_collect_combined_locks(s_ents, sec_single_names_u, done_sub_names_u))
@@ -551,45 +613,10 @@ class HierarchicalBeamSearch:
                         st = "FEASIBLE" if sub_ok else "PARTIAL"
                         res = {"status": st, "entries": new_entries, "soft_violations": sub_pen}
 
-                if st == "INFEASIBLE" and not new_entries and (deadline - time.monotonic()) > 1.5:
-                    # Step 1: Relax daily faculty cap while keeping 100% curriculum demand
-                    relax_kw = dict(extra_kw)
-                    relax_kw["max_classes_per_teacher_per_day"] = 8
-                    res_relax = solver_cls(
-                        base_config.model_copy(
-                            update={
-                                "algorithm": "CP-SAT",
-                                "use_hierarchical": False,
-                                "timeout_seconds": max(0.5, min(per_solve_budget, deadline - time.monotonic())),
-                                "random_seed": seed,
-                                "enable_multi_start": False,
-                                "total_sections": total_sections_count,
-                                "inject_institutional_slots": inject_inst_cfg,
-                                "global_minors_honors_scope": global_minors_honors_scope,
-                                "num_search_workers": per_branch_workers,
-                            }
-                        )
-                    ).solve(
-                        sections=stage_secs,
-                        section_subjects=stage_subjs,
-                        rooms=rooms,
-                        time_slots=time_slots,
-                        faculty_subject_map=faculty_subject_map or {},
-                        combined_groups=stage_combined_groups,
-                        blocked_room_slots=beam.occupied_room_slots,
-                        blocked_faculty_slots=beam.occupied_faculty_slots,
-                        locked_slot_assignments=stage_locks or None,
-                        allow_soft_quota_slack=False,
-                        **relax_kw,
-                    )
-                    if res_relax.get("entries"):
-                        res = res_relax
-                        st = res.get("status", "FEASIBLE")
-                        new_entries = res.get("entries", []) or []
-
+                # Daily faculty cap stays strictly frozen across retries (no hardcoded override to 8).
                 if st == "INFEASIBLE" and not new_entries and (deadline - time.monotonic()) > 1.5:
                     logger.warning(
-                        "[BeamSearch] Stage %d (%s) hit INFEASIBLE; retrying with allow_soft_quota_slack=True.",
+                        "[BeamSearch] Stage %d (%s) hit INFEASIBLE; retrying with allow_soft_quota_slack=True (daily cap frozen).",
                         stage_idx + 1,
                         [str(s.get("name") or s.get("id")) for s in stage_secs],
                     )
@@ -603,7 +630,7 @@ class HierarchicalBeamSearch:
                         soft_slack=True,
                         locked_assignments=stage_locks,
                         solver_tag=solver_tag,
-                        extra_sig=extra_kw,
+                        extra_sig=cache_context,
                     )
                     res_fb = cache.get_stage_result(fb_key)
                     if res_fb is None:
@@ -640,6 +667,12 @@ class HierarchicalBeamSearch:
                         st = res.get("status", "PARTIAL")
                         new_entries = res.get("entries", []) or []
 
+                # A successful CP termination may still have zero-domain
+                # components or unpaid quota. Prefer complete siblings.
+                if st in ("OPTIMAL", "FEASIBLE") and len(new_entries) < sum(
+                    int(row.get("total_slots_needed") or 0) for row in stage_subjs
+                ) and all(int(e.get("span_periods") or 1) == 1 for e in new_entries):
+                    st = "PARTIAL"
                 penalty = float(res.get("soft_violations", 0) or 0.0)
                 child = BeamState(
                     entries=[dict(e) for e in beam.entries] + [dict(e) for e in new_entries],
@@ -652,7 +685,7 @@ class HierarchicalBeamSearch:
                     stage_statuses=list(beam.stage_statuses) + [st],
                 )
                 if new_entries:
-                    _reserve_entries_into_state(child, new_entries)
+                    _reserve_entries_into_state(child, new_entries, overlaps)
                     child.locked_slot_assignments.extend(
                         _collect_combined_locks(new_entries, stage_sec_names_u, stage_sec_names_u)
                     )
@@ -667,7 +700,8 @@ class HierarchicalBeamSearch:
                 next_beams = [_expand_branch(b_idx, beam, s_idx) for b_idx, beam, s_idx in tasks]
             else:
                 with ThreadPoolExecutor(max_workers=min(len(tasks), 4)) as pool:
-                    futures = [pool.submit(_expand_branch, b_idx, beam, s_idx) for b_idx, beam, s_idx in tasks]
+                    # ThreadPoolExecutor does not propagate tenant policy ContextVars.
+                    futures = [_submit_branch(pool, _expand_branch, *task) for task in tasks]
                     next_beams = [f.result() for f in futures]
 
             if next_beams:
@@ -677,20 +711,54 @@ class HierarchicalBeamSearch:
                     cache.record_frontier_score(run_id, stage_idx, f"b{rank}", float(len(b.entries) - b.failed_stages * 1000))
 
         best = max(beams, key=lambda b: b.score_key())
+        # Local retries cannot undo a room/faculty reservation made by a
+        # previous stage. Rebuild once from the original locks and deadline.
+        remaining = deadline - time.monotonic()
+        if (_allow_frontier_restart and best.failed_stages and not cancelled()
+                and getattr(base_config, "solver_mode", None) == "two_stage"
+                and remaining > 0.5):
+            retry_seed = (base_seed + 1) % (2**31)
+            retry = self.solve(
+                solver_cls, base_config.model_copy(update={"random_seed": retry_seed}),
+                stages, section_subjects, rooms, time_slots, faculty_subject_map,
+                combined_groups, initial_blocked_rooms, initial_blocked_faculty,
+                remaining, global_minors_honors_scope, extra_kw, warm_start_hints,
+                _allow_frontier_restart=False,
+            )
+            if cancelled() or retry["status"] == "CANCELLED":
+                return interrupted()
+            if retry.get("is_complete"):
+                retry["fallback_reason"] = "STAGED_FRONTIER_RESTART"
+                retry["runtime_seconds"] = round(time.monotonic() - start_t, 3)
+                retry["solver_diagnostics"]["restart"] = {
+                    "initial_seed": base_seed, "retry_seed": retry_seed,
+                    "failed_stages": best.failed_stages,
+                }
+                return retry
 
         # Mandatory Pre-Confirm Clash Gate & Repair before returning final output
-        pre_confirm_clashes = 0
+        pre_confirm_clashes = None
         if best.entries:
             try:
                 try:
                     from backend.solver.conflict_checker import ConflictChecker
                 except ImportError:
                     from solver.conflict_checker import ConflictChecker
-                checker = ConflictChecker()
-                clash_ctx = {"verified_solver_combined_groups": combined_groups or []}
+                eff_dyn_chk = bool(getattr(base_config, "allow_dynamic_calendar", False))
+                checker = ConflictChecker(
+                    time_slots=time_slots if eff_dyn_chk else None,
+                    allow_dynamic_calendar=eff_dyn_chk,
+                )
+                clash_ctx = {
+                    "verified_solver_combined_groups": combined_groups or [],
+                    "sections": [s for grp in stages for s in grp],
+                    "section_subjects": section_subjects,
+                    "rooms": rooms,
+                    "time_slots": time_slots,
+                }
                 if combined_groups and any(isinstance(g, dict) and g.get("policy_exact_binding") is not True for g in combined_groups):
                     clash_ctx["historical_cohort_inference"] = True
-                clash_rep = checker.detect(best.entries, context=clash_ctx)
+                clash_rep = checker.detect(best.entries, check_extended_rules=eff_dyn_chk, context=clash_ctx)
                 if clash_rep.faculty_clashes > 0 or clash_rep.physical_room_clashes > 0:
                     repair_fn = getattr(solver_cls, "_repair_hierarchical_clashes", None)
                     if callable(repair_fn):
@@ -706,16 +774,53 @@ class HierarchicalBeamSearch:
             except Exception as exc:
                 logger.warning("[BeamSearch] Pre-confirm clash gate warning: %s", exc)
 
+        unattempted = len(stages) - len(best.stage_statuses)
+        # An empty frontier or failed subproblem cannot prove global infeasibility.
+        if cancelled():
+            return interrupted()
         overall_status = (
-            "OPTIMAL" if best.failed_stages == 0 and best.entries and pre_confirm_clashes == 0
+            "FEASIBLE" if not unattempted and best.failed_stages == 0 and best.entries and pre_confirm_clashes == 0
             else "PARTIAL" if best.entries
-            else "INFEASIBLE"
+            else "UNKNOWN"
         )
+        # Stage success alone cannot establish exact coverage of the original demand.
+        from backend.solver.demand_ledger import CurriculumDemandLedger
+        scope = {int(row["institution_id"]) for group in stages for row in group
+                 if row.get("institution_id") is not None}
+        scope.update(int(row["institution_id"]) for row in section_subjects
+                     if row.get("institution_id") is not None)
+        if len(scope) > 1:
+            raise ValueError("Mixed institution scopes in beam demand")
+        ledger = CurriculumDemandLedger.build_from_section_subjects(
+            sections=[s for group in stages for s in group],
+            section_subjects=section_subjects,
+            **({"institution_id": next(iter(scope))} if scope else {}),
+            inject_institutional_slots=bool(getattr(base_config, "inject_institutional_slots", False)),
+            apply_academic_normalizations=not getattr(base_config, "provisional_class_coverage", False),
+        )
+        coverage = ledger.reconcile_solution(best.entries)
+        if overall_status == "FEASIBLE" and not coverage.is_complete:
+            overall_status = "PARTIAL"
         beam_res = {
+            "soft_penalty": None,
+            "soft_penalty_metric": "NOT_EVALUATED",
+            "soft_penalty_status": "NOT_EVALUATED",
+            "actual_executed_solver": "BEAM",
+            "fallback_reason": None,
+            "solver_diagnostics": {"dispatch": {"actual_executed_solver": "BEAM",
+                "fallback_reason": None, "stage_solver": "TWO_STAGE" if getattr(base_config, "solver_mode", None) == "two_stage" else "FLAT"},
+                "optimality_scope": "STAGE_WISE_FEASIBLE" if overall_status == "FEASIBLE" else "NONE"},
+            "is_complete": overall_status == "FEASIBLE" and coverage.is_complete,
+            "completion_rate": coverage.overall_completion_rate,
+            "unscheduled_demand": coverage.total_unscheduled_periods,
+            "demand_report": coverage.to_dict(),
             "status": overall_status,
+            "optimality_scope": "STAGE_WISE_FEASIBLE" if overall_status == "FEASIBLE" else "NONE",
+            "all_stages_optimal": False,
             "entries": best.entries,
             "failed_stages": best.failed_stages,
             "stage_statuses": best.stage_statuses,
+            "unattempted_stages": unattempted,
             "beam_width": self.beam_width,
             "hard_violations": pre_confirm_clashes,
             "runtime_seconds": round(time.monotonic() - start_t, 3),
@@ -727,3 +832,8 @@ class HierarchicalBeamSearch:
         except Exception:
             pass
         return beam_res
+
+
+def _submit_branch(pool, expand, *args):
+    from contextvars import copy_context
+    return pool.submit(copy_context().run, expand, *args)

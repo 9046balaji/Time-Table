@@ -27,7 +27,9 @@ SECTION_ANCHOR_ROOMS: Dict[str, str] = load_section_anchor_rooms_seed()
 _DEFAULT_SECTION_ANCHOR_ROOMS: Dict[str, str] = SECTION_ANCHOR_ROOMS
 _DEFAULT_COMBINED_COHORTS: List[Dict[str, Any]] = OFFICIAL_COMBINED_COHORT_DIRECTIVES
 
-SUBJECT_SYNONYMS: Dict[str, Set[str]] = {
+# Legacy VFSTR subject synonyms are strictly opt-in (ENABLE_LEGACY_VFSTR_SUBJECT_ALIASES=true)
+# so unrelated institutions reusing codes such as 22CS201 or 22ST203 never inherit them.
+LEGACY_VFSTR_SUBJECT_SYNONYMS: Dict[str, Set[str]] = {
     "MATHIV": {"PROBABILITYANDSTATISTICS", "22ST203", "PS", "MATHIV", "MATHSIV", "MATHEMATICSIV"},
     "PROBABILITYANDSTATISTICS": {"PROBABILITYANDSTATISTICS", "22ST203", "PS", "MATHIV", "MATHSIV", "MATHEMATICSIV"},
     "22ST203": {"PROBABILITYANDSTATISTICS", "22ST203", "PS", "MATHIV", "MATHSIV", "MATHEMATICSIV"},
@@ -39,6 +41,20 @@ SUBJECT_SYNONYMS: Dict[str, Set[str]] = {
     "OBJECTORIENTEDPROGRAMMINGTHROUGHJAVA": {"OBJECTORIENTEDPROGRAMMINGTHROUGHJAVA", "22CS203", "JAVA", "OOPS"},
     "22CS203": {"OBJECTORIENTEDPROGRAMMINGTHROUGHJAVA", "22CS203", "JAVA", "OOPS"},
 }
+SUBJECT_SYNONYMS: Dict[str, Set[str]] = {}
+
+
+def _subject_synonyms_for(clean_key: str, *, allow_legacy_aliases: Optional[bool] = None) -> Set[str]:
+    if not clean_key:
+        return set()
+    use_legacy = (
+        bool(allow_legacy_aliases)
+        if allow_legacy_aliases is not None
+        else (os.getenv("ENABLE_LEGACY_VFSTR_SUBJECT_ALIASES", "false").strip().lower() == "true")
+    )
+    if use_legacy:
+        return LEGACY_VFSTR_SUBJECT_SYNONYMS.get(clean_key, {clean_key})
+    return SUBJECT_SYNONYMS.get(clean_key, {clean_key})
 
 
 def _clean_alnum(val: Any) -> str:
@@ -149,9 +165,9 @@ def is_authorized_combined_cohort(
         .strip()
     )
 
-    # Expand clean_a and clean_b with synonyms
-    syns_a = SUBJECT_SYNONYMS.get(clean_a, {clean_a}) if clean_a else set()
-    syns_b = SUBJECT_SYNONYMS.get(clean_b, {clean_b}) if clean_b else set()
+    # Expand clean_a and clean_b using explicit opt-in synonyms only.
+    syns_a = _subject_synonyms_for(clean_a)
+    syns_b = _subject_synonyms_for(clean_b)
     if not clean_a or not clean_b:
         return False  # Membership alone cannot authorize an unknown course.
 
@@ -189,6 +205,21 @@ def is_authorized_combined_cohort(
     return False
 
 
+from functools import lru_cache
+
+_RE_ANCHOR_SEP = re.compile(r"[\s_-]+")
+
+
+@lru_cache(maxsize=4096)
+def _anchor_norm(s: str) -> str:
+    return _RE_ANCHOR_SEP.sub("-", s.strip().upper()).strip("-")
+
+
+_SECTION_ANCHOR_ROOMS_NORM: Dict[str, str] = {
+    _anchor_norm(k): v for k, v in SECTION_ANCHOR_ROOMS.items()
+} if "SECTION_ANCHOR_ROOMS" in globals() else {}
+
+
 def get_section_anchor_room(section_name: str) -> Optional[str]:
     """
     Returns the designated primary anchor classroom for a section.
@@ -203,28 +234,31 @@ def get_section_anchor_room(section_name: str) -> Optional[str]:
     except ImportError:
         from backend.solver.constraints import ConstraintRules
 
-    # 1. Query dynamic PostgreSQL context
-    def _anchor_norm(s: str) -> str:
-        return re.sub(r"[\s_-]+", "-", s.strip().upper()).strip("-")
-
+    # 1. Query dynamic PostgreSQL context (only iterate if non-empty)
+    cleaned = None
     try:
         from app.services.constraint_context_service import ConstraintContextService
         anchors = ConstraintContextService.get_section_anchor_rooms()
-        if sec_norm in anchors:
-            return ConstraintRules.canonical_room_code(anchors[sec_norm])
-        cleaned = _anchor_norm(sec_norm)
-        for k, v in anchors.items():
-            if _anchor_norm(k) == cleaned:
-                return ConstraintRules.canonical_room_code(v)
+        if anchors:
+            if sec_norm in anchors:
+                return ConstraintRules.canonical_room_code(anchors[sec_norm])
+            cleaned = _anchor_norm(sec_norm)
+            for k, v in anchors.items():
+                if _anchor_norm(k) == cleaned:
+                    return ConstraintRules.canonical_room_code(v)
     except Exception:
         pass
 
-    # 2. Fallback to default catalog
+    # 2. Fallback to default catalog using O(1) normalized dict lookup
+    if not SECTION_ANCHOR_ROOMS:
+        return None
     if sec_norm in SECTION_ANCHOR_ROOMS:
         return ConstraintRules.canonical_room_code(SECTION_ANCHOR_ROOMS[sec_norm])
-
-    # Try tokenized match (e.g. "II AIML - A", "II_AIML_A", "II AIML A" -> "II-AIML-A")
-    cleaned = _anchor_norm(sec_norm)
+    if cleaned is None:
+        cleaned = _anchor_norm(sec_norm)
+    matched = _SECTION_ANCHOR_ROOMS_NORM.get(cleaned)
+    if matched is not None:
+        return ConstraintRules.canonical_room_code(matched)
     for k, v in SECTION_ANCHOR_ROOMS.items():
         if _anchor_norm(k) == cleaned:
             return ConstraintRules.canonical_room_code(v)

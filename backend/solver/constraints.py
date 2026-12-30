@@ -14,7 +14,10 @@ from solver.seed_loader import (
     load_master_subject_catalog_seed,
 )
 
-_PHYSICAL_VENUES_SEED = load_physical_venues_seed()
+_ENABLE_LEGACY_ROOM_SEEDS = os.getenv("ENABLE_LEGACY_VFSTR_ROOM_ALIASES", "false").strip().lower() == "true"
+_ENABLE_LEGACY_SUBJECT_SEEDS = os.getenv("ENABLE_LEGACY_VFSTR_SUBJECT_ALIASES", "false").strip().lower() == "true"
+
+_PHYSICAL_VENUES_SEED = load_physical_venues_seed() if _ENABLE_LEGACY_ROOM_SEEDS else {}
 
 _DYNAMIC_ROOM_ALIASES: Dict[str, str] = {}
 _DEFAULT_CLASSROOM_SET: Set[str] = set()
@@ -62,7 +65,7 @@ for _vk, _vdata in _PHYSICAL_VENUES_SEED.items():
         for _a in _vdata.get("aliases", []):
             _DYNAMIC_U_BLOCK_ROOMS.add(_a.strip())
 
-_LEADERSHIP_SEED = load_leadership_faculty_seed()
+_LEADERSHIP_SEED = load_leadership_faculty_seed() if _ENABLE_LEGACY_ROOM_SEEDS else []
 _DYNAMIC_LEADERSHIP_NAMES: Set[str] = set()
 for _lead in _LEADERSHIP_SEED:
     _lead_name = _lead.get("name", "").strip().upper()
@@ -71,7 +74,7 @@ for _lead in _LEADERSHIP_SEED:
     for _a in _lead.get("aliases", []):
         _DYNAMIC_LEADERSHIP_NAMES.add(_a.strip().upper())
 
-_LAB_ONLY_SEED = load_lab_only_faculty_seed()
+_LAB_ONLY_SEED = load_lab_only_faculty_seed() if _ENABLE_LEGACY_ROOM_SEEDS else []
 _DYNAMIC_LAB_ONLY_NAMES: Set[str] = set()
 for _fac in _LAB_ONLY_SEED:
     _fn = _fac.get("name", "").strip().upper()
@@ -80,16 +83,19 @@ for _fac in _LAB_ONLY_SEED:
     for _a in _fac.get("aliases", []):
         _DYNAMIC_LAB_ONLY_NAMES.add(_a.strip().upper())
 
-_POLICIES_SEED = load_curriculum_policies_seed()
+_POLICIES_SEED = load_curriculum_policies_seed() if _ENABLE_LEGACY_SUBJECT_SEEDS else {}
 _DYNAMIC_3RD_YEAR_LIB_EXCEPTIONS = set(_POLICIES_SEED.get("third_year_library_whitelist", []))
 
-_SUBJECT_CATALOG_SEED = load_master_subject_catalog_seed()
+_SUBJECT_CATALOG_SEED = load_master_subject_catalog_seed() if _ENABLE_LEGACY_SUBJECT_SEEDS else []
 _DYNAMIC_GPU_PRIORITY_SUBJECTS: Set[str] = set()
 _DYNAMIC_LAB_SUBJECTS: Set[str] = {
     "LAB", "PRACTICAL", "WORKSHOP", "PROJECT", "SEMINAR", "INTERNSHIP",
-    "DAA(P)", "OS(P)", "DBMS(P)", "CN(P)", "AI(P)", "ML(P)", "WT(P)",
-    "PYTHON(P)", "JAVA(P)", "CPP(P)", "C(P)", "DSA(P)", "FED(P)", "CLOUD(P)",
 }
+if _ENABLE_LEGACY_SUBJECT_SEEDS:
+    _DYNAMIC_LAB_SUBJECTS.update({
+        "DAA(P)", "OS(P)", "DBMS(P)", "CN(P)", "AI(P)", "ML(P)", "WT(P)",
+        "PYTHON(P)", "JAVA(P)", "CPP(P)", "C(P)", "DSA(P)", "FED(P)", "CLOUD(P)",
+    })
 
 for _s in _SUBJECT_CATALOG_SEED:
     _code = _s.get("code", "").strip().upper()
@@ -126,18 +132,40 @@ class ConstraintRules:
 
     DEDICATED_LAB_ONLY_ROOMS: Set[str] = _DEFAULT_DEDICATED_LAB_SET
 
-    RESERVED_ROOM_CODES: Set[str] = _DYNAMIC_RESERVED_ROOMS | {"219", "NB219", "NB-219"}
+    # Never pre-populate global reserved rooms from VFSTR's seed file; each institution
+    # supplies its own reserved rooms dynamically via DB/policy or reserved_rooms kwarg.
+    RESERVED_ROOM_CODES: Set[str] = set()
 
     @classmethod
-    def canonical_room_code(cls, room_code: Optional[str]) -> str:
+    def canonical_room_code(cls, room_code: Optional[str], *, allow_legacy_prefixes: Optional[bool] = None) -> str:
         """
         Authoritative Canonicalizer for all room references.
-        Ensures 'NB601', 'NB-601', '601', 'ROOM 601' all resolve to the EXACT SAME physical room '601'.
-        Prevents duplicate room records and phantom room clashes, honoring dynamic DB aliases.
+
+        Preserves exact normalized room identifiers (e.g., `NB219` stays `NB219`,
+        distinct from `219`) unless either:
+        - `allow_legacy_prefixes=True` is explicitly passed, OR
+        - `ENABLE_LEGACY_VFSTR_ROOM_ALIASES=true` is enabled for a legacy institution, OR
+        - an explicit DB/context room alias matches the identifier.
         """
-        if not room_code:
+        if room_code is None or room_code == "":
             return ""
+        import os as _os
         norm = cls.normalize_string(room_code)
+        use_legacy_prefixes = (
+            allow_legacy_prefixes
+            if allow_legacy_prefixes is not None
+            else (_os.getenv("ENABLE_LEGACY_VFSTR_ROOM_ALIASES", "false").strip().lower() == "true")
+        )
+        if not use_legacy_prefixes:
+            try:
+                from app.services.constraint_context_service import ConstraintContextService
+                db_aliases = ConstraintContextService.get_room_aliases()
+                if db_aliases and norm in db_aliases:
+                    return db_aliases[norm]
+            except Exception:
+                pass
+            return norm
+
         clean = re.sub(r'^(NB|ROOM|HALL|LH)[-_ ]*', '', norm).strip()
 
         # Hyphen normalization for sub-rooms (514A -> 514-A) and wing codes (AFTF12 -> AFTF-12)
@@ -168,18 +196,24 @@ class ConstraintRules:
         return clean
 
     @classmethod
-    def is_room_available(cls, room_code: Optional[str]) -> bool:
-        """Check if room is available for scheduling."""
-        if not room_code:
+    def is_room_available(
+        cls,
+        room_code: Optional[str],
+        *,
+        reserved_rooms: Optional[Set[str]] = None,
+    ) -> bool:
+        """Check if room is available for scheduling against institution-scoped reservations."""
+        if room_code is None or room_code == "":
             return True
+        active_reserved = cls.RESERVED_ROOM_CODES if reserved_rooms is None else reserved_rooms
         norm = cls.normalize_string(room_code)
         canon = cls.canonical_room_code(room_code)
-        raw = room_code.strip().upper()
+        raw = str(room_code).strip().upper()
         if (
-            canon in cls.RESERVED_ROOM_CODES
-            or norm in cls.RESERVED_ROOM_CODES
-            or raw in cls.RESERVED_ROOM_CODES
-            or room_code in cls.RESERVED_ROOM_CODES
+            canon in active_reserved
+            or norm in active_reserved
+            or raw in active_reserved
+            or room_code in active_reserved
         ):
             return False
         return True
@@ -197,7 +231,9 @@ class ConstraintRules:
                 return canon in db_labs or any(cls.canonical_room_code(r) == canon for r in db_labs)
         except Exception:
             pass
-        return canon in cls.DEDICATED_LAB_ONLY_ROOMS or any(k in room_code.upper() for k in ["AFTF", "AFF", "NBL", "LAB", "604", "605", "606", "611", "612", "615", "616", "617"])
+        if os.getenv("ENABLE_LEGACY_VFSTR_ROOM_ALIASES", "false").strip().lower() == "true":
+            return canon in cls.DEDICATED_LAB_ONLY_ROOMS or any(k in room_code.upper() for k in ["AFTF", "AFF", "NBL", "LAB", "604", "605", "606", "611", "612", "615", "616", "617"])
+        return "LAB" in room_code.upper()
 
     @classmethod
     def is_dedicated_lab_only_room(cls, room_code: Optional[str], room_type: Optional[str] = None) -> bool:
@@ -248,10 +284,13 @@ class ConstraintRules:
                 return db_gpu_labs
         except Exception:
             pass
-        return {
-            "AFTF-12", "AFTF-13", "AFTF-14", "AFTF12", "AFTF13", "AFTF14",
-            "AFTF-7E", "AFTF7E", "AFTF-07E", "AFF-09", "AFF09", "AFF-9", "AFF-10", "AFF10"
-        }
+        import os as _os
+        if _os.getenv("ENABLE_LEGACY_VFSTR_ROOM_ALIASES", "false").strip().lower() == "true":
+            return {
+                "AFTF-12", "AFTF-13", "AFTF-14", "AFTF12", "AFTF13", "AFTF14",
+                "AFTF-7E", "AFTF7E", "AFTF-07E", "AFF-09", "AFF09", "AFF-9", "AFF-10", "AFF10"
+            }
+        return set()
 
     @classmethod
     def get_constraint_weight(cls, code: str, default: int = 1000) -> int:
@@ -410,11 +449,11 @@ class ConstraintRules:
 
     @staticmethod
     @lru_cache(maxsize=2048)
-    def normalize_string(val: Optional[str]) -> str:
+    def normalize_string(val: Optional[Any]) -> str:
         """Fast memoized string normalization for high-frequency constraint checks."""
-        if not val:
+        if val is None or val == "":
             return ""
-        return val.strip().upper()
+        return str(val).strip().upper()
 
     @classmethod
     def is_lab_subject(cls, subject_code: Optional[str], subject_type: str = "L") -> bool:
@@ -706,12 +745,14 @@ class ConstraintRules:
         """Determines if a subject is Self-Learning (SL / SL/EL / SELF-LEARNING).
         Note: Bare 'LEARNING' is strictly excluded to prevent false matches with 'MACHINE LEARNING' etc. (Fix F3)
         """
+        from solver.legacy_compat import is_legacy_subject_aliases_enabled
         c = cls.normalize_string(sub_code)
         t = cls.normalize_string(sub_type)
         n = cls.normalize_string(name)
+        legacy_sub = is_legacy_subject_aliases_enabled()
         return (
             c in ("SL", "SL/EL", "SL_EL", "SL-EL")
-            or c.startswith("22SL")
+            or (legacy_sub and c.startswith("22SL"))
             or any(k in c for k in ("SL/EL", "SL_EL", "SELF-LEARNING", "SELF LEARNING"))
             or any(k in t for k in ("SL", "SL/EL", "SL_EL", "SELF_LEARNING", "SELF-LEARNING", "SELF LEARNING"))
             or any(k in n for k in ("SELF LEARNING", "SELF-LEARNING", "SL/EL", "SL_EL"))
@@ -720,14 +761,17 @@ class ConstraintRules:
     @classmethod
     def is_library_subject(cls, sub_code: Optional[str] = "", sub_type: Optional[str] = "", name: Optional[str] = "") -> bool:
         """Determines if a subject is Library / Library Study Hours (HC-14 / SC-04)."""
+        from solver.legacy_compat import is_legacy_subject_aliases_enabled
         c = cls.normalize_string(sub_code)
         t = cls.normalize_string(sub_type)
         n = cls.normalize_string(name)
+        legacy_sub = is_legacy_subject_aliases_enabled()
         return (
-            c in ("LIB", "LIBRARY", "22LB001")
-            or any(k in c for k in ("LIBRARY", "22LB"))
+            c in ("LIB", "LIBRARY")
+            or "LIBRARY" in c
+            or (legacy_sub and (c == "22LB001" or "22LB" in c))
             or any(k in t for k in ("LIB", "LIBRARY"))
-            or any(k in n for k in ("LIBRARY",))
+            or "LIBRARY" in n
         )
 
     @classmethod
@@ -889,17 +933,19 @@ class ConstraintRules:
             if blk and blk not in ("UNKNOWN", "VIRTUAL"):
                 return blk
 
-        if "AFTF" in r_norm or "AFF" in r_norm or r_norm.startswith("AF"):
-            return "AF"
-        if r_norm.startswith("NB") or (len(r_norm) >= 3 and r_norm[0] in "456"):
-            return "NB"
-        if r_norm in cls.H_BLOCK_ROOMS or "21" in r_norm:
-            return "H-BLOCK"
-        if r_norm in cls.A_BLOCK_ROOMS or "A-BLOCK" in r_norm:
-            return "A-BLOCK"
-        if r_norm in cls.U_BLOCK_ROOMS:
-            return "U-BLOCK"
-        return "EXTERNAL"
+        legacy_rooms = os.getenv("ENABLE_LEGACY_VFSTR_ROOM_ALIASES", "false").strip().lower() == "true"
+        if legacy_rooms:
+            if "AFTF" in r_norm or "AFF" in r_norm or r_norm.startswith("AF"):
+                return "AF"
+            if r_norm.startswith("NB") or (len(r_norm) >= 3 and r_norm[0] in "456"):
+                return "NB"
+            if r_norm in cls.H_BLOCK_ROOMS or "21" in r_norm:
+                return "H-BLOCK"
+            if r_norm in cls.A_BLOCK_ROOMS or "A-BLOCK" in r_norm:
+                return "A-BLOCK"
+            if r_norm in cls.U_BLOCK_ROOMS:
+                return "U-BLOCK"
+        return "UNKNOWN"
 
     @classmethod
     def calculate_block_transit_score(cls, slots: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -1158,28 +1204,30 @@ class ConstraintRules:
         cadre = cls.normalize_faculty_rank(faculty_cadre or "")
         if cadre in ("Teaching Assistant", "Programmer / TA"):
             return True
+        try:
+            from app.services.constraint_context_service import ConstraintContextService
+            db_lab_only = ConstraintContextService.get_lab_only_faculty()
+            if db_lab_only and fn in db_lab_only:
+                return True
+        except Exception:
+            pass
         return any(k in fn for k in _DYNAMIC_LAB_ONLY_NAMES)
 
     @classmethod
-    def get_3rd_year_curriculum_requirements(cls, branch: str) -> Dict[str, int]:
-        """
-        Rule Y2 & Gap Row 7:
-        3rd-Year subject requirements differ by branch:
-        - Universal for engineering branches: IDP=2, CRT=4, QALR=3, Minor/Honors=4
-        - III BS(DS) has custom curriculum: QALR=3, OE=1, Minor/Honors=4, IDP=0, CRT=0, SL=0
-        - SL is branch-specific: present in AIML, CS, DS; absent in CSBS, IoT
-        - OE is branch-specific: present in DS (4 slots), BS(DS) (1 slot); absent elsewhere
-        """
-        b = cls.normalize_string(branch)
-        if "BS" in b or "BS(DS)" in b or "BS-DS" in b:
-            return {"IDP": 0, "CRT": 0, "QALR": 3, "OE": 1, "MINOR_HONORS": 4, "SL": 0}
+    def get_3rd_year_curriculum_requirements(
+        cls,
+        branch: str,
+        *,
+        policy_requirements: Optional[Dict[str, int]] = None,
+    ) -> Dict[str, int]:
+        """Return approved institutional curriculum activity requirements for the branch.
 
-        req = {"IDP": 2, "CRT": 4, "QALR": 3, "MINOR_HONORS": 4}
-        if any(x in b for x in ("AIML", "CS", "DS")) and "CSBS" not in b:
-            req["SL"] = 1
-        if "DS" in b:
-            req["OE"] = 4
-        return req
+        Never fabricates VFSTR-specific IDP/CRT/QALR/OE/MINORS/SL period counts when
+        no approved institutional policy dictionary is supplied.
+        """
+        if not policy_requirements:
+            return {}
+        return {str(k).strip().upper(): int(v) for k, v in policy_requirements.items()}
 
     @classmethod
     def calculate_shannon_entropy_dispersion(cls, slots: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -1349,32 +1397,42 @@ class ConstraintRules:
         }
 
     @classmethod
-    def check_lab_start_period_invariant(cls, period: int, duration_slots: int = 2) -> bool:
+    def check_lab_start_period_invariant(
+        cls,
+        period: int,
+        duration_slots: int = 2,
+        max_lab_periods: int = 2,
+    ) -> bool:
         """HC-08 Refinement: Laboratory Starting Period Invariant.
-        
-        - All practical/lab sessions are strictly limited to MAXIMUM 2 continuous periods (duration_slots <= 2).
-        - 2h Labs can ONLY start at P1, P3, P4, P6, P7.
-        - Labs > 2 continuous periods are strictly prohibited (duration_slots > 2 returns False).
-        - NEVER start at P2, P5, or P8 (hitting Break, Lunch, or day end).
+
+        By default (max_lab_periods=2), 2h labs start at P1, P3, P4, P6, P7
+        and >2 continuous periods are prohibited. Institutions with an approved
+        AcademicRegulation.default_lab_block_size > 2 pass max_lab_periods explicitly.
         """
-        if duration_slots > 2 or duration_slots < 1:
+        effective_max = max(1, int(max_lab_periods))
+        if duration_slots > effective_max or duration_slots < 1:
             return False
-        return period in (1, 3, 4, 6, 7)
+        if effective_max <= 2:
+            return period in (1, 3, 4, 6, 7)
+        return period >= 1
 
     @classmethod
-    def audit_lab_starting_periods(cls, slots: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def audit_lab_starting_periods(
+        cls,
+        slots: List[Dict[str, Any]],
+        max_lab_periods: int = 2,
+        *,
+        time_slots: Optional[List[Dict[str, Any]]] = None,
+        allow_dynamic_calendar: bool = False,
+    ) -> Dict[str, Any]:
         """
         HC-08 Refinement / Section 2: Laboratory Starting Period Invariant Audit.
-        - 2h Labs can ONLY start at Periods 1, 3, 4, 6, 7.
-        - Labs longer than 2 continuous periods are prohibited.
-        - Labs NEVER start at Period 2 (hits Morning Break), Period 5 (hits Lunch), or Period 8 (day end).
-        - Zero labs cross the morning break (09:55-10:10) or lunch break (12:40-13:40).
-        - Multi-period labs must be consecutive in the same physical venue without room switching.
+        - Legacy mode (no explicit dynamic calendar): enforces historical 2h start slots and P2->P3 / P5->P6 break guards.
+        - Dynamic/universal calendar mode (`time_slots` supplied or `allow_dynamic_calendar=True`):
+          enforces the institution's approved `max_lab_periods` and actual wall-clock adjacency / blocked intervals
+          from `time_slots` instead of hardcoded VFSTR break coordinates.
+        - Multi-period labs must always be consecutive in the same physical venue without room switching.
         """
-        # Group by section/day/course to discover contiguous candidate sessions.
-        # A course can legitimately have multiple independent lab blocks on the
-        # same day (e.g. two 2-period sessions at P1-P2 and P7-P8), so each
-        # contiguous block is validated against its own declared span below.
         day_alias_map = {
             "MON": "MON", "MONDAY": "MON",
             "TUE": "TUE", "TUESDAY": "TUE",
@@ -1382,7 +1440,28 @@ class ConstraintRules:
             "THU": "THU", "THURSDAY": "THU",
             "FRI": "FRI", "FRIDAY": "FRI",
             "SAT": "SAT", "SATURDAY": "SAT",
+            "SUN": "SUN", "SUNDAY": "SUN",
         }
+        use_dynamic_cal = bool(allow_dynamic_calendar or time_slots)
+        slot_times_by_day_p: Dict[Tuple[str, int], Tuple[Optional[str], Optional[str], bool]] = {}
+        if time_slots:
+            for ts in time_slots:
+                if not isinstance(ts, dict):
+                    continue
+                d_raw = cls.normalize_string(ts.get("day"))
+                d_key = day_alias_map.get(d_raw, d_raw)
+                p_raw = ts.get("period")
+                if p_raw is None:
+                    continue
+                try:
+                    p_int = int(p_raw)
+                except (TypeError, ValueError):
+                    continue
+                slot_times_by_day_p[(d_key, p_int)] = (
+                    str(ts.get("start_time")) if ts.get("start_time") is not None else None,
+                    str(ts.get("end_time")) if ts.get("end_time") is not None else None,
+                    bool(ts.get("is_blocked", False)),
+                )
         lab_slots_by_session: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = {}
         for s in slots:
             sub = str(s.get("subject_code") or s.get("subject") or "")
@@ -1507,8 +1586,9 @@ class ConstraintRules:
                         "reason": f"Lab session of subject {sub} is split across non-consecutive periods {observed_periods}; {expected_text}",
                     })
 
-                # Max 2 periods limit enforcement (HC-08: Labs are strictly max 2 continuous periods)
-                if duration > 2:
+                effective_max_lab = max(1, int(max_lab_periods))
+                # Max periods limit enforcement (HC-08: default 2, institution-configurable via max_lab_periods)
+                if duration > effective_max_lab:
                     violations.append({
                         "section": sec,
                         "day": day,
@@ -1516,47 +1596,70 @@ class ConstraintRules:
                         "subject": sub,
                         "start_period": start_p,
                         "duration": duration,
-                        "reason": f"Lab session exceeds maximum limit of 2 periods (scheduled for {duration} continuous periods)",
+                        "reason": f"Lab session exceeds maximum limit of {effective_max_lab} periods (scheduled for {duration} continuous periods)",
                     })
 
-                # Check starting period rules
-                is_valid_start = cls.check_lab_start_period_invariant(start_p, duration)
-                if not is_valid_start and duration <= 2:
-                    violations.append({
-                        "section": sec,
-                        "day": day,
-                        "room": block_room,
-                        "subject": sub,
-                        "start_period": start_p,
-                        "duration": duration,
-                        "reason": f"Lab session of {duration}h starts at invalid Period {start_p}",
-                    })
+                if use_dynamic_cal:
+                    if slot_times_by_day_p:
+                        d_norm = day_alias_map.get(cls.normalize_string(day), cls.normalize_string(day))
+                        for idx in range(len(blk) - 1):
+                            p1, p2 = blk[idx], blk[idx + 1]
+                            t1 = slot_times_by_day_p.get((d_norm, p1))
+                            t2 = slot_times_by_day_p.get((d_norm, p2))
+                            if t1 and t2:
+                                if t1[2] or t2[2]:
+                                    break_lunch_crossings += 1
+                                    violations.append({
+                                        "section": sec, "day": day, "room": block_room,
+                                        "subject": sub, "start_period": start_p, "duration": duration,
+                                        "reason": f"Lab session crosses a blocked period between P{p1} and P{p2}",
+                                    })
+                                elif t1[1] and t2[0] and t1[1] != t2[0]:
+                                    break_lunch_crossings += 1
+                                    violations.append({
+                                        "section": sec, "day": day, "room": block_room,
+                                        "subject": sub, "start_period": start_p, "duration": duration,
+                                        "reason": f"Lab session crosses a time break/gap ({t1[1]}-{t2[0]}) between P{p1} and P{p2}",
+                                    })
+                else:
+                    # Check starting period rules (legacy VFSTR calendar)
+                    is_valid_start = cls.check_lab_start_period_invariant(start_p, duration, max_lab_periods=effective_max_lab)
+                    if not is_valid_start and duration <= effective_max_lab:
+                        violations.append({
+                            "section": sec,
+                            "day": day,
+                            "room": block_room,
+                            "subject": sub,
+                            "start_period": start_p,
+                            "duration": duration,
+                            "reason": f"Lab session of {duration}h starts at invalid Period {start_p}",
+                        })
 
-                # Check break crossings (P2 to P3 crosses 09:55 morning break)
-                if 2 in blk and 3 in blk:
-                    break_lunch_crossings += 1
-                    violations.append({
-                        "section": sec,
-                        "day": day,
-                        "room": block_room,
-                        "subject": sub,
-                        "start_period": start_p,
-                        "duration": duration,
-                        "reason": "Lab session crosses mandatory Morning Break (09:55-10:10)",
-                    })
+                    # Check break crossings (P2 to P3 crosses 09:55 morning break)
+                    if 2 in blk and 3 in blk:
+                        break_lunch_crossings += 1
+                        violations.append({
+                            "section": sec,
+                            "day": day,
+                            "room": block_room,
+                            "subject": sub,
+                            "start_period": start_p,
+                            "duration": duration,
+                            "reason": "Lab session crosses mandatory Morning Break (09:55-10:10)",
+                        })
 
-                # Check lunch crossings (P5 to P6 crosses 12:40 lunch break)
-                if 5 in blk and 6 in blk:
-                    break_lunch_crossings += 1
-                    violations.append({
-                        "section": sec,
-                        "day": day,
-                        "room": block_room,
-                        "subject": sub,
-                        "start_period": start_p,
-                        "duration": duration,
-                        "reason": "Lab session crosses mandatory Lunch Interval (12:40-13:40)",
-                    })
+                    # Check lunch crossings (P5 to P6 crosses 12:40 lunch break)
+                    if 5 in blk and 6 in blk:
+                        break_lunch_crossings += 1
+                        violations.append({
+                            "section": sec,
+                            "day": day,
+                            "room": block_room,
+                            "subject": sub,
+                            "start_period": start_p,
+                            "duration": duration,
+                            "reason": "Lab session crosses mandatory Lunch Interval (12:40-13:40)",
+                        })
 
                 if len(violations) > block_start_viol_count:
                     violating_blocks += 1
@@ -2355,7 +2458,11 @@ class ConstraintRules:
 
             # Check math tutorials: must not be in labs
             if is_math:
-                is_lab = any(k in room.upper() for k in ("LAB", "AFTF", "AFF"))
+                import os as _os
+                if _os.getenv("ENABLE_LEGACY_VFSTR_ROOM_ALIASES", "false").strip().lower() == "true":
+                    is_lab = any(k in room.upper() for k in ("LAB", "AFTF", "AFF"))
+                else:
+                    is_lab = "LAB" in room.upper()
                 if not is_lab:
                     try:
                         from backend.solver.course_typologies import is_venue_compatible_with_modality

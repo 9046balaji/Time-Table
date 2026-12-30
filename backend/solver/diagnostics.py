@@ -593,10 +593,49 @@ class InfeasibilityDiagnosticAnalyzer:
         # -------------------------------------------------------------------
         # Check 1: Room Capacity vs Section Strength (HC-05)
         # -------------------------------------------------------------------
-        max_section_strength = max((s.get("student_count", s.get("strength", 60)) for s in sections), default=60)
-        max_room_capacity = max((r.get("capacity", 60) for r in rooms), default=60)
+        def recorded_positive_integer(value: Any) -> Optional[int]:
+            if isinstance(value, bool) or value is None:
+                return None
+            if isinstance(value, int):
+                return value if value > 0 else None
+            if isinstance(value, str) and value.strip().isdecimal():
+                parsed = int(value.strip())
+                return parsed if parsed > 0 else None
+            return None
 
-        if max_section_strength > max_room_capacity:
+        section_strengths = [
+            recorded_positive_integer(
+                section.get("student_count")
+                if section.get("student_count") is not None else section.get("strength")
+            )
+            for section in sections
+        ]
+        room_capacities = [
+            recorded_positive_integer(room.get("capacity"))
+            for room in rooms
+            if room.get("id") != "VIRTUAL_LIBRARY"
+            and "virtual" not in str(room.get("room_type") or "").lower()
+        ]
+        missing_strengths = sum(value is None for value in section_strengths)
+        missing_capacities = sum(value is None for value in room_capacities)
+        if not sections or not room_capacities or missing_strengths or missing_capacities:
+            diagnostics.append({
+                "constraint_id": "MASTER_DATA_CAPACITY",
+                "severity": "CRITICAL",
+                "issue": "Incomplete section strength or room capacity data",
+                "description": (
+                    f"Recorded sections: {len(sections)}; sections missing valid strength: {missing_strengths}; "
+                    f"physical rooms: {len(room_capacities)}; rooms missing valid capacity: {missing_capacities}. "
+                    "Room-capacity feasibility cannot be established from incomplete data."
+                ),
+                "recommended_action": "Record a positive student strength for each section and a positive capacity for each physical room, then rerun preflight."
+            })
+
+        known_strengths = [value for value in section_strengths if value is not None]
+        known_capacities = [value for value in room_capacities if value is not None]
+        if known_strengths and known_capacities and max(known_strengths) > max(known_capacities):
+            max_section_strength = max(known_strengths)
+            max_room_capacity = max(known_capacities)
             diagnostics.append({
                 "constraint_id": "HC-05",
                 "severity": "CRITICAL",

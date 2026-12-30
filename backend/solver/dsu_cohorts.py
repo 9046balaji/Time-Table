@@ -11,7 +11,24 @@ Synthesized from Section 5.5 of Timetable_Mathematical_Formulations_And_Data_Str
 """
 
 from collections import defaultdict
-from typing import Dict, List, Set, Optional, Any
+from typing import Dict, List, Set, Optional, Any, Hashable, TypeVar
+
+Node = TypeVar("Node", bound=Hashable)
+
+
+def cohort_root(parents: Dict[Node, Node], node: Node) -> Node:
+    """Compress existing paths without normalizing identifiers or inventing members."""
+    while parents[node] != node:
+        parents[node] = parents[parents[node]]
+        node = parents[node]
+    return node
+
+
+def link_to_primary(parents: Dict[Node, Node], primary: Node, secondary: Node) -> Node:
+    """The primary owns the synchronized resource, regardless of tree rank."""
+    root = cohort_root(parents, primary)
+    parents[cohort_root(parents, secondary)] = root
+    return root
 
 
 class DSUCohorts:
@@ -43,9 +60,7 @@ class DSUCohorts:
             self.make_set(norm_x)
             return norm_x
 
-        if self.parent[norm_x] != norm_x:
-            self.parent[norm_x] = self.find(self.parent[norm_x])  # Path compression
-        return self.parent[norm_x]
+        return cohort_root(self.parent, norm_x)
 
     def union(self, x: str, y: str, merged_meta: Optional[Dict[str, Any]] = None) -> str:
         """

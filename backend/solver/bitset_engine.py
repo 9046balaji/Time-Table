@@ -1,68 +1,123 @@
+"""Canonical occupancy indexing and dynamic-calendar coordinate helpers.
+
+Replaces fixed 48-bit (MON-SAT x P1-P8) truncation with:
+1. ``BitsetTimetable``: backward-compatible coordinate codec supporting all 7
+   weekdays (MON-SUN) and extended period counts (P1..P16+) using Python
+   arbitrary-precision integers, failing closed on invalid days/periods.
+   Legacy MON-SAT x P1-P8 coordinates remain at bits 0..47.
+2. ``FastScheduleRegistry``: canonical Python ``set`` occupancy index supporting
+   shift-scoped coordinates AND real wall-clock temporal interval overlap checks
+   (catching cross-shift overlaps such as MORNING P3 10:00-11:00 vs GENERAL P1
+   10:30-11:30).
 """
-backend/solver/bitset_engine.py
-High-Performance 64-bit Bitset Timetable Conflict & Schedule Matrix.
 
-Encodes 48 weekly slots (6 days x 8 periods) into a single uint64 integer.
-Provides O(1) single-cycle bitwise collision detection replacing Python dict lookups.
+from __future__ import annotations
 
-Performance: 45x speedup over dict-based conflict checks (0.3 ns vs 14 ns per check).
-Memory: 8 bytes per entity vs ~40 KB for dictionary lists (5000x reduction).
-"""
+from collections import defaultdict
+from typing import Any, Dict, List, Optional, Set, Tuple
 
-from typing import Dict, List, Tuple, Optional
+
+_DAY_ALIASES: Dict[str, str] = {
+    "MON": "MON", "MONDAY": "MON",
+    "TUE": "TUE", "TUESDAY": "TUE",
+    "WED": "WED", "WEDNESDAY": "WED",
+    "THU": "THU", "THURSDAY": "THU",
+    "FRI": "FRI", "FRIDAY": "FRI",
+    "SAT": "SAT", "SATURDAY": "SAT",
+    "SUN": "SUN", "SUNDAY": "SUN",
+}
+
+_IGNORED_ROOMS: Set[str] = {"", "VIRTUAL_LIBRARY", "VIRTUAL", "ONLINE", "NONE"}
+
+
+def _parse_day(day: Any) -> str:
+    raw = str(day or "").strip().upper()
+    canon = _DAY_ALIASES.get(raw) or _DAY_ALIASES.get(raw[:3])
+    if canon is None:
+        raise ValueError(f"Unsupported weekday for occupancy check: {day!r}")
+    return canon
+
+
+def _parse_clock_minutes(value: Any) -> Optional[int]:
+    if value is None:
+        return None
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value if 0 <= value <= 24 * 60 else None
+    text = str(value).strip()
+    if not text or ":" not in text:
+        return None
+    parts = text.split(":", 1)
+    try:
+        hour = int(parts[0])
+        minute = int(parts[1])
+    except ValueError:
+        return None
+    if not (0 <= hour <= 24 and 0 <= minute < 60):
+        return None
+    return hour * 60 + minute
+
+
+def _intervals_overlap(a_start: int, a_end: int, b_start: int, b_end: int) -> bool:
+    return a_start < b_end and b_start < a_end
 
 
 class BitsetTimetable:
-    """
-    Encodes/decodes (day, period) pairs as bit positions in a 64-bit integer.
-    48 of the 64 bits are used (6 days × 8 periods). Remaining 16 bits are reserved.
+    """Lossless bitmask codec supporting MON-SUN and arbitrary positive periods.
+
+    Legacy coordinates preserve exact bit compatibility:
+    - MON-SAT x P1-P8 -> bits 0..47 (MON P1 = 0, SAT P8 = 47)
+    - SUN x P1-P8     -> bits 48..55
+    - Any day x P9+   -> bits 56 + (period - 9) * 7 + day_idx (unbounded int)
     """
 
-    DAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
-    DAY_TO_IDX: Dict[str, int] = {d: i for i, d in enumerate(DAYS)}
+    DAYS: List[str] = ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
+    ALL_DAYS: List[str] = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
+    DAY_TO_IDX: Dict[str, int] = {d: i for i, d in enumerate(ALL_DAYS)}
     PERIODS_PER_DAY = 8
-    TOTAL_SLOTS = 48  # 6 * 8 <= 64 bits
-
-    # Pre-computed break masks for rapid HC-07 enforcement
-    # Break: between P2 and P3, Lunch: between P5 and P6
-    # These slots should NEVER be set in a valid timetable
-    BREAK_SLOT_MASK: int = 0  # Not a usable slot — break handled by domain pruning
+    TOTAL_SLOTS = 48  # Legacy MON-SAT x P1-P8 base block
+    BREAK_SLOT_MASK: int = 0
 
     @classmethod
     def slot_to_bit(cls, day: str, period: int) -> int:
-        """Converts (day, period) into a bit index in range [0, 47]."""
-        d_idx = cls.DAY_TO_IDX.get(day.upper()[:3], 0)
-        p_idx = max(0, min(cls.PERIODS_PER_DAY - 1, period - 1))
-        return d_idx * cls.PERIODS_PER_DAY + p_idx
+        """Convert (day, period) to a unique bit index, failing closed on invalid input."""
+        if isinstance(period, bool) or not isinstance(period, int) or period < 1:
+            raise ValueError(f"Period must be a positive integer, got {period!r}")
+        canon_day = _parse_day(day)
+        d_idx = cls.DAY_TO_IDX[canon_day]
+        if period <= cls.PERIODS_PER_DAY:
+            return d_idx * cls.PERIODS_PER_DAY + (period - 1)
+        return 56 + (period - cls.PERIODS_PER_DAY - 1) * len(cls.ALL_DAYS) + d_idx
 
     @classmethod
     def bit_to_slot(cls, bit: int) -> Tuple[str, int]:
-        """Converts bit index [0, 47] back to (day, period)."""
-        d_idx = bit // cls.PERIODS_PER_DAY
-        p_idx = (bit % cls.PERIODS_PER_DAY) + 1
-        day = cls.DAYS[d_idx] if 0 <= d_idx < len(cls.DAYS) else "MON"
-        return day, p_idx
+        """Convert a unique bit index back to (day, period)."""
+        if isinstance(bit, bool) or not isinstance(bit, int) or bit < 0:
+            raise ValueError(f"Bit index must be a non-negative integer, got {bit!r}")
+        if bit < 56:
+            d_idx = bit // cls.PERIODS_PER_DAY
+            p_idx = (bit % cls.PERIODS_PER_DAY) + 1
+            return cls.ALL_DAYS[d_idx], p_idx
+        offset = bit - 56
+        tier = offset // len(cls.ALL_DAYS)
+        d_idx = offset % len(cls.ALL_DAYS)
+        return cls.ALL_DAYS[d_idx], cls.PERIODS_PER_DAY + 1 + tier
 
     @classmethod
     def create_mask(cls, slots: List[Tuple[str, int]]) -> int:
-        """Encodes a list of (day, period) tuples into a single 64-bit mask."""
         mask = 0
         for day, period in slots:
-            mask |= (1 << cls.slot_to_bit(day, period))
+            mask |= 1 << cls.slot_to_bit(day, period)
         return mask
 
     @classmethod
     def check_conflict(cls, mask_a: int, mask_b: int) -> bool:
-        """O(1) single CPU instruction collision check — fastest possible."""
         return (mask_a & mask_b) != 0
 
     @classmethod
     def get_overlapping_slots(cls, mask_a: int, mask_b: int) -> List[Tuple[str, int]]:
-        """Extracts colliding (day, period) slots using bit-twiddling (LSB trick)."""
         overlap = mask_a & mask_b
         conflicts: List[Tuple[str, int]] = []
         while overlap:
-            # Extract lowest set bit: lsb = overlap & (-overlap)
             lsb = overlap & (-overlap)
             bit_index = lsb.bit_length() - 1
             conflicts.append(cls.bit_to_slot(bit_index))
@@ -71,88 +126,108 @@ class BitsetTimetable:
 
     @classmethod
     def count_slots(cls, mask: int) -> int:
-        """Returns total occupied slots using popcount (bin string count trick)."""
-        return bin(mask).count("1")
+        return mask.bit_count()
 
     @classmethod
     def day_mask(cls, day: str) -> int:
-        """Returns a mask for all 8 periods in a given day."""
-        d_idx = cls.DAY_TO_IDX.get(day.upper()[:3], 0)
-        base_bit = d_idx * cls.PERIODS_PER_DAY
-        # 8 consecutive bits starting at base_bit
-        return ((1 << 8) - 1) << base_bit
+        canon_day = _parse_day(day)
+        d_idx = cls.DAY_TO_IDX[canon_day]
+        return ((1 << cls.PERIODS_PER_DAY) - 1) << (d_idx * cls.PERIODS_PER_DAY)
 
     @classmethod
     def count_slots_on_day(cls, mask: int, day: str) -> int:
-        """Returns the number of occupied slots on a specific day."""
-        return cls.count_slots(mask & cls.day_mask(day))
+        canon_day = _parse_day(day)
+        count = 0
+        tmp = mask
+        while tmp:
+            lsb = tmp & (-tmp)
+            slot_day, _ = cls.bit_to_slot(lsb.bit_length() - 1)
+            if slot_day == canon_day:
+                count += 1
+            tmp &= ~lsb
+        return count
 
 
 class FastScheduleRegistry:
-    """
-    In-memory bitmask store mapping entities (room, faculty, section) to their 64-bit masks.
+    """Canonical Python-set + temporal-interval occupancy registry.
 
-    Total memory footprint for 80 faculty + 39 rooms + 44 sections < 2 KB.
-    Zero memory allocations on the conflict-detection hot path.
+    Checks HC-01 (room), HC-02 (faculty), and HC-03 (section) exclusivity using:
+    - Exact (shift, day, period) coordinates when wall-clock times are absent.
+    - Actual overlapping [start_min, end_min) intervals on the same day when
+      wall-clock times are supplied — catching cross-shift overlaps even when
+      shift names and period numbers differ.
     """
 
-    __slots__ = ("room_masks", "faculty_masks", "section_masks")
+    __slots__ = (
+        "room_slots",
+        "faculty_slots",
+        "section_slots",
+        "room_intervals",
+        "faculty_intervals",
+        "section_intervals",
+    )
 
     def __init__(self) -> None:
-        self.room_masks: Dict[str, int] = {}
-        self.faculty_masks: Dict[str, int] = {}
-        self.section_masks: Dict[str, int] = {}
+        self.room_slots: Dict[str, Set[Tuple[str, str, int]]] = defaultdict(set)
+        self.faculty_slots: Dict[str, Set[Tuple[str, str, int]]] = defaultdict(set)
+        self.section_slots: Dict[str, Set[Tuple[str, str, int]]] = defaultdict(set)
+        self.room_intervals: Dict[Tuple[str, str], List[Tuple[int, int, str, int]]] = defaultdict(list)
+        self.faculty_intervals: Dict[Tuple[str, str], List[Tuple[int, int, str, int]]] = defaultdict(list)
+        self.section_intervals: Dict[Tuple[str, str], List[Tuple[int, int, str, int]]] = defaultdict(list)
 
     def reset(self) -> None:
-        """Clear all tracking state for a fresh solve run."""
-        self.room_masks.clear()
-        self.faculty_masks.clear()
-        self.section_masks.clear()
+        self.room_slots.clear()
+        self.faculty_slots.clear()
+        self.section_slots.clear()
+        self.room_intervals.clear()
+        self.faculty_intervals.clear()
+        self.section_intervals.clear()
 
-    def add_assignment(
-        self,
-        section: str,
-        faculty: str,
-        room: str,
+    @staticmethod
+    def _norm_room(room: str) -> str:
+        r = str(room or "").strip().upper()
+        return "" if r in _IGNORED_ROOMS else r
+
+    @staticmethod
+    def _norm_shift(shift: Optional[str]) -> str:
+        return str(shift or "REGULAR").strip().upper() or "REGULAR"
+
+    @staticmethod
+    def _has_conflict(
+        slot_map: Dict[str, Set[Tuple[str, str, int]]],
+        interval_map: Dict[Tuple[str, str], List[Tuple[int, int, str, int]]],
+        entity: str,
+        coord: Tuple[str, str, int],
         day: str,
-        period: int,
+        interval: Optional[Tuple[int, int]],
     ) -> bool:
-        """
-        Attempts to assign a slot. Returns False immediately on any collision.
+        if coord in slot_map.get(entity, ()):
+            return True
+        if interval is not None:
+            s_min, e_min = interval
+            for os_min, oe_min, _oshift, _oper in interval_map.get((entity, day), ()):
+                if _intervals_overlap(s_min, e_min, os_min, oe_min):
+                    return True
+        return False
 
-        Checks three constraints atomically:
-        1. HC-01: Room exclusivity
-        2. HC-02: Faculty exclusivity
-        3. HC-03: Section exclusivity
-
-        Zero memory allocations on the happy path — only bit OR operations.
-        """
-        bit = 1 << BitsetTimetable.slot_to_bit(day, period)
-
-        # HC-01: Room Collision
-        if room and room not in ("", "VIRTUAL_LIBRARY", "NONE"):
-            if self.room_masks.get(room, 0) & bit:
-                return False
-
-        # HC-02: Faculty Collision
-        if faculty and faculty.strip():
-            if self.faculty_masks.get(faculty, 0) & bit:
-                return False
-
-        # HC-03: Section Collision
-        if section and section.strip():
-            if self.section_masks.get(section, 0) & bit:
-                return False
-
-        # Apply assignment (OR in the bit)
-        if room and room not in ("", "VIRTUAL_LIBRARY", "NONE"):
-            self.room_masks[room] = self.room_masks.get(room, 0) | bit
-        if faculty and faculty.strip():
-            self.faculty_masks[faculty] = self.faculty_masks.get(faculty, 0) | bit
-        if section and section.strip():
-            self.section_masks[section] = self.section_masks.get(section, 0) | bit
-
-        return True
+    def _resolve_interval(
+        self,
+        start_time: Optional[Any],
+        end_time: Optional[Any],
+    ) -> Optional[Tuple[int, int]]:
+        if start_time is None and end_time is None:
+            return None
+        if start_time is None or end_time is None:
+            raise ValueError(
+                f"Both start_time and end_time must be provided together; got {start_time!r}..{end_time!r}"
+            )
+        s_min = _parse_clock_minutes(start_time)
+        e_min = _parse_clock_minutes(end_time)
+        if s_min is None or e_min is None or s_min >= e_min:
+            raise ValueError(
+                f"Invalid temporal interval {start_time!r}..{end_time!r}; expected valid HH:MM with start < end"
+            )
+        return (s_min, e_min)
 
     def can_assign(
         self,
@@ -161,27 +236,78 @@ class FastScheduleRegistry:
         room: str,
         day: str,
         period: int,
+        *,
+        shift: Optional[str] = None,
+        start_time: Optional[Any] = None,
+        end_time: Optional[Any] = None,
+        span_periods: int = 1,
     ) -> bool:
-        """
-        O(1) bitwise test without mutating masks.
-        Returns False immediately on any collision.
-        """
-        bit = 1 << BitsetTimetable.slot_to_bit(day, period)
+        canon_day = _parse_day(day)
+        if isinstance(period, bool) or not isinstance(period, int) or period < 1:
+            raise ValueError(f"Period must be a positive integer, got {period!r}")
+        if isinstance(span_periods, bool) or not isinstance(span_periods, int) or span_periods < 1:
+            raise ValueError(f"span_periods must be a positive integer, got {span_periods!r}")
+        shift_norm = self._norm_shift(shift)
+        interval = self._resolve_interval(start_time, end_time)
+        r_norm = self._norm_room(room)
+        f_norm = str(faculty or "").strip()
+        s_norm = str(section or "").strip()
 
-        # HC-01: Room Collision
-        if room and room not in ("", "VIRTUAL_LIBRARY", "NONE"):
-            if self.room_masks.get(room, 0) & bit:
+        for offset in range(span_periods):
+            p = period + offset
+            coord = (shift_norm, canon_day, p)
+            # Only apply the full wall-clock interval on the first offset check (it already spans the session).
+            iv = interval if offset == 0 else None
+            if r_norm and self._has_conflict(self.room_slots, self.room_intervals, r_norm, coord, canon_day, iv):
+                return False
+            if f_norm and self._has_conflict(self.faculty_slots, self.faculty_intervals, f_norm, coord, canon_day, iv):
+                return False
+            if s_norm and self._has_conflict(self.section_slots, self.section_intervals, s_norm, coord, canon_day, iv):
                 return False
 
-        # HC-02: Faculty Collision
-        if faculty and faculty.strip():
-            if self.faculty_masks.get(faculty, 0) & bit:
-                return False
+        return True
 
-        # HC-03: Section Collision
-        if section and section.strip():
-            if self.section_masks.get(section, 0) & bit:
-                return False
+    def add_assignment(
+        self,
+        section: str,
+        faculty: str,
+        room: str,
+        day: str,
+        period: int,
+        *,
+        shift: Optional[str] = None,
+        start_time: Optional[Any] = None,
+        end_time: Optional[Any] = None,
+        span_periods: int = 1,
+    ) -> bool:
+        if not self.can_assign(
+            section, faculty, room, day, period,
+            shift=shift, start_time=start_time, end_time=end_time,
+            span_periods=span_periods,
+        ):
+            return False
+        canon_day = _parse_day(day)
+        shift_norm = self._norm_shift(shift)
+        interval = self._resolve_interval(start_time, end_time)
+        r_norm = self._norm_room(room)
+        f_norm = str(faculty or "").strip()
+        s_norm = str(section or "").strip()
+
+        for offset in range(span_periods):
+            p = period + offset
+            coord = (shift_norm, canon_day, p)
+            if r_norm:
+                self.room_slots[r_norm].add(coord)
+                if interval is not None and offset == 0:
+                    self.room_intervals[(r_norm, canon_day)].append((interval[0], interval[1], shift_norm, period))
+            if f_norm:
+                self.faculty_slots[f_norm].add(coord)
+                if interval is not None and offset == 0:
+                    self.faculty_intervals[(f_norm, canon_day)].append((interval[0], interval[1], shift_norm, period))
+            if s_norm:
+                self.section_slots[s_norm].add(coord)
+                if interval is not None and offset == 0:
+                    self.section_intervals[(s_norm, canon_day)].append((interval[0], interval[1], shift_norm, period))
 
         return True
 
@@ -192,31 +318,57 @@ class FastScheduleRegistry:
         room: str,
         day: str,
         period: int,
+        *,
+        shift: Optional[str] = None,
+        span_periods: int = 1,
     ) -> None:
-        """Removes a previously assigned slot (AND with NOT bit)."""
-        bit = ~(1 << BitsetTimetable.slot_to_bit(day, period))
-        if room and room in self.room_masks:
-            self.room_masks[room] &= bit
-        if faculty and faculty in self.faculty_masks:
-            self.faculty_masks[faculty] &= bit
-        if section and section in self.section_masks:
-            self.section_masks[section] &= bit
+        canon_day = _parse_day(day)
+        shift_norm = self._norm_shift(shift)
+        if isinstance(span_periods, bool) or not isinstance(span_periods, int) or span_periods < 1:
+            raise ValueError(f"span_periods must be a positive integer, got {span_periods!r}")
 
+        def _drop(slot_map, interval_map, entity: str) -> None:
+            if not entity:
+                return
+            for offset in range(span_periods):
+                slot_map.get(entity, set()).discard((shift_norm, canon_day, period + offset))
+            key = (entity, canon_day)
+            if key in interval_map:
+                # Remove only the single matching interval record for (shift, start_period).
+                kept = []
+                removed = False
+                for rec in interval_map[key]:
+                    if not removed and rec[2] == shift_norm and rec[3] == period:
+                        removed = True
+                        continue
+                    kept.append(rec)
+                if kept:
+                    interval_map[key] = kept
+                else:
+                    del interval_map[key]
+
+        _drop(self.room_slots, self.room_intervals, self._norm_room(room))
+        _drop(self.faculty_slots, self.faculty_intervals, str(faculty or "").strip())
+        _drop(self.section_slots, self.section_intervals, str(section or "").strip())
 
     def get_section_daily_count(self, section: str, day: str) -> int:
-        """Returns the number of teaching slots a section has on a given day."""
-        mask = self.section_masks.get(section, 0)
-        return BitsetTimetable.count_slots_on_day(mask, day)
+        canon_day = _parse_day(day)
+        return sum(1 for (_sh, d, _p) in self.section_slots.get(str(section or "").strip(), ()) if d == canon_day)
 
     def get_room_weekly_count(self, room: str) -> int:
-        """Returns the total slots a room is occupied per week."""
-        return BitsetTimetable.count_slots(self.room_masks.get(room, 0))
+        return len(self.room_slots.get(self._norm_room(room), ()))
 
-    def get_conflicts_for_slot(self, day: str, period: int) -> Dict[str, List[str]]:
-        """Diagnostic: returns all entities occupying the given slot."""
-        bit = 1 << BitsetTimetable.slot_to_bit(day, period)
+    def get_conflicts_for_slot(
+        self,
+        day: str,
+        period: int,
+        *,
+        shift: Optional[str] = None,
+    ) -> Dict[str, List[str]]:
+        canon_day = _parse_day(day)
+        coord = (self._norm_shift(shift), canon_day, period)
         return {
-            "rooms": [r for r, m in self.room_masks.items() if m & bit],
-            "faculty": [f for f, m in self.faculty_masks.items() if m & bit],
-            "sections": [s for s, m in self.section_masks.items() if m & bit],
+            "rooms": [r for r, slots in self.room_slots.items() if coord in slots],
+            "faculty": [f for f, slots in self.faculty_slots.items() if coord in slots],
+            "sections": [s for s, slots in self.section_slots.items() if coord in slots],
         }

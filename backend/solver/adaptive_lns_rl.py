@@ -19,7 +19,9 @@ from pydantic import BaseModel, Field
 
 from backend.solver.conflict_checker import ConflictChecker, ClashReport
 from backend.solver.lns_repair_solver import LearnedLNSRepairSolver
-from backend.solver.quickxplain import QuickXplain
+from backend.solver.repair_pipeline import validate_repair
+import time
+from backend.solver.quickxplain import CoreNotVerified, QuickXplain
 
 logger = logging.getLogger(__name__)
 
@@ -183,7 +185,7 @@ class RLAdaptiveLNS:
             # this feature bounded and comparable across 8- and 16-period grids.
             state[9] = min(max(float(first.period), 0.0), 16.0) / 16.0
             target_key = first.key or ""
-            state[10] = float("LAB" in target_key.upper() or "AFTF" in target_key.upper())
+            state[10] = float("LAB" in target_key.upper() or "GPU" in target_key.upper())
 
         return state
 
@@ -231,7 +233,13 @@ class RLAdaptiveLNS:
         if operator == DestroyOperatorType.CONFLICT_CORE_MUS_DESTROY:
             # Isolate exact minimal conflict core via QuickXplain
             if clash_report.details:
-                mus = self.quickxplain.find_minimal_unsatisfiable_subset([], schedule)
+                try:
+                    mus = self.quickxplain.find_minimal_unsatisfiable_subset(
+                        [], schedule, max_checks=128
+                    )
+                except CoreNotVerified as exc:
+                    logger.info("Skipping unverified conflict neighborhood: %s", exc)
+                    return set()
                 for e in mus:
                     if len(unfrozen) >= self.MAX_UNFROZEN:
                         break
@@ -299,7 +307,12 @@ class RLAdaptiveLNS:
         operator: RepairOperatorType,
         schedule: List[Dict[str, Any]],
         unfrozen_ids: Set[str],
-        available_rooms: List[Dict[str, Any]]
+        available_rooms: List[Dict[str, Any]],
+        *,
+        time_slots: Optional[List[Dict[str, Any]]] = None,
+        required_demand: Optional[Dict[Tuple[str, str, str], int]] = None,
+        acceptance_context: Optional[Dict[str, Any]] = None,
+        max_practical_periods: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         """Executes selected repair operator."""
         if not unfrozen_ids:
@@ -310,12 +323,17 @@ class RLAdaptiveLNS:
                 all_entries=schedule,
                 unfrozen_slot_ids=unfrozen_ids,
                 available_rooms=available_rooms,
-                timeout_seconds=3.0,
+                timeout_seconds=min(3.0, (acceptance_context or {}).get("deadline_monotonic", float("inf")) - time.monotonic()),
                 max_displacement_radius=3,
+                time_slots=time_slots,
+                required_demand=required_demand,
+                acceptance_context=acceptance_context,
+                max_practical_periods=max_practical_periods,
             )
-            if res.get("status") in ("OPTIMAL", "FEASIBLE") and res.get("entries"):
+            if LearnedLNSRepairSolver.is_accepted_repair(res):
                 return res["entries"]
-            # If CP-SAT fails, fall through to greedy heuristic
+            # If CP-SAT fails acceptance or lacks authoritative context, fall through to greedy heuristic
+            # (still strictly gated by _validate_candidate before any acceptance/reward).
             pass
 
         # GREEDY_BEST_FIT_INSERT
@@ -381,12 +399,16 @@ class RLAdaptiveLNS:
         # Online reward updates alone are not sufficient training provenance or
         # held-out evidence to make a randomly initialized model safe to use.
 
+    from backend.solver.dispatch_outcome import measured
+
+    @measured("ADAPTIVE_LNS")
     def optimize_schedule(
         self,
         initial_schedule: List[Dict[str, Any]],
         available_rooms: List[Dict[str, Any]],
         max_iterations: int = 10,
         *,
+        update_statistics: bool = False,
         required_demand: Optional[Dict[Any, Any]] = None,
         time_slots: Optional[List[Dict[str, Any]]] = None,
         acceptance_context: Optional[Dict[str, Any]] = None,
@@ -400,24 +422,90 @@ class RLAdaptiveLNS:
         """
         current_schedule = [dict(e) for e in initial_schedule]
         best_schedule = [dict(e) for e in initial_schedule]
+        iterations = 0
+        locks = {str(x) for x in (acceptance_context or {}).get("locked_entry_ids", ())}
 
         initial_report = self.checker.detect(current_schedule)
         current_clashes = initial_report.total_hard_violations
+        outages = {str(code).strip().upper() for code in
+                   (acceptance_context or {}).get("unavailable_rooms", ())}
+        affected = {str(row["id"]) for row in current_schedule if row.get("id") is not None
+                    and str(row.get("room") or row.get("roomCode") or "").strip().upper() in outages}
+        # Absences need not produce a pairwise clash. Keep the entire affected
+        # teaching block movable, with same-section swap partners.
+        if (acceptance_context and acceptance_context.get("unavailable_faculty_days")
+                and time_slots and required_demand and not outages):
+            from backend.solver.repair_pipeline import RepairInputs
+            from backend.solver.lns_repair_solver import LearnedLNSRepairSolver as LNS
+            absences = LNS._absence_index(acceptance_context)
+            missing = [r for r in current_schedule if any(
+                (LNS._day(r.get("day")), key) in absences for key in LNS._faculty_keys(r))]
+            if missing:
+                sections = {r.get("section_id") for r in missing}
+                movable = {str(r["id"]) for r in missing}
+                movable.update(str(r["id"]) for r in current_schedule
+                               if r.get("section_id") in sections and r.get("entry_type") in ("L", "T"))
+                proposal = RepairInputs(time_slots, required_demand, acceptance_context).propose(
+                    initial_schedule, movable, available_rooms, max_search_seconds=12)
+                accepted = bool(proposal.get("accepted"))
+                return dict(resolved=accepted, accepted=accepted, status=proposal["status"],
+                            validation_status=proposal.get("validation_status"), iterations_executed=0,
+                            persistence_status="NOT_ATTEMPTED", fallback_reason="FACULTY_ABSENCE",
+                            actual_executed_solver=proposal.get("actual_executed_solver"),
+                            repaired_schedule=proposal["entries"] if accepted else initial_schedule)
+        # Outages are external constraints, absent from the pairwise report.
+        if affected and time_slots and required_demand and acceptance_context:
+            from backend.solver.repair_pipeline import RepairInputs
+            proposal = RepairInputs(time_slots,required_demand,acceptance_context).outage(initial_schedule,available_rooms)
+            if proposal is not None:
+                accepted = bool(proposal.get("accepted"))
+                return dict(resolved=accepted,accepted=accepted,
+                    status="VALIDATED_EXPERIMENTAL" if accepted else proposal["status"],
+                    validation_status=proposal.get("validation_status","NOT_EVALUATED"),
+                    acceptance_reason=proposal.get("acceptance_reason") or proposal["status"],
+                    persistence_status="NOT_ATTEMPTED",initial_clashes=current_clashes,
+                    final_clashes=0 if accepted else current_clashes,iterations_executed=0,
+                    repaired_schedule=proposal["entries"],fallback_reason="ROOM_OUTAGE",
+                    actual_executed_solver=proposal.get("actual_executed_solver"),
+                    destroy_weights={k.value:round(v,2) for k,v in self.destroy_weights.items()},
+                    operator_call_counts=self.operator_call_counts,operator_success_counts=self.operator_success_counts)
+        current_clashes += len(affected)
         best_clashes = current_clashes
 
         for it in range(1, max_iterations + 1):
-            if best_clashes == 0:
+            if time.monotonic() >= (acceptance_context or {}).get("deadline_monotonic", float("inf")):
+                break
+            if best_clashes == 0 or affected & locks:
                 break
 
+            iterations = it
             report = self.checker.detect(current_schedule)
             state_vec = self.extract_state_features(report, current_schedule)
             destroy_op = self.select_destroy_operator(clash_report=report, schedule=current_schedule)
             repair_op = self.select_repair_operator()
 
             unfrozen = self.apply_destroy_operator(destroy_op, current_schedule, report)
+            if affected:
+                unfrozen = affected
+                repair_op = RepairOperatorType.CPSAT_BOUNDED_REPAIR
+                available_rooms = [r for r in available_rooms
+                                   if str(r.get("code") or "").strip().upper() not in outages]
+            unfrozen = {eid for eid in unfrozen if str(eid) not in locks}
 
+            raw_max_practical = (
+                acceptance_context.get("max_practical_periods")
+                if isinstance(acceptance_context, dict)
+                else None
+            )
             candidate_schedule = self.apply_repair_operator(
-                repair_op, current_schedule, unfrozen, available_rooms
+                repair_op,
+                current_schedule,
+                unfrozen,
+                available_rooms,
+                time_slots=time_slots,
+                required_demand=required_demand,
+                acceptance_context=acceptance_context,
+                max_practical_periods=raw_max_practical if type(raw_max_practical) is int else None,
             )
 
             try:
@@ -429,6 +517,7 @@ class RLAdaptiveLNS:
 
             validation = self._validate_candidate(
                 candidate_schedule,
+                original_entries=initial_schedule,
                 required_demand=required_demand,
                 time_slots=time_slots,
                 acceptance_context=acceptance_context,
@@ -455,7 +544,8 @@ class RLAdaptiveLNS:
                 accepted = False
 
             # Credit assignment
-            self.update_operator_weights(destroy_op, repair_op, reward, state_vector=state_vec)
+            if update_statistics and validation["status"] != "NOT_EVALUATED":
+                self.update_operator_weights(destroy_op, repair_op, reward, state_vector=state_vec)
 
             record = ALNSIterationRecord(
                 iteration=it,
@@ -467,7 +557,8 @@ class RLAdaptiveLNS:
                 reward_assigned=reward,
                 accepted=accepted
             )
-            self.history.append(record)
+            if update_statistics and validation["status"] != "NOT_EVALUATED":
+                self.history.append(record)
 
         try:
             final_report = self.checker.detect(best_schedule)
@@ -478,6 +569,7 @@ class RLAdaptiveLNS:
 
         final_validation = self._validate_candidate(
             best_schedule,
+            original_entries=initial_schedule,
             required_demand=required_demand,
             time_slots=time_slots,
             acceptance_context=acceptance_context,
@@ -489,11 +581,12 @@ class RLAdaptiveLNS:
             final_status = "REJECTED"
             final_reason = "ConflictChecker reports hard violations in the returned schedule"
 
-        self.total_episodes += 1
-        if accepted:
-            self.resolved_episodes += 1
-        if self.state_path:
-            self.save_state(self.state_path)
+        if update_statistics and final_status != "NOT_EVALUATED":
+            self.total_episodes += 1
+            if accepted:
+                self.resolved_episodes += 1
+            if self.state_path:
+                self.save_state(self.state_path)
 
         return {
             "resolved": accepted,
@@ -503,7 +596,7 @@ class RLAdaptiveLNS:
             "acceptance_reason": final_reason,
             "initial_clashes": initial_report.total_hard_violations,
             "final_clashes": final_clashes,
-            "iterations_executed": len(self.history),
+            "iterations_executed": iterations,
             "repaired_schedule": best_schedule,
             "destroy_weights": {k.value: round(v, 2) for k, v in self.destroy_weights.items()},
             "repair_weights": {k.value: round(v, 2) for k, v in self.repair_weights.items()},
@@ -515,73 +608,20 @@ class RLAdaptiveLNS:
         self,
         schedule: List[Dict[str, Any]],
         *,
+        original_entries: List[Dict[str, Any]],
         required_demand: Optional[Dict[Any, Any]],
         time_slots: Optional[List[Dict[str, Any]]],
         acceptance_context: Optional[Dict[str, Any]],
     ) -> Dict[str, Any]:
-        """Fail-closed exact-demand and independent hard-rule acceptance gate."""
-        if not required_demand or not time_slots or not acceptance_context:
-            return {"status": "NOT_EVALUATED", "reason": "Exact demand, tenant time-slot calendar, and independent hard-rule context are required"}
-        try:
-            expected = LearnedLNSRepairSolver._expected_demand(required_demand)
-            actual = LearnedLNSRepairSolver._actual_demand(schedule)
-            if expected is None:
-                return {"status": "NOT_EVALUATED", "reason": "Exact required demand is malformed"}
-            if actual != expected:
-                return {"status": "REJECTED", "reason": "Candidate does not match exact section/subject/component demand"}
+        if acceptance_context and acceptance_context.get("version_id") is not None:
+            from backend.solver.repair_pipeline import RepairInputs
+            return RepairInputs(time_slots, required_demand, acceptance_context).check(original_entries, schedule)
+        return self.validate_repair(
+            self.checker, schedule, original_entries=original_entries, required_demand=required_demand,
+            time_slots=time_slots, acceptance_context=acceptance_context,
+        )
 
-            calendar, calendar_error = LearnedLNSRepairSolver._calendar(time_slots)
-            if calendar_error:
-                return {"status": "NOT_EVALUATED", "reason": calendar_error}
-            for entry in schedule:
-                day = LearnedLNSRepairSolver._day(entry.get("day"))
-                period = entry.get("period")
-                span = LearnedLNSRepairSolver._span(entry)
-                if day not in LearnedLNSRepairSolver.DAYS or type(period) is not int or span is None:
-                    return {"status": "REJECTED", "reason": "Candidate contains an invalid calendar coordinate or session span"}
-                for occupied_period in range(period, period + span):
-                    if (day, occupied_period) not in calendar:
-                        return {
-                            "status": "REJECTED",
-                            "reason": (
-                                "Candidate occupies a period absent from or blocked by the supplied tenant calendar: "
-                                f"{day} P{occupied_period}"
-                            ),
-                        }
-
-            expanded = LearnedLNSRepairSolver._expanded_for_audit(schedule)
-            if not expanded:
-                return {"status": "NOT_EVALUATED", "reason": "Candidate sessions could not be expanded for independent audit"}
-            demand_total = sum(expected.values())
-            ledger = {
-                "total_unscheduled_periods": 0,
-                "overall_completion_rate": 100.0,
-                "total_normalized_demand": demand_total,
-                "total_assigned_periods": demand_total,
-                "total_required_periods": demand_total,
-                "total_scheduled_periods": demand_total,
-                "total_excess_periods": 0,
-                "total_unmapped_periods": 0,
-                "total_duplicate_periods": 0,
-                "is_complete": True,
-            }
-            matrix = self.checker.generate_constraint_satisfaction_matrix(
-                expanded,
-                demand_ledger=ledger,
-                context={**acceptance_context, "time_slots": time_slots},
-            )
-            rules = [rule for rule in matrix.get("rules", {}).values() if rule.get("category") == "HARD"]
-            summary = matrix.get("hard_rules_summary", {})
-            if not matrix.get("is_valid") or not rules or any(
-                rule.get("status") not in {"PASS", "NOT_APPLICABLE"} for rule in rules
-            ):
-                unknown = summary.get("not_evaluated", 0) or summary.get("partial", 0)
-                status = "NOT_EVALUATED" if unknown and not summary.get("failed", 0) else "REJECTED"
-                return {"status": status, "reason": "Independent hard-rule matrix did not pass every applicable rule"}
-            return {"status": "VALIDATED", "reason": "Exact demand matched and every applicable independent hard rule passed"}
-        except Exception:
-            logger.exception("ALNS candidate acceptance evaluation failed")
-            return {"status": "NOT_EVALUATED", "reason": "Candidate acceptance evaluator failed"}
+    validate_repair = staticmethod(validate_repair)
 
     def save_state(self, state_path: str) -> bool:
         """Persist MAB operator weights and counters to JSON (and optional policy weights)."""

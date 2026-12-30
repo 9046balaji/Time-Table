@@ -131,7 +131,7 @@ def build_demand_stage_trace(
         for key in sorted(common_keys)
         if source_components_by_key[key] != wizard_components_by_key[key]
     ]
-    stages = [
+    stages: list[dict[str, Any]] = [
         {
             "name": "database_source_components",
             "component_rows": len(source_payload),
