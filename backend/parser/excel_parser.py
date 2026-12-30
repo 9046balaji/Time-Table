@@ -23,13 +23,16 @@ V7_FILE_PATH = "data/ACSE_TIMETABLE_V7.xlsx"
 CANONICAL_V7_PRIMARY_PATH = "data/ACSE_TIMETABLE_V7.xlsx"
 ROUNDTRIP_METADATA_SHEET = "_TT_ROUNDTRIP"
 ROUNDTRIP_METADATA_MARKER = "VFSTR_TIMETABLE_EXPORT"
-ROUNDTRIP_METADATA_VERSION = 2
+ROUNDTRIP_METADATA_VERSION = 3
 ROUNDTRIP_METADATA_HEADERS_V1 = (
     "section", "subject_code", "subject", "subject_type", "room",
     "faculty_names_json", "day", "period", "span_periods", "entry_type",
     "session_id",
 )
-ROUNDTRIP_METADATA_HEADERS = ROUNDTRIP_METADATA_HEADERS_V1 + ("shift_code",)
+ROUNDTRIP_METADATA_HEADERS_V2 = ROUNDTRIP_METADATA_HEADERS_V1 + ("shift_code",)
+ROUNDTRIP_METADATA_HEADERS = ROUNDTRIP_METADATA_HEADERS_V2 + (
+    "canonical_subject_code", "faculty_ids_json", "start_time", "end_time",
+)
 _TIME_WINDOW_RE = re.compile(
     r"(?P<start>\d{1,2}(?:[:.]\d{2})?\s*(?:AM|PM)?)\s*\.?\s*[-–]\s*"
     r"(?P<end>\d{1,2}(?:[:.]\d{2})?\s*(?:AM|PM)?)",
@@ -129,6 +132,10 @@ class ParsedSlot:
     teaching_session_id: str = ""
     shift_code: str = ""
     room_candidate: str = ""
+    canonical_subject_code: str = ""
+    faculty_ids: List[int] = field(default_factory=list)
+    start_time: str = ""
+    end_time: str = ""
 
     def __init__(
         self,
@@ -149,6 +156,10 @@ class ParsedSlot:
         teaching_session_id: str = "",
         shift_code: str = "",
         room_candidate: str = "",
+        canonical_subject_code: str = "",
+        faculty_ids: Optional[List[int]] = None,
+        start_time: str = "",
+        end_time: str = "",
     ):
         self.section = section
         self.day = day
@@ -167,6 +178,10 @@ class ParsedSlot:
         self.teaching_session_id = teaching_session_id
         self.shift_code = str(shift_code or "").strip().upper()
         self.room_candidate = str(room_candidate or "").strip()
+        self.canonical_subject_code = str(canonical_subject_code or "").strip()
+        self.faculty_ids = list(faculty_ids) if faculty_ids is not None else []
+        self.start_time = str(start_time or "").strip()
+        self.end_time = str(end_time or "").strip()
 
 
 @dataclass
@@ -225,6 +240,8 @@ class ExcelTimetableParser:
     }
 
     def parse_file(self, file_path: str, max_sections: Optional[int] = None) -> ParsedResult:
+        from app.core.workbook_security import validate_xlsx_file
+        validate_xlsx_file(file_path)
         wb = openpyxl.load_workbook(file_path, data_only=True)
         if ROUNDTRIP_METADATA_SHEET in wb.sheetnames:
             return self._parse_roundtrip_metadata(wb[ROUNDTRIP_METADATA_SHEET], max_sections=max_sections)
@@ -713,10 +730,14 @@ class ExcelTimetableParser:
         """Parse the canonical, hidden export contract instead of duplicate display views."""
         marker = sheet.cell(1, 1).value
         version = sheet.cell(1, 2).value
-        if marker != ROUNDTRIP_METADATA_MARKER or version not in {1, ROUNDTRIP_METADATA_VERSION}:
+        if marker != ROUNDTRIP_METADATA_MARKER or version not in {1, 2, ROUNDTRIP_METADATA_VERSION}:
             raise ValueError("Unsupported or malformed timetable round-trip metadata contract")
 
-        expected_headers = ROUNDTRIP_METADATA_HEADERS if version == 2 else ROUNDTRIP_METADATA_HEADERS_V1
+        expected_headers = (
+            ROUNDTRIP_METADATA_HEADERS
+            if version == 3
+            else (ROUNDTRIP_METADATA_HEADERS_V2 if version == 2 else ROUNDTRIP_METADATA_HEADERS_V1)
+        )
         headers = tuple(sheet.cell(3, col).value for col in range(1, len(expected_headers) + 1))
         if headers != expected_headers:
             raise ValueError(f"Timetable round-trip metadata headers do not match schema version {version}")
@@ -726,21 +747,24 @@ class ExcelTimetableParser:
             roundtrip_metadata_present=True,
         )
         all_slots: List[ParsedSlot] = []
+        seen_slot_keys: set[tuple[str, str, str, int, str, str, str]] = set()
         faculty_map: Dict[str, Dict[str, List[str]]] = {}
         for row_idx in range(4, sheet.max_row + 1):
             values = [sheet.cell(row_idx, col).value for col in range(1, len(expected_headers) + 1)]
             if not any(value is not None for value in values):
                 continue
-            record = dict(zip(ROUNDTRIP_METADATA_HEADERS, values))
+            record = dict(zip(expected_headers, values))
             section = str(record.get("section") or "").strip()
             subject_code = str(record.get("subject_code") or record.get("subject") or "").strip()
+            canonical_subject_code = str(record.get("canonical_subject_code") or subject_code).strip()
             subject = str(record.get("subject") or subject_code).strip()
             raw_day = str(record.get("day") or "").strip().upper()
             # Metadata v1 was emitted only for the legacy MON-SAT/P1-P8 grid.
-            # V2 is shared with dynamic shift exports, which may include SUN
-            # and periods through P16; keep the widened domain version-gated.
+            # V2+ are shared with dynamic shift exports, which may include SUN,
+            # periods through P16, and practical spans up to technical ceiling 12.
             day_map = self.DAY_NORM_MAP if version == 1 else self.ROUNDTRIP_DAY_NORM_MAP_V2
             max_period = 8 if version == 1 else 16
+            max_span = 8 if version == 1 else 12
             day = day_map.get(raw_day)
             try:
                 period = int(record.get("period"))
@@ -750,24 +774,43 @@ class ExcelTimetableParser:
             if (
                 not section or not subject_code or not day
                 or not (1 <= period <= max_period)
-                or not (1 <= span <= 8)
+                or not (1 <= span <= max_span)
                 or period + span - 1 > max_period
             ):
                 raise ValueError(f"Invalid section, subject, day, or period span in timetable metadata row {row_idx}")
             try:
                 import json
                 faculty_names = json.loads(str(record.get("faculty_names_json") or "[]"))
+                faculty_ids_raw = json.loads(str(record.get("faculty_ids_json") or "[]")) if version >= 3 else []
             except (TypeError, ValueError) as exc:
                 raise ValueError(f"Invalid faculty list in timetable metadata row {row_idx}") from exc
             if not isinstance(faculty_names, list) or any(not isinstance(name, str) for name in faculty_names):
                 raise ValueError(f"Invalid faculty list in timetable metadata row {row_idx}")
+            if not isinstance(faculty_ids_raw, list):
+                raise ValueError(f"Invalid faculty_ids list in timetable metadata row {row_idx}")
+            faculty_ids = [int(fid) for fid in faculty_ids_raw if fid is not None]
 
             room = str(record.get("room") or "").strip()
             subject_type = str(record.get("subject_type") or "L").strip().upper()
             teaching_session_id = str(record.get("session_id") or "").strip()
+            start_time = str(record.get("start_time") or "").strip()
+            end_time = str(record.get("end_time") or "").strip()
             faculty_map.setdefault(section, {})[subject_code] = list(faculty_names)
+            shift_norm = str(record.get("shift_code") or "").strip().upper()
             for offset in range(span):
                 occupied_period = period + offset
+                slot_dedup_key = (
+                    shift_norm,
+                    section,
+                    day,
+                    occupied_period,
+                    canonical_subject_code,
+                    room,
+                    subject_type,
+                )
+                if slot_dedup_key in seen_slot_keys:
+                    continue
+                seen_slot_keys.add(slot_dedup_key)
                 all_slots.append(ParsedSlot(
                     section=section,
                     day=day,
@@ -782,7 +825,11 @@ class ExcelTimetableParser:
                     session_start_period=period,
                     session_span_periods=span,
                     teaching_session_id=teaching_session_id,
-                    shift_code=str(record.get("shift_code") or "").strip().upper(),
+                    shift_code=shift_norm,
+                    canonical_subject_code=canonical_subject_code,
+                    faculty_ids=list(faculty_ids),
+                    start_time=start_time,
+                    end_time=end_time,
                 ))
 
         sections_dict: Dict[str, List[ParsedSlot]] = {}
@@ -1375,6 +1422,8 @@ class ExcelTimetableParser:
         Returns structured combined cohort links for solver and database ingestion.
         """
         import openpyxl  # type: ignore[import-untyped]
+        from app.core.workbook_security import validate_xlsx_file
+        validate_xlsx_file(filepath)
         wb = openpyxl.load_workbook(filepath, data_only=True)
         bundling_records: List[Dict[str, Any]] = []
 

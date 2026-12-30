@@ -108,6 +108,8 @@ def extract_approval_mapping_package(
     the application preview and commit routes must use the reviewed signature.
     """
     try:
+        from app.core.workbook_security import validate_xlsx_bytes
+        validate_xlsx_bytes(workbook_bytes)
         workbook = openpyxl.load_workbook(BytesIO(workbook_bytes), data_only=False, read_only=True)
     except Exception as exc:
         raise ValueError("Unable to open CSE4 approval-mappings workbook") from exc

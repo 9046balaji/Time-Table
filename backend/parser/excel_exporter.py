@@ -16,7 +16,9 @@ from .excel_parser import (
 from .normalizer import get_subject_full_name
 
 
-COHORT_GROUPS = {
+# Legacy VFSTR cohort presets are strictly opt-in (ENABLE_LEGACY_VFSTR_COHORT_PRESETS=true
+# or include_legacy_vfstr_presets=True) so unrelated institutions never inherit VFSTR sections.
+LEGACY_VFSTR_COHORT_GROUPS = {
     "II_AIML": {
         "label": "B.Tech II Year AIML (Sections A-L)",
         "sections": ["II AIML-A", "II AIML-B", "II AIML-C", "II AIML-D", "II AIML-E", "II AIML-F", "II AIML-G", "II AIML-H", "II AIML-I", "II AIML-J", "II AIML-K", "II AIML-L"]
@@ -42,6 +44,7 @@ COHORT_GROUPS = {
         "sections": ["II BS(DS)", "III BS(DS)", "II MSC (DS)", "MINORS/HONORS"]
     }
 }
+COHORT_GROUPS: Dict[str, Dict[str, Any]] = {}
 
 
 class ExcelTimetableExporter:
@@ -264,6 +267,7 @@ class ExcelTimetableExporter:
         sec_name: str,
         slots: List[Dict[str, Any]],
         layout: Optional[Dict[str, Any]] = None,
+        slots_pre_filtered: bool = False,
     ) -> int:
         """Render complete weekly section timetable block at start_row and return next start row after 3 blank spacers."""
         from openpyxl.utils import get_column_letter
@@ -350,7 +354,7 @@ class ExcelTimetableExporter:
         # carrying spanPeriods=2 do not chain-expand into subsequent periods.
         span_continuations = set()
         sec_slots_sorted = sorted(
-            [s for s in slots if (s.get("section") == sec_name or s.get("section_id") == sec_name)],
+            slots if slots_pre_filtered else [s for s in slots if (s.get("section") == sec_name or s.get("section_id") == sec_name)],
             key=lambda s: (str(s.get("day", "")), int(s.get("period", 0) or 0)),
         )
         for s in sec_slots_sorted:
@@ -388,7 +392,11 @@ class ExcelTimetableExporter:
 
                 cell = ws.cell(row=r_num, column=col_idx)
 
-                matching = [s for s in slots if (s.get("section") == sec_name or s.get("section_id") == sec_name) and s.get("day") == day and s.get("period") == p_num]
+                matching = [
+                    s for s in slots
+                    if (slots_pre_filtered or s.get("section") == sec_name or s.get("section_id") == sec_name)
+                    and s.get("day") == day and s.get("period") == p_num
+                ]
 
                 if matching:
                     m = matching[0]
@@ -417,7 +425,7 @@ class ExcelTimetableExporter:
                         # A per-period row can carry the size of its parent
                         # session. Never merge over a different occupied cell.
                         following = [s for s in slots if
-                            (s.get("section") == sec_name or s.get("section_id") == sec_name)
+                            (slots_pre_filtered or s.get("section") == sec_name or s.get("section_id") == sec_name)
                             and s.get("day") == day and s.get("period") == p_num + 1]
                         def same_assignment(other):
                             other_subject = other.get("subject") or other.get("subjectCode") or other.get("subject_code") or ""
@@ -440,7 +448,7 @@ class ExcelTimetableExporter:
                                 prev_p, _ = period_mapping[p_idx + test_offset - 1]
                                 if prev_p in guard_after_periods:
                                     break
-                                chk_matching = [s for s in slots if (s.get("section") == sec_name or s.get("section_id") == sec_name) and s.get("day") == day and s.get("period") == chk_p]
+                                chk_matching = [s for s in slots if (slots_pre_filtered or s.get("section") == sec_name or s.get("section_id") == sec_name) and s.get("day") == day and s.get("period") == chk_p]
                                 if chk_matching:
                                     chk_m = chk_matching[0]
                                     chk_subj = chk_m.get("subject") or chk_m.get("subjectCode") or chk_m.get("subject_code") or ""
@@ -605,6 +613,22 @@ class ExcelTimetableExporter:
         for col, header in enumerate(ROUNDTRIP_METADATA_HEADERS, start=1):
             ws.cell(3, col, header)
 
+        # Track explicit occupied coordinates so per-period rows exported from
+        # the DB (each carrying the parent session's span_periods) never emit
+        # overlapping spans that re-expand into span^2 phantom rows on import.
+        occupied_coords = {
+            (
+                str(s.get("shift_code") or s.get("shift_id") or "").strip().upper(),
+                str(s.get("section") or s.get("section_id") or "").strip(),
+                str(s.get("day") or "").strip().upper()[:3],
+                int(s.get("period") or 0),
+                str(s.get("canonical_subject_code") or s.get("subject_code") or s.get("subjectCode") or s.get("subject") or "").strip(),
+                str(s.get("room") or s.get("roomCode") or s.get("room_id") or "").strip(),
+            )
+            for s in slots
+            if s.get("period") is not None
+        }
+
         for row_idx, source in enumerate(slots, start=4):
             section = source.get("section") or source.get("section_id") or ""
             subject = source.get("subject") or source.get("subjectCode") or source.get("subject_code") or ""
@@ -622,8 +646,38 @@ class ExcelTimetableExporter:
                 span = int(span_value)
             except (TypeError, ValueError) as exc:
                 raise ValueError(f"Invalid session span for export row {row_idx - 3}") from exc
-            if span < 1 or span > 8:
-                raise ValueError(f"Session span must be between 1 and 8 for export row {row_idx - 3}")
+            if span < 1 or span > 12:
+                raise ValueError(f"Session span must be between 1 and 12 for export row {row_idx - 3}")
+            shift_norm = str(source.get("shift_code") or source.get("shift_id") or "").strip().upper()
+            day_norm = str(source.get("day") or "").strip().upper()[:3]
+            period_int = int(source.get("period") or 0)
+            canonical_subject_code = str(
+                source.get("canonical_subject_code")
+                or source.get("subject_code")
+                or source.get("subjectCode")
+                or subject_code
+            ).strip()
+            # If the caller supplied explicit per-period rows for the same session,
+            # persist span=1 per row so roundtrip import reconstructs exact 1:1 entries.
+            if span > 1 and period_int > 0:
+                has_explicit_sibling = any(
+                    (
+                        shift_norm,
+                        str(section).strip(),
+                        day_norm,
+                        period_int + off,
+                        canonical_subject_code,
+                        str(room).strip(),
+                    )
+                    in occupied_coords
+                    for off in (-1, 1)
+                )
+                if has_explicit_sibling:
+                    span = 1
+            raw_fids = source.get("faculty_ids") or []
+            faculty_ids = [int(fid) for fid in raw_fids if fid is not None] if isinstance(raw_fids, (list, tuple)) else []
+            start_time = str(source.get("start_time") or "").strip()
+            end_time = str(source.get("end_time") or "").strip()
             values = (
                 str(section).strip(), str(subject_code).strip(), str(subject).strip(),
                 str(source.get("subject_type") or source.get("entry_type") or "L").strip(),
@@ -633,11 +687,20 @@ class ExcelTimetableExporter:
                 str(source.get("entry_type") or "").strip(),
                 str(source.get("teaching_session_id") or source.get("session_id") or "").strip(),
                 str(source.get("shift_code") or source.get("shift_id") or "").strip().upper(),
+                canonical_subject_code,
+                json.dumps(faculty_ids),
+                start_time,
+                end_time,
             )
             for col, value in enumerate(values, start=1):
                 ws.cell(row_idx, col, value)
 
-    def export_timetable(self, timetable_data: Optional[Dict[str, Any]] = None) -> bytes:
+    def export_timetable(
+        self,
+        timetable_data: Optional[Dict[str, Any]] = None,
+        *,
+        include_legacy_vfstr_cohort_master_tabs: bool = False,
+    ) -> bytes:
         timetable_data = timetable_data or {}
         wb = openpyxl.Workbook()
         if wb.active is not None:
@@ -648,9 +711,37 @@ class ExcelTimetableExporter:
 
         # If sections empty, default to section names from slots
         if not sections and slots:
-            unique_sec_names = list(dict.fromkeys([s.get("section") for s in slots if s.get("section")]))
-            section_shifts = timetable_data.get("section_shifts") or {}
-            sections = [{"name": sname, "shift_code": section_shifts.get(sname)} for sname in unique_sec_names]
+            unique_sections: Dict[str, Dict[str, Any]] = {}
+            for slot in slots:
+                section_name = str(slot.get("section") or "").strip()
+                if not section_name:
+                    continue
+                section_id = slot.get("section_id")
+                key = f"id:{section_id}" if section_id is not None else f"name:{section_name}"
+                section_record = unique_sections.setdefault(key, {"name": section_name})
+                if section_id is not None:
+                    section_record["id"] = section_id
+                if slot.get("shift_code"):
+                    section_record["shift_code"] = slot["shift_code"]
+            sections = list(unique_sections.values())
+
+        def slots_for_section(section: Dict[str, Any]) -> List[Dict[str, Any]]:
+            section_id = section.get("id")
+            if section_id is not None:
+                return [slot for slot in slots if str(slot.get("section_id")) == str(section_id)]
+            section_name = str(section.get("name") or "")
+            return [slot for slot in slots if str(slot.get("section") or "") == section_name]
+
+        section_name_counts: Dict[str, int] = {}
+        for section in sections:
+            section_name = str(section.get("name") or section.get("id") or "Section")
+            section_name_counts[section_name] = section_name_counts.get(section_name, 0) + 1
+
+        def display_section_name(section: Dict[str, Any]) -> str:
+            section_name = str(section.get("name") or section.get("id") or "Section")
+            if section_name_counts[section_name] > 1 and section.get("id") is not None:
+                return f"{section_name} (ID {section['id']})"
+            return section_name
 
         lay = self._resolve_grid_layout(timetable_data)
         shift_layouts = self._resolve_shift_grid_layouts(timetable_data)
@@ -659,11 +750,12 @@ class ExcelTimetableExporter:
         ws_master = wb.create_sheet(title="Master Department View")
         curr_row = 2
         for sec in sections:
-            sec_name = sec.get("name") or sec.get("id") or "Section"
+            sec_name = display_section_name(sec)
             sec_layout = self._layout_for_section(sec, timetable_data, lay, shift_layouts)
-            curr_row = self._write_section_block(ws_master, curr_row, sec_name, slots, layout=sec_layout)
+            curr_row = self._write_section_block(ws_master, curr_row, sec_name, slots_for_section(sec), layout=sec_layout, slots_pre_filtered=True)
 
-        # 2. Year & Branch Cohort Master Sheets (VFSTR-specific cohorts only when matching)
+        # Optional legacy output adapter. Generic tenant exports omit these
+        # institution-specific sheets unless an explicit caller opts in.
         cohort_master_tabs = [
             ("2nd Year AIML Master", ["II AIML-A", "II AIML-B", "II AIML-C", "II AIML-D", "II AIML-E", "II AIML-F", "II AIML-G", "II AIML-H", "II AIML-I", "II AIML-J", "II AIML-K", "II AIML-L"]),
             ("3rd Year AIML Master", ["III AIML-A", "III AIML-B", "III AIML-C", "III AIML-D", "III AIML-E", "III AIML-F", "III AIML-G"]),
@@ -671,13 +763,7 @@ class ExcelTimetableExporter:
             ("CS & DS Master", ["II CS-A", "II CS-B", "III CS", "IV CS", "II DS-A", "II DS-B", "III DS-A", "III DS-B", "IV DS"]),
             ("CSBS & IOT Master", ["II CSBS", "III CSBS", "IV - CSBS", "II IOT", "III IOT"]),
         ]
-        sec_name_set = {str(sec.get("name") or sec.get("id") or "") for sec in sections}
-        all_vfstr_cohort_secs = {n for _, lst in cohort_master_tabs for n in lst}
-        include_vfstr_cohorts = (
-            not shift_layouts
-            and ((not sec_name_set and not lay.get("is_custom")) or bool(sec_name_set & all_vfstr_cohort_secs))
-        )
-        if include_vfstr_cohorts:
+        if include_legacy_vfstr_cohort_master_tabs:
             for tab_title, cohort_sec_list in cohort_master_tabs:
                 ws_c = wb.create_sheet(title=self._sanitize_sheet_title(tab_title, wb.sheetnames))
                 c_row = 2
@@ -686,11 +772,11 @@ class ExcelTimetableExporter:
 
         # 3. Individual Section Worksheets
         for sec in sections:
-            sec_name = sec.get("name") or sec.get("id") or "Section"
+            sec_name = display_section_name(sec)
             sheet_title = self._sanitize_sheet_title(sec_name, wb.sheetnames)
             ws = wb.create_sheet(title=sheet_title)
             sec_layout = self._layout_for_section(sec, timetable_data, lay, shift_layouts)
-            self._write_section_block(ws, 2, sec_name, slots, layout=sec_layout)
+            self._write_section_block(ws, 2, sec_name, slots_for_section(sec), layout=sec_layout, slots_pre_filtered=True)
 
         self._write_roundtrip_metadata(wb, slots)
 
@@ -699,61 +785,93 @@ class ExcelTimetableExporter:
         return buffer.getvalue()
 
 
-    def export_cohort_excel(self, cohort_key: str, timetable_data: Optional[Dict[str, Any]] = None) -> bytes:
-        """Export cohort-specific Excel workbook with Sections Vertical Stacked on Sheet 1 + individual section tabs."""
+    def export_cohort_excel(
+        self,
+        cohort_key: str,
+        timetable_data: Optional[Dict[str, Any]] = None,
+        *,
+        target_sections: Optional[List[Any]] = None,
+        cohort_label: Optional[str] = None,
+        include_legacy_vfstr_presets: Optional[bool] = None,
+    ) -> bytes:
+        """Export explicit section identities; legacy VFSTR presets require explicit opt-in."""
         timetable_data = timetable_data or {}
-        cohort_info = COHORT_GROUPS.get(cohort_key, COHORT_GROUPS["II_AIML"])
-        target_sections = cohort_info["sections"]
-        cohort_label = cohort_info["label"]
+        section_records: List[Dict[str, Any]]
+        if target_sections is None:
+            allow_legacy = (
+                bool(include_legacy_vfstr_presets)
+                if include_legacy_vfstr_presets is not None
+                else (os.getenv("ENABLE_LEGACY_VFSTR_COHORT_PRESETS", "false").strip().lower() == "true")
+            )
+            cohort_info = (LEGACY_VFSTR_COHORT_GROUPS if allow_legacy else COHORT_GROUPS).get(cohort_key)
+            if cohort_info is None:
+                raise ValueError(f"Unknown cohort export key: {cohort_key}")
+            section_records = [{"id": None, "name": name} for name in cohort_info["sections"]]
+            cohort_label = cohort_label or cohort_info["label"]
+        else:
+            section_records = []
+            for section in target_sections:
+                if isinstance(section, dict):
+                    section_id = section.get("id")
+                    name = str(section.get("name") or "").strip()
+                    if not name:
+                        raise ValueError("Cohort export section names must not be empty")
+                    section_records.append({"id": int(section_id) if section_id is not None else None, "name": name})
+                else:
+                    name = str(section or "").strip()
+                    if name:
+                        section_records.append({"id": None, "name": name})
+        if not section_records:
+            raise ValueError("Cohort export requires at least one configured section")
+        cohort_label = cohort_label or cohort_key
 
         wb = openpyxl.Workbook()
         if wb.active is not None:
             wb.remove(wb.active)  # Remove default sheet
 
         slots = timetable_data.get("slots") or []
+        layout = self._resolve_grid_layout(timetable_data)
 
-        if not slots:
-            parser = ExcelTimetableParser()
-            try:
-                v7_path = resolve_version_path("V7")
-                parsed_res = parser.parse_file(v7_path)
-                slots = [
-                    {
-                        "section": s.section,
-                        "day": s.day,
-                        "period": s.period,
-                        "subject": s.subject_code,
-                        "room": s.room or "",
-                        "faculty": ", ".join(s.faculty_list) if s.faculty_list else ""
-                    }
-                    for s in parsed_res.raw_entries
-                ]
-            except Exception as e:
-                print(f"[ExcelExporter Cohort Warning] {e}")
+        def section_slots(section: Dict[str, Any]) -> List[Dict[str, Any]]:
+            section_id = section.get("id")
+            if section_id is not None:
+                return [slot for slot in slots if str(slot.get("section_id")) == str(section_id)]
+            return [slot for slot in slots if str(slot.get("section") or "") == section["name"]]
+
+        name_counts: Dict[str, int] = {}
+        for section in section_records:
+            name_counts[section["name"]] = name_counts.get(section["name"], 0) + 1
+
+        def display_name(section: Dict[str, Any]) -> str:
+            if name_counts[section["name"]] > 1 and section.get("id") is not None:
+                return f"{section['name']} (ID {section['id']})"
+            return section["name"]
 
         # TAB 1: COHORT STACKED MASTER VIEW (Sections Stacked Vertically with 3 Spacers)
         ws_cohort = wb.create_sheet(title="Cohort Stacked Master View")
-        curr_row = 2
-        for sec_name in target_sections:
-            curr_row = self._write_section_block(ws_cohort, curr_row, sec_name, slots)
+        ws_cohort.merge_cells(start_row=1, start_column=1, end_row=1, end_column=int(layout["total_cols"]))
+        ws_cohort.cell(row=1, column=1, value=cohort_label).font = Font(name="Calibri", size=11, bold=True)
+        curr_row = 3
+        for section in section_records:
+            curr_row = self._write_section_block(ws_cohort, curr_row, display_name(section), section_slots(section), layout=layout, slots_pre_filtered=True)
 
         # TABS 2+: Individual Section Worksheets
-        for sec_name in target_sections:
+        exported_slots: List[Dict[str, Any]] = []
+        for section in section_records:
+            sec_name = display_name(section)
             ws = wb.create_sheet(title=self._sanitize_sheet_title(sec_name, wb.sheetnames))
-            self._write_section_block(ws, 2, sec_name, slots)
+            sec_slots = section_slots(section)
+            exported_slots.extend(sec_slots)
+            self._write_section_block(ws, 2, sec_name, sec_slots, layout=layout, slots_pre_filtered=True)
 
-        target_slots = [
-            slot for slot in slots
-            if (slot.get("section") or slot.get("section_id")) in target_sections
-        ]
-        self._write_roundtrip_metadata(wb, target_slots)
+        self._write_roundtrip_metadata(wb, exported_slots)
 
         buffer = io.BytesIO()
         wb.save(buffer)
         return buffer.getvalue()
 
     def export_minors_honors_excel(self, timetable_data: Optional[Dict[str, Any]] = None) -> bytes:
-        """Generate Minors/Honors Department Master Allocation Sheet matching Screenshot 2026-07-23 214040.png."""
+        """Generate Minors/Honors Master Allocation Sheet from provided version data."""
         wb = openpyxl.Workbook()
         ws = wb.active
         if ws is None:
@@ -761,7 +879,7 @@ class ExcelTimetableExporter:
         else:
             ws.title = "MINORS_HONORS"
 
-        yellow_banner_fill = PatternFill(start_color="FACC15", end_color="FACC15", fill_type="solid") # Bright Yellow
+        yellow_banner_fill = PatternFill(start_color="FACC15", end_color="FACC15", fill_type="solid")
         header_fill = PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid")
         title_font = Font(name="Calibri", size=11, bold=True, color="000000")
         red_header_font = Font(name="Calibri", size=10, bold=True, color="DC2626")
@@ -774,33 +892,21 @@ class ExcelTimetableExporter:
         )
         center_align = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
-        branches_data = [
-            ("AIML", [
-                ("III", "I", "Minor", "22CS301", "Digital Image Processing", "A", "NB518", "", "***", "", "3-0-2-4"),
-                ("III", "I", "Honors", "22CS302", "Web and Sequence Data Mining", "A", "NB-218", "", "***", "", "3-0-2-4"),
-                ("III", "I", "Honors", "22CS302", "Web and Sequence Data Mining", "B", "NB-614", "", "***", "", "3-0-2-4"),
-                ("IV", "I", "Minor", "22CS401", "Deep Learning", "A", "NB418", "", "***", "", "3-0-2-4"),
-                ("IV", "I", "Honors", "22CS402", "Cloud Computing for Machine Learning", "A", "NB-501", "***", "", "", "0-4-4-4")
-            ]),
-            ("CS", [
-                ("III", "I", "Honors", "22CS305", "Penetration Testing and Vulnerability Assesment", "A", "514-B", "A. Hruday Raj / Ms. Attuluri Ramya", "***", "A. Hruday Raj / Ms. Attuluri Ramya", "3-0-2-4"),
-                ("IV", "I", "Honors", "22CS405", "Cyber Forensics & Incident Response", "A", "514-B", "Ms. Attuluri Ramya", "***", "Ms. Attuluri Ramya", "3-0-2-4")
-            ]),
-            ("CSBS", [
-                ("III", "I", "Honors", "22CB301", "Image Processing and Pattren Recognition", "A", "402", "***", "", "", "3-0-2-3"),
-                ("IV", "I", "Honors", "22CB401", "Business Analytics & Decisicon Systems", "A", "502", "***", "", "", "0-4-4-4")
-            ]),
-            ("DS", [
-                ("III", "I", "Honors", "22DS301", "Web and Sequence Data Mining", "A", "514-A", "", "***", "", "3-0-2-4"),
-                ("IV", "I", "Honors", "22DS401", "Business Analytics & Decisicon Systems", "A", "501", "", "***", "", "0-4-4-4")
-            ]),
-            ("IoT", [
-                ("III", "I", "Honors", "22IT301", "Machine Learning for IoT Systems", "A", "NB-514", "", "", "", "3-0-2-4")
-            ])
-        ]
-
+        branches_data = list((timetable_data or {}).get("minors_honors_rows") or [])
         curr_row = 1
         headers = ["Year", "Semester", "Department Elective/Minor/Honor", "Course Code", "Course Name", "Section", "Room No", "Lecture", "Tutorial", "Practical", "L-T-P-C"]
+
+        if not branches_data:
+            ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=11)
+            empty_cell = ws.cell(row=1, column=1, value="No Minors/Honors allocations recorded for this timetable version.")
+            empty_cell.font = title_font
+            empty_cell.alignment = center_align
+            for col_idx, text in enumerate(headers, start=1):
+                c = ws.cell(row=2, column=col_idx, value=text)
+                c.font = red_header_font
+                c.fill = header_fill
+                c.alignment = center_align
+                c.border = thin_border
 
         for b_name, rows_list in branches_data:
             # Yellow Branch Header

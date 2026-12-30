@@ -3,18 +3,26 @@ from typing import Tuple, Dict, Optional, Set, List, Any, Callable
 
 
 import os
-import json
 
 try:
     from app.core.seed_loader import load_master_subject_catalog_seed
 except ImportError:
     from backend.app.core.seed_loader import load_master_subject_catalog_seed
 
-def _load_master_subject_catalog() -> Tuple[Dict[str, str], Dict[str, str], Dict[str, str]]:
-    """Loads master subject catalog and builds alias-to-code, title-to-code, and code-to-full-title mappings."""
+def _load_master_subject_catalog(
+    *, allow_legacy_aliases: Optional[bool] = None
+) -> Tuple[Dict[str, str], Dict[str, str], Dict[str, str]]:
+    """Loads master subject catalog when explicitly opted in (legacy VFSTR aliases)."""
     alias_map: Dict[str, str] = {}
     title_map: Dict[str, str] = {}
     full_title_map: Dict[str, str] = {}
+    use_legacy = (
+        bool(allow_legacy_aliases)
+        if allow_legacy_aliases is not None
+        else (os.getenv("ENABLE_LEGACY_VFSTR_SUBJECT_ALIASES", "false").strip().lower() == "true")
+    )
+    if not use_legacy:
+        return alias_map, title_map, full_title_map
     catalog = load_master_subject_catalog_seed()
     if catalog:
         for item in catalog:
@@ -263,8 +271,11 @@ def normalize_room_code(raw: Optional[str]) -> str:
         return ""
     room = raw.strip().upper()
 
-    # Typo correction: UFTF-13 -> AFTF-13
-    if "UFTF-13" in room:
+    # Legacy VFSTR typo correction only when explicitly opted in.
+    if (
+        os.getenv("ENABLE_LEGACY_VFSTR_ROOM_ALIASES", "false").strip().lower() == "true"
+        and "UFTF-13" in room
+    ):
         room = room.replace("UFTF-13", "AFTF-13")
 
     # Lock annotation removal e.g. AFTF-12(LOCK)

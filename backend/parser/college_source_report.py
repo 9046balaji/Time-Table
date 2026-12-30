@@ -73,6 +73,8 @@ def extract_source_report_package(workbook_bytes: bytes) -> SourceReportPackage:
     operational/evidence records expected across the fifteen tabular sheets.
     """
     try:
+        from app.core.workbook_security import validate_xlsx_bytes
+        validate_xlsx_bytes(workbook_bytes)
         workbook = openpyxl.load_workbook(BytesIO(workbook_bytes), data_only=True, read_only=True)
     except Exception as exc:
         raise ValueError("Unable to open source report workbook") from exc
