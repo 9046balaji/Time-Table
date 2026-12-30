@@ -31,14 +31,14 @@ def test_sr01_park_repair_rooms_2cycle_3cycle_and_no_spare_rollback():
                 "created_at DATETIME, updated_at DATETIME)"
             ))
             await conn.run_sync(lambda c: c.exec_driver_sql(
-                "CREATE TABLE te (id INTEGER PRIMARY KEY, institution_id INTEGER NOT NULL, "
+                "CREATE TABLE timetable_entries (id INTEGER PRIMARY KEY, institution_id INTEGER NOT NULL, "
                 "timetable_version_id INTEGER NOT NULL, section_id INTEGER NOT NULL, "
                 "time_slot_id INTEGER NOT NULL, room_id INTEGER, "
                 "UNIQUE(institution_id, timetable_version_id, section_id, time_slot_id), "
                 "UNIQUE(institution_id, timetable_version_id, room_id, time_slot_id))"
             ))
             await conn.run_sync(lambda c: c.exec_driver_sql(
-                "CREATE TABLE dep (id INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL REFERENCES te(id))"
+                "CREATE TABLE dep (id INTEGER PRIMARY KEY, entry_id INTEGER NOT NULL REFERENCES timetable_entries(id))"
             ))
             for sid in (1, 2, 3, 99):
                 await conn.run_sync(lambda c, s=sid: c.exec_driver_sql(
@@ -46,7 +46,7 @@ def test_sr01_park_repair_rooms_2cycle_3cycle_and_no_spare_rollback():
                 ))
             for eid, sl, rm in ((10, 1, 100), (20, 2, 200), (30, 3, 300)):
                 await conn.run_sync(lambda c, e=eid, s=sl, r=rm: c.exec_driver_sql(
-                    "INSERT INTO te VALUES (?, 1, 7, 5, ?, ?)", (e, s, r)
+                    "INSERT INTO timetable_entries VALUES (?, 1, 7, 5, ?, ?)", (e, s, r)
                 ))
                 await conn.run_sync(lambda c, e=eid: c.exec_driver_sql(
                     "INSERT INTO dep VALUES (?, ?)", (e, e)
@@ -66,7 +66,7 @@ def test_sr01_park_repair_rooms_2cycle_3cycle_and_no_spare_rollback():
                 # Check uniqueness atomically like PG immediate unique constraints per UPDATE
                 for r in self.rows:
                     await self.conn.exec_driver_sql(
-                        "UPDATE te SET time_slot_id=?, room_id=? WHERE id=?",
+                        "UPDATE timetable_entries SET time_slot_id=?, room_id=? WHERE id=?",
                         (r.time_slot_id, r.room_id, r.id),
                     )
             async def execute(self, stmt):
