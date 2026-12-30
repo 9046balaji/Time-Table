@@ -4,13 +4,20 @@ import { formatApiError } from '@/lib/api-errors';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
-  Users, GraduationCap, Building2, BookOpen, Plus, Search, Filter,
-  Upload, Download, CheckCircle2, AlertCircle, Edit, Trash2, X, Sparkles,
-  Shield, Layers, FileSpreadsheet, Check, Info, Clock3
+  Users,
+  GraduationCap,
+  Building2,
+  BookOpen,
+  Search,
+  X,
+  Shield,
+  Layers,
+  FileSpreadsheet,
+  Clock3,
 } from 'lucide-react';
 import { timetableApi } from '@/lib/api';
 import { AUTH_STATE_EVENT } from '@/lib/auth';
-import { clearActiveVersion, resolvePreferredVersion, saveActiveVersion, saveState } from '@/lib/persistence';
+import { clearActiveVersion, getSavedEnum, getSavedState, resolvePreferredVersion, saveActiveVersion, saveState } from '@/lib/persistence';
 import { sortVersionsByOrder, pickDefaultVersion, formatVersionStatusTag } from '@/lib/versionSort';
 import { Faculty, Room, Subject, Section, TimetableVersionInfo } from '@/lib/types';
 import { FacultyMasterProfile } from '@/components/faculty/FacultyMasterProfile';
@@ -28,6 +35,8 @@ import { toast } from '@/hooks/useToast';
 
 type TabType = 'faculty' | 'rooms' | 'subjects' | 'sections' | 'assignments' | 'institution' | 'imports' | 'readiness';
 
+const CONFIGURE_TABS: readonly TabType[] = ['faculty', 'rooms', 'subjects', 'sections', 'assignments', 'institution', 'imports', 'readiness'];
+
 function getApiErrorMessage(error: unknown, fallback: string): string {
   return formatApiError(error, fallback);
 }
@@ -43,12 +52,15 @@ export default function ConfigurePage() {
   const urlEntityType = searchParams?.get('entity_type');
   const parsedEntityId = urlEntityId && Number.isInteger(Number(urlEntityId)) ? Number(urlEntityId) : null;
   const previousUrlTab = useRef(urlTab);
+  const [tabHydrated, setTabHydrated] = useState(false);
 
   const [activeTab, setActiveTabState] = useState<TabType>('faculty');
   const workspace = activeTab === 'faculty' || activeTab === 'rooms' ? 'people' : activeTab === 'subjects' || activeTab === 'sections' || activeTab === 'assignments' || activeTab === 'readiness' ? 'curriculum' : 'institution';
 
   // Timetable Version State
   const [versions, setVersions] = useState<TimetableVersionInfo[]>([]);
+  const [versionsLoadError, setVersionsLoadError] = useState<string | null>(null);
+  const [versionsRetryKey, setVersionsRetryKey] = useState(0);
   const [selectedVersionId, setSelectedVersionId] = useState<number | null>(() => urlVersionId ? Number(urlVersionId) : null);
   const [sessionRefreshKey, setSessionRefreshKey] = useState(0);
   const versionsRequestGeneration = useRef(0);
@@ -65,6 +77,7 @@ export default function ConfigurePage() {
       masterDataRequestGeneration.current += 1;
       clearActiveVersion();
       setVersions([]);
+      setVersionsLoadError(null);
       setSelectedVersionId(null);
       setSessionRefreshKey((current) => current + 1);
     };
@@ -78,18 +91,32 @@ export default function ConfigurePage() {
     saveState('vfstr_configure_tab', tab, 'tab');
   };
 
-  // A direct /configure visit starts at Faculty; explicit deep links still select their requested section.
+  // Explicit deep links (?tab=...) take precedence; otherwise restore the last persisted tab.
   useEffect(() => {
-    if (previousUrlTab.current && !urlTab) {
-      setActiveTabState('faculty');
-      saveState('vfstr_configure_tab', '', 'tab');
-    }
-    if (urlTab && ['faculty', 'rooms', 'subjects', 'sections', 'assignments', 'institution', 'imports', 'readiness'].includes(urlTab)) {
+    if (urlTab && (CONFIGURE_TABS as readonly string[]).includes(urlTab)) {
       setActiveTabState(urlTab as TabType);
       saveState('vfstr_configure_tab', urlTab, 'tab');
+    } else if (!tabHydrated) {
+      const savedTab = getSavedEnum<TabType>('vfstr_configure_tab', CONFIGURE_TABS, 'faculty');
+      setActiveTabState(savedTab);
+      if (savedTab !== 'faculty') {
+        saveState('vfstr_configure_tab', savedTab, 'tab');
+      }
+    } else if (previousUrlTab.current && !urlTab) {
+      const savedTab = getSavedEnum<TabType>('vfstr_configure_tab', CONFIGURE_TABS, 'faculty');
+      setActiveTabState(savedTab);
     }
     previousUrlTab.current = urlTab;
-  }, [urlTab]);
+    if (!tabHydrated) {
+      setVersionSearchQuery(getSavedState('vfstr_configure_version_search', undefined, ''));
+      setTabHydrated(true);
+    }
+  }, [urlTab, tabHydrated]);
+
+  useEffect(() => {
+    if (!tabHydrated) return;
+    saveState('vfstr_configure_version_search', versionSearchQuery);
+  }, [versionSearchQuery, tabHydrated]);
 
   // Fetch Versions
   useEffect(() => {
@@ -97,9 +124,13 @@ export default function ConfigurePage() {
     timetableApi.getVersions()
       .then((res) => {
         if (requestGeneration !== versionsRequestGeneration.current) return;
+        if (!Array.isArray(res.data)) throw new Error('The timetable versions response has an unexpected format.');
         const vList = Array.isArray(res.data) && res.data.length > 0 ? res.data : [];
         if (!vList.length) {
           setVersions([]);
+          setSelectedVersionId(null);
+          clearActiveVersion();
+          setVersionsLoadError(null);
           return;
         }
         const sorted = sortVersionsByOrder(vList);
@@ -114,11 +145,17 @@ export default function ConfigurePage() {
             preferred.created_at_ist || undefined,
           );
         }
+        setVersionsLoadError(null);
       })
-      .catch(() => {
-        if (requestGeneration === versionsRequestGeneration.current) setVersions([]);
+      .catch((loadError: unknown) => {
+        if (requestGeneration === versionsRequestGeneration.current) {
+          setVersions([]);
+          setSelectedVersionId(null);
+          clearActiveVersion();
+          setVersionsLoadError(getApiErrorMessage(loadError, 'Timetable versions could not be loaded. Check access or connectivity, then retry.'));
+        }
       });
-  }, [urlVersionId, sessionRefreshKey]);
+  }, [urlVersionId, sessionRefreshKey, versionsRetryKey]);
 
   const selectedVersion = useMemo(() => {
     if (!versions.length) return null;
@@ -244,13 +281,19 @@ export default function ConfigurePage() {
 
   return (
     <div className="master-data-work-surface space-y-2.5 w-full max-w-full pb-8">
+      {versionsLoadError && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
+          <span>{versionsLoadError}</span>
+          <button type="button" onClick={() => setVersionsRetryKey((current) => current + 1)} className="min-h-8 rounded-lg border border-amber-400 px-3 py-1 text-xs font-semibold hover:bg-amber-100 dark:border-amber-700 dark:hover:bg-amber-900/50">Retry loading schedules</button>
+        </div>
+      )}
       {/* Unified Master Data Control Card (Header + Entity Navigation Tabs) */}
       <div className="bg-white dark:bg-[#0f1011] px-4 pt-3.5 pb-0 sm:px-5 rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none space-y-2.5 overflow-hidden">
         {/* Top Header Row */}
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
             <h1 className="text-base sm:text-lg font-bold text-[#0d253d] dark:text-[#f7f8f8] tracking-tight text-balance">{pageTitle}</h1>
-            <p className="text-xs text-[#64748d] dark:text-[#8a8f98]">
+            <p className="text-xs text-[#475569] dark:text-[#8a8f98]">
               {activeTab === 'assignments' ? 'Link courses and instructors to student sections.' : activeTab === 'imports' ? 'Import, export and update master records.' : activeTab === 'readiness' ? 'Review cross-section checks before timetable generation.' : workspace === 'institution' ? 'Shared academic structure and teaching rules.' : selectedMetricsVersion && activeScheduleVersion && selectedMetricsVersion.id !== activeScheduleVersion.id ? `Shared masters · metrics ${selectedMetricsVersion.version_label || `V${selectedMetricsVersion.id}`} · active ${activeScheduleVersion.version_label || `V${activeScheduleVersion.id}`}.` : `Shared master data · workload metrics from active ${activeScheduleVersion?.version_label || 'schedule'}.`}
             </p>
           </div>
@@ -259,20 +302,21 @@ export default function ConfigurePage() {
             {/* Timetable Version Switcher */}
             {workspace !== 'institution' && activeTab !== 'assignments' && activeTab !== 'readiness' && versions.length > 0 && (
               <>
-                {historicalMetricsVersions.length > 8 && <label className="flex min-h-8 min-w-0 items-center gap-1.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a] bg-white dark:bg-[#141516] px-2.5 text-xs text-[#64748d] dark:text-[#8a8f98] focus-within:ring-2 focus-within:ring-[#533afd]">
+                {historicalMetricsVersions.length > 8 && <label className="flex min-h-8 min-w-0 items-center gap-1.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a] bg-white dark:bg-[#141516] px-2.5 text-[11px] font-semibold text-[#475569] dark:text-[#8a8f98] focus-within:ring-2 focus-within:ring-[#533afd]">
                   <Search aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                  <span className="whitespace-nowrap">History</span>
                   <span className="sr-only">Search historical schedules by name, version number, or date</span>
                   <input
                     type="search"
                     value={versionSearchQuery}
                     onChange={(event) => setVersionSearchQuery(event.target.value)}
-                    placeholder="Search history…"
+                    placeholder="Version or date…"
                     aria-label="Search historical schedules by name, version number, or date"
-                    className="w-28 min-w-0 bg-transparent text-xs text-[#0d253d] dark:text-[#f7f8f8] placeholder:text-[#64748d] dark:placeholder:text-[#8a8f98] focus-visible:outline-none sm:w-36"
+                    className="w-28 min-w-0 bg-transparent text-xs font-medium text-[#0d253d] dark:text-[#f7f8f8] placeholder:text-[#475569] dark:placeholder:text-[#8a8f98] focus-visible:outline-none sm:w-32"
                   />
-                  {versionSearchQuery && <button type="button" onClick={() => setVersionSearchQuery('')} aria-label="Clear schedule search" className="rounded p-1 text-[#64748d] dark:text-[#8a8f98] hover:bg-[#f6f9fc] dark:hover:bg-[#18191a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"><X aria-hidden="true" className="h-3 w-3" /></button>}
+                  {versionSearchQuery && <button type="button" onClick={() => setVersionSearchQuery('')} aria-label="Clear schedule search" className="rounded p-1 text-[#475569] dark:text-[#8a8f98] hover:bg-[#f6f9fc] dark:hover:bg-[#18191a] hover:text-[#0d253d] dark:hover:text-[#f7f8f8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd]"><X aria-hidden="true" className="h-3 w-3" /></button>}
                 </label>}
-                <label className="flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a] bg-[#f6f9fc] dark:bg-[#141516] px-2.5 py-1 text-[10px] font-semibold text-[#64748d] dark:text-[#8a8f98]">
+                <label className="flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-[#e3e8ee] dark:border-[#23252a] bg-[#f6f9fc] dark:bg-[#141516] px-2.5 py-1 text-[10px] font-semibold text-[#475569] dark:text-[#8a8f98]">
                   <span>Metrics</span>
                   <select
                     value={selectedVersionId || ''}
@@ -294,7 +338,7 @@ export default function ConfigurePage() {
         </div>
 
         <nav aria-label="Master data workspaces" className="flex flex-wrap gap-1.5 border-t border-[#e3e8ee] dark:border-[#23252a] pt-2.5">
-          {([{ id: 'people', label: 'People & Places', tab: 'faculty' }, { id: 'curriculum', label: 'Academic Setup', tab: 'subjects' }, { id: 'institution', label: 'Institution & Tools', tab: 'institution' }] as const).map((item) => <button key={item.id} type="button" aria-pressed={workspace === item.id} onClick={() => setActiveTab(item.tab)} className={`min-h-9 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] cursor-pointer ${workspace === item.id ? 'bg-[#533afd] text-white shadow-sm' : 'text-[#64748d] dark:text-[#8a8f98] hover:bg-[#f6f9fc] dark:hover:bg-[#141516] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]'}`}>{item.label}</button>)}
+          {([{ id: 'people', label: 'People & Places', tab: 'faculty' }, { id: 'curriculum', label: 'Academic Setup', tab: 'subjects' }, { id: 'institution', label: 'Institution & Tools', tab: 'institution' }] as const).map((item) => <button key={item.id} type="button" aria-pressed={workspace === item.id} onClick={() => setActiveTab(item.tab)} className={`min-h-9 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] cursor-pointer ${workspace === item.id ? 'bg-[#533afd] text-white shadow-sm' : 'text-[#475569] dark:text-[#8a8f98] hover:bg-[#f6f9fc] dark:hover:bg-[#141516] hover:text-[#0d253d] dark:hover:text-[#f7f8f8]'}`}>{item.label}</button>)}
         </nav>
         <div className="pt-0.5">
           {workspace === 'people' && <nav className="it-section-tabs col-span-full mb-0" aria-label="People and places sections"><button type="button" aria-label={`Faculty Instructors (${facultyCountLabel})`} aria-pressed={activeTab === 'faculty'} onClick={() => setActiveTab('faculty')}><GraduationCap aria-hidden="true" />Faculty <span className="it-badge">{facultyCountLabel}</span></button><button type="button" aria-label={`Venues and Labs (${venueCountLabel})`} aria-pressed={activeTab === 'rooms'} onClick={() => setActiveTab('rooms')}><Building2 aria-hidden="true" />Venues <span className="it-badge">{venueCountLabel}</span></button></nav>}
@@ -582,7 +626,7 @@ export default function ConfigurePage() {
       )}
 
       {activeTab === 'imports' && <BulkMasterDataTools />}
-      {activeTab === 'readiness' && <MasterDataReadiness />}
+      {activeTab === 'readiness' && <MasterDataReadiness sectionList={sectionList} />}
 
     </div>
   );

@@ -4,31 +4,17 @@ import React, { useState, useEffect } from 'react';
 import {
   User,
   Shield,
-  Sliders,
-  Cpu,
   CheckCircle2,
-  AlertCircle,
   Save,
   Clock,
-  Building2,
-  Mail,
-  Phone,
-  HardDrive,
   Activity,
   Layers,
-  Database,
   RefreshCw,
-  Server,
-  Zap,
-  Box,
   Check,
   Bell,
   MessageSquare,
   FileText,
-  Radio,
   Sparkles,
-  Award,
-  Bot,
   Trash2,
   X,
   AlertTriangle,
@@ -37,22 +23,20 @@ import {
   Send,
   RotateCcw,
   CheckSquare,
-  Square,
   Archive,
-  Plus,
   ChevronRight,
   ArrowLeft,
-  ArrowRight,
   History,
   ShieldCheck,
   CheckCheck,
   Search,
   ArrowDownUp,
 } from 'lucide-react';
-import Link from 'next/link';
 import { getApiBaseUrl, timetableApi } from '@/lib/api';
-import { authenticatedFetch } from '@/lib/auth';
+import { authenticatedFetch, fetchCurrentUser } from '@/lib/auth';
 import { PlatformWahaSessionGate } from '@/components/settings/PlatformWahaSessionGate';
+import { UserManagementPanel } from '@/components/settings/UserManagementPanel';
+import { ChangePasswordCard } from '@/components/settings/ChangePasswordCard';
 import { describeWhatsAppTestOutcome } from '@/lib/whatsappTestOutcome';
 import { useTelemetryStore } from '@/lib/telemetryStore';
 import { LiveSystemStreamChart } from '@/components/telemetry/LiveSystemStreamChart';
@@ -67,7 +51,7 @@ import type {
   TimetableVersionInfo,
 } from '@/lib/types';
 
-type SettingsTab = 'profile' | 'versions' | 'webhooks' | 'telemetry';
+type SettingsTab = 'profile' | 'users' | 'versions' | 'webhooks' | 'telemetry';
 type ArchivedVersionRecord = {
   backup_id: number;
   original_version_id: number;
@@ -82,10 +66,8 @@ type ArchivedVersionRecord = {
 
 export default function SettingsPage() {
   const [activeTab, setActiveTabState] = useState<SettingsTab>('profile');
-  const [isClient, setIsClient] = useState(false);
 
   useEffect(() => {
-    setIsClient(true);
     setActiveTabState(getSavedState<SettingsTab>('vfstr_settings_tab', 'tab', 'profile'));
   }, []);
   const setActiveTab = (tab: SettingsTab) => {
@@ -97,6 +79,35 @@ export default function SettingsPage() {
   const [settingsLoadError, setSettingsLoadError] = useState<string | null>(null);
   const [settingsLoadKey, setSettingsLoadKey] = useState(0);
   const [savedSettingsSnapshot, setSavedSettingsSnapshot] = useState<string | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [isInstitutionAdmin, setIsInstitutionAdmin] = useState(false);
+  const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchCurrentUser(getApiBaseUrl())
+      .then((result) => {
+        if (cancelled) return;
+        const role = String(result.data?.role || '').toUpperCase();
+        const admin = result.ok && ['ADMIN', 'INSTITUTION_ADMIN', 'SUPER_ADMIN'].includes(role);
+        setIsInstitutionAdmin(admin);
+        setIsPlatformAdmin(result.ok && role === 'SUPER_ADMIN');
+        if (!admin) {
+          setActiveTabState((prev) =>
+            prev === 'users' || prev === 'webhooks' || prev === 'telemetry' ? 'profile' : prev
+          );
+        }
+        setAuthChecked(true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setIsInstitutionAdmin(false);
+          setIsPlatformAdmin(false);
+          setAuthChecked(true);
+        }
+      });
+    return () => { cancelled = true; };
+  }, []);
 
   // Telemetry Store
   const {
@@ -118,30 +129,41 @@ export default function SettingsPage() {
     }
   }, [activeTab, connectTelemetry, disconnectTelemetry]);
 
-  const [telemetry, setTelemetry] = useState<any>(null);
+  const [, setTelemetry] = useState<any>(null);
   const [cutoverReadiness, setCutoverReadiness] = useState<CutoverReadinessReport | null>(null);
+  const [, setTelemetryError] = useState<string | null>(null);
+  const [, setCutoverReadinessError] = useState<string | null>(null);
   const [loadingTelemetry, setLoadingTelemetry] = useState(false);
 
   const fetchTelemetry = async () => {
     setLoadingTelemetry(true);
-    try {
-      const [res, cutoverRes] = await Promise.all([
-        timetableApi.getTelemetryMetrics(),
-        timetableApi.getCutoverReadiness().catch(() => ({ data: null })),
-        fetchFallbackSnapshot(),
-      ]);
-      setTelemetry(res.data);
-      setCutoverReadiness(cutoverRes?.data ?? null);
-    } catch {
+    setTelemetryError(null);
+    setCutoverReadinessError(null);
+    const [telResult, cutoverResult] = await Promise.allSettled([
+      timetableApi.getTelemetryMetrics(),
+      timetableApi.getCutoverReadiness(),
+      fetchFallbackSnapshot(),
+    ]);
+    if (telResult.status === 'fulfilled') {
+      setTelemetry(telResult.value.data);
+    } else {
       setTelemetry(null);
-    } finally {
-      setLoadingTelemetry(false);
+      setTelemetryError(telResult.reason instanceof Error ? telResult.reason.message : 'Unable to load telemetry metrics.');
     }
+    if (cutoverResult.status === 'fulfilled') {
+      setCutoverReadiness(cutoverResult.value?.data ?? null);
+    } else {
+      setCutoverReadiness(null);
+      setCutoverReadinessError(cutoverResult.reason instanceof Error ? cutoverResult.reason.message : 'Unable to load cutover readiness.');
+    }
+    setLoadingTelemetry(false);
   };
 
   useEffect(() => {
-    fetchTelemetry();
-  }, []);
+    if (activeTab === 'telemetry') {
+      void fetchTelemetry();
+    }
+  }, [activeTab]);
 
   // Timetable Versions Deletion & Archival State
   const [versionsSubTab, setVersionsSubTab] = useState<'active' | 'archived'>('active');
@@ -221,8 +243,9 @@ export default function SettingsPage() {
       const res = await timetableApi.getVersions();
       const list = Array.isArray(res.data) ? res.data : (Array.isArray(res) ? res : []);
       setVersionsList(list);
-    } catch {
+    } catch (err: any) {
       setVersionsList([]);
+      toast.error('Versions Unavailable', err?.response?.data?.detail || err?.message || 'Unable to load timetable versions.');
     } finally {
       setLoadingVersions(false);
     }
@@ -234,8 +257,9 @@ export default function SettingsPage() {
       const res = await timetableApi.getArchivedVersions();
       const list = Array.isArray(res.data) ? res.data : (Array.isArray(res) ? res : []);
       setArchivedList(list);
-    } catch {
+    } catch (err: any) {
       setArchivedList([]);
+      toast.error('Archived Versions Unavailable', err?.response?.data?.detail || err?.message || 'Unable to load archived timetable versions.');
     } finally {
       setLoadingArchived(false);
     }
@@ -412,9 +436,8 @@ export default function SettingsPage() {
   // WhatsApp Gateway State (WAHA / Console)
   const [gatewayMode, setGatewayMode] = useState<'waha' | 'console'>('waha');
   const [gatewayStatus, setGatewayStatus] = useState<any>(null);
-  const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
   const [loadingGateway, setLoadingGateway] = useState(false);
-  const [qrKey, setQrKey] = useState<number>(Date.now());
+  const [qrKey, setQrKey] = useState<number>(() => Date.now());
   const [qrImageUrl, setQrImageUrl] = useState<string | null>(null);
   const [qrLoadError, setQrLoadError] = useState<string | null>(null);
   const [testPhone, setTestPhone] = useState('+91');
@@ -446,11 +469,10 @@ export default function SettingsPage() {
 
   useEffect(() => {
     if (activeTab === 'webhooks') {
-      void authenticatedFetch(`${getApiBaseUrl()}/api/v1/auth/me`)
-        .then(async (response) => {
-          if (!response.ok) throw new Error('Could not verify platform role');
-          const identity = await response.json();
-          setIsPlatformAdmin(String(identity?.role || '').toUpperCase() === 'SUPER_ADMIN');
+      void fetchCurrentUser(getApiBaseUrl())
+        .then((result) => {
+          if (!result.ok || !result.data) throw new Error('Could not verify platform role');
+          setIsPlatformAdmin(String(result.data?.role || '').toUpperCase() === 'SUPER_ADMIN');
         })
         .catch(() => setIsPlatformAdmin(false));
       fetchGatewayStatus();
@@ -589,6 +611,7 @@ export default function SettingsPage() {
 
   // Fetch initial settings from backend API
   useEffect(() => {
+    if (!authChecked || !isInstitutionAdmin) return;
     let cancelled = false;
     timetableApi.getSettings()
       .then(res => {
@@ -603,11 +626,12 @@ export default function SettingsPage() {
         if (!cancelled) setSettingsLoadError('Settings could not be loaded. Reconnect and retry before saving.');
       });
     return () => { cancelled = true; };
-  }, [settingsLoadKey]);
+  }, [authChecked, isInstitutionAdmin, settingsLoadKey]);
 
   useEffect(() => {
+    if (!authChecked || !isInstitutionAdmin) return;
     void fetchSettingsHistory();
-  }, [settingsLoadKey]);
+  }, [authChecked, isInstitutionAdmin, settingsLoadKey]);
 
 
   const handleSaveAll = async (e: React.FormEvent) => {
@@ -720,6 +744,19 @@ export default function SettingsPage() {
             <User className="w-3.5 h-3.5" /> Coordinator Profile
           </button>
 
+          {isInstitutionAdmin && (
+            <button
+              role="tab"
+              aria-selected={activeTab === 'users'}
+              onClick={() => setActiveTab('users')}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold transition-colors shrink-0 cursor-pointer ${
+                activeTab === 'users' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Shield className="w-3.5 h-3.5" /> Users &amp; Access
+            </button>
+          )}
+
           <button
             role="tab"
             aria-selected={activeTab === 'versions'}
@@ -731,27 +768,31 @@ export default function SettingsPage() {
             <Layers className="w-3.5 h-3.5" /> Timetable Versions
           </button>
 
-          <button
-            role="tab"
-            aria-selected={activeTab === 'webhooks'}
-            onClick={() => setActiveTab('webhooks')}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold transition-colors shrink-0 cursor-pointer ${
-              activeTab === 'webhooks' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            <Bell className="w-3.5 h-3.5" /> WhatsApp &amp; Integrations
-          </button>
+          {isInstitutionAdmin && (
+            <>
+              <button
+                role="tab"
+                aria-selected={activeTab === 'webhooks'}
+                onClick={() => setActiveTab('webhooks')}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold transition-colors shrink-0 cursor-pointer ${
+                  activeTab === 'webhooks' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Bell className="w-3.5 h-3.5" /> WhatsApp &amp; Integrations
+              </button>
 
-          <button
-            role="tab"
-            aria-selected={activeTab === 'telemetry'}
-            onClick={() => setActiveTab('telemetry')}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold transition-colors shrink-0 cursor-pointer ${
-              activeTab === 'telemetry' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            <Activity className="w-3.5 h-3.5" /> System Telemetry
-          </button>
+              <button
+                role="tab"
+                aria-selected={activeTab === 'telemetry'}
+                onClick={() => setActiveTab('telemetry')}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold transition-colors shrink-0 cursor-pointer ${
+                  activeTab === 'telemetry' ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 shadow-xs' : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Activity className="w-3.5 h-3.5" /> System Telemetry
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -769,7 +810,13 @@ export default function SettingsPage() {
       )}
 
       {/* TAB 1: COORDINATOR PROFILE */}
-      {activeTab === 'profile' && (
+      {activeTab === 'profile' && authChecked && !isInstitutionAdmin && (
+        <div className="rounded-3xl border border-slate-200/90 bg-white p-6 text-sm text-slate-600 shadow-xs dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+          Institution profile settings, user management, integrations, and telemetry are managed by an Administrator. You can update your own password below.
+        </div>
+      )}
+
+      {activeTab === 'profile' && isInstitutionAdmin && (
         <form onSubmit={handleSaveAll} className="bg-white dark:bg-slate-900 p-6 rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-xs space-y-6">
           <fieldset disabled={!settingsLoaded || saving || settingsHistoryLoading} className="m-0 min-w-0 border-0 p-0">
           <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
@@ -787,8 +834,9 @@ export default function SettingsPage() {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5 text-xs">
             <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Coordinator Name</label>
+              <label htmlFor="settings-coordinator-name" className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Coordinator Name</label>
               <input
+                id="settings-coordinator-name"
                 type="text"
                 value={profile.name}
                 onChange={e => setProfile({ ...profile, name: e.target.value })}
@@ -796,8 +844,9 @@ export default function SettingsPage() {
               />
             </div>
             <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Employee ID</label>
+              <label htmlFor="settings-employee-id" className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Employee ID</label>
               <input
+                id="settings-employee-id"
                 type="text"
                 value={profile.employee_id}
                 onChange={e => setProfile({ ...profile, employee_id: e.target.value })}
@@ -805,8 +854,9 @@ export default function SettingsPage() {
               />
             </div>
             <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Designation Rank</label>
+              <label htmlFor="settings-designation" className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Designation Rank</label>
               <input
+                id="settings-designation"
                 type="text"
                 value={profile.designation}
                 onChange={e => setProfile({ ...profile, designation: e.target.value })}
@@ -814,8 +864,9 @@ export default function SettingsPage() {
               />
             </div>
             <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Department</label>
+              <label htmlFor="settings-department" className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Department</label>
               <input
+                id="settings-department"
                 type="text"
                 value={profile.department}
                 onChange={e => setProfile({ ...profile, department: e.target.value })}
@@ -823,8 +874,9 @@ export default function SettingsPage() {
               />
             </div>
             <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Institutional Email</label>
+              <label htmlFor="settings-email" className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Institutional Email</label>
               <input
+                id="settings-email"
                 type="email"
                 value={profile.email}
                 onChange={e => setProfile({ ...profile, email: e.target.value })}
@@ -832,8 +884,9 @@ export default function SettingsPage() {
               />
             </div>
             <div>
-              <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Office Location</label>
+              <label htmlFor="settings-office" className="block font-bold text-slate-700 dark:text-slate-300 mb-1.5">Office Location</label>
               <input
+                id="settings-office"
                 type="text"
                 value={profile.office_location}
                 onChange={e => setProfile({ ...profile, office_location: e.target.value })}
@@ -854,7 +907,7 @@ export default function SettingsPage() {
         </form>
       )}
 
-      {activeTab === 'profile' && (
+      {activeTab === 'profile' && isInstitutionAdmin && (
         <section aria-labelledby="settings-history-title" className="space-y-4 rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3 dark:border-slate-800">
             <div>
@@ -989,6 +1042,11 @@ export default function SettingsPage() {
           )}
         </section>
       )}
+
+      {activeTab === 'profile' && <ChangePasswordCard />}
+
+      {/* TAB: USERS & RBAC MANAGEMENT */}
+      {activeTab === 'users' && isInstitutionAdmin && <UserManagementPanel />}
 
       {/* TAB 2: TIMETABLE VERSIONS & ARCHIVE MANAGEMENT */}
       {activeTab === 'versions' && (

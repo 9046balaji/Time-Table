@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   detail: vi.fn(),
   propose: vi.fn(),
   decide: vi.fn(),
-  authenticatedFetch: vi.fn(),
+  fetchCurrentUser: vi.fn(),
   getApiBaseUrl: vi.fn(() => 'http://local.test'),
 }));
 
@@ -27,7 +27,7 @@ vi.mock('@/lib/api', () => ({
 
 vi.mock('@/lib/auth', () => ({
   AUTH_STATE_EVENT: 'auth-state-change',
-  authenticatedFetch: mocks.authenticatedFetch,
+  fetchCurrentUser: mocks.fetchCurrentUser,
 }));
 
 const year = { id: 25, year: 2026, semester: 1, label: '2026 Semester 1', is_current: true };
@@ -61,10 +61,10 @@ function version(overrides: Record<string, unknown> = {}) {
   };
 }
 
-async function readyPage(role = 'HOD', username = 'editor@example.edu', policyVersions: ReturnType<typeof version>[] = [], emptyCalendar = false, years = [year]) {
-  mocks.authenticatedFetch.mockResolvedValue({ ok: true, json: async () => ({ username, role }) });
+async function readyPage(role = 'HOD', username = 'editor@example.edu', policyVersions: ReturnType<typeof version>[] = [], emptyCalendar = false, years = [year], emptyShifts = false, saturdayP8Calendars = false) {
+  mocks.fetchCurrentUser.mockResolvedValue({ ok: true, data: { username, role } });
   mocks.getAcademicYears.mockResolvedValue({ data: years });
-  mocks.getCalendarShifts.mockResolvedValue({ data: [
+  mocks.getCalendarShifts.mockResolvedValue({ data: emptyShifts ? [] : [
     { code: 'MORNING', name: 'Morning', is_active: true },
     { code: 'EVENING', name: 'Evening', is_active: true },
   ] });
@@ -76,10 +76,12 @@ async function readyPage(role = 'HOD', username = 'editor@example.edu', policyVe
         { day: 'MON', period: 2, is_blocked: false },
         { day: 'MON', period: null, is_blocked: true },
         { day: 'WED', period: 1, is_blocked: false },
+        ...(saturdayP8Calendars ? Array.from({ length: 8 }, (_, index) => ({ day: 'SAT', period: index + 1, is_blocked: false })) : []),
       ]
       : [
         { day: 'TUE', period: 1, is_blocked: false },
         { day: 'THU', period: 1, is_blocked: false },
+        ...(saturdayP8Calendars ? Array.from({ length: 8 }, (_, index) => ({ day: 'SAT', period: index + 1, is_blocked: false })) : []),
       ] } : {}),
   }));
   mocks.list.mockResolvedValue({ data: policyVersions });
@@ -141,14 +143,15 @@ describe('Academic Policies page', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('not effective until a different authorized member reviews and approves it');
   });
 
-  it('proposes a non-calendar topic using its structured fields', async () => {
+  it('proposes a P16 Sunday policy coordinate within the shared calendar bound', async () => {
     await readyPage();
     fireEvent.change(screen.getByLabelText('Policy topic'), { target: { value: 'COUNSELLING' } });
     expect((await screen.findByText(/Required fields:/)).parentElement).toHaveTextContent('day, period');
     expect(screen.getByText(/Independent check:/).parentElement).toHaveTextContent('ConflictChecker HC-15');
     fireEvent.click(screen.getByLabelText('All sections in this institution and academic period'));
-    fireEvent.change(screen.getByLabelText('Counselling weekday'), { target: { value: 'MON' } });
-    fireEvent.change(screen.getByLabelText('Counselling period'), { target: { value: '1' } });
+    expect(screen.getByLabelText('Counselling period')).toHaveAttribute('max', '16');
+    fireEvent.change(screen.getByLabelText('Counselling weekday'), { target: { value: 'SUN' } });
+    fireEvent.change(screen.getByLabelText('Counselling period'), { target: { value: '16' } });
     fireEvent.change(screen.getByLabelText('Rule version'), { target: { value: '2026.1' } });
     fireEvent.change(screen.getByLabelText('Effective from'), { target: { value: '2026-01-01' } });
     fireEvent.change(screen.getByLabelText('Effective to'), { target: { value: '2026-12-31' } });
@@ -159,7 +162,7 @@ describe('Academic Policies page', () => {
     await waitFor(() => expect(mocks.propose).toHaveBeenCalledTimes(1));
     expect(mocks.propose.mock.calls[0][0]).toMatchObject({
       topic: 'COUNSELLING',
-      parameters: { day: 'MON', period: 1 },
+      parameters: { day: 'SUN', period: 16 },
     });
   });
 
@@ -201,6 +204,37 @@ describe('Academic Policies page', () => {
     expect(configurationLinks[0]).toHaveAttribute('href', '/configure?tab=institution');
     expect(screen.getByRole('button', { name: 'Save proposal for review' })).toBeDisabled();
     expect(screen.getByRole('status')).toHaveTextContent('Complete the selected shift calendar');
+  });
+
+  it('does not synthesize a REGULAR shift when the selected academic period has no active shifts', async () => {
+    await readyPage('HOD', 'editor@example.edu', [], false, [year], true);
+
+    expect(await screen.findByText(/No active shifts are configured/)).toBeInTheDocument();
+    expect(screen.queryByText('REGULAR')).not.toBeInTheDocument();
+    expect(mocks.getPeriodConfigs).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Save proposal for review' })).toBeDisabled();
+  });
+
+  it('requires Saturday P8 in every active shift before proposing the legacy SAT_P8 topic', async () => {
+    await readyPage();
+    fireEvent.change(screen.getByLabelText('Policy topic'), { target: { value: 'SAT_P8' } });
+
+    expect(await screen.findByRole('status')).toHaveTextContent('every active shift must include Saturday Period 8');
+    expect(screen.getByRole('button', { name: 'Save proposal for review' })).toBeDisabled();
+  });
+
+  it('keeps SAT_P8 bound to Saturday P8 when that coordinate exists in every saved shift calendar', async () => {
+    await readyPage('HOD', 'editor@example.edu', [], false, [year], false, true);
+    fireEvent.change(screen.getByLabelText('Policy topic'), { target: { value: 'SAT_P8' } });
+    await fillProposalBase();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save proposal for review' })).not.toBeDisabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Save proposal for review' }));
+
+    await waitFor(() => expect(mocks.propose).toHaveBeenCalledTimes(1));
+    expect(mocks.propose.mock.calls[0][0]).toMatchObject({
+      topic: 'SAT_P8',
+      parameters: { blocked: true, day: 'SAT', period: 8 },
+    });
   });
 
   it('ignores a late policy response from the previously selected academic period', async () => {
