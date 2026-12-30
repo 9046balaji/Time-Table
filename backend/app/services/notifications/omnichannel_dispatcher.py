@@ -119,7 +119,7 @@ class EmailChannel:
             import httpx
             payload = {
                 "personalizations": [{"to": [{"email": target.contact}]}],
-                "from": {"email": from_email, "name": "VFSTR ACSE Timetable"},
+                "from": {"email": from_email, "name": "Timetable Scheduler"},
                 "subject": f"[Timetable Update] {target.changes[0].subject_name if target.changes else 'Schedule Change'}",
                 "content": [{"type": "text/plain", "value": target.message_body}],
             }

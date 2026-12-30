@@ -44,9 +44,17 @@ class ParetoOptimizer:
     }
 
     @staticmethod
-    def evaluate_objectives(timetable_entries: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """
-        Computes the 4 core sub-objective scores (0 to 100, where 100 is best).
+    def evaluate_objectives(
+        timetable_entries: List[Dict[str, Any]],
+        *,
+        heavy_faculty_daily_threshold: int = 5,
+        late_periods: Optional[Tuple[int, ...]] = None,
+        late_load_threshold_pct: float = 25.0,
+    ) -> Dict[str, Any]:
+        """Compute weighted-sum / Chebyshev candidate scores (0..100, higher is better).
+
+        NOTE (OE-14): This module evaluates scalarized stakeholder profiles for a
+        candidate timetable; it does not compute a multi-solution Pareto frontier.
         """
         total_slots = max(len(timetable_entries), 1)
 
@@ -58,7 +66,7 @@ class ParetoOptimizer:
             if fac and d:
                 fac_daily_hours[(fac, d)] = fac_daily_hours.get((fac, d), 0) + 1
 
-        heavy_days = sum(1 for (fac, d), hrs in fac_daily_hours.items() if hrs >= 5)
+        heavy_days = sum(1 for (_fac, _d), hrs in fac_daily_hours.items() if hrs >= heavy_faculty_daily_threshold)
         faculty_fatigue_score = max(0.0, 100.0 - (heavy_days * 3.5))
 
         # 2. Student Gap Compactness (SC-03)
@@ -71,7 +79,7 @@ class ParetoOptimizer:
                 sec_day_slots.setdefault((sec, d), set()).add(p)
 
         isolated_gaps = 0
-        for (sec, d), periods in sec_day_slots.items():
+        for (_sec, _d), periods in sec_day_slots.items():
             if len(periods) >= 2:
                 for p in range(min(periods) + 1, max(periods)):
                     if p not in periods:
@@ -84,12 +92,14 @@ class ParetoOptimizer:
         cross_block_sprints = transit_audit.get("cross_block_sprints", 0)
         campus_transit_score = max(0.0, 100.0 - (cross_block_sprints * 2.0))
 
-        # 4. Afternoon Load Optimization (SC-07: P7-P8 ratio <= 40%)
-        p78_slots = sum(1 for e in timetable_entries if int(e.get("period", 1)) in (7, 8))
-        late_ratio = (p78_slots / total_slots) * 100.0
-        afternoon_load_score = max(0.0, 100.0 - max(0.0, (late_ratio - 25.0) * 2.5))
+        # 4. Late-Period Load Score (configurable late_periods & threshold)
+        eff_late_periods = set(late_periods) if late_periods is not None else {7, 8}
+        late_slots = sum(1 for e in timetable_entries if int(e.get("period", 1)) in eff_late_periods)
+        late_ratio = (late_slots / total_slots) * 100.0
+        afternoon_load_score = max(0.0, 100.0 - max(0.0, (late_ratio - late_load_threshold_pct) * 2.5))
 
         return {
+            "algorithm_kind": "SCALARIZED_WEIGHTED_CHEBYSHEV",
             "faculty_fatigue_score": round(faculty_fatigue_score, 1),
             "student_gap_score": round(student_gap_score, 1),
             "campus_transit_score": round(campus_transit_score, 1),

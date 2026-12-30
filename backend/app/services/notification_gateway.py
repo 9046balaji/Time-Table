@@ -124,7 +124,7 @@ class ConsoleNotificationAdapter(NotificationGatewayPort):
         room = slot_info.get("room", "N/A")
 
         body = (
-            f"[VFSTR ACSE TIMETABLE EMERGENCY DISPATCH]\n"
+            f"[TIMETABLE EMERGENCY DISPATCH]\n"
             f"Dear {faculty_name},\n"
             f"An emergency substitute is requested for:\n"
             f"• Section: {section}\n"
@@ -161,7 +161,7 @@ class ConsoleNotificationAdapter(NotificationGatewayPort):
         room = slot_info.get("room", "N/A")
 
         body = (
-            f"[VFSTR ACSE DISPATCH CONFIRMED]\n"
+            f"[TIMETABLE DISPATCH CONFIRMED]\n"
             f"Thank you {faculty_name}. You are confirmed for {section} - {subject} on {day} Period {period} in {room}."
         )
 
@@ -544,8 +544,8 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
 
         # 2. Fallback to standard text message if poll was not supported or delivered via text
         body = (
-            f"⚡ *VFSTR ACSE Emergency Timetable Dispatch*\n\n"
-            f"Dear Prof. *{faculty_name}*,\n\n"
+            f"⚡ *Emergency Timetable Dispatch*\n\n"
+            f"Dear *{faculty_name}*,\n\n"
             f"You have been ranked as the primary eligible substitute for:\n"
             f"• *Section*: {section}\n"
             f"• *Course*: {subject}\n"
@@ -570,8 +570,8 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
         room = slot_info.get("room", "N/A")
 
         body = (
-            f"✅ *VFSTR ACSE Timetable Update Confirmed*\n\n"
-            f"Thank you, Prof. *{faculty_name}*.\n"
+            f"✅ *Timetable Update Confirmed*\n\n"
+            f"Thank you, *{faculty_name}*.\n"
             f"You are officially assigned to teach *{section} - {subject}* on *{day} Period {period}* in *Room {room}*.\n\n"
             f"The master timetable has been updated with Zero Clashes."
         )
@@ -584,7 +584,7 @@ class WAHAWhatsAppAdapter(NotificationGatewayPort):
         slot_info: Dict[str, Any]
     ) -> Dict[str, Any]:
         body = (
-            f"Decline noted for Prof. *{faculty_name}*.\n"
+            f"Decline noted for *{faculty_name}*.\n"
             f"The emergency system is automatically dispatching to the next qualified candidate."
         )
         return await self.send_message(to_phone, body)

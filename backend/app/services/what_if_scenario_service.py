@@ -14,6 +14,14 @@ from app.models.timetable import TimetableVersion
 from app.services.durable_solve_jobs import canonical_hash
 
 
+def _preview_status(screen_passed, gate):
+    if not screen_passed or gate.get("status") == "REJECTED":
+        return "REJECTED", "FAIL"
+    if gate.get("status") != "VALIDATED":
+        return "NOT_EVALUATED", "NOT_EVALUATED"
+    return "PREVIEW", "PASS"
+
+
 async def execute_room_unavailable(
     db: AsyncSession,
     *,
@@ -78,12 +86,18 @@ async def execute_room_unavailable(
         "capacity": int(item.capacity or 0), "gpu_capable": bool(item.gpu_capable),
     } for item in rooms]
     started_at = datetime.now(timezone.utc)
+    from time import monotonic
+    from app.services.repair_inputs import load_repair_inputs
+    inputs = await load_repair_inputs(db, version_id, current_entries, available_rooms,
+                                      deadline=monotonic() + 4.0, unavailable_rooms=[room.code])
     solver = CPSATSolver()
     candidate = await asyncio.to_thread(
         solver.solve_local_repair,
         current_entries=current_entries,
         available_rooms=available_rooms,
         disrupted_room_code=str(room.code),
+        time_slots=inputs.time_slots if inputs else None,
+        validation_context=inputs.acceptance_context if inputs else None,
     )
     if await cancel_check():
         return {"status": "CANCELLED"}
@@ -152,18 +166,23 @@ async def execute_room_unavailable(
         and unresolved_target_count == 0 and disabled_room_assignments == 0
         and affected_target_count > 0
     )
+    gate = inputs.check(current_entries, candidate_entries) if inputs else {"status": "NOT_EVALUATED"}
+    candidate_status, validation_status = _preview_status(accepted, gate)
     outcome = {
+        "accepted": False,
+        "preview_only": True,
+        "repair_validation": gate,
         "result_kind": "what_if_room_unavailable",
         "scenario_name": str(snapshot.get("scenario_name") or "Room availability scenario"),
         "baseline_version_id": version_id,
         "baseline_version_label": str(version.version_label),
         "disruption": {"kind": "room_unavailable", "target_id": room_id, "target_code": str(room.code)},
-        "candidate_status": "VALIDATED" if accepted else "REJECTED",
-        "validation_status": "PASS" if accepted else "FAIL",
+        "candidate_status": candidate_status,
+        "validation_status": validation_status,
         "validation": {
             "checker": "ConflictChecker",
             "check_extended_rules": True,
-            "scope": "ConflictChecker-detectable hard rules; curriculum-demand and policy-ledger checks are not recomputed by local repair.",
+            "scope": "Preview only. See repair_validation for the independent version-bound gate.",
             "baseline_hard_violations": baseline_hard,
             "candidate_hard_violations": candidate_hard,
             "candidate_unmeasured_items": checker_unmeasured,
@@ -191,5 +210,5 @@ async def execute_room_unavailable(
         "completed_at": datetime.now(timezone.utc).isoformat(),
     }
     return {"status": "COMPLETED", "outcome": outcome, "started_at": started_at,
-            "baseline_sha256": baseline_sha256, "evidence_status": "validated" if accepted else "rejected",
+            "baseline_sha256": baseline_sha256, "evidence_status": "validated" if validation_status == "PASS" else "rejected",
             "result_sha256": canonical_hash(outcome)}

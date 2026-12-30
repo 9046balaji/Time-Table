@@ -49,6 +49,76 @@ class TargetedTimetableNotificationAgent:
     """
 
     @classmethod
+    async def _load_calendar_context(
+        cls,
+        version_id: Optional[int],
+        db: Any = None,
+    ) -> tuple[Optional[str], Optional[Dict[int, str]], Optional[Dict[int, int]], Optional[str]]:
+        """Load institution timezone, DB period timings, and academic-year start date for ICS export."""
+        if not version_id:
+            return None, None, None, None
+
+        async def _query(session: Any) -> tuple[Optional[str], Optional[Dict[int, str]], Optional[Dict[int, int]], Optional[str]]:
+            from sqlalchemy import select
+            from app.models.academic_year import AcademicYear
+            from app.models.institution import Institution
+            from app.models.time_slot import TimeSlot
+            from app.models.timetable import TimetableVersion
+
+            inst_row = (
+                await session.execute(
+                    select(Institution.id, Institution.timezone, AcademicYear.start_date)
+                    .join(TimetableVersion, TimetableVersion.institution_id == Institution.id)
+                    .outerjoin(AcademicYear, AcademicYear.id == TimetableVersion.academic_year_id)
+                    .where(TimetableVersion.id == int(version_id))
+                )
+            ).first()
+            if not inst_row:
+                return None, None, None, None
+            inst_id, tz_raw = int(inst_row[0]), inst_row[1]
+            ay_start = inst_row[2] if len(inst_row) > 2 else None
+            tz_name = str(tz_raw).strip() if tz_raw else None
+            sem_start_str = ay_start.strftime("%Y%m%d") if ay_start is not None and hasattr(ay_start, "strftime") else None
+
+            slot_rows = (
+                await session.execute(
+                    select(TimeSlot.period, TimeSlot.start_time, TimeSlot.end_time)
+                    .where(
+                        TimeSlot.institution_id == inst_id,
+                        TimeSlot.is_blocked.is_(False),
+                    )
+                    .order_by(TimeSlot.period)
+                )
+            ).all()
+            period_starts: Dict[int, str] = {}
+            period_durations: Dict[int, int] = {}
+            for period_val, start_t, end_t in slot_rows:
+                p_num = int(period_val)
+                if p_num in period_starts or start_t is None:
+                    continue
+                period_starts[p_num] = start_t.strftime("%H%M")
+                if end_t is not None:
+                    dur = (end_t.hour * 60 + end_t.minute) - (start_t.hour * 60 + start_t.minute)
+                    if dur > 0:
+                        period_durations[p_num] = dur
+            return (
+                tz_name,
+                period_starts or None,
+                period_durations or None,
+                sem_start_str,
+            )
+
+        try:
+            if db is not None:
+                return await _query(db)
+            from app.core.database import AsyncSessionLocal
+            async with AsyncSessionLocal() as session:
+                return await _query(session)
+        except Exception as exc:
+            logger.warning("Could not load calendar context for version %s: %s", version_id, exc)
+            return None, None, None, None
+
+    @classmethod
     async def process_timetable_change(
         cls,
         version_id: int,
@@ -125,9 +195,16 @@ class TargetedTimetableNotificationAgent:
             logger.error("Blast radius resolution failed: %s", exc)
             targets = []
 
-        # Step 4: Generate ICS calendar blob (logged but not dispatched in this pass)
+        # Step 4: Generate ICS calendar blob using institution timezone, DB period timings & term start date
         try:
-            ics_blob = CalendarSyncEngine.generate_ics_for_changes(changes)
+            tz_name, p_starts, p_durs, sem_start = await cls._load_calendar_context(version_id=version_id, db=db)
+            ics_blob = CalendarSyncEngine.generate_ics_for_changes(
+                changes,
+                timezone_name=tz_name,
+                period_start_times=p_starts,
+                period_duration_minutes=p_durs,
+                semester_start_date=sem_start,
+            )
         except Exception as exc:
             logger.warning("ICS generation failed: %s", exc)
             ics_blob = ""
@@ -409,22 +486,22 @@ class TargetedTimetableNotificationAgent:
 
             if is_new_timetable:
                 body = (
-                    f"⚡ *VFSTR ACSE Timetable Notification*\n\n"
-                    f"Dear Prof. *{official_name}*,\n\n"
+                    f"⚡ *Timetable Notification*\n\n"
+                    f"Dear *{official_name}*,\n\n"
                     f"The new semester academic timetable (Version {version_id}) has been officially released.\n\n"
                     f"Please find your individual teaching schedule attached in the official {fmt_desc}."
                 )
             else:
                 body = (
-                    f"⚡ *VFSTR ACSE Timetable Revision Notice*\n\n"
-                    f"Dear Prof. *{official_name}*,\n\n"
+                    f"⚡ *Timetable Revision Notice*\n\n"
+                    f"Dear *{official_name}*,\n\n"
                     f"Your weekly teaching assignments have been updated in Version {version_id}.\n\n"
                     f"*Summary of Changes:*\n{bullets}\n\n"
                     f"Please find your revised personal schedule attached in the official {fmt_desc}."
                 )
 
             if test_phone_override:
-                caption = f"🧪 *[TEST DISPATCH — Intended for: Prof. {official_name}]*\n\n" + body
+                caption = f"🧪 *[TEST DISPATCH — Intended for: {official_name}]*\n\n" + body
                 target_phone = test_phone_override
             else:
                 caption = body

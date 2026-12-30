@@ -148,12 +148,12 @@ class BlastRadiusResolver:
         if len(affected_sections) >= cls.HOD_THRESHOLD_SECTIONS and hod_contact:
             cancelled_count = sum(1 for c in changes if c.change_type == "CANCELLED")
             hod_msg = (
-                f"[VFSTR Timetable Alert]\n"
+                f"[Timetable Alert]\n"
                 f"⚠️ {len(changes)} timetable modifications detected across "
                 f"{len(affected_sections)} sections.\n"
                 f"Cancelled classes: {cancelled_count}\n"
                 f"Affected sections: {', '.join(sorted(affected_sections)[:8])}\n"
-                f"Action: Please review the updated schedule in the ACSE Timetable Portal."
+                f"Action: Please review the updated schedule in the Timetable Portal."
             )
             targets.append(NotificationTarget(
                 stakeholder_type="HOD",
@@ -178,20 +178,20 @@ class BlastRadiusResolver:
     @staticmethod
     def _compose_faculty_message(faculty_name: str, change: SlotChange) -> str:
         lines = [
-            f"[VFSTR Timetable Notice]",
+            f"[Timetable Notice]",
             f"Dear {faculty_name},",
             "",
             change.human_summary,
         ]
         if change.is_room_change:
             lines.append(f"New Venue: {change.new_room or 'TBD'}")
-        lines += ["", "Please acknowledge this change in the ACSE portal."]
+        lines += ["", "Please acknowledge this change in the Timetable Portal."]
         return "\n".join(lines)
 
     @staticmethod
     def _compose_student_message(section: str, change: SlotChange) -> str:
         lines = [
-            f"[VFSTR Schedule Update — {section}]",
+            f"[Schedule Update — {section}]",
             "",
             change.human_summary,
         ]

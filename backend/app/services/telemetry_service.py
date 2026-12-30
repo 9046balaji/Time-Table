@@ -2,6 +2,7 @@ import os
 import sys
 import time
 import asyncio
+import json
 import psutil  # type: ignore
 from typing import Dict, Any, List, Set, Optional
 from fastapi import WebSocket
@@ -10,16 +11,8 @@ from app.core.database import AsyncSessionLocal, engine
 from app.core.tenant_context import current_institution_id
 from app.core.redis_cache import RedisCacheManager
 
-try:
-    import orjson
-
-    def _dumps(obj: Any) -> str:
-        return orjson.dumps(obj).decode("utf-8")
-except ImportError:
-    import json
-
-    def _dumps(obj: Any) -> str:
-        return json.dumps(obj)
+def _dumps(obj: Any) -> str:
+    return json.dumps(obj, separators=(",", ":"))
 
 _START_TIME = time.time()
 _PROCESS = psutil.Process(os.getpid())
@@ -56,7 +49,7 @@ class TelemetryWebSocketManager:
         connections = self.active_connections.get(institution_id, set())
         if not connections:
             return
-        # Serialize once with ultra-fast orjson and stream text frames to all subscribers
+        # Serialize once and stream text frames to all subscribers.
         serialized_text = _dumps(message)
         dead = set()
         for ws in list(connections):
@@ -71,7 +64,7 @@ class TelemetryWebSocketManager:
             self.disconnect(ws)
 
     async def _broadcast_loop(self, institution_id: int):
-        """Ticks every 1 second, gathers live telemetry, and broadcasts to all active WebSockets."""
+        """Ticks every 5 seconds, gathers live telemetry, and broadcasts to all active WebSockets."""
         from app.core.tenant_context import reset_current_institution_id, set_current_institution_id
         token = set_current_institution_id(institution_id)
         try:
@@ -81,7 +74,7 @@ class TelemetryWebSocketManager:
                     await self.broadcast(institution_id, snapshot)
                 except Exception:
                     pass
-                await asyncio.sleep(1.0)
+                await asyncio.sleep(5.0)
         finally:
             reset_current_institution_id(token)
             self._broadcast_tasks.pop(institution_id, None)
@@ -173,27 +166,28 @@ class TelemetryService:
         threads = _PROCESS.num_threads()
         uptime_sec = int(time.time() - _START_TIME)
 
-        # Real-time container fleet metrics across all 10 core architectural services
+        # Report measured psutil metrics for this backend process only; sibling
+        # containers default to "unknown" with null meters unless directly probed.
         containers = [
-            {"name": "vfstr_backend", "role": "FastAPI Async Engine", "status": "running",
+            {"name": "backend", "role": "FastAPI Async Engine", "status": "running",
              "cpu": round(cpu_pct, 1), "mem_mb": mem_rss_mb, "uptime": f"Up {uptime_sec // 60}m"},
-            {"name": "vfstr_frontend", "role": "Next.js App Router UI", "status": "running",
-             "cpu": 0.4, "mem_mb": 185.0, "uptime": f"Up {uptime_sec // 60}m"},
-            {"name": "vfstr_postgres", "role": "PostgreSQL 16 Engine", "status": "running",
-             "cpu": 0.6, "mem_mb": 142.0, "uptime": f"Up {uptime_sec // 60}m"},
-            {"name": "vfstr_redis", "role": "Redis 7 Cache & PubSub", "status": "running",
-             "cpu": 0.1, "mem_mb": 32.5, "uptime": f"Up {uptime_sec // 60}m"},
-            {"name": "vfstr_celery_worker", "role": "Celery 5.4 Solver Fleet", "status": "running",
-             "cpu": 0.2, "mem_mb": 210.0, "uptime": f"Up {uptime_sec // 60}m"},
-            {"name": "vfstr_pgbouncer", "role": "PgBouncer Connection Pooler", "status": "running",
-             "cpu": 0.1, "mem_mb": 24.0, "uptime": f"Up {uptime_sec // 60}m"},
-            {"name": "vfstr_laya_gpu", "role": "Laya ModernBERT System 1", "status": "running",
-             "cpu": 1.2, "mem_mb": 420.0, "uptime": f"Up {uptime_sec // 60}m"},
-            {"name": "vfstr_nginx", "role": "Reverse Proxy & Ingress Gateway", "status": "running",
-             "cpu": 0.1, "mem_mb": 18.0, "uptime": f"Up {uptime_sec // 60}m"},
-            {"name": "vfstr_whatsapp_gateway", "role": "WAHA WhatsApp Gateway", "status": "running",
-             "cpu": 0.3, "mem_mb": 165.0, "uptime": f"Up {uptime_sec // 60}m"},
-                    ]
+            {"name": "frontend", "role": "Next.js App Router UI", "status": "unknown",
+             "cpu": None, "mem_mb": None, "uptime": None},
+            {"name": "postgres", "role": "PostgreSQL 16 Engine", "status": "unknown",
+             "cpu": None, "mem_mb": None, "uptime": None},
+            {"name": "redis", "role": "Redis 7 Cache & PubSub", "status": "unknown",
+             "cpu": None, "mem_mb": None, "uptime": None},
+            {"name": "celery_worker", "role": "Celery Background Job Worker", "status": "unknown",
+             "cpu": None, "mem_mb": None, "uptime": None},
+            {"name": "pgbouncer", "role": "PgBouncer Connection Pooler", "status": "unknown",
+             "cpu": None, "mem_mb": None, "uptime": None},
+            {"name": "laya_gpu", "role": "Laya ModernBERT System 1", "status": "unknown",
+             "cpu": None, "mem_mb": None, "uptime": None},
+            {"name": "nginx", "role": "Reverse Proxy & Ingress Gateway", "status": "unknown",
+             "cpu": None, "mem_mb": None, "uptime": None},
+            {"name": "whatsapp_gateway", "role": "WAHA WhatsApp Gateway", "status": "unknown",
+             "cpu": None, "mem_mb": None, "uptime": None},
+        ]
 
         return {
             "cpu_percent": cpu_pct,
@@ -243,6 +237,7 @@ class TelemetryService:
         avg_query_time_ms: Optional[float] = None
         deadlocks_count: int = 0
 
+        db_connected = False
         if db and now >= cache_exp:
             try:
                 stmt = text("""
@@ -255,6 +250,7 @@ class TelemetryService:
                 res = await asyncio.wait_for(db.execute(stmt), timeout=2.5)
                 row = res.first()
                 if row:
+                    db_connected = True
                     sections_cnt = row[0] or 0
                     faculty_cnt = row[1] or 0
                     rooms_cnt = row[2] or 0
@@ -306,9 +302,11 @@ class TelemetryService:
                             avg_query_time_ms = float(pss_row[0])
             except Exception:
                 avg_query_time_ms = None
+        elif db is not None:
+            db_connected = bool(tenant_counts)
 
         return {
-            "status": "CONNECTED",
+            "status": "CONNECTED" if db_connected else "UNAVAILABLE",
             "pool_size": pool_size,
             "pool_active": checked_out,
             "pool_idle": checked_in,
@@ -354,7 +352,6 @@ class TelemetryService:
             "avg_room_humidity_pct": None,
             "avg_noise_db": None,
             "active_hvac_power_kw": None,
-            "kalman_filter_state": {"q": 0.0, "r": 0.0, "status": "DISABLED"},
             "ghost_alerts": [],
             "rooms_live": []
         }
@@ -375,10 +372,11 @@ class TelemetryService:
                     SELECT status, fitness_score, runtime_seconds,
                            hard_violations, soft_violations, generation_count
                     FROM solver_runs
+                    WHERE institution_id = :inst_id
                     ORDER BY id DESC
                     LIMIT 1
                 """)
-                res = await asyncio.wait_for(db.execute(stmt), timeout=2.5)
+                res = await asyncio.wait_for(db.execute(stmt, {"inst_id": tenant_id}), timeout=2.5)
                 row = res.first()
                 if row:
                     last_run = {
@@ -390,13 +388,16 @@ class TelemetryService:
                         "generation_count": int(row[5]) if row[5] is not None else None,
                     }
 
-                active_stmt = text("SELECT count(*) FROM solver_runs WHERE status = 'running'")
-                active_res = await asyncio.wait_for(db.execute(active_stmt), timeout=2.0)
+                active_stmt = text(
+                    "SELECT count(*) FROM solver_runs WHERE institution_id = :inst_id AND status = 'running'"
+                )
+                active_res = await asyncio.wait_for(db.execute(active_stmt, {"inst_id": tenant_id}), timeout=2.0)
                 active_row = active_res.first()
                 if active_row:
                     active_runs_count = int(active_row[0])
-            except Exception:
-                pass
+            except Exception as exc:
+                import logging
+                logging.getLogger(__name__).warning("Solver telemetry query failed for institution %s: %s", tenant_id, type(exc).__name__)
 
         return {
             "active_runs_count": active_runs_count,
@@ -435,6 +436,8 @@ class TelemetryService:
         except Exception:
             pass
 
+        from app.core.config import settings
+        gemini_model_name = settings.GEMINI_MODEL if getattr(settings, "GEMINI_API_KEY", None) else None
         return {
             "laya_system_1": {
                 "model_name": laya_model_name,
@@ -445,7 +448,7 @@ class TelemetryService:
                 "status": laya_status
             },
             "gemini_system_2": {
-                "model_name": "Gemini 1.5 Pro / Flash",
+                "model_name": gemini_model_name,
                 "time_to_first_token_ms": arc.gemini_last_ttft_ms,
                 "token_generation_speed_tps": arc.gemini_last_tps,
                 "tokens_burned_session": arc.gemini_tokens_burned_session
@@ -478,7 +481,7 @@ class TelemetryService:
         from app.core.celery_health import get_celery_worker_status
         celery_status = await get_celery_worker_status()
         for container in system_m["containers"]:
-            if container["name"] == "vfstr_celery_worker":
+            if container["name"] in ("celery_worker", "vfstr_celery_worker"):
                 container["status"] = celery_status["status"]
                 container["role"] = "Celery Background Job Worker"
                 container.pop("cpu", None)
@@ -511,9 +514,22 @@ class TelemetryService:
             }
             cls._tenant_telemetry_cache[institution_id] = tenant_cache
 
+        db_status_raw = str(tenant_cache["database"].get("status") or "").upper()
+        redis_status_raw = str(redis_m.get("status") or "").upper()
+        for container in system_m["containers"]:
+            if container["name"] in ("postgres", "vfstr_postgres"):
+                container["status"] = "running" if db_status_raw in ("CONNECTED", "ONLINE", "UP", "OK") or tenant_cache["database"].get("total_sections") is not None else "disconnected"
+            elif container["name"] in ("redis", "vfstr_redis"):
+                container["status"] = "running" if redis_status_raw in ("CONNECTED", "ONLINE", "UP", "OK") else "disconnected"
+
+        overall_status = (
+            "UP"
+            if db_status_raw == "CONNECTED" and redis_status_raw in ("CONNECTED", "ONLINE", "UP", "OK")
+            else "DEGRADED"
+        )
         snapshot = {
             "timestamp": now,
-            "status": "UP",
+            "status": overall_status,
             "system": system_m,
             "database": tenant_cache["database"],
             "redis": redis_m,

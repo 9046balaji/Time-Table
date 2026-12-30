@@ -105,9 +105,16 @@ async def set_tenant_gateway_mode(
     tenant_id = _verified_tenant(db, institution_id)
     normalized = normalize_gateway_mode(mode)
     try:
+        from sqlalchemy import text
+        dialect = getattr(getattr(db, "bind", None), "dialect", None)
+        if getattr(dialect, "name", None) == "postgresql":
+            await db.execute(
+                text("SELECT pg_advisory_xact_lock(:ns, :iid)"),
+                {"ns": 74002, "iid": int(tenant_id)},
+            )
         tenant_row = (await db.execute(select(Institution.id).where(
             Institution.id == tenant_id,
-        ).with_for_update())).scalar_one_or_none()
+        ))).scalar_one_or_none()
         if tenant_row is None:
             raise ValueError("The authenticated institution no longer exists")
         row = (await db.execute(select(SystemSetting).where(

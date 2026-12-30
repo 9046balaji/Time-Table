@@ -59,12 +59,13 @@ class AdaptiveLNSEngine:
                 if e_id not in unfrozen and e_rm == target_rm and e_day == target_day:
                     unfrozen.add(e_id)
 
+            observed_days = sorted({str(e.get("day") or "").strip().upper() for e in all_entries if e.get("day")})
             return DestructionOperatorPlan(
                 operator_name="ROOM_NEIGHBORHOOD_DESTRUCTION",
                 target_slot_id=slot_id,
                 rationale=f"Localized room destruction around {target_rm} on {target_day} to find alternate vacant venue.",
                 unfrozen_slot_ids=sorted(list(unfrozen)),
-                freeze_boundary={"locked_days": [d for d in ["MON", "TUE", "WED", "THU", "FRI", "SAT"] if d != target_day]},
+                freeze_boundary={"locked_days": [d for d in observed_days if d != target_day]},
                 estimated_solver_scope_pct=round((len(unfrozen) / max(len(all_entries), 1)) * 100, 2)
             )
 

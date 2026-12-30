@@ -31,22 +31,26 @@ import json
 import re
 from collections import defaultdict
 
-def _build_campus_nodes() -> Dict[str, CampusNode]:
+def _build_campus_nodes(venues_seed: Optional[Dict[str, Any]] = None) -> Dict[str, CampusNode]:
+    """Build campus nodes strictly from explicit tenant-supplied venue metadata.
+
+    Never loads institution-specific seed files at module import time.
+    """
     nodes: Dict[str, CampusNode] = {}
-    from app.core.seed_loader import load_physical_venues_seed
-    venues_seed = load_physical_venues_seed()
+    if not venues_seed:
+        return nodes
 
     by_block_floor: Dict[Tuple[str, int], List[str]] = defaultdict(list)
     for vk, vdata in venues_seed.items():
         rcode = str(vdata.get("code") or vk).strip().upper()
         if rcode in nodes:
             continue
-        blk = str(vdata.get("block") or "New Block")
-        fl_str = str(vdata.get("floor", "6")).upper().replace("AFTF", "3").replace("AFF", "1")
+        blk = str(vdata.get("block") or "UNSPECIFIED")
+        fl_str = str(vdata.get("floor", "0")).upper()
         try:
-            fl = int(re.sub(r"[^0-9]", "", fl_str) or 6)
+            fl = int(re.sub(r"[^0-9]", "", fl_str) or 0)
         except Exception:
-            fl = 6
+            fl = 0
         by_block_floor[(blk, fl)].append(rcode)
 
     for (blk, fl), r_list in by_block_floor.items():
@@ -83,12 +87,14 @@ class CampusDigitalTwinService:
     ghost-booked venues.
     """
 
-    # Dynamic Campus Graph Topology from physical_venues.json
-    CAMPUS_NODES: Dict[str, CampusNode] = _build_campus_nodes()
+    # Populated explicitly per-tenant; never pre-seeded from institution-specific files.
+    CAMPUS_NODES: Dict[str, CampusNode] = {}
 
     @classmethod
     def get_spatial_distance(cls, room1: str, room2: str) -> float:
         """Computes Euclidean transit distance (meters) between two campus venues."""
+        if room1.strip().upper() == room2.strip().upper():
+            return 0.0
         n1 = cls.CAMPUS_NODES.get(room1.upper())
         n2 = cls.CAMPUS_NODES.get(room2.upper())
         if not n1 or not n2:
@@ -120,14 +126,20 @@ class CampusDigitalTwinService:
         Runs spatio-temporal diffusion to forecast classroom headcounts.
         """
         forecasts = []
+        readings = {
+            code: float(value) for code, value in current_headcounts.items()
+            if type(value) in (int, float) and math.isfinite(value) and value >= 0
+        }
 
         for code, node in cls.CAMPUS_NODES.items():
-            curr_val = float(current_headcounts.get(code, 0.0))
+            if code not in readings:
+                continue
+            curr_val = readings[code]
             sched_val = scheduled_enrollments.get(code, 0)
 
             # Spatio-temporal spatial smoothing across adjacent rooms
-            neighbor_sum = sum(float(current_headcounts.get(nbr, 0.0)) for nbr in node.connected_neighbors)
-            neighbor_avg = neighbor_sum / max(len(node.connected_neighbors), 1)
+            neighbors = [readings[nbr] for nbr in node.connected_neighbors if nbr in readings]
+            neighbor_avg = sum(neighbors) / len(neighbors) if neighbors else curr_val
 
             # Weight current reading (60%), scheduled expectation (30%), and spatial neighbor flow (10%)
             # If current headcount is near zero despite a scheduled class (curr_val < 5.0), the sensor confirms
@@ -144,13 +156,13 @@ class CampusDigitalTwinService:
             # Status classification
             if sched_val > 0 and (curr_val < 5.0 or forecasted < 5.0):
                 status = "GHOST_PREDICTED"
-                rec = f"Predicted ghost booking in {code}: Scheduled for {sched_val} students, but only {curr_val} observed (forecasted {forecasted}). Flagged for automatic venue reclamation."
+                rec = f"Check attendance in {code} before considering reclamation. Scheduled {sched_val}, observed {curr_val}, forecast {forecasted}."
             elif forecasted > node.capacity:
                 status = "OVERCROWDED"
                 rec = f"Overcrowding hazard in {code}: Projected {forecasted} students exceeds physical capacity of {node.capacity}."
             elif util_pct < 30.0 and sched_val == 0:
                 status = "UNDERUTILIZED"
-                rec = f"Room {code} is vacant and ready for immediate ad-hoc allocation or tutorial sessions."
+                rec = f"Verify occupancy and the booking calendar before reallocating {code}."
             else:
                 status = "OPTIMAL"
                 rec = f"Normal operational utilization ({util_pct}%) in {code}."
@@ -167,43 +179,20 @@ class CampusDigitalTwinService:
 
         return forecasts
 
-    @staticmethod
-    def kalman_filter_1d(
-        measurements: List[float],
-        q: float = 0.1,
-        r: float = 5.0,
-    ) -> Tuple[float, float]:
-        """
-        1D Discrete Kalman Filter (F=1.0, H=1.0, Q=0.1, R=5.0) for smoothing noisy
-        edge-camera headcount telemetry. Returns (final_estimate, final_covariance).
-        """
-        if not measurements:
-            return 0.0, 1.0
-        x_est = float(measurements[0])
-        p_cov = 1.0
-        for z in measurements:
-            x_pred = x_est
-            p_pred = p_cov + q
-            k_gain = p_pred / (p_pred + r)
-            x_est = x_pred + k_gain * (float(z) - x_pred)
-            p_cov = (1.0 - k_gain) * p_pred
-        return round(x_est, 2), round(p_cov, 4)
-
     @classmethod
     def ingest_telemetry(
         cls,
         raw_sensor_streams: Dict[str, List[float]],
         scheduled_enrollments: Dict[str, int],
-        q: float = 0.1,
-        r: float = 5.0,
     ) -> Tuple[Dict[str, float], List[PredictiveOccupancyForecast]]:
         """
-        Ingests per-room raw sensor headcount time-series, filters optical noise
-        with the 1D Discrete Kalman Filter (Q=0.1, R=5.0), and computes forecasts.
+        Ingests per-room raw headcount readings (ignoring empty, non-finite, or negative
+        streams) and computes occupancy forecasts without Kalman filtering.
         """
-        smoothed_headcounts: Dict[str, float] = {}
+        headcounts: Dict[str, float] = {}
         for room_code, series in raw_sensor_streams.items():
-            est, _ = cls.kalman_filter_1d(series, q=q, r=r)
-            smoothed_headcounts[room_code.upper()] = est
-        forecasts = cls.forecast_occupancy(smoothed_headcounts, scheduled_enrollments)
-        return smoothed_headcounts, forecasts
+            if not series or any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in series):
+                continue
+            headcounts[room_code.upper()] = round(float(series[-1]), 2)
+        forecasts = cls.forecast_occupancy(headcounts, scheduled_enrollments)
+        return headcounts, forecasts
