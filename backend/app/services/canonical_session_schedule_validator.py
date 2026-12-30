@@ -173,10 +173,9 @@ def validate_canonical_session_schedule(
                         resource_id=period_id, weekday_key=session.weekday_key, period_id=period_id)
     for binding in snapshot.period_bindings:
         if slot_id_counts[binding.time_slot_id] != 1 or day_period_counts[(binding.day, binding.period)] != 1:
-            if binding.period_id in used_period_ids:
-                add("PERIOD_BINDING_AMBIGUOUS",
-                    f"Period {binding.period_id} shares a legacy slot ID or day/period coordinate.",
-                    resource_type="PERIOD", resource_id=binding.period_id, period_id=binding.period_id)
+            add("PERIOD_BINDING_AMBIGUOUS",
+                f"Period {binding.period_id} shares a legacy slot ID or day/period coordinate.",
+                resource_type="PERIOD", resource_id=binding.period_id, period_id=binding.period_id)
     used_venue_ids = {session.venue_id for session in sessions if session.venue_id is not None}
     bound_venue_ids = {item.venue_id for item in snapshot.entity_bindings.venues}
     venue_kinds = venue_kind_by_id if venue_kind_by_id is not None else {}

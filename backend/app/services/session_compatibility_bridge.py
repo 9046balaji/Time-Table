@@ -44,7 +44,7 @@ class LegacyPeriodBinding(BridgeModel):
 class LegacySectionBinding(BridgeModel):
     section_id: int = Field(gt=0)
     section_name: str = Field(min_length=1, max_length=100)
-    year_level: int | None = Field(default=None, ge=1, le=8)
+    year_level: int | None = Field(default=None, ge=1)
 
 
 class LegacySubjectBinding(BridgeModel):
@@ -567,7 +567,7 @@ def snapshot_for_ics(
         first = period_by_id[session.occupied_period_ids[0]]
         last = period_by_id[session.occupied_period_ids[-1]]
         events.append({
-            "uid": f"{session.teaching_session_id}@timetable.vfstr.ac.in",
+            "uid": f"{session.teaching_session_id}@{snapshot.calendar.calendar_id}.timetable.local",
             "teaching_session_id": session.teaching_session_id,
             "calendar_id": snapshot.calendar.calendar_id,
             "calendar_version": snapshot.calendar.calendar_version,

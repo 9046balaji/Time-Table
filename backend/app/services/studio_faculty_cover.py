@@ -22,7 +22,17 @@ async def preview_faculty_cover(
     scope = options.get("scope", "FULL_WEEK")
     if scope not in {"IMMEDIATE", "TODAY", "REST_OF_WEEK", "FULL_WEEK"}:
         raise ValueError("Unknown absence scope")
-    now = datetime.now(ZoneInfo("Asia/Kolkata"))
+    from sqlalchemy import select
+    from app.models.institution import Institution
+    tz_row = (await db.execute(
+        select(Institution.timezone).where(Institution.id == tenant_id)
+    )).scalar_one_or_none()
+    inst_tz = str(tz_row or "UTC").strip() or "UTC"
+    try:
+        tzinfo = ZoneInfo(inst_tz)
+    except Exception:
+        tzinfo = ZoneInfo("UTC")
+    now = datetime.now(tzinfo)
     day_index = now.weekday()
     now_minutes = now.hour * 60 + now.minute
     from app.services.version_calendar_scope import resolve_all_version_calendar_slots
@@ -32,7 +42,7 @@ async def preview_faculty_cover(
     slot_by_id = {int(slot.id): slot for slot in calendar_slots}
     slots_by_coordinate = {
         (
-            str(getattr(slot, "shift_code", None) or "REGULAR").strip().upper(),
+            str(getattr(slot, "shift_code", None) or "").strip().upper(),
             str(slot.day).strip().upper()[:3],
             int(slot.period),
         ): slot
@@ -54,7 +64,7 @@ async def preview_faculty_cover(
                 slot = slot_by_id.get(int(entry["time_slot_id"]))
             except (TypeError, ValueError):
                 raise ValueError("Faculty-cover entry has an invalid saved time-slot ID")
-        saved = str(getattr(slot, "shift_code", None) or "REGULAR").strip().upper() if slot else None
+        saved = str(getattr(slot, "shift_code", None) or "").strip().upper() or None if slot else None
         explicit = str(raw or "").strip().upper() or None
         if explicit and saved and explicit != saved:
             raise ValueError("Faculty-cover shift does not match the saved timetable entry")

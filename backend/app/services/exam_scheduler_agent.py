@@ -23,17 +23,67 @@ class ExamSchedulerAgent:
     AGENT_NAME = "ExamSchedulerAgent"
 
     @staticmethod
+    def _positive_recorded_integer(value: Any) -> Optional[int]:
+        """Return a persisted positive integer, without replacing missing data."""
+        if isinstance(value, bool) or not isinstance(value, (int, str)):
+            return None
+        try:
+            parsed = int(value)
+        except (TypeError, ValueError):
+            return None
+        return parsed if parsed > 0 else None
+
+    @classmethod
+    def _sections_by_configured_year(cls, sections: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
+        grouped: Dict[str, List[Dict[str, Any]]] = {}
+        for section in sections:
+            year = cls._positive_recorded_integer(section.get("year_level"))
+            label = f"Year {year}" if year is not None else "Year not recorded"
+            grouped.setdefault(label, []).append(section)
+        return dict(sorted(grouped.items(), key=lambda item: (
+            item[0] == "Year not recorded",
+            cls._positive_recorded_integer(item[0].removeprefix("Year ")) or 0,
+        )))
+
+    @classmethod
+    def _recorded_student_total(cls, sections: List[Dict[str, Any]]) -> tuple[Optional[int], int]:
+        counts = [cls._positive_recorded_integer(section.get("student_count", section.get("strength")))
+                  for section in sections]
+        missing = sum(count is None for count in counts)
+        return (None if missing else sum(count for count in counts if count is not None), missing)
+
+    @staticmethod
+    def _configured_invigilator_pool(faculty: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        return [
+            {
+                "id": member["id"],
+                "name": member["name"],
+                "designation": member.get("designation"),
+                "department": member.get("department") or "",
+            }
+            for member in faculty
+            if member.get("name") and str(member["name"]).strip()
+        ]
+
+    @staticmethod
     async def generate_exam_schedule(db: AsyncSession, exam_type="MID_TERM_1", start_date=None, num_days=6,
                                      spacing_factor=.5, target_sections=None, session_id=None,
                                      exam_mode="THEORY", papers_per_section=0, max_exams_per_day=1,
-                                     selected_subjects=None, excluded_dates=None, exam_inputs=None, practical_batch_size=0, practical_minutes=180):
-        options = dict(exam_type=exam_type, start_date=start_date, num_days=num_days, spacing_factor=spacing_factor,
-                       exam_mode=exam_mode, papers_per_section=papers_per_section, max_exams_per_day=max_exams_per_day, excluded_dates=excluded_dates or [],
-                       practical_batch_size=practical_batch_size, practical_minutes=practical_minutes)
-        validate_options(options)
+                                     selected_subjects=None, excluded_dates=None, exam_inputs=None,
+                                     practical_batch_size=0, practical_minutes=180,
+                                     morning_start="09:30", morning_end="12:30",
+                                     afternoon_start="13:30", afternoon_end="16:30",
+                                     session_time_overrides=None):
         inst_id = _exam_tenant_id(db)
         if session_id and inst_id is None:
             raise ValueError("Authenticated institution context is required to update an exam agent session.")
+        options = dict(exam_type=exam_type, start_date=start_date, num_days=num_days, spacing_factor=spacing_factor,
+                       exam_mode=exam_mode, papers_per_section=papers_per_section, max_exams_per_day=max_exams_per_day,
+                       excluded_dates=excluded_dates or [], practical_batch_size=practical_batch_size,
+                       practical_minutes=practical_minutes, morning_start=morning_start, morning_end=morning_end,
+                       afternoon_start=afternoon_start, afternoon_end=afternoon_end,
+                       session_time_overrides=session_time_overrides or [])
+        validate_options(options)
         started = time.monotonic()
         tasks, sections, by_section, faculty = await ExamSchedulerAgent.prepare_papers(
             db, target_sections, exam_mode, papers_per_section, selected_subjects)
@@ -96,6 +146,14 @@ class ExamSchedulerAgent:
             if selected_subjects and subject.code not in selected_subjects:
                 continue
             sec = section_map[curriculum.section_id]
+            student_count = ExamSchedulerAgent._positive_recorded_integer(
+                sec.get("student_count", sec.get("strength"))
+            )
+            if student_count is None:
+                raise ValueError(
+                    f"Section {sec.get('name')!r} has no valid recorded student strength; "
+                    "configure its strength before generating exams."
+                )
             components = []
             if exam_mode in ("THEORY", "BOTH") and curriculum.lecture_slots_needed + curriculum.tutorial_slots_needed > 0:
                 components.append("THEORY")
@@ -106,7 +164,8 @@ class ExamSchedulerAgent:
             for component in components:
                 by_section.setdefault(sec["name"], []).append({"section": sec["name"], "subject": subject.code,
                     "subject_name": subject.full_name, "component": component, "gpu_required": bool(subject.gpu_required),
-                    "registered_students": int(sec["student_count"]),
+                    "branch_code": sec.get("branch_code") or None,
+                    "registered_students": student_count,
                     "course_teachers": sorted(faculty_names[f] for f in teachers if f in faculty_names)})
         tasks = []
         for papers in by_section.values():
@@ -180,7 +239,6 @@ class ExamSchedulerAgent:
                 "lecture_hours": s.lecture_hours,
                 "lab_hours": s.lab_hours,
                 "slot_type": s.slot_type,
-                "dept_id": getattr(s, "dept_id", 1)
             }
             for s in all_subjects_objs
         ]
@@ -193,58 +251,60 @@ class ExamSchedulerAgent:
             if int(s.get("lecture_hours", 0)) > 0 and str(s.get("slot_type", "L")).upper() in ["L", "T", "OE"]
         ]
 
-        sections_by_year: Dict[str, List[Dict[str, Any]]] = {
-            "Year 2": [],
-            "Year 3": [],
-            "Year 4": []
-        }
-        for sec in all_sections:
-            yl = sec.get("year_level") or (
-                4 if ("IV " in sec.get("name", "") or "IV-" in sec.get("name", "")) else (
-                    3 if ("III " in sec.get("name", "") or "III-" in sec.get("name", "")) else 2
-                )
-            )
-            if yl == 3:
-                sections_by_year["Year 3"].append(sec)
-            elif yl == 4:
-                sections_by_year["Year 4"].append(sec)
-            else:
-                sections_by_year["Year 2"].append(sec)
+        sections_by_year = ExamSchedulerAgent._sections_by_configured_year(all_sections)
+        rooms_missing_capacity = sum(
+            1 for room in all_rooms
+            if room.get("is_available")
+            and str(room.get("room_type") or "").strip()
+            and "virtual" not in str(room.get("room_type") or "").lower()
+            and ExamSchedulerAgent._positive_recorded_integer(room.get("capacity")) is None
+        )
+        rooms_missing_type = sum(
+            1 for room in all_rooms
+            if room.get("is_available") and not str(room.get("room_type") or "").strip()
+        )
 
         exam_halls = []
         for r in all_rooms:
-            if not r.get("is_available", True) or "virtual" in r.get("room_type", "").lower():
+            if not r.get("is_available"):
                 continue
-            cap = int(r.get("capacity", 60))
+            room_type = str(r.get("room_type") or "")
+            if not room_type.strip() or "virtual" in room_type.lower():
+                continue
+            cap = ExamSchedulerAgent._positive_recorded_integer(r.get("capacity"))
+            if cap is None:
+                continue
             exam_halls.append({
                 "id": r["id"],
                 "code": r["code"],
-                "room_type": r.get("room_type", "classroom"),
+                "room_type": room_type or None,
                 "total_capacity": cap,
                 "exam_capacity_50": int(cap * 0.5),
                 "exam_capacity_65": int(cap * 0.65),
             })
         exam_halls.sort(key=lambda h: h["total_capacity"], reverse=True)
 
-        invigilator_pool = [
-            {
-                "id": f["id"],
-                "name": f["name"],
-                "designation": f.get("designation") or "Assistant Professor",
-                "department": f.get("department") or ""
-            }
-            for f in all_faculty
-            if f.get("name") and len(str(f["name"]).strip()) > 3
-        ]
+        invigilator_pool = ExamSchedulerAgent._configured_invigilator_pool(all_faculty)
 
-        total_students = sum(int(s.get("student_count", s.get("strength", 60))) for s in all_sections)
+        total_students, sections_missing_strength = ExamSchedulerAgent._recorded_student_total(all_sections)
+
+        branches_map: Dict[str, str] = {}
+        for sec in all_sections:
+            b_code = str(sec.get("branch_code") or "").strip()
+            if b_code and b_code not in branches_map:
+                branches_map[b_code] = str(sec.get("branch_name") or b_code).strip()
+        branches = [{"code": code, "name": name} for code, name in sorted(branches_map.items())]
 
         return {
             "total_sections": len(all_sections),
             "total_students": total_students,
+            "sections_missing_strength": sections_missing_strength,
+            "rooms_missing_capacity": rooms_missing_capacity,
+            "rooms_missing_type": rooms_missing_type,
             "total_faculty_invigilators": len(invigilator_pool),
             "total_exam_halls": len(exam_halls),
             "sections": all_sections,
+            "branches": branches,
             "sections_by_year": sections_by_year,
             "theory_subjects": theory_subjects,
             "subjects": all_subjects,

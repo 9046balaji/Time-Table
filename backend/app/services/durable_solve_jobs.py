@@ -420,7 +420,7 @@ async def get_job(
         SolveJob.id == job_id, SolveJob.institution_id == institution_id,
     )
     if for_update:
-        statement = statement.with_for_update()
+        statement = statement.with_for_update().execution_options(populate_existing=True)
     return (await db.execute(statement)).scalar_one_or_none()
 
 
@@ -454,6 +454,8 @@ async def append_job_event(
         _event(db, job, event_type, payload)
     if commit:
         await db.commit()
+    else:
+        await db.flush()
     return job
 
 
@@ -575,9 +577,11 @@ async def transition_job(
         return job
     if status != str(job.status) and status not in ALLOWED_TRANSITIONS.get(str(job.status), set()):
         raise HTTPException(status_code=409, detail=f"Invalid solve job transition: {job.status} to {status}")
-    if job.cancel_requested and status in {"candidate", "validating", "draft", "published", "what_if_complete"}:
+    if job.cancel_requested and status in {"candidate", "validating", "draft", "published", "what_if_complete", "failed"}:
         status = "cancelled"
         event_type = "cancelled"
+        outcome = committed_version_id = error_code = error_message = None
+        payload = {"cancelled_before_commit": True}
     job.status = status
     job.lease_expires_at = None if status in TERMINAL_STATES else _now() + timedelta(seconds=JOB_LEASE_SECONDS)
     if status in TERMINAL_STATES:
@@ -593,6 +597,8 @@ async def transition_job(
     _event(db, job, event_type or status, payload)
     if commit:
         await db.commit()
+    else:
+        await db.flush()
     return job
 
 

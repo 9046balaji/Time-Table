@@ -36,17 +36,28 @@ async def operational_report(db, kind, version_id, scope=None, compare_id=None):
         db, institution_id=tenant_id, version_id=int(version_id)
     )
     slots = {
-        (str(s.shift_code or "REGULAR").strip().upper(), s.day, s.period)
+        (str(getattr(s, "shift_code", None) or "").strip().upper(), s.day, s.period)
         for s in version_slots if s.period is not None and not s.is_blocked
     }
     scoped = [row for row in entries if not scope or row[2].name == scope]
     if kind == "protected":
         year = None
         if scope:
-            year = await db.scalar(select(Section.year_level).where(Section.name == scope).limit(1))
+            year = await db.scalar(
+                select(Section.year_level)
+                .where(Section.institution_id == tenant_id, Section.name == scope)
+                .limit(1)
+            )
             if year is None:
                 raise ValueError("The selected section does not exist")
-        locks = (await db.scalars(select(InstitutionalSlotLock).where(InstitutionalSlotLock.is_active.is_(True)))).all()
+        locks = (
+            await db.scalars(
+                select(InstitutionalSlotLock).where(
+                    InstitutionalSlotLock.institution_id == tenant_id,
+                    InstitutionalSlotLock.is_active.is_(True),
+                )
+            )
+        ).all()
         return [{"Day": row.day, "Period": row.period, "Protection": row.lock_type.replace("_", " ").title(),
                  "Applies to": f"Year {row.target_year_level}" if row.target_year_level else "All sections",
                  "Reason": row.description or "Reserved by institutional policy"}
@@ -55,24 +66,38 @@ async def operational_report(db, kind, version_id, scope=None, compare_id=None):
         booked = defaultdict(set)
         for entry, slot, _, _, room in scoped:
             if room and slot.period:
-                shift = str(slot.shift_code or "REGULAR").strip().upper()
+                shift = str(getattr(slot, "shift_code", None) or "").strip().upper()
                 booked[room.id].update(
                     (shift, slot.day, p)
                     for p in range(slot.period, slot.period + (entry.span_periods or 1))
                 )
         return [{"Room": r.code, "Building": r.block, "Type": r.room_type, "Seats": r.capacity,
                  "Booked periods": len(booked[r.id] & slots), "Unbooked periods": len(slots - booked[r.id])}
-                for r in (await db.scalars(select(Room).where(Room.is_available.is_(True)))).all()
+                for r in (
+                    await db.scalars(
+                        select(Room).where(
+                            Room.institution_id == tenant_id,
+                            Room.is_available.is_(True),
+                        )
+                    )
+                ).all()
                 if "virtual" not in r.room_type.lower()]
-    curriculum = (await db.execute(select(SectionSubject, Section, Subject)
+    curriculum = (await db.execute(
+        select(SectionSubject, Section, Subject)
         .join(Section, SectionSubject.section_id == Section.id)
-        .join(Subject, SectionSubject.subject_id == Subject.id))).all()
+        .join(Subject, SectionSubject.subject_id == Subject.id)
+        .where(
+            SectionSubject.institution_id == tenant_id,
+            Section.institution_id == tenant_id,
+            Subject.institution_id == tenant_id,
+        )
+    )).all()
     if kind == "curriculum":
         assigned = defaultdict(set)
         for e, slot, sec, subject, _ in scoped:
             if subject and slot.period:
                 assigned[sec.id, subject.id, e.entry_type].update(
-                    (str(slot.shift_code or "REGULAR").strip().upper(), slot.day, p)
+                    (str(getattr(slot, "shift_code", None) or "").strip().upper(), slot.day, p)
                     for p in range(slot.period, slot.period + (e.span_periods or 1)))
         return [{"Section": sec.name, "Course": subject.code, "Component": label,
                  "Required": required, "Assigned": actual, "Difference": actual - required}
@@ -82,7 +107,12 @@ async def operational_report(db, kind, version_id, scope=None, compare_id=None):
                     ("T", "Tutorial", row.tutorial_slots_needed),
                     ("P", "Practical", row.lab_slots_needed))
                 for actual in [len(assigned[sec.id, subject.id, component])] if required or actual]
-    faculty = {f.id: f for f in (await db.scalars(select(Faculty))).all()}
+    faculty = {
+        f.id: f
+        for f in (
+            await db.scalars(select(Faculty).where(Faculty.institution_id == tenant_id))
+        ).all()
+    }
     if kind == "coverage":
         linked, courses = defaultdict(set), {}
         for row, sec, subject in curriculum:
@@ -101,12 +131,15 @@ async def operational_report(db, kind, version_id, scope=None, compare_id=None):
         if by_entry:
             for entry_id, faculty_id in (await db.execute(select(
                 TimetableEntryFaculty.timetable_entry_id, TimetableEntryFaculty.faculty_id
-            ).join(TimetableEntry).where(TimetableEntry.timetable_version_id == version_id))).all():
+            ).join(TimetableEntry).where(
+                TimetableEntry.timetable_version_id == version_id,
+                TimetableEntry.institution_id == tenant_id,
+            ))).all():
                 links[entry_id].add(faculty_id)
         busy = defaultdict(set)
         for entry_id, (entry, slot) in by_entry.items():
             if slot.period:
-                shift = str(slot.shift_code or "REGULAR").strip().upper()
+                shift = str(getattr(slot, "shift_code", None) or "").strip().upper()
                 for fid in links[entry_id] | set(entry.faculty_ids or []):
                     busy[fid].update(
                         (shift, slot.day, p)
@@ -146,7 +179,7 @@ async def operational_report(db, kind, version_id, scope=None, compare_id=None):
             raise ValueError("Select an existing version to compare")
         def snapshot(rows):
             return Counter((sec.name, subject.code if subject else e.raw_subject_text or "",
-                str(slot.shift_code or "REGULAR").strip().upper(), slot.day,
+                str(getattr(slot, "shift_code", None) or "").strip().upper(), slot.day,
                 slot.period or 0, room.code if room else e.raw_room_text or "", e.entry_type,
                 "; ".join(sorted(faculty[f].name for f in (e.faculty_ids or []) if f in faculty)))
                 for e, slot, sec, subject, room in rows if not scope or sec.name == scope)

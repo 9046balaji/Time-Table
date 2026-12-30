@@ -1,6 +1,6 @@
 from collections import Counter
 
-DAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT")
+DAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
 
 
 def relocate_rooms(entries, rooms, sections, target, options):
@@ -8,7 +8,7 @@ def relocate_rooms(entries, rooms, sections, target, options):
     policy = options.get("policy", "MINIMAL_MOVES")
     day = options.get("day", "MON")
     period = int(options.get("period", 1))
-    if scope not in {"IMMEDIATE", "TODAY", "REST_OF_WEEK", "FULL_WEEK"} or day not in DAYS or period not in range(1, 9):
+    if scope not in {"IMMEDIATE", "TODAY", "REST_OF_WEEK", "FULL_WEEK"} or day not in DAYS or period < 1:
         raise ValueError("Choose a valid disruption day, period and scope")
     if policy not in {"BLOCK_LOCALITY", "CAPACITY_MATCH", "MINIMAL_MOVES"}:
         raise ValueError("Unknown relocation policy")

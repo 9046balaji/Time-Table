@@ -1,10 +1,12 @@
 """Exports the exact reviewed/filtered rows, including unsaved draft results."""
 from io import BytesIO
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml -- string escaping only for ReportLab Paragraph markup; no XML parsing occurs
 from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 from openpyxl.styles import Font, PatternFill, Alignment, Color
 from reportlab.lib import colors  # type: ignore
+from app.core.security_mitigations import apply_pillow_imagemath_mitigation as _apply_pillow_mitigation
+_apply_pillow_mitigation()
 from reportlab.lib.pagesizes import A3, landscape  # type: ignore
 from reportlab.lib.styles import getSampleStyleSheet  # type: ignore
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer  # type: ignore

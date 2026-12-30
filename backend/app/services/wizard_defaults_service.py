@@ -3,9 +3,13 @@ from typing import Dict, Any, List, Optional
 from collections import defaultdict
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, text
+from fastapi import HTTPException
+from app.schemas.wizard import MAX_WIZARD_CONTINUOUS_SLOTS
 from app.models.faculty import Faculty
 from app.models.room import Room
 from app.models.section import Section
+from app.models.branch import Branch
+from app.models.academic_year import AcademicYear
 from app.core.database import async_session_factory
 
 # Non-core institutional or activity codes to distinguish from core academic subjects
@@ -16,7 +20,103 @@ NON_CORE_CODES = {
 }
 
 
+class PracticalPolicies:
+    """Batch-load the same approved duration rules for preview and generation."""
+
+    def __init__(self, regulations, profiles):
+        self.by_id = {}
+        self.by_program = defaultdict(set)
+        self.profiles = {sid: (rid, pid) for sid, rid, pid in profiles}
+        for rid, pid, default, maximum in regulations:
+            limits = (default, maximum if maximum is not None else default)
+            self.by_id[rid] = (pid, limits)
+            self.by_program[pid].add(limits)
+
+    @classmethod
+    async def load(cls, session: AsyncSession, institution_id: int, section_ids):
+        from app.models.campus import AcademicRegulation, SectionProfile
+
+        if not section_ids:
+            return cls([], [])
+        if not institution_id:
+            raise HTTPException(403, "An authenticated institution is required.")
+        regulations = (await session.execute(
+            select(AcademicRegulation.id, AcademicRegulation.program_id,
+                   AcademicRegulation.default_lab_block_size, AcademicRegulation.max_lab_block_size)
+            .where(AcademicRegulation.institution_id == institution_id,
+                   AcademicRegulation.is_active.is_(True))
+        )).all()
+        profiles = (await session.execute(
+            select(SectionProfile.section_id, SectionProfile.regulation_id, SectionProfile.program_id)
+            .where(SectionProfile.institution_id == institution_id,
+                   SectionProfile.section_id.in_(section_ids))
+        )).all()
+        return cls(regulations, profiles)
+
+    def duration(self, section_id: int, subject: str, demand: int, override: Optional[int]) -> int:
+        rid, pid = self.profiles.get(section_id, (None, None))
+        label = f"section {section_id} ({subject})"
+        if rid is not None:
+            selected = self.by_id.get(rid)
+            if not selected or (pid is not None and selected[0] not in (None, pid)):
+                raise HTTPException(422, f"Missing or inconsistent active regulation for {label}.")
+            limits = selected[1]
+        else:
+            candidates = self.by_program.get(pid) or self.by_program.get(None, set())
+            if len(candidates) > 1:
+                raise HTTPException(422, f"Conflicting practical-duration policies for {label}.")
+            limits = next(iter(candidates), None)
+
+        if limits is None:
+            if override is None:
+                raise HTTPException(422, f"Practical-session policy is not configured for {label}.")
+            maximum = MAX_WIZARD_CONTINUOUS_SLOTS
+        else:
+            default, maximum = limits
+            if (type(default) is not int or type(maximum) is not int
+                    or not 1 <= default <= maximum <= MAX_WIZARD_CONTINUOUS_SLOTS):
+                raise HTTPException(422, f"Invalid practical-duration policy for {label}.")
+            if override is None:
+                # A default describes the preferred block, not additional demand.
+                return min(demand, default)
+        if type(override) is not int or not 1 <= override <= maximum:
+            raise HTTPException(422, f"Practical duration for {label} must be between 1 and {maximum}.")
+        if override > demand:
+            raise HTTPException(422, f"Mandatory practical duration for {label} exceeds component demand ({demand}).")
+        return override
+
+
 class WizardDefaultsService:
+    @staticmethod
+    def _section_identity_record(
+        section: Section,
+        branch_code: Optional[str],
+        branch_name: Optional[str],
+        academic_year: Optional[int] = None,
+        academic_semester: Optional[int] = None,
+        academic_year_label: Optional[str] = None,
+        academic_year_is_current: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        """Expose persisted cohort identity so clients submit section IDs, not labels."""
+        return {
+            "id": int(section.id),
+            "name": str(section.name),
+            "label": str(section.label),
+            "branch_id": int(section.branch_id),
+            "branch_code": str(branch_code).strip() if branch_code else None,
+            "branch_name": str(branch_name).strip() if branch_name else None,
+            "branch": str(branch_code).strip() if branch_code else None,
+            "year": int(section.year_level) if section.year_level is not None else None,
+            "year_level": int(section.year_level) if section.year_level is not None else None,
+            "academic_year_id": int(section.academic_year_id),
+            "academic_year": academic_year,
+            "academic_semester": academic_semester,
+            "academic_year_label": str(academic_year_label).strip() if academic_year_label else None,
+            "academic_year_is_current": bool(academic_year_is_current),
+            "strength": int(section.strength) if section.strength is not None else None,
+            "is_active": bool(section.is_active),
+        }
+
     @staticmethod
     async def _load_multi_faculty_rows(session: AsyncSession, institution_id: int):
         """Load lab co-teaching mappings through their owning section subject."""
@@ -34,10 +134,9 @@ class WizardDefaultsService:
     @staticmethod
     async def get_wizard_defaults(db: Optional[AsyncSession] = None) -> Dict[str, Any]:
         """
-        Dynamically extracts and structures real department faculty, rooms, sections,
-        and standard branch/section curricula directly from PostgreSQL live database tables.
-        Guarantees that each section only displays its actual core academic courses (4 to 6 courses)
-        rather than an aggregated union across all branches.
+        Load tenant-owned faculty, rooms, and section-scoped curriculum from live tables.
+        Section identity and curriculum records are returned by stable section ID;
+        display-name compatibility maps include only unique names.
         """
         async def _fetch_from_db(session: AsyncSession) -> Dict[str, Any]:
             from app.core.tenant_context import current_institution_id
@@ -47,13 +146,39 @@ class WizardDefaultsService:
 
             # 1. Fetch Clean Active Academic Sections for this institution
             sec_res = await session.execute(
-                select(Section).where(
+                select(
+                    Section,
+                    Branch.code,
+                    Branch.name,
+                    AcademicYear.year,
+                    AcademicYear.semester,
+                    AcademicYear.label,
+                    AcademicYear.is_current,
+                ).join(
+                    Branch,
+                    (Branch.id == Section.branch_id) & (Branch.institution_id == Section.institution_id),
+                ).join(
+                    AcademicYear,
+                    (AcademicYear.id == Section.academic_year_id) & (AcademicYear.institution_id == Section.institution_id),
+                ).where(
                     Section.institution_id == inst_id,
                     Section.is_active == True,
                 ).order_by(Section.year_level, Section.name)
             )
-            sec_rows = sec_res.scalars().all()
-            section_names = [s.name for s in sec_rows if not s.name.startswith("SECTION")]
+            sec_rows = sec_res.all()
+            section_records = [
+                WizardDefaultsService._section_identity_record(
+                    section,
+                    branch_code,
+                    branch_name,
+                    int(year) if year is not None else None,
+                    int(semester) if semester is not None else None,
+                    str(year_label).strip() if year_label else (f"{year} Semester {semester}" if year is not None else None),
+                    bool(is_current),
+                )
+                for section, branch_code, branch_name, year, semester, year_label, is_current in sec_rows
+                if section.name and not section.name.startswith("SECTION")
+            ]
 
             # 2. Fetch Active Faculty Pool for this institution
             fac_res = await session.execute(
@@ -151,10 +276,24 @@ class WizardDefaultsService:
                 pass
 
             section_curricula: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+            section_curricula_by_id: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
             section_core_counts: Dict[str, int] = {}
-            sec_core_sets: Dict[str, set] = defaultdict(set)
-            year_to_sections: Dict[int, List[str]] = defaultdict(list)
+            section_core_counts_by_id: Dict[str, int] = {}
+            sec_core_sets_by_id: Dict[str, set] = defaultdict(set)
+            section_name_counts: Dict[str, int] = defaultdict(int)
+            for section in section_records:
+                section_name_counts[section["name"]] += 1
 
+            def add_curriculum(section_id: int, section_name: str, item: Dict[str, Any]) -> None:
+                row = {**item, "section_id": section_id}
+                section_curricula_by_id[str(section_id)].append(row)
+                if section_name_counts[section_name] == 1:
+                    section_curricula[section_name].append(row)
+
+            policies = await PracticalPolicies.load(
+                session, inst_id, {r.section_id for r in c_rows if r.lab_slots_needed}
+            )
+            lab_policy_errors: List[str] = []
             for r in c_rows:
                 sec_name = str(r.section_name).strip()
                 code = str(r.subject_code).strip().upper()
@@ -182,35 +321,36 @@ class WizardDefaultsService:
                     for cid in mfa_by_key.get((int(r.section_id), int(r.subject_id), "T"), [])
                     if cid in faculty_by_id and faculty_by_id[cid] != tutorial_fac
                 ]
-                is_gpu = bool(r.gpu_required) or code in ("DL", "CV", "GENAI", "GEN AI")
+                is_gpu = bool(r.gpu_required)
                 override = int(r.lab_consecutive_override or 0)
-
-                if sec_name not in year_to_sections[r.year_level]:
-                    year_to_sections[r.year_level].append(sec_name)
+                section_id = int(r.section_id)
 
                 if code not in NON_CORE_CODES:
-                    sec_core_sets[sec_name].add(code)
+                    sec_core_sets_by_id[str(section_id)].add(code)
 
-                is_idp = any(k in code for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL")) or any(k in name.upper() for k in ("IDP", "INTERDISCIPLINARY", "INTER-DEPARTMENTAL"))
-                # Theory / Tutorial / IDP entry
+                sub_type_meta = str(
+                    getattr(r, "subject_type", None)
+                    or getattr(r, "slot_type", None)
+                    or ""
+                ).strip().upper()
+                is_idp = sub_type_meta == "IDP"
+                # Theory / Tutorial / IDP entry strictly honors configured demand & duration
                 theory_hours = lec + tut if is_idp else lec
-                if is_idp and theory_hours == 0 and lab == 0:
-                    theory_hours = 2
                 if theory_hours > 0:
-                    section_curricula[sec_name].append({
+                    add_curriculum(section_id, sec_name, {
                         "section_name": sec_name,
                         "subject_code": code,
                         "subject_name": name,
                         "subject_type": "IDP" if is_idp else "L",
                         "faculty_name": lead_fac,
                         "co_faculty": lec_co_faculty,
-                        "weekly_hours": max(2, theory_hours) if is_idp else theory_hours,
-                        "continuous_slots": 2 if is_idp else 1,
+                        "weekly_hours": theory_hours,
+                        "continuous_slots": override if (is_idp and override >= 1) else 1,
                         "requires_gpu": False
                     })
 
                 if tut > 0 and not is_idp:
-                    section_curricula[sec_name].append({
+                    add_curriculum(section_id, sec_name, {
                         "section_name": sec_name,
                         "subject_code": f"{code}(T)",
                         "subject_name": f"{name} Tutorial",
@@ -224,7 +364,12 @@ class WizardDefaultsService:
 
                 # Lab / Practical entry (strictly when lab_slots_needed > 0 and not IDP)
                 if lab > 0 and not is_idp:
-                    section_curricula[sec_name].append({
+                    try:
+                        lab_continuous = policies.duration(section_id, code, lab, r.lab_consecutive_override)
+                    except HTTPException as exc:
+                        lab_policy_errors.append(str(exc.detail))
+                        continue
+                    add_curriculum(section_id, sec_name, {
                         "section_name": sec_name,
                         "subject_code": f"{code}(P)",
                         "subject_name": f"{name} Practical Lab",
@@ -232,36 +377,45 @@ class WizardDefaultsService:
                         "faculty_name": lab_fac,
                         "co_faculty": co_faculty,
                         "weekly_hours": lab,
-                        "continuous_slots": min(2, override or 2),
+                        "continuous_slots": lab_continuous,
                         "requires_gpu": is_gpu
                     })
 
-            for sec, core_set in sec_core_sets.items():
-                section_core_counts[sec] = len(core_set)
+            if lab_policy_errors:
+                summary = "; ".join(lab_policy_errors[:10])
+                extra = f" (+{len(lab_policy_errors) - 10} more)" if len(lab_policy_errors) > 10 else ""
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Found {len(lab_policy_errors)} practical-duration policy error(s): {summary}{extra}",
+                )
+
+            section_core_counts_by_id = {
+                section_id: len(core_set)
+                for section_id, core_set in sec_core_sets_by_id.items()
+            }
+            unique_section_names = {
+                section["name"] for section in section_records if section_name_counts[section["name"]] == 1
+            }
+            for section in section_records:
+                name_key = str(section["name"])
+                id_key = str(section["id"])
+                if name_key in unique_section_names and id_key in section_core_counts_by_id:
+                    section_core_counts[name_key] = section_core_counts_by_id[id_key]
 
             # Build unified curricula_map:
-            # 1. Map every section directly so `curricula_map[section_name]` gives that section's exact subjects!
+            # Only names that uniquely identify a configured section remain in
+            # the compatibility map. The canonical map is keyed by section ID.
             curricula_map: Dict[str, List[Dict[str, Any]]] = dict(section_curricula)
-
-            # 2. Map standard representative year keys ("I Year", "II Year", "III Year", "IV Year")
-            # Dynamically select first section of each year as representative
-            rep_sec_i = year_to_sections.get(1, [None])[0]
-            rep_sec_ii = year_to_sections.get(2, [None])[0]
-            rep_sec_iii = year_to_sections.get(3, [None])[0]
-            rep_sec_iv = year_to_sections.get(4, [None])[0]
-
-            curricula_map["I Year"] = list(section_curricula.get(rep_sec_i, [])) if rep_sec_i else []
-            curricula_map["II Year"] = list(section_curricula.get(rep_sec_ii, [])) if rep_sec_ii else []
-            curricula_map["III Year"] = list(section_curricula.get(rep_sec_iii, [])) if rep_sec_iii else []
-            curricula_map["IV Year"] = list(section_curricula.get(rep_sec_iv, [])) if rep_sec_iv else []
 
             return {
                 "faculty": faculty_list,
                 "rooms": rooms_list,
-                "sections": section_names,
+                "sections": section_records,
                 "curricula": curricula_map,
                 "section_curricula": dict(section_curricula),
-                "section_core_counts": section_core_counts
+                "section_curricula_by_id": dict(section_curricula_by_id),
+                "section_core_counts": section_core_counts,
+                "section_core_counts_by_id": section_core_counts_by_id,
             }
 
         if db is not None:

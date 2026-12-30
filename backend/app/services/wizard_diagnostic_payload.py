@@ -94,7 +94,8 @@ def bounded_constraint_matrix(matrix: Any) -> dict[str, Any]:
     """Keep rule-level results and short details, omitting object-rich reports."""
     if not isinstance(matrix, dict):
         return {"available": False}
-    rules = matrix.get("rules") if isinstance(matrix.get("rules"), dict) else {}
+    raw_rules = matrix.get("rules")
+    rules = raw_rules if isinstance(raw_rules, dict) else {}
     bounded_rules: dict[str, dict[str, Any]] = {}
     for code, rule in rules.items():
         if not isinstance(rule, dict):

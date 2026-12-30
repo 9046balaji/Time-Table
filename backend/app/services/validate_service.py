@@ -25,7 +25,7 @@ class ValidateService:
                 context["rooms_deferred"] = bool(tt_res.get("rooms_deferred"))
             if tt_res.get("combined_groups"):
                 context["verified_solver_combined_groups"] = tt_res.get("combined_groups")
-            report = checker.detect(entries, context=context or None)
+            report = checker.detect(entries, check_extended_rules=True, context=context or None)
             hard_v = (
                 (getattr(report, "total_hard_violations", 0) or 0)
                 + (getattr(report, "room_type_clashes", 0) or 0)

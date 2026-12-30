@@ -64,6 +64,92 @@ def _exam_start_date(options):
     return start
 
 
+def _validate_time_windows(config: dict, practical_minutes: int, label: str = "") -> dict[str, int]:
+    prefix = f"{label}: " if label else ""
+    windows: dict[str, int] = {}
+    for name, default in (("morning_start", "09:30"), ("morning_end", "12:30"),
+                          ("afternoon_start", "13:30"), ("afternoon_end", "16:30")):
+        try:
+            parsed = time.fromisoformat(config.get(name, default))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{prefix}{name.replace('_', ' ').capitalize()} must be a valid 24-hour time") from exc
+        if parsed.second or parsed.microsecond:
+            raise ValueError(f"{prefix}Examination times must use 15-minute increments")
+        minutes = parsed.hour * 60 + parsed.minute
+        if minutes % 15:
+            raise ValueError(f"{prefix}Examination times must use 15-minute increments")
+        windows[name] = minutes
+    if not (windows["morning_start"] < windows["morning_end"] <= windows["afternoon_start"] < windows["afternoon_end"]):
+        raise ValueError(f"{prefix}Morning and afternoon sessions must be ordered and must not overlap")
+    if practical_minutes > min(windows["morning_end"] - windows["morning_start"], windows["afternoon_end"] - windows["afternoon_start"]):
+        raise ValueError(f"{prefix}Practical duration must fit inside both examination sessions")
+    return windows
+
+
+def _validate_session_time_overrides(options: dict, practical_minutes: int) -> None:
+    overrides = options.get("session_time_overrides") or []
+    if not isinstance(overrides, list) or len(overrides) > 200:
+        raise ValueError("Provide up to 200 branch or section timing overrides")
+    seen: set[tuple[str, str]] = set()
+    for idx, rule in enumerate(overrides, 1):
+        if not isinstance(rule, dict):
+            raise ValueError(f"Timing override #{idx} must be an object")
+        scope = str(rule.get("scope") or "").strip().upper()
+        target = str(rule.get("target") or "").strip()
+        if scope not in ("BRANCH", "SECTION"):
+            raise ValueError(f"Timing override #{idx}: scope must be BRANCH or SECTION")
+        if not target:
+            raise ValueError(f"Timing override #{idx}: target branch or section is required")
+        key = (scope, target.upper())
+        if key in seen:
+            raise ValueError(f"Duplicate timing override for {scope.lower()} '{target}'")
+        seen.add(key)
+        _validate_time_windows(rule, practical_minutes, label=f"{scope.title()} '{target}'")
+
+
+def _resolve_timing_rule(options: dict, *, section: str | None = None, branch_code: str | None = None) -> tuple[dict, str]:
+    """Precedence: SECTION override > BRANCH override > global default."""
+    overrides = options.get("session_time_overrides") or []
+    sec_key = str(section or "").strip().upper()
+    br_key = str(branch_code or "").strip().upper()
+    if sec_key:
+        for rule in overrides:
+            if isinstance(rule, dict) and str(rule.get("scope") or "").strip().upper() == "SECTION" and str(rule.get("target") or "").strip().upper() == sec_key:
+                return rule, "SECTION"
+    if br_key:
+        for rule in overrides:
+            if isinstance(rule, dict) and str(rule.get("scope") or "").strip().upper() == "BRANCH" and str(rule.get("target") or "").strip().upper() == br_key:
+                return rule, "BRANCH"
+    return options, "DEFAULT"
+
+
+def resolve_session_window(session: str, component: str, options: dict, *, section: str | None = None, branch_code: str | None = None) -> tuple[int, int, str, str]:
+    """Return (start_minutes, end_minutes, formatted_window, timing_source)."""
+    rule, source = _resolve_timing_rule(options, section=section, branch_code=branch_code)
+    if session == "MORNING":
+        start_key, end_key = "morning_start", "morning_end"
+    else:
+        start_key, end_key = "afternoon_start", "afternoon_end"
+    start = time.fromisoformat(rule.get(start_key, "09:30" if session == "MORNING" else "13:30"))
+    end = time.fromisoformat(rule.get(end_key, "12:30" if session == "MORNING" else "16:30"))
+    start_minutes = start.hour * 60 + start.minute
+    end_minutes = end.hour * 60 + end.minute
+    if component == "PRACTICAL":
+        end_minutes = start_minutes + int(180 if options.get("practical_minutes") is None else options.get("practical_minutes"))
+    return start_minutes, end_minutes, f"{start_minutes // 60:02d}:{start_minutes % 60:02d}–{end_minutes // 60:02d}:{end_minutes % 60:02d}", source
+
+
+def _exam_intervals_overlap(a: dict, b: dict) -> bool:
+    """True when two exams on the same date overlap by actual clock time."""
+    if a.get("date") != b.get("date"):
+        return False
+    a_s, a_e = a.get("start_minutes"), a.get("end_minutes")
+    b_s, b_e = b.get("start_minutes"), b.get("end_minutes")
+    if all(isinstance(v, int) and not isinstance(v, bool) for v in (a_s, a_e, b_s, b_e)):
+        return a_s < b_e and b_s < a_e
+    return a.get("session") == b.get("session")
+
+
 def validate_options(options):
     _exam_start_date(options)
     exam_type = options.get("exam_type", "MID_TERM_1")
@@ -89,24 +175,8 @@ def validate_options(options):
     selected = options.get("selected_subjects")
     if selected is not None and (not isinstance(selected, list) or any(not isinstance(v, str) or not v.strip() for v in selected) or len(selected) != len(set(selected))):
         raise ValueError("selected_subjects must be a list of unique subject codes")
-    windows = {}
-    for name, default in (("morning_start", "09:30"), ("morning_end", "12:30"),
-                          ("afternoon_start", "13:30"), ("afternoon_end", "16:30")):
-        try:
-            parsed = time.fromisoformat(options.get(name, default))
-        except (TypeError, ValueError) as exc:
-            raise ValueError(f"{name.replace('_', ' ').capitalize()} must be a valid 24-hour time") from exc
-        if parsed.second or parsed.microsecond:
-            raise ValueError("Examination times must use 15-minute increments")
-        minutes = parsed.hour * 60 + parsed.minute
-        if minutes % 15:
-            raise ValueError("Examination times must use 15-minute increments")
-        windows[name] = minutes
-    if not (windows["morning_start"] < windows["morning_end"] <= windows["afternoon_start"] < windows["afternoon_end"]):
-        raise ValueError("Morning and afternoon sessions must be ordered and must not overlap")
-    practical_minutes = int(180 if options.get("practical_minutes") is None else options.get("practical_minutes"))
-    if practical_minutes > min(windows["morning_end"] - windows["morning_start"], windows["afternoon_end"] - windows["afternoon_start"]):
-        raise ValueError("Practical duration must fit inside both examination sessions")
+    _validate_time_windows(options, duration)
+    _validate_session_time_overrides(options, duration)
     excluded = options.get("excluded_dates") or []
     if not isinstance(excluded, list) or len(excluded) > 31 or any(not isinstance(day, str) for day in excluded):
         raise ValueError("Provide up to 31 excluded dates in YYYY-MM-DD format")
@@ -124,18 +194,8 @@ def exam_dates(options):
             if (day := start + timedelta(days=i)) not in blocked]
 
 
-def session_window(session, component, options):
-    if session == "MORNING":
-        start_key, end_key = "morning_start", "morning_end"
-    else:
-        start_key, end_key = "afternoon_start", "afternoon_end"
-    start = time.fromisoformat(options.get(start_key, "09:30" if session == "MORNING" else "13:30"))
-    end = time.fromisoformat(options.get(end_key, "12:30" if session == "MORNING" else "16:30"))
-    start_minutes = start.hour * 60 + start.minute
-    end_minutes = end.hour * 60 + end.minute
-    if component == "PRACTICAL":
-        end_minutes = start_minutes + int(options.get("practical_minutes") or 180)
-    return f"{start_minutes // 60:02d}:{start_minutes % 60:02d}–{end_minutes // 60:02d}:{end_minutes % 60:02d}"
+def session_window(session, component, options, *, section=None, branch_code=None):
+    return resolve_session_window(session, component, options, section=section, branch_code=branch_code)[2]
 
 
 def seat_capacity(room, spacing, batch_size=0):
@@ -195,16 +255,19 @@ def exam_preflight(tasks, rooms, options):
 def audit_exams(exams, max_per_day=1, expected_count=None, room_inventory=None) -> dict[str, Any]:
     violations = []
     counters = Counter()
-    days, rooms, teachers, sessions, students = defaultdict(list), set(), set(), set(), set()
+    days = defaultdict(list)
+    rooms_by_date: dict[str, dict[str, list[dict]]] = defaultdict(lambda: defaultdict(list))
+    teachers_by_date: dict[str, dict[Any, list[dict]]] = defaultdict(lambda: defaultdict(list))
+    sessions_by_date: dict[str, dict[str, list[dict]]] = defaultdict(lambda: defaultdict(list))
+    students_by_date: dict[str, dict[str, list[dict]]] = defaultdict(lambda: defaultdict(list))
     faculty_name_to_id = _exam_faculty_name_to_id(exams)
     for ex in exams:
         key = (ex["section"], ex["date"])
         days[key].append(ex)
-        sk = (*key, ex["session"])
-        if sk in sessions:
+        if any(_exam_intervals_overlap(ex, prior) for prior in sessions_by_date[ex["date"]][ex["section"]]):
             counters["student_clashes"] += 1
-            violations.append(f"EC-01 overlapping section session: {sk}")
-        sessions.add(sk)
+            violations.append(f"EC-01 overlapping section session: {(*key, ex['session'])}")
+        sessions_by_date[ex["date"]][ex["section"]].append(ex)
         declared_rooms = [str(room) for room in ex.get("allocated_rooms", []) or []]
         allocations = ex.get("room_allocations")
         allocation_rows_valid = allocations is None or (
@@ -239,20 +302,20 @@ def audit_exams(exams, max_per_day=1, expected_count=None, room_inventory=None) 
             rooms_to_check = declared_rooms
         for room in rooms_to_check:
             rk = (ex["date"], ex["session"], room)
-            if rk in rooms:
+            if any(_exam_intervals_overlap(ex, prior) for prior in rooms_by_date[ex["date"]][room]):
                 counters["room_clashes"] += 1
                 violations.append(f"EC-03 room clash: {rk}")
-            rooms.add(rk)
+            rooms_by_date[ex["date"]][room].append(ex)
         invigilators = ex.get("invigilators", [])
         invigilator_ids = ex.get("invigilator_ids", [])
         for index, inv in enumerate(invigilators):
             faculty_id = invigilator_ids[index] if index < len(invigilator_ids) else None
             identity = _resolved_faculty_identity(faculty_id, inv, faculty_name_to_id)
             ik = (ex["date"], ex["session"], identity)
-            if ik in teachers:
+            if any(_exam_intervals_overlap(ex, prior) for prior in teachers_by_date[ex["date"]][identity]):
                 counters["invigilator_clashes"] += 1
                 violations.append(f"EC-04 invigilator clash: {ik}")
-            teachers.add(ik)
+            teachers_by_date[ex["date"]][identity].append(ex)
             if _faculty_name_key(inv) in {
                 _faculty_name_key(name) for name in ex.get("course_teachers", [])
             }:
@@ -284,11 +347,11 @@ def audit_exams(exams, max_per_day=1, expected_count=None, room_inventory=None) 
                         counters["seat_inventory_violations"] += 1
                         violations.append(f"EC-10 missing seat inventory for allocated room {room_code}")
                     for student in room.get("student_seats", []):
-                        student_key = (ex["date"], ex["session"], student["student_id"])
-                        if student_key in students or student["seat"] in seat_labels:
+                        sid = student["student_id"]
+                        if any(_exam_intervals_overlap(ex, prior) for prior in students_by_date[ex["date"]][sid]) or student["seat"] in seat_labels:
                             counters["student_clashes"] += 1
                             violations.append(f"EC-08 overlapping student or assigned seat in {key}")
-                        students.add(student_key)
+                        students_by_date[ex["date"]][sid].append(ex)
                         seat_labels.add(student["seat"])
                         if inventory and student["seat"] not in inventory_map:
                             counters["seat_inventory_violations"] += 1
@@ -310,12 +373,12 @@ def audit_exams(exams, max_per_day=1, expected_count=None, room_inventory=None) 
             if _faculty_name_key(examiner_name) and _faculty_name_key(examiner_name) in course_teacher_keys:
                 counters["self_invigilation_clashes"] += 1
                 violations.append(f"EC-05 practical examiner is a course teacher: {examiner_name}")
-            examiner_key = (ex["date"], ex["session"], _resolved_faculty_identity(
-                ex.get("examiner_id"), ex["examiner"], faculty_name_to_id))
-            if examiner_key in teachers:
+            examiner_identity = _resolved_faculty_identity(
+                ex.get("examiner_id"), ex["examiner"], faculty_name_to_id)
+            if any(_exam_intervals_overlap(ex, prior) for prior in teachers_by_date[ex["date"]][examiner_identity]):
                 counters["invigilator_clashes"] += 1
                 violations.append(f"EC-09 examiner has overlapping duties: {ex['examiner']}")
-            teachers.add(examiner_key)
+            teachers_by_date[ex["date"]][examiner_identity].append(ex)
     for key, values in days.items():
         cap = 1 if any(e.get("component") == "PRACTICAL" for e in values) else max_per_day
         if len(values) > cap:
@@ -331,13 +394,25 @@ def audit_exams(exams, max_per_day=1, expected_count=None, room_inventory=None) 
     return {**counters, "hard_violations": total, "is_valid": total == 0, "violations": violations}
 
 
-def _assign_exam_duties(tasks, faculty, canonical_faculty_indexes, solver, starts, room_choices, time_limit):
-    """Find a valid invigilator/examiner assignment for one fixed paper schedule."""
+def _assign_exam_duties(tasks, faculty, canonical_faculty_indexes, solver, starts, room_choices, time_limit, options=None):
+    """Find a valid invigilator/examiner assignment for one fixed paper schedule using real clock intervals."""
     duty_model = cp_model.CpModel()
     duty_intervals, duties = defaultdict(list), defaultdict(list)
     allocations, duty_choices, examiner_choices = [], {}, {}
     for i, task in enumerate(tasks):
         when = solver.value(starts[i])
+        day_idx, sess_idx = divmod(when, 2)
+        if options is not None:
+            sess_name = "MORNING" if sess_idx == 0 else "AFTERNOON"
+            s_min, e_min, _, _ = resolve_session_window(
+                sess_name, task["component"], options,
+                section=task.get("section"), branch_code=task.get("branch_code"),
+            )
+            iv_start = day_idx * 1440 + s_min
+            iv_dur = max(1, e_min - s_min)
+            iv_end = iv_start + iv_dur
+        else:
+            iv_start, iv_dur, iv_end = when, 1, when + 1
         selected = [(j, cap) for j, chosen, cap in room_choices[i] if solver.value(chosen)]
         allocations.append(selected)
         for j, _ in selected:
@@ -348,7 +423,7 @@ def _assign_exam_duties(tasks, faculty, canonical_faculty_indexes, solver, start
                 if _faculty_name_key(member["name"]) in course_teacher_keys:
                     continue
                 chosen = duty_model.new_bool_var(f"duty_{i}_{j}_{f}")
-                duty_intervals[f].append(duty_model.new_optional_interval_var(when, 1, when + 1, chosen, f"inv_{i}_{j}_{f}"))
+                duty_intervals[f].append(duty_model.new_optional_interval_var(iv_start, iv_dur, iv_end, chosen, f"inv_{i}_{j}_{f}"))
                 duties[f].append(chosen)
                 candidates.append((f, chosen))
             if not candidates:
@@ -363,7 +438,7 @@ def _assign_exam_duties(tasks, faculty, canonical_faculty_indexes, solver, start
                 if _faculty_name_key(member["name"]) not in approved_examiner_keys:
                     continue
                 chosen = duty_model.new_bool_var(f"examiner_{i}_{f}")
-                duty_intervals[f].append(duty_model.new_optional_interval_var(when, 1, when + 1, chosen, f"assessment_{i}_{f}"))
+                duty_intervals[f].append(duty_model.new_optional_interval_var(iv_start, iv_dur, iv_end, chosen, f"assessment_{i}_{f}"))
                 duties[f].append(chosen)
                 examiners.append((f, chosen))
             if not examiners:
@@ -408,14 +483,28 @@ def plan_exams(tasks, rooms, faculty, options):
     practical_days, student_intervals = defaultdict(list), defaultdict(list)
     for i, task in enumerate(tasks):
         start = model.new_int_var(0, days * 2 - 1, f"session_{i}")
-        end = model.new_int_var(1, days * 2, f"end_{i}")
-        interval = model.new_interval_var(start, 1, end, f"paper_{i}")
+        starts.append(start)
+        day = model.new_int_var(0, days - 1, f"day_{i}")
+        is_pm = model.new_bool_var(f"is_pm_{i}")
+        model.add(start == 2 * day + is_pm)
+        m_start, m_end, _, _ = resolve_session_window(
+            "MORNING", task["component"], options,
+            section=task.get("section"), branch_code=task.get("branch_code"),
+        )
+        a_start, a_end, _, _ = resolve_session_window(
+            "AFTERNOON", task["component"], options,
+            section=task.get("section"), branch_code=task.get("branch_code"),
+        )
+        clock_start = model.new_int_var(0, days * 1440, f"cstart_{i}")
+        clock_end = model.new_int_var(0, days * 1440, f"cend_{i}")
+        clock_dur = model.new_int_var(1, 1440, f"cdur_{i}")
+        model.add(clock_start == day * 1440 + m_start + is_pm * (a_start - m_start))
+        model.add(clock_end == day * 1440 + m_end + is_pm * (a_end - m_end))
+        model.add(clock_dur == (m_end - m_start) + is_pm * ((a_end - a_start) - (m_end - m_start)))
+        interval = model.new_interval_var(clock_start, clock_dur, clock_end, f"paper_{i}")
         section_intervals[task["section"]].append(interval)
         for student in task.get("roster", []):
             student_intervals[student["student_id"]].append(interval)
-        starts.append(start)
-        day = model.new_int_var(0, days - 1, f"day_{i}")
-        model.add_division_equality(day, start, 2)
         for d in range(days):
             present = model.new_bool_var(f"on_{i}_{d}")
             model.add(day == d).only_enforce_if(present)
@@ -435,7 +524,7 @@ def plan_exams(tasks, rooms, faculty, options):
             if not cap:
                 continue
             chosen = model.new_bool_var(f"room_{i}_{j}")
-            room_intervals[j].append(model.new_optional_interval_var(start, 1, end, chosen, f"venue_{i}_{j}"))
+            room_intervals[j].append(model.new_optional_interval_var(clock_start, clock_dur, clock_end, chosen, f"venue_{i}_{j}"))
             choices.append((j, chosen, cap))
             accessible_choices.append(chosen * sum(access for _, access in room.get("layout", [])[:cap]))
         if sum(cap for _, _, cap in choices) < task["registered_students"]:
@@ -487,7 +576,7 @@ def plan_exams(tasks, rooms, faculty, options):
                 status="UNKNOWN",
             )
         duty_status, duty_solver, allocations, duty_choices, examiner_choices, duty_error = _assign_exam_duties(
-            tasks, faculty, canonical_faculty_indexes, solver, starts, room_choices, remaining,
+            tasks, faculty, canonical_faculty_indexes, solver, starts, room_choices, remaining, options=options,
         )
         if duty_error:
             return failure(duty_error)
@@ -521,6 +610,8 @@ def plan_exams(tasks, rooms, faculty, options):
                 "The solver could not confirm an alternate paper allocation within its time limit.",
                 status="UNKNOWN",
             )
+    if duty_solver is None or allocations is None or duty_choices is None or examiner_choices is None:
+        return failure("Exam duty solver did not return assignments.")
     exams = []
     for i, task in enumerate(tasks):
         when = solver.value(starts[i])
@@ -552,14 +643,19 @@ def plan_exams(tasks, rooms, faculty, options):
                 seats[index]["student_seats"].append({"student_id": student["student_id"], "name": student["name"],
                                                       "seat": label, "accessible": bool(student.get("accessible", False))})
         session_name = "MORNING" if when % 2 == 0 else "AFTERNOON"
-        window = session_window(session_name, task["component"], options)
+        start_min, end_min, window, timing_source = resolve_session_window(
+            session_name, task["component"], options,
+            section=task.get("section"), branch_code=task.get("branch_code"),
+        )
         examiner_index = next((f for f, selected in examiner_choices.get(i, []) if duty_solver.value(selected)), None)
         examiner = faculty[examiner_index] if examiner_index is not None else None
         exams.append({**{k: v for k, v in task.items() if k not in ("roster", "approved_examiners")},
                       "examiner": examiner["name"] if examiner else "",
                       "examiner_id": examiner.get("id") if examiner else None,
                       "exam_id": f"EXAM_{i}", "date": dates[when // 2].isoformat(), "session": session_name,
-                      "period": when % 2, "time_window": window, "allocated_rooms": [r["room"] for r in seats],
+                      "period": when % 2, "time_window": window,
+                      "start_minutes": start_min, "end_minutes": end_min, "timing_source": timing_source,
+                      "allocated_rooms": [r["room"] for r in seats],
                       "invigilators": [r["invigilator"] for r in seats],
                       "invigilator_ids": [r.get("invigilator_id") for r in seats],
                       "room_allocations": seats, "seats_allocated": sum(r["students_allocated"] for r in seats),

@@ -26,6 +26,10 @@ class AmbiguousFacultyAvailability(InvalidFacultyAvailability):
     """Persisted policies conflict for names the current solver treats as one faculty key."""
 
 
+class InvalidSectionShiftScope(ValueError):
+    """A selected calendar cannot be bound safely to one or more sections."""
+
+
 def _compile_solver_faculty_availability(records) -> Dict[str, Dict[str, Any]]:
     """Index policies by display name only when solver-equivalent records agree.
 
@@ -69,21 +73,59 @@ def _compile_solver_faculty_availability(records) -> Dict[str, Dict[str, Any]]:
     return result
 
 
-def _filter_sections_to_calendar_scope(sections, profiles, academic_year_id, shift_code):
-    """Select section records belonging to one requested solver calendar."""
+def _filter_sections_to_calendar_scope(
+    sections,
+    profiles,
+    academic_year_id,
+    shift_code,
+    configured_shift_codes=None,
+):
+    """Select section records belonging to one requested solver calendar.
+
+    Missing profile rows inherit a shift only when the selected year has one
+    configured calendar. A missing profile never silently means REGULAR when
+    multiple calendars are possible.
+    """
     normalized_shift = str(shift_code or "").strip().upper()
     if academic_year_id is None and not normalized_shift:
         return list(sections)
+    if not normalized_shift:
+        return [
+            section for section in sections
+            if academic_year_id is None or int(section.academic_year_id) == int(academic_year_id)
+        ]
     profiles_by_section = {int(profile.section_id): profile for profile in profiles}
-    return [
-        section for section in sections
-        if (academic_year_id is None or int(section.academic_year_id) == int(academic_year_id))
-        and (
-            not normalized_shift
-            or str(getattr(profiles_by_section.get(int(section.id)), "shift_code", None) or "REGULAR").strip().upper()
-            == normalized_shift
+    normalized_configured = {
+        str(code or "").strip().upper()
+        for code in (configured_shift_codes or set())
+        if str(code or "").strip()
+    }
+    unresolved = []
+    selected = []
+    for section in sections:
+        if academic_year_id is not None and int(section.academic_year_id) != int(academic_year_id):
+            continue
+        profile = profiles_by_section.get(int(section.id))
+        raw_shift = getattr(profile, "shift_code", None) if profile is not None else None
+        section_shift = str(raw_shift or "").strip().upper()
+        if profile is not None and not section_shift:
+            unresolved.append(int(section.id))
+            continue
+        if profile is None:
+            if len(normalized_configured) == 1:
+                section_shift = next(iter(normalized_configured))
+            else:
+                unresolved.append(int(section.id))
+                continue
+        if section_shift == normalized_shift:
+            selected.append(section)
+    if unresolved:
+        raise InvalidSectionShiftScope(
+            "Sections have missing or blank shift profiles and the selected period does not have "
+            f"one unambiguous configured shift (section_ids={sorted(unresolved)}, "
+            f"configured_shift_codes={sorted(normalized_configured)})."
         )
-    ]
+    return selected
 
 
 def _persist_run_workbook(institution_id: int, run_id: str, workbook: bytes) -> Path:
@@ -100,15 +142,76 @@ def _persist_run_workbook(institution_id: int, run_id: str, workbook: bytes) -> 
     if not isinstance(workbook, bytes) or not workbook:
         raise ValueError("A non-empty workbook payload is required for workbook export")
 
+    import os
+
+    configured_root = (os.getenv("TIMETABLE_EXPORT_DIR") or "").strip()
+    base_dir = Path(configured_root) if configured_root else (Path("time_table") / "generated_exports")
     run_token = hashlib.sha256(run_id.encode("utf-8")).hexdigest()
-    export_path = (
-        Path("time_table")
-        / "generated_exports"
-        / f"institution_{institution_id}"
-        / f"timetable_{run_token}.xlsx"
-    )
-    export_path.parent.mkdir(parents=True, exist_ok=True)
-    export_path.write_bytes(workbook)
+    tenant_dir = base_dir / f"institution_{institution_id}"
+    export_path = tenant_dir / f"timetable_{run_token}.xlsx"
+
+    resolved_base = base_dir.resolve()
+    resolved_export = export_path.resolve()
+    # On Windows, Path.resolve() can return '//?/C:/...' for an existing directory
+    # while returning 'C:/...' before creation; normalize extended-length prefixes
+    # strictly so containment checks stay deterministic under concurrency.
+    _b_str = str(resolved_base)
+    _e_str = str(resolved_export)
+    if _b_str.startswith(("\\\\?\\", "//?/")):
+        resolved_base = Path(_b_str[4:])
+    if _e_str.startswith(("\\\\?\\", "//?/")):
+        resolved_export = Path(_e_str[4:])
+    if not resolved_export.is_relative_to(resolved_base):
+        raise ValueError("Resolved workbook export path escaped the configured export root")
+
+    tenant_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(tenant_dir, 0o700)
+    except OSError:
+        pass
+
+    # Atomic write via unique sibling temp file + fsync + os.replace so concurrent
+    # readers never observe truncated XLSX artifacts.
+    import uuid
+
+    tmp_path = tenant_dir / f".tmp_{os.getpid()}_{uuid.uuid4().hex}.xlsx"
+    try:
+        with tmp_path.open("wb") as fh:
+            fh.write(workbook)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, export_path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+    # Bound retained background export files AND total bytes per tenant safely under concurrency.
+    try:
+        max_files = max(1, int(os.getenv("TIMETABLE_EXPORT_MAX_FILES_PER_TENANT", "100")))
+        max_bytes = max(1, int(os.getenv("TIMETABLE_EXPORT_MAX_BYTES_PER_TENANT", str(100 * 1024 * 1024))))
+        entries: list[tuple[float, int, Path]] = []
+        for p in tenant_dir.glob("timetable_*.xlsx"):
+            try:
+                st = p.stat()
+                if p.is_file():
+                    entries.append((st.st_mtime, st.st_size, p))
+            except FileNotFoundError:
+                continue
+        entries.sort(key=lambda item: item[0], reverse=True)
+        total_bytes = 0
+        for idx, (_mtime, size, path_obj) in enumerate(entries):
+            if idx >= max_files or total_bytes + size > max_bytes:
+                try:
+                    path_obj.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            else:
+                total_bytes += size
+    except (OSError, ValueError):
+        pass
     return export_path
 
 
@@ -231,10 +334,27 @@ class SolveService:
                     session.info["institution_id"] = institution_id
                     bind = session.get_bind()
                     allow_seed_fallback = getattr(getattr(bind, "dialect", None), "name", None) == "sqlite"
-                    faculty_rows = (await session.execute(
+                    raw_faculty_rows = (await session.execute(
                         select(Faculty.id, Faculty.name, Faculty.subject_preferences, Faculty.availability)
                         .where(Faculty.institution_id == institution_id, Faculty.name.isnot(None))
                     )).all()
+                    faculty_id_to_name = {int(f_id): str(f_name) for f_id, f_name, _, _ in raw_faculty_rows if f_name}
+                    from app.services.self_service_service import SelfServiceService
+                    approved_fac_overrides = await SelfServiceService.get_authoritative_faculty_overrides(
+                        session, institution_id
+                    )
+                    faculty_rows = []
+                    for f_id, f_name, f_prefs, f_avail in raw_faculty_rows:
+                        approved_snap = approved_fac_overrides.get(int(f_id))
+                        if approved_snap is not None:
+                            faculty_rows.append((
+                                f_id,
+                                f_name,
+                                approved_snap.get("subject_preferences", f_prefs),
+                                approved_snap.get("availability", f_avail),
+                            ))
+                        else:
+                            faculty_rows.append((f_id, f_name, f_prefs, f_avail))
                     faculty_availability = _compile_solver_faculty_availability(
                         (faculty_id, faculty_name, availability)
                         for faculty_id, faculty_name, _preferences, availability in faculty_rows
@@ -285,12 +405,16 @@ class SolveService:
                             allow_dynamic=use_dynamic_cal,
                         )
                         time_slots = calendar_inputs.teaching_slots
-                        if config.academic_year_id is not None and config.shift_code:
+                        resolved_shift = config.shift_code or (
+                            str(calendar_inputs.teaching_slots[0].get("shift_id") or "").strip().upper()
+                            if calendar_inputs.teaching_slots else None
+                        )
+                        if config.academic_year_id is not None and resolved_shift:
                             from app.services.wizard_generation_provenance import build_period_config_snapshot
                             period_config_snapshot = build_period_config_snapshot(
                                 institution_id=int(institution_id),
                                 academic_year_id=int(config.academic_year_id),
-                                shift_code=str(config.shift_code),
+                                shift_code=str(resolved_shift),
                                 calendar_status="CONFIGURED",
                                 teaching_slots=calendar_inputs.teaching_slots,
                                 blocked_intervals=calendar_inputs.blocked_intervals,
@@ -332,22 +456,68 @@ class SolveService:
                         selected_year_id = getattr(config, "academic_year_id", None)
                         selected_shift = str(getattr(config, "shift_code", None) or "").strip().upper()
                         if selected_year_id is not None or selected_shift:
-                            from app.models.campus import SectionProfile
+                            from app.models.campus import CalendarShift, SectionProfile
+                            from app.models.institution_config import InstitutionPeriodConfig
+                            from app.models.time_slot import TimeSlot
+
                             profile_rows = (await session.execute(select(SectionProfile).where(
                                 SectionProfile.institution_id == institution_id,
                             ))).scalars().all()
+                            configured_shift_codes = set()
+                            if selected_shift:
+                                calendar_query = select(CalendarShift.code).where(
+                                    CalendarShift.institution_id == institution_id,
+                                    CalendarShift.is_active.is_(True),
+                                )
+                                if selected_year_id is not None:
+                                    calendar_query = calendar_query.where(
+                                        (CalendarShift.academic_year_id == selected_year_id)
+                                        | CalendarShift.academic_year_id.is_(None)
+                                    )
+                                calendar_rows = (await session.execute(calendar_query)).all()
+                                configured_shift_codes.update(
+                                    str(row.code or "").strip().upper() for row in calendar_rows if row.code
+                                )
+                                slot_query = select(TimeSlot.shift_code).where(
+                                    TimeSlot.institution_id == institution_id,
+                                )
+                                if selected_year_id is not None:
+                                    slot_query = slot_query.where(
+                                        (TimeSlot.academic_year_id == selected_year_id)
+                                        | TimeSlot.academic_year_id.is_(None)
+                                    )
+                                slot_rows = (await session.execute(slot_query)).all()
+                                configured_shift_codes.update(
+                                    str(row.shift_code or "REGULAR").strip().upper() for row in slot_rows
+                                )
+                                config_query = select(InstitutionPeriodConfig.shift_id).where(
+                                    InstitutionPeriodConfig.institution_id == institution_id,
+                                )
+                                if selected_year_id is not None:
+                                    config_query = config_query.where(
+                                        (InstitutionPeriodConfig.academic_year_id == selected_year_id)
+                                        | InstitutionPeriodConfig.academic_year_id.is_(None)
+                                    )
+                                period_rows = (await session.execute(config_query)).all()
+                                configured_shift_codes.update(
+                                    str(row.shift_id or "REGULAR").strip().upper() for row in period_rows
+                                )
                             db_secs = _filter_sections_to_calendar_scope(
-                                db_secs, profile_rows, selected_year_id, selected_shift,
+                                db_secs,
+                                profile_rows,
+                                selected_year_id,
+                                selected_shift,
+                                configured_shift_codes,
                             )
                         if db_secs:
                             sections_raw = [
                                 {
-                                    "id": str(s.name),
+                                    "id": int(s.id),
                                     "name": str(s.name),
                                     "section_record_id": int(s.id),
                                     "academic_year_id": int(s.academic_year_id) if s.academic_year_id is not None else None,
-                                    "student_count": getattr(s, "strength", getattr(s, "student_count", 60)),
-                                    "year_level": getattr(s, "year_level", 2)
+                                    "student_count": s.strength,
+                                    "year_level": s.year_level
                                 }
                                 for s in db_secs
                             ]
@@ -360,7 +530,7 @@ class SolveService:
                         if db_rms:
                             rooms_to_solve = [
                                 {
-                                    "id": str(r.code),
+                                    "id": int(r.id),
                                     "code": str(r.code),
                                     "capacity": r.capacity,
                                     "room_type": r.room_type,
@@ -391,63 +561,153 @@ class SolveService:
                             for ss_item in db_ss:
                                 sec_name = ss_item.section.name if ss_item.section else ""
                                 sub_code = ss_item.subject.code if ss_item.subject else ""
+                                sub_full_name = str(getattr(ss_item.subject, "full_name", None) or sub_code)
                                 if not sec_name or not sub_code:
                                     continue
 
-                                import re as _re
-                                is_idp = bool(_re.search(r"\b(?:IDP|INTERDISCIPLINARY|INTER-DEPARTMENTAL)\b", sub_code.upper()))
+                                sub_type_meta = str(
+                                    getattr(ss_item.subject, "subject_type", None)
+                                    or getattr(ss_item.subject, "activity_type", None)
+                                    or ""
+                                ).strip().upper()
+                                is_idp = sub_type_meta == "IDP"
 
                                 if is_idp:
                                     fac_obj = ss_item.lecture_faculty or ss_item.lab_lead_faculty
                                     idp_fac = str(fac_obj.name) if fac_obj else ""
+                                    idp_activity = "L" if ss_item.lecture_slots_needed > 0 or not ss_item.lab_slots_needed else "P"
+                                    configured_slots = (
+                                        int(ss_item.lecture_slots_needed or 0)
+                                        + int(ss_item.tutorial_slots_needed or 0)
+                                        + int(ss_item.lab_slots_needed or 0)
+                                    )
+                                    if configured_slots <= 0:
+                                        raise InvalidAssignmentDemand(ss_item.id, f"IDP subject {sub_code} has zero configured weekly demand")
+                                    override_dur = int(getattr(ss_item, "lab_consecutive_override", None) or 0)
+                                    continuous_dur = override_dur if override_dur >= 1 else 1
                                     section_subjects.append({
-                                        "section_id": sec_name,
-                                        "subject_id": f"{sec_name}_{sub_code}_IDP",
+                                        "section_id": int(ss_item.section_id),
+                                        "section_record_id": int(ss_item.section_id),
+                                        "section_name": sec_name,
+                                        "section": sec_name,
+                                        "subject_id": int(ss_item.subject_id),
+                                        "section_subject_record_id": int(ss_item.id),
+                                        "subject_record_id": int(ss_item.subject_id),
+                                        "activity_type": idp_activity,
                                         "subject_code": sub_code,
+                                        "subject_name": sub_full_name,
                                         "subject_type": "IDP",
-                                        "total_slots_needed": 2,
-                                        "continuous_slots": 2,
-                                        "faculty_name": idp_fac
+                                        "slots_needed": configured_slots,
+                                        "total_slots_needed": configured_slots,
+                                        "continuous_slots": continuous_dur,
+                                        "faculty_id": int(fac_obj.id) if fac_obj else None,
+                                        "faculty_name": idp_fac,
+                                        "gpu_required": bool(getattr(ss_item.subject, "gpu_required", False)),
                                     })
                                     if idp_fac:
                                         faculty_map.setdefault(idp_fac, []).append(sub_code)
                                 else:
                                     if ss_item.lecture_slots_needed > 0:
-                                        fac_name = str(ss_item.lecture_faculty.name) if ss_item.lecture_faculty else ""
+                                        fac_obj = ss_item.lecture_faculty
+                                        fac_name = str(fac_obj.name) if fac_obj else ""
+                                        _sub_req_consec = getattr(ss_item.subject, "requires_consecutive", None)
+                                        _sub_slot_type = str(getattr(ss_item.subject, "slot_type", "L") or "L").strip().upper()
+                                        _lecture_uses_consec = (
+                                            not bool(getattr(ss_item.subject, "is_lab", False))
+                                            and int(getattr(ss_item.subject, "lab_hours", 0) or 0) == 0
+                                            and int(ss_item.lab_slots_needed or 0) == 0
+                                            and _sub_slot_type == "L"
+                                            and _sub_req_consec is not None
+                                            and int(_sub_req_consec) >= 2
+                                        )
                                         section_subjects.append({
-                                            "section_id": sec_name,
-                                            "subject_id": f"{sec_name}_{sub_code}_L",
+                                            "section_id": int(ss_item.section_id),
+                                            "section_record_id": int(ss_item.section_id),
+                                            "section_name": sec_name,
+                                            "section": sec_name,
+                                            "subject_id": int(ss_item.subject_id),
+                                            "section_subject_record_id": int(ss_item.id),
+                                            "subject_record_id": int(ss_item.subject_id),
+                                            "activity_type": "L",
                                             "subject_code": sub_code,
+                                            "subject_name": sub_full_name,
                                             "subject_type": "L",
+                                            "slots_needed": ss_item.lecture_slots_needed,
                                             "total_slots_needed": ss_item.lecture_slots_needed,
-                                            "faculty_name": fac_name
+                                            "faculty_id": int(fac_obj.id) if fac_obj else None,
+                                            "faculty_name": fac_name,
+                                            "continuous_slots": min(12, max(1, int(_sub_req_consec or 1))) if _lecture_uses_consec else 1,
+                                            "gpu_required": bool(getattr(ss_item.subject, "gpu_required", False)),
+                                            "requires_consecutive": getattr(ss_item.subject, "requires_consecutive", None),
+                                            "prefer_double_period": bool(
+                                                _lecture_uses_consec
+                                            ),
                                         })
                                         if fac_name:
                                             faculty_map.setdefault(fac_name, []).append(sub_code)
 
                                     if ss_item.tutorial_slots_needed > 0:
-                                        fac_name = str(ss_item.tutorial_faculty.name) if ss_item.tutorial_faculty else ""
+                                        fac_obj = ss_item.tutorial_faculty
+                                        fac_name = str(fac_obj.name) if fac_obj else ""
                                         section_subjects.append({
-                                            "section_id": sec_name,
-                                            "subject_id": f"{sec_name}_{sub_code}_T",
-                                            "subject_code": f"{sub_code}(T)",
+                                            "section_id": int(ss_item.section_id),
+                                            "section_record_id": int(ss_item.section_id),
+                                            "section_name": sec_name,
+                                            "section": sec_name,
+                                            "subject_id": int(ss_item.subject_id),
+                                            "section_subject_record_id": int(ss_item.id),
+                                            "subject_record_id": int(ss_item.subject_id),
+                                            "activity_type": "T",
+                                            "subject_code": sub_code,
+                                            "subject_name": f"{sub_full_name} (Tutorial)",
                                             "subject_type": "T",
+                                            "slots_needed": ss_item.tutorial_slots_needed,
                                             "total_slots_needed": ss_item.tutorial_slots_needed,
-                                            "faculty_name": fac_name
+                                            "faculty_id": int(fac_obj.id) if fac_obj else None,
+                                            "faculty_name": fac_name,
+                                            "gpu_required": bool(getattr(ss_item.subject, "gpu_required", False)),
                                         })
                                         if fac_name:
                                             faculty_map.setdefault(fac_name, []).append(sub_code)
 
                                     if ss_item.lab_slots_needed > 0:
-                                        fac_name = str(ss_item.lab_lead_faculty.name) if ss_item.lab_lead_faculty else ""
+                                        fac_obj = ss_item.lab_lead_faculty
+                                        fac_name = str(fac_obj.name) if fac_obj else ""
+                                        co_fac_names: list[str] = []
+                                        raw_co_ids = getattr(ss_item, "lab_co_faculty_ids", None)
+                                        if isinstance(raw_co_ids, list) and raw_co_ids:
+                                            lead_id = int(fac_obj.id) if fac_obj and getattr(fac_obj, "id", None) is not None else None
+                                            seen_co: set[str] = set()
+                                            for raw_cid in raw_co_ids:
+                                                if not str(raw_cid).isdigit():
+                                                    continue
+                                                cid = int(raw_cid)
+                                                if lead_id is not None and cid == lead_id:
+                                                    continue
+                                                cname = faculty_id_to_name.get(cid)
+                                                if cname and cname != fac_name and cname not in seen_co:
+                                                    co_fac_names.append(cname)
+                                                    seen_co.add(cname)
                                         section_subjects.append({
-                                            "section_id": sec_name,
-                                            "subject_id": f"{sec_name}_{sub_code}_P",
-                                            "subject_code": f"{sub_code}(P)",
+                                            "section_id": int(ss_item.section_id),
+                                            "section_record_id": int(ss_item.section_id),
+                                            "section_name": sec_name,
+                                            "section": sec_name,
+                                            "subject_id": int(ss_item.subject_id),
+                                            "section_subject_record_id": int(ss_item.id),
+                                            "subject_record_id": int(ss_item.subject_id),
+                                            "activity_type": "P",
+                                            "subject_code": sub_code,
+                                            "subject_name": f"{sub_full_name} (Lab)",
                                             "subject_type": "P",
+                                            "slots_needed": ss_item.lab_slots_needed,
                                             "total_slots_needed": ss_item.lab_slots_needed,
+                                            "faculty_id": int(fac_obj.id) if fac_obj else None,
                                             "faculty_name": fac_name,
-                                            "continuous_slots": min(2, max(1, int(ss_item.lab_consecutive_override or 2))),
+                                            "co_faculty": co_fac_names,
+                                            "continuous_slots": min(12, max(1, int(ss_item.lab_consecutive_override or getattr(ss_item.subject, "requires_consecutive", None) or ss_item.lab_slots_needed or 2))),
+                                            "gpu_required": bool(getattr(ss_item.subject, "gpu_required", False)),
+                                            "requires_consecutive": getattr(ss_item.subject, "requires_consecutive", None),
                                         })
                                         if fac_name:
                                             faculty_map.setdefault(fac_name, []).append(sub_code)
@@ -474,9 +734,9 @@ class SolveService:
 
             if allow_seed_fallback and not sections_raw:
                 sections_raw = [
-                    {"id": "II AIML-A", "student_count": 60},
-                    {"id": "II AIML-B", "student_count": 60},
-                    {"id": "II AIML-C", "student_count": 60},
+                    {"id": "SEC-A", "student_count": 60},
+                    {"id": "SEC-B", "student_count": 60},
+                    {"id": "SEC-C", "student_count": 60},
                 ]
 
             from app.services.solver_scope import select_sections_for_solver_scope
@@ -517,15 +777,16 @@ class SolveService:
                 )
 
             def progress_cb(update: dict):
-                if run_id in cls._solver_runs_memory:
-                    cls._solver_runs_memory[run_id].update({
-                        "generation": update.get("generation", cls._solver_runs_memory[run_id]["generation"]),
-                        "fitness_score": update.get("fitness", cls._solver_runs_memory[run_id]["fitness_score"]),
-                        "hard_violations": update.get("hard_violations", cls._solver_runs_memory[run_id]["hard_violations"]),
-                        "runtime_seconds": update.get("runtime_seconds", cls._solver_runs_memory[run_id]["runtime_seconds"])
+                state = cls._solver_runs_memory.get(run_id)
+                if state is not None:
+                    state.update({
+                        "generation": update.get("generation", state.get("generation", 0)),
+                        "fitness_score": update.get("fitness", state.get("fitness_score")),
+                        "hard_violations": update.get("hard_violations", state.get("hard_violations")),
+                        "runtime_seconds": update.get("runtime_seconds", state.get("runtime_seconds", 0.0)),
                     })
 
-            # --- Laya Warm-Start Hint Generation (Neuro_Symbolic §2.2) ---
+            # --- Laya Warm-Start Hint Generation (Neuro_Symbolic Â§2.2) ---
             # Generate CP-SAT model.AddHint() pre-assignments using Laya heuristics.
             # Reduces cold-start solve time from ~94s to ~15s by anchoring high-confidence
             # room-slot assignments before CP-SAT begins branch-and-bound exploration.
@@ -537,6 +798,8 @@ class SolveService:
                     section_subjects=section_subjects,
                     rooms=rooms_to_solve,
                     time_slots=time_slots,
+                    run_id=run_id,
+                    caller="solve_service",
                 )
                 import logging as _log
                 _log.getLogger(__name__).info(
@@ -550,9 +813,28 @@ class SolveService:
                 )
 
             from app.services.constraint_context_service import ConstraintContextService
+            try:
+                from backend.solver.strategy_selector import select_solver_strategy
+            except ImportError:
+                from solver.strategy_selector import select_solver_strategy
+            _strat = select_solver_strategy(
+                sections=sections_to_solve,
+                section_subjects=section_subjects,
+                rooms=rooms_to_solve,
+                time_slots=time_slots,
+                timeout_seconds=getattr(config, "timeout_seconds", 60),
+            )
+            if "use_hierarchical" not in getattr(config, "model_fields_set", ()):
+                config = config.model_copy(update={"use_hierarchical": _strat.use_hierarchical})
+            from time import monotonic
+            deadline = monotonic() + float(config.timeout_seconds)
+            def cancelled():
+                return cls._solver_runs_memory.get(run_id, {}).get("status") in {"CANCELLED", "ABORTED"}
             solver = CPSATSolver(config)
             result = await asyncio.to_thread(
                 solver.solve,
+                cancel_check=cancelled,
+                deadline_monotonic=deadline,
                 sections=sections_to_solve,
                 section_subjects=section_subjects,
                 rooms=rooms_to_solve,
@@ -567,15 +849,56 @@ class SolveService:
                 section_batches=ConstraintContextService.get_section_batches(),
                 progress_callback=progress_cb,
                 warm_start_hints=warm_start_hints,
+                allow_dynamic_calendar=bool(getattr(config, "allow_dynamic_calendar", False)),
             )
+            # Match hierarchical solver retry semantics when flat strategy hits a
+            # strict daily/consecutive soft-quota infeasibility (independent exact-demand
+            # and hard-constraint validation still gates acceptance and persistence).
+            if (result.get("status") == "INFEASIBLE" and not config.use_hierarchical
+                    and not cancelled() and monotonic() < deadline):
+                from backend.solver.legacy_compat import legacy_policy_scope
+                with legacy_policy_scope({"enable_legacy_vfstr_room_aliases": False, "enable_legacy_vfstr_subject_aliases": False}):
+                    result = await asyncio.to_thread(
+                        solver.solve,
+                        sections=sections_to_solve,
+                        section_subjects=section_subjects,
+                        rooms=rooms_to_solve,
+                        time_slots=time_slots,
+                        faculty_subject_map=faculty_map,
+                        faculty_subject_preferences=faculty_subject_preferences,
+                        faculty_availability=faculty_availability,
+                        elective_baskets=ConstraintContextService.get_elective_baskets(),
+                        room_profiles=ConstraintContextService.get_room_profiles(),
+                        section_profiles=ConstraintContextService.get_section_profiles(),
+                        subject_profiles=ConstraintContextService.get_subject_profiles(),
+                        section_batches=ConstraintContextService.get_section_batches(),
+                        progress_callback=progress_cb,
+                        warm_start_hints=warm_start_hints,
+                        allow_dynamic_calendar=bool(getattr(config, "allow_dynamic_calendar", False)),
+                        allow_soft_quota_slack=True,
+                        deadline_monotonic=deadline,
+                        cancel_check=cancelled,
+                    )
+                dispatch = result.setdefault("solver_diagnostics", {}).setdefault("dispatch", {})
+                dispatch["fallback_reason"] = [*(dispatch.get("fallback_reason") or []), "INFEASIBLE_SOFT_QUOTA_RETRY"]
 
+            if cancelled():
+                return
             if run_id in cls._solver_runs_memory:
+                from backend.solver.strategy_selector import dispatch_fields
+                cls._solver_runs_memory[run_id].update(dispatch_fields(result, config.algorithm))
                 entries_list = result.get("entries", [])
                 can_validate = bool(entries_list) and result["status"] in ("OPTIMAL", "FEASIBLE")
                 status_str = "VALIDATING" if can_validate else "FAILED"
                 cls._solver_runs_memory[run_id].update({
                     "status": status_str,
                     "solver_status": result.get("status"),
+                    "optimality_scope": result.get("optimality_scope"),
+                    "all_stages_optimal": result.get("all_stages_optimal"),
+                    "relative_gap_limit": result.get("relative_gap_limit"),
+                    "relative_gap_achieved": result.get("relative_gap_achieved"),
+                    "objective_value": result.get("objective_value"),
+                    "best_objective_bound": result.get("best_objective_bound"),
                     "metrics_status": "MEASURED",
                     "hard_violations": result.get("hard_violations", 0),
                     "soft_violations": result.get("soft_violations", 0),
@@ -599,18 +922,28 @@ class SolveService:
                         cls._solver_runs_memory[run_id]["agent_audit"] = {
                             "critiques_count": len(critiques),
                             "hard_vetoes": len(hard_vetoes),
-                            "status": "APPROVED" if len(hard_vetoes) == 0 else "WARNED"
+                            "status": "APPROVED" if len(hard_vetoes) == 0 else "REJECTED"
                         }
                     except Exception as _agent_exc:
                         import logging as _log
                         _log.getLogger(__name__).warning("[SolveService Agent Audit Warning] %s", _agent_exc)
+                        cls._solver_runs_memory[run_id]["agent_audit"] = {"status": "NOT_EVALUATED"}
 
+                    if cancelled():
+                        return
+                    if cls._solver_runs_memory[run_id]["agent_audit"]["status"] != "APPROVED":
+                        cls._solver_runs_memory[run_id].update(
+                            status="FAILED", validation_status="REJECTED", persistence_status="NOT_ATTEMPTED",
+                            message="Curriculum audit did not approve the candidate.")
+                        return
                     # Save version and entries to DB using AsyncSessionLocal
                     try:
                         from app.core.database import AsyncSessionLocal
                         from app.services.write_tools import publish_schedule
                         async with AsyncSessionLocal() as session:
                             session.info["institution_id"] = institution_id
+                            if cancelled():
+                                return
                             saved = await publish_schedule(
                                 db=session,
                                 session_id=agent_session_id,
