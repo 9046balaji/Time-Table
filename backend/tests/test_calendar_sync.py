@@ -118,7 +118,7 @@ def _assert_canonical_event(ics_text):
     assert "BEGIN:VCALENDAR" in ics_text
     assert "VERSION:2.0" in ics_text
     assert "END:VCALENDAR" in ics_text
-    assert "UID:calendar-session-42@timetable.vfstr.ac.in" in ics_text
+    assert "UID:calendar-session-42@calendar-sync-test.timetable.local" in ics_text
     assert "DTSTART;TZID=Asia/Kolkata:20261102T091500" in ics_text
     assert "DTEND;TZID=Asia/Kolkata:20261102T101500" in ics_text
     assert "RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20261130T182959Z" in ics_text
@@ -141,7 +141,8 @@ async def test_generate_cohort_ical_uses_verified_snapshot(verified_snapshot):
         cohort_key="YEAR_2",
         version_id=5,
     )
-    assert "VFSTR 2nd Year Cohort Master Calendar" in ics_text
+    assert "Timetable" in ics_text
+    assert "VFSTR" not in ics_text
     _assert_canonical_event(ics_text)
 
 
@@ -151,7 +152,8 @@ async def test_generate_master_ical_uses_verified_snapshot(verified_snapshot):
         db=object(),
         version_id=5,
     )
-    assert "VFSTR ACSE Master Timetable V5" in ics_text
+    assert "Master Timetable V5" in ics_text
+    assert "VFSTR" not in ics_text
     _assert_canonical_event(ics_text)
 
 

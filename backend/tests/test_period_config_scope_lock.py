@@ -215,6 +215,7 @@ async def test_time_slot_update_locks_old_and_target_scopes_in_stable_order(monk
         slot_label="TEA BREAK",
         start_time=time(9, 55),
         end_time=time(10, 10),
+        coordinate_span=1,
         is_blocked=True,
     )
 

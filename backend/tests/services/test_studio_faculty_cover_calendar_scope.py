@@ -6,6 +6,17 @@ import pytest
 from app.services import studio_faculty_cover, version_calendar_scope
 
 
+class _ScalarResult:
+    def scalar_one_or_none(self):
+        return "UTC"
+
+
+def _fake_db(institution_id: int):
+    async def _execute(*_args, **_kwargs):
+        return _ScalarResult()
+    return SimpleNamespace(info={"institution_id": institution_id}, execute=_execute)
+
+
 @pytest.mark.asyncio
 async def test_faculty_cover_resolves_slots_from_requested_tenant_version(monkeypatch):
     calls = []
@@ -47,7 +58,7 @@ async def test_faculty_cover_resolves_slots_from_requested_tenant_version(monkey
     ]
 
     result = await studio_faculty_cover.preview_faculty_cover(
-        SimpleNamespace(info={"institution_id": 17}),
+        _fake_db(17),
         entries,
         [{"id": 22, "name": "Substitute", "max_daily_classes": 4}],
         "Absent",
@@ -98,7 +109,7 @@ async def test_faculty_cover_selects_shift_from_saved_entry_and_passes_it_to_can
         find_candidate_substitutes,
     )
     result = await studio_faculty_cover.preview_faculty_cover(
-        SimpleNamespace(info={"institution_id": 17}),
+        _fake_db(17),
         [{
             "id": 3,
             "time_slot_id": 201,
@@ -133,7 +144,7 @@ async def test_faculty_cover_rejects_explicit_shift_conflicting_with_saved_entry
     monkeypatch.setattr(version_calendar_scope, "resolve_all_version_calendar_slots", resolve_slots)
     with pytest.raises(ValueError, match="does not match the saved timetable entry"):
         await studio_faculty_cover.preview_faculty_cover(
-            SimpleNamespace(info={"institution_id": 17}),
+            _fake_db(17),
             [{
                 "id": 4,
                 "time_slot_id": 301,

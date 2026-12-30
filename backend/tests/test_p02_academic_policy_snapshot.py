@@ -24,6 +24,13 @@ from app.services.academic_policy_snapshot_service import (
 pytestmark = pytest.mark.no_db
 
 
+@pytest.fixture(autouse=True)
+def _enable_legacy_acse_preset_for_legacy_tests():
+    from solver.legacy_compat import legacy_policy_scope
+    with legacy_policy_scope({"enable_legacy_vfstr_subject_aliases": True}):
+        yield
+
+
 def test_get_acse_13_policy_definitions():
     defs = get_acse_13_policy_definitions()
     assert len(defs) == 13
@@ -60,9 +67,10 @@ def test_create_in_memory_policy_snapshot():
     assert snapshot.status == "PROPOSED_UNAPPROVED"
     assert len(snapshot.policies) == 13
     assert len(snapshot.policy_sha256) == 64
-    assert snapshot.get("COUNSELLING") is not None
-    assert snapshot.get("COUNSELLING")["approval_state"] == "PROPOSED_UNAPPROVED"
-    assert "proposer_user_id" not in snapshot.get("COUNSELLING")
+    counselling = snapshot.get("COUNSELLING")
+    assert counselling is not None
+    assert counselling["approval_state"] == "PROPOSED_UNAPPROVED"
+    assert "proposer_user_id" not in counselling
     minors = snapshot.get("MINORS")
     assert minors is not None
     assert minors["parameters"]["weekdays"] in (["THU", "WED"], ["WED", "THU"])

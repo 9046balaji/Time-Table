@@ -35,24 +35,47 @@ from app.services.configure_service import ConfigureService
 from app.services.seed_service import SeedService
 
 
-DATABASE_URL = os.getenv("PERIOD_CONFIG_TEST_POSTGRES_URL")
+DATABASE_URL = os.getenv("PERIOD_CONFIG_TEST_POSTGRES_URL") or os.getenv("MASTER_TEST_POSTGRES_URL")
 pytestmark = [
     pytest.mark.no_db,
     pytest.mark.skipif(not DATABASE_URL, reason="Synthetic isolated PostgreSQL URL not supplied"),
 ]
 
 
-@pytest.mark.asyncio
-async def test_transaction_scope_lock_serializes_empty_calendar_writers():
-    assert DATABASE_URL is not None
-    parsed = make_url(DATABASE_URL)
-    assert (
-        parsed.drivername == "postgresql+asyncpg"
-        and parsed.host in {"127.0.0.1", "localhost"}
+async def _assert_isolated_postgres_target(url: str) -> None:
+    parsed = make_url(url)
+    master_port = int(os.getenv("TIMETABLE_TEST_POSTGRES_PORT", "15433"))
+    is_dedicated = (
+        parsed.host in {"127.0.0.1", "localhost"}
         and parsed.port == 16433
         and parsed.database == "period_config_test"
         and parsed.username == "period_lock_test"
-    ), "Only the dedicated synthetic period-config database is allowed."
+    )
+    is_disposable_master = (
+        parsed.host in {"127.0.0.1", "localhost"}
+        and parsed.port == master_port
+        and parsed.database == "master_test"
+        and parsed.username == "codex"
+    )
+    assert parsed.drivername == "postgresql+asyncpg" and (is_dedicated or is_disposable_master), (
+        "Only the dedicated synthetic period-config or disposable master database is allowed."
+    )
+    if is_disposable_master:
+        from pathlib import Path
+        from alembic import command
+        from alembic.config import Config
+        from app.core.config import settings
+
+        settings.DATABASE_URL = url
+        config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+        config.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
+        await asyncio.to_thread(command.upgrade, config, "head")
+
+
+@pytest.mark.asyncio
+async def test_transaction_scope_lock_serializes_empty_calendar_writers():
+    assert DATABASE_URL is not None
+    await _assert_isolated_postgres_target(DATABASE_URL)
 
     engine = create_async_engine(DATABASE_URL, pool_size=3, max_overflow=0)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -112,14 +135,7 @@ async def test_transaction_scope_lock_serializes_empty_calendar_writers():
 async def test_seed_and_editor_share_global_break_scope_lock(monkeypatch):
     """An explicit PostgreSQL seed cannot race an editor-created global break."""
     assert DATABASE_URL is not None
-    parsed = make_url(DATABASE_URL)
-    assert (
-        parsed.drivername == "postgresql+asyncpg"
-        and parsed.host in {"127.0.0.1", "localhost"}
-        and parsed.port == 16433
-        and parsed.database == "period_config_test"
-        and parsed.username == "period_lock_test"
-    ), "Only the dedicated synthetic period-config database is allowed."
+    await _assert_isolated_postgres_target(DATABASE_URL)
 
     engine = create_async_engine(DATABASE_URL, pool_size=3, max_overflow=0)
     sessions = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
@@ -209,6 +225,7 @@ async def test_seed_and_editor_share_global_break_scope_lock(monkeypatch):
         editor_task = asyncio.create_task(create_overlapping_break())
         await asyncio.wait_for(editor_lock_attempted.wait(), timeout=5)
         await asyncio.sleep(0.1)
+        assert editor_task is not None
         assert not editor_task.done(), "The editor passed the seed's tenant/year/shift transaction lock."
 
         release_seed.set()
@@ -248,14 +265,7 @@ async def test_seed_and_editor_share_global_break_scope_lock(monkeypatch):
 @pytest.mark.asyncio
 async def test_postgres_calendar_service_serializes_overlapping_writes_per_tenant():
     assert DATABASE_URL is not None
-    parsed = make_url(DATABASE_URL)
-    assert (
-        parsed.drivername == "postgresql+asyncpg"
-        and parsed.host in {"127.0.0.1", "localhost"}
-        and parsed.port == 16433
-        and parsed.database == "period_config_test"
-        and parsed.username == "period_lock_test"
-    ), "Only the dedicated synthetic period-config database is allowed."
+    await _assert_isolated_postgres_target(DATABASE_URL)
 
     engine = create_async_engine(DATABASE_URL, pool_size=4, max_overflow=0)
     sessions = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)

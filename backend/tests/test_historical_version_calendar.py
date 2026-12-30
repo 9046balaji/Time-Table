@@ -61,6 +61,7 @@ async def test_version_calendar_returns_only_bound_verified_snapshot():
         "status": "VERIFIED",
         "snapshot": snapshot,
     }
+    assert db.statement is not None
     compiled = str(db.statement.compile(dialect=sqlite.dialect()))
     assert "timetable_versions.institution_id" in compiled
 

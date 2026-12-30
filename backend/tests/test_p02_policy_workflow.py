@@ -47,7 +47,7 @@ async def policy_db():
         for tenant in (1, 2):
             db.info["institution_id"] = tenant
             db.add(AcademicYear(id=tenant, institution_id=tenant, year=2026, semester=1))
-            for number, role in ((1, "DEPT_COORDINATOR"), (2, "ADMIN"), (3, "STUDENT")):
+            for number, role in ((1, "DEPT_COORDINATOR"), (2, "ADMIN"), (3, "STUDENT"), (4, "HOD")):
                 db.add(User(id=tenant * 10 + number, institution_id=tenant,
                     email=f"u{number}@tenant{tenant}.test", password_hash="not-a-login-fixture", role=role))
             await db.commit()
@@ -58,12 +58,12 @@ async def policy_db():
 
 def service(db, number=1, tenant=1, role=None):
     return AcademicPolicyService(db, {"sub": f"u{number}@tenant{tenant}.test", "institution_id": tenant,
-        "role": role or {1: "DEPT_COORDINATOR", 2: "ADMIN", 3: "STUDENT"}[number]})
+        "role": role or {1: "DEPT_COORDINATOR", 2: "ADMIN", 3: "STUDENT", 4: "HOD"}[number]})
 
 
 async def approved(db, payload=None):
     created = await service(db).propose(payload or proposal())
-    await service(db, 2).decide(created["id"], decision("REVIEWED", 1))
+    await service(db, 4).decide(created["id"], decision("REVIEWED", 1))
     return await service(db, 2).decide(created["id"], decision("APPROVED", 2))
 
 
@@ -79,7 +79,7 @@ async def test_strict_payload_and_all_thirteen_topics():
 
 
 async def test_proposal_rejects_topic_parameters_before_entering_review_queue(policy_db):
-    invalid = proposal(parameters={"day": "WED", "period": 9})
+    invalid = proposal(parameters={"day": "WED", "period": 17})
     with pytest.raises(HTTPException) as error:
         await service(policy_db).propose(invalid)
     assert error.value.status_code == 422
@@ -179,13 +179,24 @@ async def test_approval_requires_review_admin_and_current_sequence(policy_db):
     with pytest.raises(HTTPException) as invalid:
         await service(policy_db, 2).decide(created["id"], decision("APPROVED", 1))
     assert invalid.value.status_code == 409
-    await service(policy_db, 2).decide(created["id"], decision("REVIEWED", 1))
+    await service(policy_db, 4).decide(created["id"], decision("REVIEWED", 1))
     with pytest.raises(HTTPException) as stale:
         await service(policy_db, 2).decide(created["id"], decision("APPROVED", 1))
     assert stale.value.status_code == 409
     with pytest.raises(HTTPException) as denied:
         await service(policy_db).decide(created["id"], decision("APPROVED", 2))
     assert denied.value.status_code == 403
+    # Distinct 3-party maker-checker: reviewer cannot also approve.
+    with pytest.raises(HTTPException) as same_reviewer:
+        reviewer_row = await policy_db.get(User, 14)
+        reviewer_row.role = "ADMIN"
+        await policy_db.flush()
+        try:
+            await service(policy_db, 4, role="ADMIN").decide(created["id"], decision("APPROVED", 2))
+        finally:
+            reviewer_row.role = "HOD"
+            await policy_db.flush()
+    assert same_reviewer.value.status_code == 403
     result = await service(policy_db, 2).decide(created["id"], decision("APPROVED", 2))
     assert result["status"] == "APPROVED" and result["solver_effective"] is False
     assert [h["action"] for h in result["history"]] == ["PROPOSED", "REVIEWED", "APPROVED"]
@@ -231,7 +242,7 @@ async def test_effective_dates_and_exact_scope_only(policy_db):
 async def test_revision_requires_explicit_supersession_and_preserves_coverage(policy_db):
     original = await approved(policy_db)
     successor = await service(policy_db).propose(proposal(effective_from="2027-01-01", supersedes_id=original["id"]))
-    await service(policy_db, 2).decide(successor["id"], decision("REVIEWED", 1))
+    await service(policy_db, 4).decide(successor["id"], decision("REVIEWED", 1))
     await service(policy_db, 2).decide(successor["id"], decision("APPROVED", 2))
     assert (await service(policy_db).detail(original["id"]))["status"] == "SUPERSEDED"
     assert successor["revision"] == 2
@@ -246,7 +257,7 @@ async def test_revision_requires_explicit_supersession_and_preserves_coverage(po
 async def test_ambiguous_successor_rejected(policy_db):
     await approved(policy_db)
     successor = await service(policy_db).propose(proposal())
-    await service(policy_db, 2).decide(successor["id"], decision("REVIEWED", 1))
+    await service(policy_db, 4).decide(successor["id"], decision("REVIEWED", 1))
     with pytest.raises(HTTPException) as conflict:
         await service(policy_db, 2).decide(successor["id"], decision("APPROVED", 2))
     assert conflict.value.status_code == 409
@@ -340,13 +351,13 @@ async def test_compilable_approved_snapshot_reports_compiler_ready_but_stays_gat
     ))
     await policy_db.flush()
     parameters = {
-        "COUNSELLING": {"day": "WED", "period": 5},
+        "COUNSELLING": {"day": "MON", "period": 2},
         "YEAR3_SL": {"applicable": False, "not_applicable_reason": "Synthetic fixture"},
         "YEAR4_SL": {"applicable": False, "not_applicable_reason": "Synthetic fixture"},
         "CREDITS": {"unit": "weekly_periods", "coverage_scope": "all_selected_components",
                     "component_count": 1, "component_manifest_sha256": "A" * 64,
                     "source_ref": "synthetic://credits/manifest-v1"},
-        "LIBRARY": {"required_periods_by_section": {"1": 0}, "allowed_days": ["WED"], "allowed_periods": [3]},
+        "LIBRARY": {"required_periods_by_section": {"1": 0}, "allowed_days": ["MON"], "allowed_periods": [1]},
         "SAT_P8": {"blocked": True, "day": "SAT", "period": 8},
         "LAB_SPAN": {"max_continuous_periods": 2},
         "WEEKLY_QUOTAS": {"periods_by_section": {"1": 1}},
@@ -358,8 +369,12 @@ async def test_compilable_approved_snapshot_reports_compiler_ready_but_stays_gat
                    "limits_by_cadre": {"SYNTHETIC": {"weekly_limit": 1}},
                    "source_ref": "synthetic://relief/manifest-v1"},
         "BELL_TIMES": {
-            "working_days": ["MON"], "daily_periods": 2,
-            "periods": [{"day": "MON", "period": 1}, {"day": "MON", "period": 2}],
+            "working_days": ["MON", "SAT"], "daily_periods": 8,
+            "periods": [
+                {"day": d, "period": p}
+                for d in ("MON", "SAT")
+                for p in range(1, 9)
+            ],
         },
     }
     for topic in PolicyTopic:

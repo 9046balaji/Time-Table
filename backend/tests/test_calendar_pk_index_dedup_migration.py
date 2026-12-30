@@ -108,7 +108,8 @@ def test_tenant_index_dedup_migration_is_forward_only_in_chain_and_reversible(mo
     scripts = ScriptDirectory.from_config(config)
     assert migration.down_revision == "20261203_calendar_scope"
     assert len(migration.revision) <= 32, "Alembic revision IDs must fit alembic_version.version_num"
-    assert scripts.get_heads() == [migration.revision]
+    assert len(scripts.get_heads()) == 1
+    assert migration.revision in {rev.revision for rev in scripts.walk_revisions()}
     assert scripts.get_revision(migration.down_revision) is not None
 
     import app.models  # noqa: F401

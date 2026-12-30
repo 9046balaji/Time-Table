@@ -112,7 +112,7 @@ async def test_p14_outbox_approval_sequence_replay_retry_and_tenant_isolation(mo
         version_id = (await db.execute(text("""INSERT INTO timetable_versions
             (institution_id,academic_year_id,version_label,valid_from,is_current,source,notes,
              period_config_snapshot,constraint_config_snapshot,session_contract_snapshot,created_at,updated_at)
-            VALUES (:tenant,:year,:label,'2026-01-01',true,'MANUAL','Synthetic approved P14 snapshot',
+            VALUES (:tenant,:year,:label,'2026-01-01',false,'MANUAL','Synthetic approved P14 snapshot',
              NULL,NULL,CAST(:snapshot AS jsonb),now(),now()) RETURNING id"""), {
                 "tenant": fixture["tenant"], "year": academic_year_id,
                 "label": f"{prefix}-CANONICAL", "snapshot": json.dumps(snapshot.model_dump(mode="json")),
@@ -154,7 +154,7 @@ async def test_p14_outbox_approval_sequence_replay_retry_and_tenant_isolation(mo
             CalendarEventSeries.version_id == fixture["version"],
             CalendarEventSeries.teaching_session_id == "teach-42",
         ))).scalar_one()
-        assert series.uid == "teach-42@timetable.vfstr.ac.in"
+        assert series.uid == "teach-42@synthetic-irregular.timetable.local"
         assert series.weekdays_iso == "3" and series.local_start_time == "08:00:00"
         assert series.local_end_time == "10:00:00"
         series_id = series.id
@@ -213,7 +213,7 @@ async def test_p14_outbox_approval_sequence_replay_retry_and_tenant_isolation(mo
     first, replay = await asyncio.gather(render_once(), render_once())
     assert first == replay
     assert first.count("BEGIN:VEVENT") == 1 and "RRULE:" not in first
-    assert "UID:teach-42@timetable.vfstr.ac.in" in first
+    assert "UID:teach-42@synthetic-irregular.timetable.local" in first
     assert "SEQUENCE:1\r\n" in first
     assert "RECURRENCE-ID;TZID=Asia/Kolkata:20261118T080000" in first
     assert "DTSTART;TZID=Asia/Kolkata:20261118T090000" in first

@@ -36,8 +36,12 @@ def test_parse_legacy_allowlist_and_four_state_availability():
 def test_competency_scoring_and_ics_exdates():
     assert score_faculty_competency(0.0, "PREFERRED") is None
     assert score_faculty_competency(1.0, "UNAVAILABLE") is None
-    assert score_faculty_competency(1.0, "PREFERRED") > score_faculty_competency(0.7, "PREFERRED")
-    assert score_faculty_competency(1.0, "AVAILABLE") > score_faculty_competency(1.0, "DISCOURAGED")
+    pref_high = score_faculty_competency(1.0, "PREFERRED")
+    pref_low = score_faculty_competency(0.7, "PREFERRED")
+    avail = score_faculty_competency(1.0, "AVAILABLE")
+    discouraged = score_faculty_competency(1.0, "DISCOURAGED")
+    assert pref_high is not None and pref_low is not None and pref_high > pref_low
+    assert avail is not None and discouraged is not None and avail > discouraged
 
     exdates = format_ics_exdates([date(2026, 10, 2), date(2026, 8, 15)], "09:05", tzid="Asia/Kolkata")
     assert exdates == [

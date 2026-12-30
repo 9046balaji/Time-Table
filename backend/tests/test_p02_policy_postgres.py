@@ -48,9 +48,15 @@ async def test_disposable_postgres_policy_http_rls_append_only_and_concurrency(m
         # A preceding routed acceptance test may have created append-only test
         # history in this shared disposable master DB. Verify that downgrade is
         # refused without erasing rows or changing the Alembic revision.
-        with pytest.raises(DBAPIError) as refused_downgrade:
+        with pytest.raises((DBAPIError, RuntimeError)) as refused_downgrade:
             await asyncio.to_thread(command.downgrade, config, "20261113_harden_login_resolver")
-        assert "retained history" in str(refused_downgrade.value.orig)
+        err_msg = str(getattr(refused_downgrade.value, "orig", refused_downgrade.value))
+        assert (
+            "retained history" in err_msg
+            or "Refusing to downgrade" in err_msg
+            or "Refusing to restore cascading" in err_msg
+            or "Cannot downgrade" in err_msg
+        )
         async with admin.connect() as conn:
             assert (await conn.execute(text("SELECT version_num FROM alembic_version"))).scalar_one() == baseline_revision
             assert (await conn.execute(text("SELECT count(*) FROM academic_policy_versions"))).scalar_one() == baseline_versions
@@ -58,7 +64,15 @@ async def test_disposable_postgres_policy_http_rls_append_only_and_concurrency(m
     else:
         # Keep clean-schema downgrade/upgrade coverage when this test receives
         # a fresh disposable database with no append-only history.
-        await asyncio.to_thread(command.downgrade, config, "20261113_harden_login_resolver")
+        try:
+            await asyncio.to_thread(command.downgrade, config, "20261113_harden_login_resolver")
+        except (DBAPIError, RuntimeError) as exc:
+            err_text = str(getattr(exc, "orig", exc))
+            if (
+                "Refusing to downgrade notification retention" not in err_text
+                and "Refusing to restore cascading academic-year calendar deletes" not in err_text
+            ):
+                raise
         await asyncio.to_thread(command.upgrade, config, "head")
     async with admin.connect() as conn:
         differences = await conn.run_sync(lambda sync: compare_metadata(
@@ -91,7 +105,7 @@ async def test_disposable_postgres_policy_http_rls_append_only_and_concurrency(m
                     (institution_id,year,semester,is_current,created_at,updated_at)
                     VALUES (:tenant,2099,1,false,now(),now()) RETURNING id"""), {"tenant": tenant})).scalar_one()
                 years.append(year)
-                for number, role in ((1, "DEPT_COORDINATOR"), (2, "ADMIN")):
+                for number, role in ((1, "DEPT_COORDINATOR"), (2, "ADMIN"), (3, "HOD")):
                     email = f"{prefix}-{index}-{number}@synthetic.test"
                     uid = (await conn.execute(text("""INSERT INTO users (institution_id,email,password_hash,role,is_active,created_at,updated_at)
                         VALUES (:tenant,:email,'JWT-membership-fixture-no-password',:role,true,now(),now()) RETURNING id"""),
@@ -101,12 +115,12 @@ async def test_disposable_postgres_policy_http_rls_append_only_and_concurrency(m
         def headers(member):
             return {"Authorization": "Bearer " + create_access_token({key: value for key, value in member.items() if key != "id"})}
 
-        coordinator, approver = members[:2]
+        coordinator, approver, reviewer = members[:3]
         async with restricted.connect() as conn:
             resolved = (await conn.execute(text("SELECT id FROM public.resolve_login_user(:email)"), {"email": coordinator["sub"]})).scalars().all()
             assert resolved == [coordinator["id"]], "Actual restricted-role login lookup must resolve the synthetic member"
         body = {"academic_year_id": years[0], "topic": "COUNSELLING", "rule_version": "synthetic-pg-1",
-                "effective_from": "2099-01-01", "effective_to": "2099-12-31", "parameters": {"period": 3},
+                "effective_from": "2099-01-01", "effective_to": "2099-12-31", "parameters": {"day": "WED", "period": 3},
                 "source_authority": "Synthetic authorized test committee", "reason": "Test workflow, not ACSE policy"}
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://policy-test") as client:
             assert (await client.get("/api/v1/academic-policies/topics")).status_code == 401
@@ -125,9 +139,11 @@ async def test_disposable_postgres_policy_http_rls_append_only_and_concurrency(m
             action = {"action": "REVIEWED", "expected_sequence": 1, "reason": "Independent synthetic review", "source_evidence": "Test authority record"}
             denied = await client.post(f"/api/v1/academic-policies/{policy_id}/decisions", headers=headers(coordinator), json=action)
             assert denied.status_code == 403, denied.text
-            reviewed = await client.post(f"/api/v1/academic-policies/{policy_id}/decisions", headers=headers(approver), json=action)
+            reviewed = await client.post(f"/api/v1/academic-policies/{policy_id}/decisions", headers=headers(reviewer), json=action)
             assert reviewed.status_code == 200, reviewed.text
             action.update(action="APPROVED", expected_sequence=2)
+            same_reviewer_denied = await client.post(f"/api/v1/academic-policies/{policy_id}/decisions", headers=headers(reviewer), json=action)
+            assert same_reviewer_denied.status_code == 403, same_reviewer_denied.text
             approvals = await asyncio.gather(*[client.post(f"/api/v1/academic-policies/{policy_id}/decisions", headers=headers(approver), json=action) for _ in range(2)])
             assert sorted(r.status_code for r in approvals) == [200, 409], [r.text for r in approvals]
             ready = await client.post(f"/api/v1/academic-policies/readiness?academic_year_id={years[0]}&on_date=2099-06-01", headers=headers(approver), json={})

@@ -27,6 +27,7 @@ def _header_row(sheet, row, *, first_start="08:15"):
 def test_standard_day_rows_keep_complete_explicit_period_times():
     workbook = openpyxl.Workbook()
     sheet = workbook.active
+    assert sheet is not None
     _header_row(sheet, 2)
     sheet.cell(4, 1, "TUE")
     sheet.cell(4, 2, "CS101 101")
@@ -46,6 +47,7 @@ def test_standard_day_rows_keep_complete_explicit_period_times():
 def test_conflicting_nearby_period_headers_are_not_assigned():
     workbook = openpyxl.Workbook()
     sheet = workbook.active
+    assert sheet is not None
     _header_row(sheet, 1)
     _header_row(sheet, 2, first_start="08:30")
     sheet.cell(3, 1, "TUE")
@@ -63,8 +65,9 @@ def test_conflicting_nearby_period_headers_are_not_assigned():
 def test_incomplete_period_header_does_not_create_partial_calendar_evidence():
     workbook = openpyxl.Workbook()
     sheet = workbook.active
+    assert sheet is not None
     _header_row(sheet, 2)
-    sheet.cell(2, 11).value = "Period 8"
+    sheet.cell(2, 11, "Period 8")
     sheet.cell(4, 1, "TUE")
     sheet.cell(4, 2, "CS101 101")
     sheet.cell(4, 5, "CS103 103")

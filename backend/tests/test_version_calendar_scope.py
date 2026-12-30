@@ -9,6 +9,16 @@ from app.services.version_calendar_scope import resolve_all_version_calendar_slo
 from app.services.analytics_service import AnalyticsService
 
 
+@pytest.mark.asyncio
+async def test_lookup_maps_resolves_default_calendar_without_snapshot_or_version(async_db_session):
+    from app.services.write_tools import resolve_lookup_maps
+
+    maps = await resolve_lookup_maps(async_db_session, institution_id=1)
+
+    assert isinstance(maps["slots"], dict)
+    assert isinstance(maps["slot_by_id"], dict)
+
+
 @pytest.mark.no_db
 def test_calendar_snapshot_preserves_and_validates_composite_coordinate_span():
     from app.services.wizard_generation_provenance import (

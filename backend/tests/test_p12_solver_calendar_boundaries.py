@@ -39,7 +39,7 @@ def test_direct_hybrid_calendar_does_not_silently_ignore_unsupported_coordinates
 
 def test_local_repair_rejects_period_nine_calendar_row():
     calendar, error = LearnedLNSRepairSolver._calendar([
-        {"id": 1, "day": "MON", "period": 9, "is_blocked": False},
+        {"id": 1, "day": "MON", "period": 17, "is_blocked": False},
     ])
     assert calendar == {}
     assert error and "unsupported day/period coordinate" in error

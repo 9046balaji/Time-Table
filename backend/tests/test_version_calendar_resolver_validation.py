@@ -74,3 +74,34 @@ async def test_calendar_slot_persistence_rejects_coercible_noninteger_period(per
 
     db.execute.assert_not_awaited()
     db.add_all.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.no_db
+async def test_calendar_slot_persistence_requires_year_scoped_shift_owner():
+    from unittest.mock import AsyncMock, Mock
+    from types import SimpleNamespace
+    from app.services.version_calendar_slots import ensure_version_calendar_time_slots
+
+    db = SimpleNamespace(
+        scalar=AsyncMock(side_effect=[None, None]),
+        execute=AsyncMock(),
+        add_all=Mock(),
+        flush=AsyncMock(),
+    )
+
+    with pytest.raises(ValueError, match="not configured for institution"):
+        await ensure_version_calendar_time_slots(
+            db,
+            institution_id=7,
+            academic_year_id=11,
+            shift_code="REGULAR",
+            teaching_slots=[{
+                "day": "MON", "period": 1,
+                "start_time": "08:00", "end_time": "08:50",
+            }],
+        )
+
+    db.execute.assert_not_awaited()
+    db.add_all.assert_not_called()
+    db.flush.assert_not_awaited()

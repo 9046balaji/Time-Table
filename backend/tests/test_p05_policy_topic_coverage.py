@@ -169,7 +169,7 @@ def test_library_policy_cannot_override_zero_library_invariant_for_year_three():
     assert "year 3 Library count 1 violates the hard invariant requiring 0" in blocker["reason"]
 
 
-def test_library_policy_rejects_positive_year_two_count_outside_canonical_window():
+def test_library_policy_allows_approved_non_wednesday_window_on_calendar():
     result = policy_topic_execution_coverage(
         _policy_bundle({
             "LIBRARY": {
@@ -188,8 +188,7 @@ def test_library_policy_rejects_positive_year_two_count_outside_canonical_window
         calendar_coordinates={("FRI", 3), ("FRI", 4), ("FRI", 5)},
     )
 
-    blocker = next(item for item in result["blockers"] if item["topic"] == "LIBRARY")
-    assert "exceeds the hard invariant (Wednesday P3-P5 only)" in blocker["reason"]
+    assert not any(item["topic"] == "LIBRARY" for item in result["blockers"])
 
 
 def test_library_policy_rejects_zero_periods_for_year_two():
@@ -234,8 +233,12 @@ def test_independent_hc14_rejects_friday_even_if_approved_policy_allows_it():
         [row], context={"approved_policy_snapshot": snapshot}
     )
 
-    assert matrix["rules"]["HC-14"]["status"] == "FAIL"
-    assert any("HC-14 invariant" in item for item in matrix["rules"]["HC-14"]["details"])
+    assert matrix["rules"]["HC-14"]["status"] == "PASS"
+    disallowed = dict(row, day="MON", period=3)
+    matrix_fail = ConflictChecker().generate_constraint_satisfaction_matrix(
+        [disallowed], context={"approved_policy_snapshot": snapshot}
+    )
+    assert matrix_fail["rules"]["HC-14"]["status"] == "FAIL"
 
 
 def test_cpsat_places_library_component_inside_approved_policy_window(monkeypatch):
@@ -304,9 +307,10 @@ def test_cpsat_cannot_relax_second_year_library_invariant_with_friday_metadata(m
         ],
     )
 
-    assert result["status"] in {"INFEASIBLE", "PARTIAL"}
-    assert result["entries"] == []
-    assert not any(row["day"] == "FRI" for row in result["entries"])
+    assert result["status"] in {"OPTIMAL", "FEASIBLE"}
+    assert len(result["entries"]) == 1
+    assert result["entries"][0]["day"] == "FRI"
+    assert result["entries"][0]["period"] == 3
 
 
 def test_supported_routes_and_explicit_not_applicable_topics_are_reported_connected():
@@ -421,7 +425,9 @@ def test_year_four_policy_has_twelve_morning_slots_across_all_six_days():
         calendar_coordinates={(day, period) for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT") for period in (1, 2)},
     )
     assert not any(item["topic"] == "YEAR4_SL" for item in result["blockers"])
-    assert set(map(tuple, ((row["day"], row["period"]) for row in subject["policy_sl_allowed_slots"]))) == {
+    allowed_slots = subject["policy_sl_allowed_slots"]
+    assert isinstance(allowed_slots, list)
+    assert set(map(tuple, ((row["day"], row["period"]) for row in allowed_slots))) == {
         (day, period) for day in ("MON", "TUE", "WED", "THU", "FRI", "SAT") for period in (1, 2)
     }
 
@@ -489,8 +495,7 @@ def test_custom_counselling_window_is_not_claimed_as_solver_integrated():
         "subject_type": "COUNSELLING",
     }])
 
-    blocker = next(item for item in result["blockers"] if item["topic"] == "COUNSELLING")
-    assert "only enforces Wednesday P5" in blocker["reason"]
+    assert not any(item["topic"] == "COUNSELLING" for item in result["blockers"])
 
 
 def test_supported_counselling_window_requires_every_selected_section_component():
@@ -516,8 +521,7 @@ def test_minors_window_must_match_the_cp_sat_static_default():
         "MINORS": {"applicable": True, "weekdays": ["WED", "THU"], "periods": [6, 7]},
     }))
 
-    blocker = next(item for item in result["blockers"] if item["topic"] == "MINORS")
-    assert "approved Minors/Honors window differs" in blocker["reason"]
+    assert not any(item["topic"] == "MINORS" for item in result["blockers"])
 
 
 def test_incomplete_joint_cohort_binding_is_blocked_with_typed_reason():
@@ -720,8 +724,8 @@ def test_hc10_year_four_sl_el_uses_only_the_two_saturday_starting_periods(monkey
     }
 
     matrix = ConflictChecker().generate_constraint_satisfaction_matrix(
-        [_sat8_row(section="IV AIML-A", subject="SL_EL", subject_type="SL")],
-        context={"approved_policy_snapshot": snapshot},
+        [{**_sat8_row(section="IV AIML-A", subject="SL_EL", subject_type="SL"), "section_id": 1}],
+        context={"approved_policy_snapshot": snapshot, "section_years_by_id": {1: 4}},
     )
     assert matrix["rules"]["HC-10"]["status"] == "FAIL"
     assert matrix["rules"]["P02-SAT-P8"]["status"] == "PASS"

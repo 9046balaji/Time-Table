@@ -299,11 +299,14 @@ class TestConflictCheckerExtendedRules:
     def test_conflict_checker_clean_extended_rules(self):
         slots = [
             {"day": "MON", "period": 3, "room": "NB607", "room_type": "classroom", "section": "II AIML-A", "subject_code": "DBMS", "subject_type": "L", "faculty": "Dr. D. Venkatesulu"},
-            {"day": "TUE", "period": 6, "room": "NB604", "section": "II AIML-A", "subject_code": "DBMS LAB", "subject_type": "P"},
-            {"day": "TUE", "period": 7, "room": "NB604", "section": "II AIML-A", "subject_code": "DBMS LAB", "subject_type": "P"},
+            {"day": "TUE", "period": 6, "room": "NB604", "room_type": "computer_lab", "section": "II AIML-A", "subject_code": "DBMS LAB", "subject_type": "P"},
+            {"day": "TUE", "period": 7, "room": "NB604", "room_type": "computer_lab", "section": "II AIML-A", "subject_code": "DBMS LAB", "subject_type": "P"},
         ]
+        for slot in slots:
+            slot.update(room_capacity=60, student_count=50)
         checker = ConflictChecker()
         report = checker.detect(slots, check_extended_rules=True)
+        assert report.capacity_evaluated_items == len(slots)
         assert report.total_hard_violations == 0
         assert report.leadership_morning_clashes == 0
         assert report.lab_start_period_clashes == 0
@@ -358,3 +361,10 @@ class TestAdvancedTemporalSolverRun:
         for e in venkatesulu_entries:
             assert e["period"] not in (1, 2), f"Leadership faculty scheduled in morning Period {e['period']}"
             assert e["period"] in (3, 4)
+
+@pytest.fixture(scope="module", autouse=True)
+def _vfstr_legacy_scope():
+    """Explicit test-only opt-in to legacy VFSTR registries (production stays fail-closed)."""
+    from tests._legacy_vfstr_opt_in import vfstr_legacy_test_opt_in
+    with vfstr_legacy_test_opt_in():
+        yield

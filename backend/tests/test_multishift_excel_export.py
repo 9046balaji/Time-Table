@@ -47,8 +47,10 @@ def test_all_sections_excel_uses_each_shift_calendar_and_roundtrips_shift_identi
     assert evening.cell(6, 2).value == "14:00-14:50"
     assert morning.cell(6, 4).value == "09:10-10:00"
     assert evening.cell(6, 4).value == "15:15-16:05"
-    assert morning.cell(7, 2).value.startswith("Morning Course")
-    assert evening.cell(7, 2).value.startswith("Evening Course")
+    morning_val = morning.cell(7, 2).value
+    evening_val = evening.cell(7, 2).value
+    assert isinstance(morning_val, str) and morning_val.startswith("Morning Course")
+    assert isinstance(evening_val, str) and evening_val.startswith("Evening Course")
 
     metadata = workbook["_TT_ROUNDTRIP"]
     assert metadata.cell(3, 12).value == "shift_code"

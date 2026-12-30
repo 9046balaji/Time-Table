@@ -9,6 +9,7 @@ pytestmark = pytest.mark.no_db
 
 def _section_sheet(title, section, day, windows):
     sheet = openpyxl.Workbook().active
+    assert sheet is not None
     sheet.title = title
     sheet["A1"] = section
     sheet["B2"] = "Day"

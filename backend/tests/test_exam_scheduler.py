@@ -4,6 +4,72 @@ import pytest
 from app.services.exam_scheduler_agent import ExamSchedulerAgent
 
 
+def test_exam_overview_year_groups_follow_configured_years_without_name_inference():
+    sections = [
+        {"id": 1, "name": "IV section label", "year_level": 7},
+        {"id": 2, "name": "Year 2", "year_level": 9},
+        {"id": 3, "name": "Year 6", "year_level": None},
+        {"id": 4, "name": "Unknown", "year_level": 0},
+    ]
+
+    grouped = ExamSchedulerAgent._sections_by_configured_year(sections)
+
+    assert list(grouped) == ["Year 7", "Year 9", "Year not recorded"]
+    assert [section["id"] for section in grouped["Year 7"]] == [1]
+    assert [section["id"] for section in grouped["Year 9"]] == [2]
+    assert [section["id"] for section in grouped["Year not recorded"]] == [3, 4]
+
+
+def test_exam_overview_never_invents_student_totals():
+    complete, missing_complete = ExamSchedulerAgent._recorded_student_total([
+        {"student_count": 42}, {"student_count": 55},
+    ])
+    incomplete, missing_incomplete = ExamSchedulerAgent._recorded_student_total([
+        {"student_count": 42}, {"student_count": None, "strength": 60},
+    ])
+
+    assert complete == 97
+    assert missing_complete == 0
+    assert incomplete is None
+    assert missing_incomplete == 1
+
+
+def test_exam_invigilator_pool_accepts_any_non_empty_configured_name():
+    faculty = [{"id": 1, "name": "Li", "designation": None, "department": None}]
+
+    selected = ExamSchedulerAgent._configured_invigilator_pool(faculty)
+
+    assert selected == [{"id": 1, "name": "Li", "designation": None, "department": ""}]
+
+
+@pytest.mark.asyncio
+async def test_exam_paper_preparation_rejects_missing_section_strength(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from app.services.tool_registry import ToolRegistry
+
+    async def sections(_db):
+        return [{"id": 1, "name": "Flexible Year Cohort", "year_level": 8, "student_count": None}]
+
+    async def faculty(_db):
+        return []
+
+    monkeypatch.setattr(ToolRegistry, "get_sections", sections)
+    monkeypatch.setattr(ToolRegistry, "get_faculty", faculty)
+    db = SimpleNamespace(
+        info={"institution_id": 918273},
+        execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [(
+            SimpleNamespace(section_id=1, lecture_slots_needed=1, tutorial_slots_needed=0,
+                            lab_slots_needed=0, lecture_faculty_id=None, tutorial_faculty_id=None,
+                            lab_lead_faculty_id=None, lab_co_faculty_ids=[]),
+            SimpleNamespace(slot_type="L", code="GEN101", full_name="General Paper", gpu_required=False),
+        )])),
+    )
+
+    with pytest.raises(ValueError, match="no valid recorded student strength"):
+        await ExamSchedulerAgent.prepare_papers(db, None, "THEORY", 0, None)
+
+
 @pytest.mark.asyncio
 async def test_generate_exam_schedule(async_db_session):
     # A schedule requires recorded curriculum; it must not invent papers from
@@ -77,14 +143,21 @@ def test_audit_exam_timetable_detects_clashes():
 
 @pytest.mark.asyncio
 async def test_get_exam_overview(async_db_session):
+    from app.models.faculty import Faculty
+    from app.models.room import Room
+    from app.models.section import Section
     from app.models.subject import Subject
+    sec1 = Section(institution_id=1, branch_id=1, year_level=2, label="A", name="II AIML-A", strength=60, academic_year_id=1)
+    sec2 = Section(institution_id=1, branch_id=1, year_level=2, label="B", name="II AIML-B", strength=60, academic_year_id=1)
+    fac1 = Faculty(institution_id=1, dept_id=1, employee_id="EX01", name="Dr. Invigilator", designation="Professor", cadre="PROFESSOR", max_hours_per_week=16)
+    room1 = Room(institution_id=1, dept_id=1, code="H101", room_type="classroom", capacity=60, block="A", is_available=True)
     sub1 = Subject(code="CS201", full_name="Data Structures", is_lab=False, dept_id=1)
     sub2 = Subject(code="CS202", full_name="Operating Systems", is_lab=False, dept_id=1)
-    async_db_session.add_all([sub1, sub2])
+    async_db_session.add_all([sec1, sec2, fac1, room1, sub1, sub2])
     await async_db_session.commit()
 
     overview = await ExamSchedulerAgent.get_exam_overview(async_db_session)
-    assert overview["total_sections"] >= 40
+    assert overview["total_sections"] >= 2
     assert overview["total_students"] > 0
     assert overview["total_faculty_invigilators"] > 0
     assert overview["total_exam_halls"] > 0
