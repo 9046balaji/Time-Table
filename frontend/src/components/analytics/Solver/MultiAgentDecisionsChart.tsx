@@ -37,14 +37,14 @@ export function MultiAgentDecisionsChart({ data = [], className = '' }: MultiAge
               <span>{data.length ? `${data.length} activity records` : 'Not measured'}</span>
             </span>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
             Counts shown here are only activity records supplied by the analytics service; they do not prove consensus or execution.
           </p>
         </div>
       </div>
 
       {data.length === 0 ? (
-        <p role="status" className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">Agent activity not measured.</p>
+        <p role="status" className="py-8 text-center text-xs text-slate-600 dark:text-slate-400">Agent activity not measured.</p>
       ) : <div className="h-64 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart
@@ -80,7 +80,7 @@ export function MultiAgentDecisionsChart({ data = [], className = '' }: MultiAge
                         <Bot className="w-3.5 h-3.5 text-violet-400" />
                         <span>{d.agent}</span>
                       </div>
-                      <div className="text-slate-500 dark:text-slate-400 text-[11px] mb-1.5">{d.type}</div>
+                      <div className="text-slate-600 dark:text-slate-400 text-[11px] mb-1.5">{d.type}</div>
                       <div className="flex justify-between gap-4 text-violet-300 font-bold">
                         <span>Executed Audits:</span>
                         <span>{d.decisions}</span>
@@ -102,7 +102,7 @@ export function MultiAgentDecisionsChart({ data = [], className = '' }: MultiAge
         </ResponsiveContainer>
       </div>}
 
-      <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500">
+      <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-600">
         <span>{data.length} activity records reported</span>
         <span className="font-semibold text-violet-600 dark:text-violet-400">Consensus status: not measured</span>
       </div>

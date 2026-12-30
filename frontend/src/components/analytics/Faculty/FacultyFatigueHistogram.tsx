@@ -47,7 +47,7 @@ export function FacultyFatigueHistogram({
             Observed daily hours
           </span>
         </div>
-        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+        <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
             Counts faculty by observed teaching periods per day. This chart reports schedule data and does not assess fatigue or policy compliance.
         </p>
       </div>

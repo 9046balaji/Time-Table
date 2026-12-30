@@ -15,21 +15,11 @@ interface RoomUtilizationHeatmapProps {
   versionId?: number;
 }
 
-const PERIOD_LABELS: Record<number, string> = {
-  1: "P1 (08:15-09:05)",
-  2: "P2 (09:05-09:55)",
-  3: "P3 (10:10-11:00)",
-  4: "P4 (11:00-11:50)",
-  5: "P5 (11:50-12:40)",
-  6: "P6 (13:40-14:30)",
-  7: "P7 (14:30-15:20)",
-  8: "P8 (15:20-16:05)",
-};
-
 export const RoomUtilizationHeatmap: React.FC<RoomUtilizationHeatmapProps> = ({ slots: propSlots, versionId }) => {
   const [liveSlots, setLiveSlots] = useState<HourlySlotOccupancy[]>([]);
   const [peakPeriod, setPeakPeriod] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (propSlots && propSlots.length > 0) {
@@ -38,27 +28,27 @@ export const RoomUtilizationHeatmap: React.FC<RoomUtilizationHeatmapProps> = ({ 
     }
 
     setLoading(true);
+    setError(null);
     analyticsApi.getSpace(versionId)
       .then((res) => {
         const data = res?.data || res;
         const matrix: any[] = data?.occupancy_heatmap || [];
         if (matrix.length > 0) {
-          // Aggregate period occupancy across all days
+          // Aggregate period occupancy dynamically across all discovered periods
           const totalVenuesCount = Number(data?.total_venues) || 0;
-          const periodTotals: Record<number, { sumRate: number; count: number; occupied: number; total: number }> = {};
-          for (let p = 1; p <= 8; p++) {
-            periodTotals[p] = { sumRate: 0, count: 0, occupied: 0, total: totalVenuesCount };
-          }
+          const periodTotals: Record<number, { sumRate: number; count: number; occupied: number; total: number; timeRange?: string }> = {};
 
           matrix.forEach((dayRow: any) => {
             (dayRow.slots || []).forEach((s: any) => {
               const p = Number(s.period);
-              if (periodTotals[p]) {
-                periodTotals[p].sumRate += Number(s.rate || 0);
-                periodTotals[p].count += 1;
-                periodTotals[p].occupied += Number(s.occupied_rooms || 0);
-                if (s.total_rooms) periodTotals[p].total = Number(s.total_rooms);
+              if (!Number.isFinite(p) || p <= 0) return;
+              if (!periodTotals[p]) {
+                periodTotals[p] = { sumRate: 0, count: 0, occupied: 0, total: totalVenuesCount, timeRange: s.time_range || s.label };
               }
+              periodTotals[p].sumRate += Number(s.rate || 0);
+              periodTotals[p].count += 1;
+              periodTotals[p].occupied += Number(s.occupied_rooms || 0);
+              if (s.total_rooms) periodTotals[p].total = Number(s.total_rooms);
             });
           });
 
@@ -66,22 +56,25 @@ export const RoomUtilizationHeatmap: React.FC<RoomUtilizationHeatmapProps> = ({ 
           let maxRate = -1;
           let maxP = "";
 
-          for (let p = 1; p <= 8; p++) {
-            const item = periodTotals[p];
-            const avgRate = item.count > 0 ? Math.round(item.sumRate / item.count) : 0;
-            const avgOcc = item.count > 0 ? Math.round(item.occupied / item.count) : 0;
-            const label = PERIOD_LABELS[p] || `P${p}`;
-            computedSlots.push({
-              period: label,
-              occupancyRate: Math.min(100, avgRate),
-              occupiedRooms: avgOcc,
-              totalRooms: item.total,
+          Object.keys(periodTotals)
+            .map(Number)
+            .sort((a, b) => a - b)
+            .forEach((p) => {
+              const item = periodTotals[p];
+              const avgRate = item.count > 0 ? Math.round(item.sumRate / item.count) : 0;
+              const avgOcc = item.count > 0 ? Math.round(item.occupied / item.count) : 0;
+              const label = item.timeRange ? `P${p} (${item.timeRange})` : `P${p}`;
+              computedSlots.push({
+                period: label,
+                occupancyRate: Math.min(100, avgRate),
+                occupiedRooms: avgOcc,
+                totalRooms: item.total,
+              });
+              if (avgRate > maxRate) {
+                maxRate = avgRate;
+                maxP = `${label} (${avgRate}%)`;
+              }
             });
-            if (avgRate > maxRate) {
-              maxRate = avgRate;
-              maxP = `P${p} (${avgRate}%)`;
-            }
-          }
 
           setLiveSlots(computedSlots);
           setPeakPeriod(maxP);
@@ -89,8 +82,10 @@ export const RoomUtilizationHeatmap: React.FC<RoomUtilizationHeatmapProps> = ({ 
           setLiveSlots([]);
         }
       })
-      .catch(() => {
+      .catch((err) => {
         setLiveSlots([]);
+        setPeakPeriod("");
+        setError(err instanceof Error ? err.message : "Failed to load room occupancy data.");
       })
       .finally(() => {
         setLoading(false);
@@ -119,9 +114,14 @@ export const RoomUtilizationHeatmap: React.FC<RoomUtilizationHeatmapProps> = ({ 
           <h3 className="text-base font-semibold text-slate-900 dark:text-white">
             Period-Wise Room Occupancy Matrix Heatmap
           </h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Average hourly venue utilization rates grounded in live PostgreSQL records (Periods 1 to 8)
+          <p className="text-xs text-slate-600 dark:text-slate-400">
+            Average hourly venue utilization rates grounded in persisted schedule records
           </p>
+          {error && (
+            <p className="mt-1 text-xs font-medium text-rose-600 dark:text-rose-400" role="alert">
+              {error}
+            </p>
+          )}
         </div>
         {peakPeriod && (
           <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
@@ -131,7 +131,7 @@ export const RoomUtilizationHeatmap: React.FC<RoomUtilizationHeatmapProps> = ({ 
       </div>
 
       {displaySlots.length === 0 ? (
-        <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/40 rounded-xl">
+        <div className="p-6 text-center text-xs text-slate-600 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/40 rounded-xl">
           No room occupancy records available for the active timetable.
         </div>
       ) : (
@@ -149,7 +149,7 @@ export const RoomUtilizationHeatmap: React.FC<RoomUtilizationHeatmapProps> = ({ 
                 <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">{s.period}</div>
                 <div className="flex items-baseline justify-between">
                   <span className="text-lg font-bold">{s.occupancyRate}%</span>
-                  <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                  <span className="text-[10px] font-medium text-slate-600 dark:text-slate-400">
                     {s.occupiedRooms !== undefined ? `${s.occupiedRooms}/${s.totalRooms || 'All'} Venues` : "Occupied"}
                   </span>
                 </div>

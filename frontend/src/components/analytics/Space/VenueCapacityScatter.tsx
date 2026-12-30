@@ -12,7 +12,6 @@ import {
   ZAxis,
   ReferenceLine,
 } from 'recharts';
-import { Building, Sparkles, CheckCircle2, AlertTriangle } from 'lucide-react';
 import type { VenueScatterPoint } from '@/lib/analyticsTypes';
 
 type ScatterItem = VenueScatterPoint;
@@ -47,7 +46,7 @@ function CustomTooltip({ active, payload }: any) {
           <div><strong className="text-white">Room Capacity:</strong> {item.capacity} seats</div>
           <div><strong className="text-white">Course:</strong> {item.subject_code}</div>
           <div><strong className="text-white">Room / section ratio:</strong> {item.ratio == null ? 'Not measured' : `${item.ratio.toFixed(2)}×`}</div>
-          <div className="text-[10px] text-slate-500 dark:text-slate-400">{item.block}</div>
+          <div className="text-[10px] text-slate-600 dark:text-slate-400">{item.block}</div>
         </div>
       </div>
     );
@@ -76,7 +75,7 @@ export function VenueCapacityScatter({
               {data.length ? `${data.length} scheduled room records` : 'No scheduled room records'}
             </span>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
             Compares recorded section strength with room capacity. Status indicates capacity sufficiency only.
           </p>
         </div>

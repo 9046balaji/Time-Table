@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom/vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { StrictMode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ScenarioPlanningPage from './page';
 
@@ -18,8 +19,77 @@ vi.mock('@/lib/api', () => ({
 describe('what-if scenario planning page', () => {
   beforeEach(() => {
     fetchMock.mockReset();
+    versionsMock.mockReset();
+    roomsMock.mockReset();
     versionsMock.mockResolvedValue({ data: [{ id: 12, version_label: 'V12', is_current: true }] });
     roomsMock.mockResolvedValue({ data: [{ id: 5, code: 'NB605', capacity: 60, room_type: 'classroom', is_available: true }] });
+  });
+
+  it('keeps versions available when rooms fail and retries only the rooms request', async () => {
+    roomsMock.mockRejectedValueOnce(new Error('Rooms are temporarily unavailable.'));
+    render(<ScenarioPlanningPage />);
+
+    await screen.findByRole('option', { name: 'V12 · Current' });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Rooms are temporarily unavailable.');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry rooms' }));
+
+    await screen.findByRole('option', { name: 'NB605 · classroom · 60 seats' });
+    expect(versionsMock).toHaveBeenCalledTimes(1);
+    expect(roomsMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports a malformed versions envelope without blocking room data and retries versions independently', async () => {
+    versionsMock.mockResolvedValueOnce({ data: { items: [{ id: 12, version_label: 'V12' }] } });
+    render(<ScenarioPlanningPage />);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('timetable versions response was not a list');
+    await screen.findByRole('option', { name: 'NB605 · classroom · 60 seats' });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry versions' }));
+
+    await screen.findByRole('option', { name: 'V12 · Current' });
+    expect(roomsMock).toHaveBeenCalledTimes(1);
+    expect(versionsMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects malformed room records without blocking valid versions', async () => {
+    roomsMock.mockResolvedValueOnce({ data: [{ id: 5, code: 'NB605', capacity: '60', room_type: 'classroom' }] });
+    render(<ScenarioPlanningPage />);
+
+    await screen.findByRole('option', { name: 'V12 · Current' });
+    expect(await screen.findByRole('alert')).toHaveTextContent('no valid room records');
+    expect(screen.queryByRole('option', { name: 'NB605 · classroom · 60 seats' })).not.toBeInTheDocument();
+  });
+
+  it('skips invalid version IDs and falls back to a valid current version', async () => {
+    versionsMock.mockResolvedValueOnce({ data: [
+      { id: 0, version_label: 'V0' },
+      { id: '22', version_label: 'V22 string id' },
+      { id: 22, version_label: 'V22', is_current: true },
+    ] });
+    render(<ScenarioPlanningPage />);
+
+    expect(await screen.findByRole('option', { name: 'V22 · Current' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Baseline timetable')).toHaveValue('22');
+    expect(screen.getByRole('alert')).toHaveTextContent('Some timetable version records were skipped');
+  });
+
+  it('ignores an older versions response after a newer generation has loaded', async () => {
+    let resolveStale: ((value: unknown) => void) | undefined;
+    versionsMock
+      .mockImplementationOnce(() => new Promise<unknown>((resolve) => { resolveStale = resolve; }))
+      .mockResolvedValueOnce({ data: [{ id: 22, version_label: 'V22', is_current: true }] });
+
+    render(<StrictMode><ScenarioPlanningPage /></StrictMode>);
+    await screen.findByRole('option', { name: 'V22 · Current' });
+    expect(resolveStale).toBeDefined();
+
+    await act(async () => {
+      resolveStale?.({ data: [{ id: 11, version_label: 'Stale V11', is_current: true }] });
+      await Promise.resolve();
+    });
+
+    expect(screen.getByLabelText('Baseline timetable')).toHaveValue('22');
+    expect(screen.queryByRole('option', { name: 'Stale V11 · Current' })).not.toBeInTheDocument();
   });
 
   it('submits a room-only idempotent request and renders measured completed evidence', async () => {

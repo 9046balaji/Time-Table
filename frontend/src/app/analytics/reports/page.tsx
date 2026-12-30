@@ -2,8 +2,10 @@
 
 import { FormEvent, useEffect, useState } from 'react';
 import { authenticatedFetch } from '@/lib/auth';
+import { getSavedState, saveState } from '@/lib/persistence';
 import { getRecurrenceDays } from './recurrence';
 import { ScheduleList, type ReportSchedule, type ScheduleListStatus } from './ScheduleList';
+import { getInstitutionTimezone } from '@/lib/dateUtils';
 
 // Compose may set this to `/api`; endpoints below already include `/api/v1`.
 // Strip the proxy prefix here so requests do not become `/api/api/v1/...`.
@@ -14,26 +16,45 @@ export default function ScheduledAnalyticsReportsPage() {
   const [schedules, setSchedules] = useState<ReportSchedule[]>([]);
   const [scheduleListStatus, setScheduleListStatus] = useState<ScheduleListStatus>('loading');
   const [selected, setSelected] = useState<number[]>([]);
-  const [frequency, setFrequency] = useState<'weekly' | 'monthly'>('weekly');
-  const [versionScope, setVersionScope] = useState<'current' | 'fixed'>('current');
+  const [frequency, setFrequencyState] = useState<'weekly' | 'monthly'>(() =>
+    getSavedState<'weekly' | 'monthly'>('vfstr_reports_frequency', undefined, 'weekly') === 'monthly' ? 'monthly' : 'weekly'
+  );
+  const [versionScope, setVersionScopeState] = useState<'current' | 'fixed'>(() =>
+    getSavedState<'current' | 'fixed'>('vfstr_reports_version_scope', undefined, 'current') === 'fixed' ? 'fixed' : 'current'
+  );
+  const setFrequency = (value: 'weekly' | 'monthly') => {
+    setFrequencyState(value);
+    saveState('vfstr_reports_frequency', value);
+  };
+  const setVersionScope = (value: 'current' | 'fixed') => {
+    setVersionScopeState(value);
+    saveState('vfstr_reports_version_scope', value);
+  };
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
-  const timezone = typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'Asia/Kolkata';
+  const timezone = getInstitutionTimezone();
 
   async function load() {
     setScheduleListStatus('loading');
-    try {
-      const [peopleRes, schedulesRes] = await Promise.all([authenticatedFetch(`${api}/api/v1/analytics/reports/recipients`), authenticatedFetch(`${api}/api/v1/analytics/reports/schedules`)]);
-      if (!peopleRes.ok || !schedulesRes.ok) throw new Error('Could not load recipients and scheduled reports. Check your access and try again.');
-      setRecipients(await peopleRes.json() as Recipient[]);
-      setSchedules(await schedulesRes.json() as ReportSchedule[]);
-      setScheduleListStatus('loaded');
-      setError('');
-    } catch (cause: unknown) {
-      setScheduleListStatus('error');
-      throw cause;
+    const [peopleRes, schedulesRes] = await Promise.allSettled([
+      authenticatedFetch(`${api}/api/v1/analytics/reports/recipients`),
+      authenticatedFetch(`${api}/api/v1/analytics/reports/schedules`),
+    ]);
+    const errors: string[] = [];
+    if (peopleRes.status === 'fulfilled' && peopleRes.value.ok) {
+      setRecipients(await peopleRes.value.json() as Recipient[]);
+    } else {
+      errors.push('Could not load recipients.');
     }
+    if (schedulesRes.status === 'fulfilled' && schedulesRes.value.ok) {
+      setSchedules(await schedulesRes.value.json() as ReportSchedule[]);
+      setScheduleListStatus('loaded');
+    } else {
+      setScheduleListStatus('error');
+      errors.push('Could not load scheduled reports.');
+    }
+    setError(errors.join(' '));
   }
   useEffect(() => { void load().catch((e: unknown) => setError(e instanceof Error ? e.message : 'Unable to load scheduled reports.')); }, []);
 

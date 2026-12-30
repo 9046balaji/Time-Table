@@ -9,7 +9,6 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  ReferenceLine,
 } from 'recharts';
 import { Cpu, ShieldCheck } from 'lucide-react';
 
@@ -38,7 +37,7 @@ export function GpuClusterLoadMonitor({ data = [], className = '' }: GpuClusterL
               <span>{data.length} venues with records</span>
             </span>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
             Recorded scheduled hours by GPU-capable venue. Capacity and maintenance telemetry are not available from this source.
           </p>
         </div>
@@ -68,7 +67,7 @@ export function GpuClusterLoadMonitor({ data = [], className = '' }: GpuClusterL
           </BarChart>
         </ResponsiveContainer>
       </div>
-      {data.length === 0 && <p role="status" className="py-2 text-center text-xs text-slate-500">GPU venue schedule records not measured.</p>}
+      {data.length === 0 && <p role="status" className="py-2 text-center text-xs text-slate-600">GPU venue schedule records not measured.</p>}
     </div>
   );
 }

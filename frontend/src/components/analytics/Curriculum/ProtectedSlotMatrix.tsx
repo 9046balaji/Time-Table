@@ -29,13 +29,13 @@ export function ProtectedSlotMatrix({ data = [], className = '' }: ProtectedSlot
             <span>{data.length} lock records</span>
           </span>
         </div>
-        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+        <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
           Displays the lock status values returned for this selection; it does not guarantee complete policy coverage.
         </p>
       </div>
 
       {data.length === 0 ? (
-        <p role="status" className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">Protected-window status not measured.</p>
+        <p role="status" className="py-8 text-center text-xs text-slate-600 dark:text-slate-400">Protected-window status not measured.</p>
       ) : <div className="space-y-2.5">
         {data.map((item, idx) => (
           <div
@@ -48,7 +48,7 @@ export function ProtectedSlotMatrix({ data = [], className = '' }: ProtectedSlot
               </span>
               <div>
                 <div className="font-extrabold text-slate-900 dark:text-slate-100">{item.name}</div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
                   Window: {item.window}
                 </div>
               </div>

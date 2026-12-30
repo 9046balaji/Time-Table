@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Layers, Calendar, Clock, ChevronRight, X, Building } from 'lucide-react';
+import { X, Building } from 'lucide-react';
 
 interface SlotDetail {
   period: number;
@@ -31,13 +31,13 @@ export function PeriodOccupancyHeatmap({
   const [selectedSlot, setSelectedSlot] = useState<{ day: string; slot: SlotDetail } | null>(null);
 
   const getHeatmapColor = (rate: number | null) => {
-    if (rate == null) return 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400';
+    if (rate == null) return 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400';
     if (rate >= 90) return 'bg-red-500 text-white dark:bg-red-600';
     if (rate >= 75) return 'bg-amber-500 text-white dark:bg-amber-600';
     if (rate >= 50) return 'bg-blue-600 text-white dark:bg-blue-500';
     if (rate >= 25) return 'bg-blue-400 text-white dark:bg-blue-700/80';
     if (rate > 0) return 'bg-blue-100 text-blue-900 dark:bg-blue-950/60 dark:text-blue-200';
-    return 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400';
+    return 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400';
   };
 
   return (
@@ -52,13 +52,13 @@ export function PeriodOccupancyHeatmap({
               48 Discrete Slots
             </span>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
             Click any period tile to inspect room allocations and discover free venues.
           </p>
         </div>
 
         {/* Legend */}
-        <div className="flex items-center gap-2 text-[10px] font-medium text-slate-500 dark:text-slate-400">
+        <div className="flex items-center gap-2 text-[10px] font-medium text-slate-600 dark:text-slate-400">
           <span>0%</span>
           <div className="flex items-center gap-1">
             <span className="w-3.5 h-3.5 rounded bg-blue-100 dark:bg-blue-950" />
@@ -75,7 +75,7 @@ export function PeriodOccupancyHeatmap({
       <div className="overflow-x-auto">
         <div className="min-w-[620px]">
           {/* Header Row: Period Labels */}
-          <div className="grid grid-cols-9 gap-1.5 pb-2 text-center text-[11px] font-bold text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800">
+          <div className="grid grid-cols-9 gap-1.5 pb-2 text-center text-[11px] font-bold text-slate-600 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800">
             <div className="text-left font-black pl-2">Day / Period</div>
             {[1, 2, 3, 4, 5, 6, 7, 8].map((p) => (
               <div key={p}>P{p}</div>
@@ -125,7 +125,7 @@ export function PeriodOccupancyHeatmap({
               <span className="font-extrabold text-slate-900 dark:text-white">
                 {selectedSlot.day} — Period {selectedSlot.slot.period} Detail
               </span>
-              <div className="text-slate-500 dark:text-slate-400 text-[11px] mt-0.5">
+              <div className="text-slate-600 dark:text-slate-400 text-[11px] mt-0.5">
                 Occupied: <strong>{selectedSlot.slot.occupied_rooms}</strong> of {selectedSlot.slot.available_rooms} available rooms ({selectedSlot.slot.rate == null ? 'not measured' : `${selectedSlot.slot.rate}%`}) • Free available venues: <strong>{Math.max(0, selectedSlot.slot.available_rooms - selectedSlot.slot.occupied_rooms)}</strong>
               </div>
             </div>
@@ -133,7 +133,7 @@ export function PeriodOccupancyHeatmap({
 
           <button
             onClick={() => setSelectedSlot(null)}
-            className="p-1 text-slate-500 hover:text-slate-600 dark:text-slate-400 dark:hover:text-slate-200"
+            className="p-1 text-slate-600 hover:text-slate-600 dark:text-slate-400 dark:hover:text-slate-200"
           >
             <X className="w-4 h-4" />
           </button>

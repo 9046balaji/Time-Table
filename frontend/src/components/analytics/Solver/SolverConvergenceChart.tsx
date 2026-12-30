@@ -34,14 +34,14 @@ export function SolverConvergenceChart({ data = [], className = '' }: SolverConv
               Reported solver objective and bound
             </h3>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
             Displays objective and bound samples returned by the analytics service. This view does not certify optimality or a solver implementation path.
           </p>
         </div>
       </div>
 
       {data.length === 0 ? (
-        <p role="status" className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">Solver convergence data not measured.</p>
+        <p role="status" className="py-8 text-center text-xs text-slate-600 dark:text-slate-400">Solver convergence data not measured.</p>
       ) : <div className="h-64 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={data} margin={{ top: 10, right: 20, bottom: 10, left: -10 }}>
@@ -121,7 +121,7 @@ export function SolverConvergenceChart({ data = [], className = '' }: SolverConv
         </ResponsiveContainer>
       </div>}
 
-      <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500">
+      <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-600">
         <span>{data.length} solver samples reported</span>
         <span className="font-semibold text-slate-600 dark:text-slate-300">Optimality status not measured</span>
       </div>

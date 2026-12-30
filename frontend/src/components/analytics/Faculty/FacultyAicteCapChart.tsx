@@ -32,21 +32,21 @@ export function FacultyAicteCapChart({ data = [], className = '' }: FacultyAicte
         <div>
           <div className="flex items-center gap-2">
             <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
-              Cadre Workload vs. AICTE Weekly Caps
+              Cadre Workload vs. Policy Weekly Caps
             </h3>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
             Shows reported cadre workload figures. This chart does not certify statutory compliance.
           </p>
         </div>
 
-        <div role="status" className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+        <div role="status" className="text-xs font-semibold text-slate-600 dark:text-slate-400">
           {data.length ? `${data.length} cadre workload summaries reported` : 'Workload data not measured'}
         </div>
       </div>
 
       {data.length === 0 ? (
-        <p role="status" className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">AICTE cap comparison not measured.</p>
+        <p role="status" className="py-8 text-center text-xs text-slate-600 dark:text-slate-400">Policy cap comparison not measured.</p>
       ) : <div className="h-64 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={data} margin={{ top: 10, right: 20, bottom: 10, left: 0 }}>
@@ -65,7 +65,7 @@ export function FacultyAicteCapChart({ data = [], className = '' }: FacultyAicte
             <Legend wrapperStyle={{ fontSize: '11px', paddingTop: '8px' }} />
             <Bar dataKey="assigned_hours" name="Teaching Hours" fill="#3B82F6" radius={[4, 4, 0, 0]} />
             <Bar dataKey="relief_hours" name="Admin Relief (R_admin)" fill="#10B981" radius={[4, 4, 0, 0]} />
-            <Bar dataKey="aicte_cap" name="AICTE Cap Ceiling" fill="#94A3B8" radius={[4, 4, 0, 0]} />
+            <Bar dataKey="aicte_cap" name="Policy Cap Ceiling" fill="#94A3B8" radius={[4, 4, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>
       </div>}

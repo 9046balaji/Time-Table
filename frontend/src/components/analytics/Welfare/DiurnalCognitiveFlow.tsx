@@ -11,7 +11,7 @@ import {
   ResponsiveContainer,
   Legend,
 } from 'recharts';
-import { Brain, Sparkles } from 'lucide-react';
+import { Brain } from 'lucide-react';
 
 interface CognitiveFlowItem {
   period: string;
@@ -39,7 +39,7 @@ export function DiurnalCognitiveFlow({ data = [], className = '' }: DiurnalCogni
               <span>Cognitive Rhythm</span>
             </span>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
             Illustrates morning core theory focus (P3-P5) transitioning into afternoon kinesthetic laboratory sessions (P6-P8).
           </p>
         </div>

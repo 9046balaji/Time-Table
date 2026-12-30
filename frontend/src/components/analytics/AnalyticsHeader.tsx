@@ -130,7 +130,7 @@ export function AnalyticsHeader({
           </Link>
           {/* Version Selector */}
           <div className="flex min-h-9 items-center gap-1.5 rounded-full border border-[#e3e8ee] bg-[#f6f9fc] px-3 py-1 text-xs dark:border-[#23252a] dark:bg-[#141516]">
-            <span className="text-[11px] font-medium text-[#64748d] dark:text-[#8a8f98]">Version:</span>
+            <span className="text-[11px] font-medium text-[#475569] dark:text-[#8a8f98]">Version:</span>
             <select
               aria-label="Select Timetable Version"
               value={selectedVersionId ?? ''}
@@ -157,7 +157,7 @@ export function AnalyticsHeader({
             onClick={onRefresh}
             disabled={loading}
             aria-label="Refresh Analytics Cache"
-            className="cursor-pointer rounded-full border border-[#e3e8ee] bg-white p-2 text-[#64748d] transition-colors hover:bg-[#f6f9fc] hover:text-[#533afd] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:border-[#23252a] dark:bg-[#141516] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
+            className="cursor-pointer rounded-full border border-[#e3e8ee] bg-white p-2 text-[#475569] transition-colors hover:bg-[#f6f9fc] hover:text-[#533afd] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] dark:border-[#23252a] dark:bg-[#141516] dark:text-[#8a8f98] dark:hover:text-[#f7f8f8]"
             title="Refresh Analytics Cache"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin text-[#533afd]' : ''}`} />
@@ -211,7 +211,7 @@ export function AnalyticsHeader({
               className={`flex min-h-9 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-center text-xs font-semibold motion-safe:transition-[transform,color,background-color,box-shadow] motion-safe:duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#533afd] focus-visible:ring-offset-1 lg:justify-start lg:text-left ${
                 isActive
                   ? 'bg-[#533afd] text-white shadow-sm shadow-[#533afd]/25'
-                  : 'text-[#64748d] hover:bg-white hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:bg-[#18191a] dark:hover:text-[#f7f8f8]'
+                  : 'text-[#475569] hover:bg-white hover:text-[#0d253d] dark:text-[#8a8f98] dark:hover:bg-[#18191a] dark:hover:text-[#f7f8f8]'
               }`}
             >
               <span className="hidden shrink-0 lg:block">{tab.icon}</span>

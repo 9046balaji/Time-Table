@@ -87,7 +87,7 @@ export function MetricRibbon({ data, loading = false }: MetricRibbonProps) {
       ) : data.zero_clash_gate === true ? (
         <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
       ) : (
-        <Layers className="w-5 h-5 text-slate-500" />
+        <Layers className="w-5 h-5 text-slate-600" />
       ),
       color: data.zero_clash_gate === true
         ? 'from-emerald-500/10 to-teal-500/10'
@@ -110,7 +110,7 @@ export function MetricRibbon({ data, loading = false }: MetricRibbonProps) {
           <div className={`absolute top-0 right-0 w-20 h-20 bg-gradient-to-bl ${card.color} rounded-bl-full pointer-events-none`} />
 
           <div className="flex items-center justify-between z-10">
-            <span className="text-[10px] font-bold text-[#64748d] dark:text-[#8a8f98] uppercase tracking-wider">
+            <span className="text-[10px] font-bold text-[#475569] dark:text-[#8a8f98] uppercase tracking-wider">
               {card.label}
             </span>
             <div className="p-1.5 rounded-lg bg-[#f6f9fc] dark:bg-[#141516] border border-[#e3e8ee] dark:border-[#23252a] transition-transform duration-200 group-hover:scale-105 motion-reduce:transition-none motion-reduce:transform-none">
@@ -122,16 +122,16 @@ export function MetricRibbon({ data, loading = false }: MetricRibbonProps) {
             <div className={`text-xl font-bold tracking-tight tabular-nums text-[#0d253d] dark:text-[#f7f8f8] ${card.highlight || ''}`}>
               {card.value}
             </div>
-            <div className="text-[11px] font-medium text-[#64748d] dark:text-[#8a8f98] mt-0.5 truncate">
+            <div className="text-[11px] font-medium text-[#475569] dark:text-[#8a8f98] mt-0.5 truncate">
               {card.sub}
             </div>
           </div>
 
           <div className="z-10 flex items-center justify-between border-t border-[#e3e8ee] dark:border-[#23252a] pt-2">
-            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#f6f9fc] dark:bg-[#141516] text-[#64748d] dark:text-[#8a8f98]">
+            <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#f6f9fc] dark:bg-[#141516] text-[#475569] dark:text-[#8a8f98]">
               {card.badge}
             </span>
-            <span className="text-[10px] text-[#64748d] dark:text-[#8a8f98] font-medium">Reported</span>
+            <span className="text-[10px] text-[#475569] dark:text-[#8a8f98] font-medium">Reported</span>
           </div>
         </motion.div>
       ))}

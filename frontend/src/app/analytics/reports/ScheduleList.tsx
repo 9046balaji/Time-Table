@@ -33,7 +33,7 @@ interface ScheduleListProps {
   onStatusChange: (id: number, status: 'ACTIVE' | 'PAUSED' | 'DELETED') => void;
 }
 
-export function formatNextRun(nextRunAt: string | null, timezone: string): string {
+function formatNextRun(nextRunAt: string | null, timezone: string): string {
   if (!nextRunAt) return 'Not scheduled';
   const date = new Date(nextRunAt);
   if (Number.isNaN(date.getTime())) return 'Unavailable';

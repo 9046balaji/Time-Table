@@ -1,5 +1,5 @@
 'use client';
-import { authenticatedFetch } from '@/lib/auth';
+import { authenticatedFetch, fetchCurrentUser } from '@/lib/auth';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -47,14 +47,10 @@ import { BuildingBlockChart } from '@/components/analytics/BuildingBlockChart';
 import { ClashAnalyticsChart, type ClashDistribution } from '@/components/analytics/ClashAnalyticsChart';
 
 import {
-  ShieldAlert,
   Sparkles,
   Info,
   Footprints,
-  Clock,
   ArrowRight,
-  TrendingDown,
-  CheckCircle2,
   Building2,
   Users,
   BookOpen,
@@ -110,7 +106,7 @@ const comparisonMetricLabels: Record<string, string> = {
   recorded_clashes: 'Recorded clash rows',
   room_capacity_shortfalls: 'Room capacity shortfalls',
   faculty_assignment_coverage: 'Normalized faculty assignment entries',
-  aicte_compliance_rate: 'AICTE compliance rate',
+  aicte_compliance_rate: 'Workload policy compliance rate',
   scheduled_slots: 'Scheduled slots',
   occupancy_rate: 'Room occupancy',
 };
@@ -181,7 +177,22 @@ export default function AnalyticsPage() {
   const [comparison, setComparison] = useState<AnalyticsVersionComparison | null>(null);
   const [comparisonBusy, setComparisonBusy] = useState(false);
   const [fullRequestMetric, setFullRequestMetric] = useState<AnalyticsRouteMetric | null>(null);
+  const [isInstitutionAdmin, setIsInstitutionAdmin] = useState<boolean | null>(null);
   const [showAllUnassigned, setShowAllUnassigned] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchCurrentUser(getApiBaseUrl())
+      .then((result) => {
+        if (cancelled) return;
+        const role = String(result.data?.role || '').toUpperCase();
+        setIsInstitutionAdmin(result.ok && ['ADMIN', 'INSTITUTION_ADMIN', 'SUPER_ADMIN'].includes(role));
+      })
+      .catch(() => {
+        if (!cancelled) setIsInstitutionAdmin(false);
+      });
+    return () => { cancelled = true; };
+  }, []);
   const [showAllClashes, setShowAllClashes] = useState(false);
   const requestSequence = useRef(0);
   const comparisonSequence = useRef(0);
@@ -264,9 +275,8 @@ export default function AnalyticsPage() {
       // The validation report is independent of the aggregate response. Start
       // both requests together so the main loading state is gated by the
       // slower request rather than their combined latency.
-      const apiBase = getApiBaseUrl();
-      const validationReportPromise = authenticatedFetch(`${apiBase}/api/v1/validate/report/${requestedVersion}`)
-        .then(async (response) => response.ok ? await response.json() as unknown : null)
+      const validationReportPromise = timetableApi.getValidationReport(requestedVersion)
+        .then((response) => response.data as unknown)
         .catch(() => null);
       const res = await analyticsApi.getFull(requestedVersion, nocache);
       const data = res.data;
@@ -300,20 +310,23 @@ export default function AnalyticsPage() {
           }
         });
 
-      void authenticatedFetch(`${getApiBaseUrl()}/api/v1/telemetry/metrics`)
-        .then(async (response) => {
-          if (!response.ok) return null;
-          const payload: unknown = await response.json();
-          if (typeof payload !== 'object' || payload === null || !('analytics_requests' in payload)) return null;
-          const analyticsMetrics = (payload as { analytics_requests?: unknown }).analytics_requests;
-          return parseAnalyticsRouteMetric(analyticsMetrics);
-        })
-        .then((metric) => {
-          if (requestId === requestSequence.current) setFullRequestMetric(metric);
-        })
-        .catch(() => {
-          if (requestId === requestSequence.current) setFullRequestMetric(null);
-        });
+      if (isInstitutionAdmin) {
+        void timetableApi.getTelemetryMetrics()
+          .then((response) => {
+            const payload: unknown = response.data;
+            if (typeof payload !== 'object' || payload === null || !('analytics_requests' in payload)) return null;
+            const analyticsMetrics = (payload as { analytics_requests?: unknown }).analytics_requests;
+            return parseAnalyticsRouteMetric(analyticsMetrics);
+          })
+          .then((metric) => {
+            if (requestId === requestSequence.current) setFullRequestMetric(metric);
+          })
+          .catch(() => {
+            if (requestId === requestSequence.current) setFullRequestMetric(null);
+          });
+      } else {
+        setFullRequestMetric(null);
+      }
 
       // Fetch clash distribution for solver tab; this has been running beside
       // the aggregate request above.
@@ -339,7 +352,7 @@ export default function AnalyticsPage() {
     } finally {
       if (requestId === requestSequence.current) setLoading(false);
     }
-  }, [selectedVersionId]);
+  }, [selectedVersionId, isInstitutionAdmin]);
 
   const runIndependentAudit = async () => {
     if (selectedVersionId === undefined || auditBusy) return;
@@ -421,7 +434,7 @@ export default function AnalyticsPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `vfstr_acse_analytics_v${selectedVersionId || 'active'}_${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `timetable_analytics_v${selectedVersionId || 'active'}_${new Date().toISOString().slice(0, 10)}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -451,7 +464,7 @@ export default function AnalyticsPage() {
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = `vfstr_acse_analytics_v${selectedVersionId ?? 'active'}_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `timetable_analytics_v${selectedVersionId ?? 'active'}_${new Date().toISOString().slice(0, 10)}.csv`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -476,7 +489,7 @@ export default function AnalyticsPage() {
       />
 
       {dashboardMeta && (
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e3e8ee] bg-white px-3.5 py-2 text-[11px] text-[#64748d] shadow-sm dark:border-[#23252a] dark:bg-[#0f1011] dark:text-[#8a8f98]" role="status" aria-label="Analytics source status">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#e3e8ee] bg-white px-3.5 py-2 text-[11px] text-[#475569] shadow-sm dark:border-[#23252a] dark:bg-[#0f1011] dark:text-[#8a8f98]" role="status" aria-label="Analytics source status">
           <span>Generated {new Date(dashboardMeta.generated_at).toLocaleString()} · source updated {dashboardMeta.source_as_of ? new Date(dashboardMeta.source_as_of).toLocaleString() : 'unknown'}</span>
           <span className="flex flex-wrap gap-1.5">{Object.entries(dashboardMeta.domain_status).map(([domain, status]) => <span key={domain} className="rounded-full bg-[#f6f9fc] px-2.5 py-0.5 font-semibold text-[#0d253d] dark:bg-[#141516] dark:text-[#f7f8f8]">{domain}: {status.toLowerCase().replaceAll('_', ' ')}</span>)}</span>
         </div>
@@ -517,21 +530,21 @@ export default function AnalyticsPage() {
           {overviewData?.key_ratios && (
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 tabular-nums">
               <div className="bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-xl p-2.5 sm:p-3 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none">
-                <span className="text-[11px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase tracking-wider">Student-Faculty Ratio</span>
+                <span className="text-[11px] text-[#475569] dark:text-[#8a8f98] font-bold uppercase tracking-wider">Student-Faculty Ratio</span>
                 <div className="text-lg font-black text-[#0d253d] dark:text-[#f7f8f8] mt-0.5">
                   {overviewData.key_ratios.student_faculty_ratio}
                 </div>
-                <div className="text-[11px] text-[#64748d] dark:text-[#8a8f98] font-semibold mt-0.5">Observed master-data ratio</div>
+                <div className="text-[11px] text-[#475569] dark:text-[#8a8f98] font-semibold mt-0.5">Observed master-data ratio</div>
               </div>
               <div className="bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-xl p-2.5 sm:p-3 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none">
-                <span className="text-[11px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase tracking-wider">Available Room Occupancy</span>
+                <span className="text-[11px] text-[#475569] dark:text-[#8a8f98] font-bold uppercase tracking-wider">Available Room Occupancy</span>
                 <div className="text-lg font-black text-[#0d253d] dark:text-[#f7f8f8] mt-0.5">
                   {overviewData.key_ratios.avg_seat_utilization}
                 </div>
-                <div className="text-[11px] text-[#64748d] dark:text-[#8a8f98] font-semibold mt-0.5">Occupied room-periods / available capacity</div>
+                <div className="text-[11px] text-[#475569] dark:text-[#8a8f98] font-semibold mt-0.5">Occupied room-periods / available capacity</div>
               </div>
               <div className="bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-xl p-2.5 sm:p-3 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none">
-                <span className="text-[11px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase tracking-wider">Weekly Total Periods</span>
+                <span className="text-[11px] text-[#475569] dark:text-[#8a8f98] font-bold uppercase tracking-wider">Weekly Total Periods</span>
                 <div className="text-lg font-black text-[#0d253d] dark:text-[#f7f8f8] mt-0.5">
                   {overviewData.key_ratios.weekly_total_periods}
                 </div>
@@ -540,11 +553,11 @@ export default function AnalyticsPage() {
                 </div>
               </div>
               <div className="bg-white dark:bg-[#0f1011] border border-[#e3e8ee] dark:border-[#23252a] rounded-xl p-2.5 sm:p-3 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none">
-                <span className="text-[11px] text-[#64748d] dark:text-[#8a8f98] font-bold uppercase tracking-wider">4th-Yr Protected SL/EL</span>
+                <span className="text-[11px] text-[#475569] dark:text-[#8a8f98] font-bold uppercase tracking-wider">4th-Yr Protected SL/EL</span>
                 <div className="text-lg font-black text-[#0d253d] dark:text-[#f7f8f8] mt-0.5">
                   {overviewData.key_ratios.sl_el_protected_hours} hrs
                 </div>
-                <div className="text-[11px] text-[#64748d] dark:text-[#8a8f98] font-semibold mt-0.5">Observed SL/EL periods; lock status not evaluated</div>
+                <div className="text-[11px] text-[#475569] dark:text-[#8a8f98] font-semibold mt-0.5">Observed SL/EL periods; lock status not evaluated</div>
               </div>
             </div>
           )}
@@ -554,7 +567,7 @@ export default function AnalyticsPage() {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-bold text-[#0d253d] dark:text-[#f7f8f8]">Compare timetable versions</h2>
-                  <p className="mt-1 text-xs text-[#64748d] dark:text-[#8a8f98]">Differences use the same analytics definitions. Recorded clashes remain partial unless both audit records cover the required rules.</p>
+                  <p className="mt-1 text-xs text-[#475569] dark:text-[#8a8f98]">Differences use the same analytics definitions. Recorded clashes remain partial unless both audit records cover the required rules.</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="sr-only" htmlFor="analytics-baseline-version">Baseline version</label>
@@ -568,14 +581,14 @@ export default function AnalyticsPage() {
               </div>
               {comparison && (
                 <div className="mt-4 overflow-x-auto">
-                  <p className="mb-2 text-xs text-[#64748d] dark:text-[#8a8f98]" role="status">
+                  <p className="mb-2 text-xs text-[#475569] dark:text-[#8a8f98]" role="status">
                     {comparison.baseline_version_label} → {comparison.candidate_version_label}; {comparison.comparison_status} evidence.
                     {' '}Academic year: {comparison.context.academic_year}; policy snapshots: {comparison.context.policy}; solver: {comparison.context.solver_algorithm}; parameters: {comparison.context.solver_parameters}.
                     {' '}Room and faculty metrics use the current shared tenant master-data snapshot.
                   </p>
                   <table className="w-full min-w-[430px] text-left text-xs">
-                    <thead className="text-[#64748d] dark:text-[#8a8f98]"><tr><th scope="col" className="py-2 font-semibold">Metric</th><th scope="col" className="py-2 font-semibold">Baseline</th><th scope="col" className="py-2 font-semibold">Selected</th><th scope="col" className="py-2 font-semibold">Change</th></tr></thead>
-                    <tbody>{Object.entries(comparison.metrics).map(([key, item]) => <tr key={key} className="border-t border-[#e3e8ee] dark:border-[#23252a]"><th scope="row" className="py-2 font-medium text-[#0d253d] dark:text-[#f7f8f8]">{comparisonMetricLabels[key] ?? key.replaceAll('_', ' ')}</th><td className="py-2 text-[#64748d] dark:text-[#8a8f98]">{item.baseline ?? 'Not measured'}</td><td className="py-2 text-[#64748d] dark:text-[#8a8f98]">{item.candidate ?? 'Not measured'}</td><td className="py-2 font-semibold text-[#0d253d] dark:text-[#f7f8f8]">{item.delta == null ? <><span>{item.status.replaceAll('_', ' ')}</span>{item.reason && <span className="mt-1 block font-normal text-[#64748d] dark:text-[#8a8f98]">{item.reason}</span>}</> : `${item.delta > 0 ? '+' : ''}${item.delta}`}</td></tr>)}</tbody>
+                    <thead className="text-[#475569] dark:text-[#8a8f98]"><tr><th scope="col" className="py-2 font-semibold">Metric</th><th scope="col" className="py-2 font-semibold">Baseline</th><th scope="col" className="py-2 font-semibold">Selected</th><th scope="col" className="py-2 font-semibold">Change</th></tr></thead>
+                    <tbody>{Object.entries(comparison.metrics).map(([key, item]) => <tr key={key} className="border-t border-[#e3e8ee] dark:border-[#23252a]"><th scope="row" className="py-2 font-medium text-[#0d253d] dark:text-[#f7f8f8]">{comparisonMetricLabels[key] ?? key.replaceAll('_', ' ')}</th><td className="py-2 text-[#475569] dark:text-[#8a8f98]">{item.baseline ?? 'Not measured'}</td><td className="py-2 text-[#475569] dark:text-[#8a8f98]">{item.candidate ?? 'Not measured'}</td><td className="py-2 font-semibold text-[#0d253d] dark:text-[#f7f8f8]">{item.delta == null ? <><span>{item.status.replaceAll('_', ' ')}</span>{item.reason && <span className="mt-1 block font-normal text-[#475569] dark:text-[#8a8f98]">{item.reason}</span>}</> : `${item.delta > 0 ? '+' : ''}${item.delta}`}</td></tr>)}</tbody>
                   </table>
                 </div>
               )}
@@ -584,16 +597,16 @@ export default function AnalyticsPage() {
             <div className="rounded-2xl border border-[#e3e8ee] dark:border-[#23252a] bg-card p-4 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none" aria-labelledby="analytics-data-health-title">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 id="analytics-data-health-title" className="text-sm font-bold text-[#0d253d] dark:text-[#f7f8f8]">Data health &amp; planning cues</h2>
-                <span className="text-[11px] text-[#64748d] dark:text-[#8a8f98]">Evidence-backed observations only</span>
+                <span className="text-[11px] text-[#475569] dark:text-[#8a8f98]">Evidence-backed observations only</span>
               </div>
               <ul className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
-                <li className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><span className="block text-[#64748d] dark:text-[#8a8f98]">Faculty assignments without a resolved instructor</span><strong className="mt-1 block text-[#0d253d] dark:text-[#f7f8f8]">{facultyData?.faculty_assignment_coverage.unassigned_teaching_entries ?? 'Not measured'}</strong></li>
-                <li className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><span className="block text-[#64748d] dark:text-[#8a8f98]">Sections missing approved quota targets</span><strong className="mt-1 block text-[#0d253d] dark:text-[#f7f8f8]">{curriculumData ? curriculumData.section_quota_tracker.filter((item) => item.target_quota == null).length : 'Not measured'}</strong></li>
-                <li className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><span className="block text-[#64748d] dark:text-[#8a8f98]">Unavailable venues excluded from occupancy</span><strong className="mt-1 block text-[#0d253d] dark:text-[#f7f8f8]">{spaceData?.unavailable_venues ?? 'Not measured'}</strong></li>
-                <li className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><span className="block text-[#64748d] dark:text-[#8a8f98]">Latest saved audit coverage</span><strong className="mt-1 block text-[#0d253d] dark:text-[#f7f8f8]">{auditHistory?.latest ? `${auditHistory.latest.status}; ${auditHistory.latest.rule_coverage.evaluated.length}/${auditHistory.latest.rule_coverage.required.length} rules` : auditHistoryStatus === 'empty' ? 'No saved audit' : auditHistoryStatus === 'unavailable' ? 'History unavailable' : 'Loading audit history…'}</strong></li>
-                <li className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><span className="block text-[#64748d] dark:text-[#8a8f98]">Analytics API /full ({fullRequestMetric?.scope === 'shared_redis_rolling_7d' ? 'shared 7-day' : fullRequestMetric ? 'process-local fallback' : 'telemetry'})</span><strong className="mt-1 block text-[#0d253d] dark:text-[#f7f8f8]">{fullRequestMetric ? `p50 ${fullRequestMetric.latency_ms_p50} ms · p95 ${fullRequestMetric.latency_ms_p95} ms` : 'No samples recorded'}</strong><span className="mt-1 block text-[#64748d] dark:text-[#8a8f98]">{fullRequestMetric ? `${fullRequestMetric.rolling_sample_count} samples · ${fullRequestMetric.percentile_method === 'fixed_histogram_bucket_upper_bound' ? 'histogram bucket estimates' : 'exact local sample percentiles'} · ${Math.round(fullRequestMetric.response_bytes_mean / 1024)} KB average response · ${fullRequestMetric.database_queries_mean ?? '—'} DB queries/request · ${fullRequestMetric.cache_hit_rate == null ? 'cache not sampled' : `${Math.round(fullRequestMetric.cache_hit_rate * 100)}% cache hits`}` : 'Telemetry is unavailable or no requests have been sampled yet'}</span></li>
+                <li className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><span className="block text-[#475569] dark:text-[#8a8f98]">Faculty assignments without a resolved instructor</span><strong className="mt-1 block text-[#0d253d] dark:text-[#f7f8f8]">{facultyData?.faculty_assignment_coverage.unassigned_teaching_entries ?? 'Not measured'}</strong></li>
+                <li className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><span className="block text-[#475569] dark:text-[#8a8f98]">Sections missing approved quota targets</span><strong className="mt-1 block text-[#0d253d] dark:text-[#f7f8f8]">{curriculumData ? curriculumData.section_quota_tracker.filter((item) => item.target_quota == null).length : 'Not measured'}</strong></li>
+                <li className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><span className="block text-[#475569] dark:text-[#8a8f98]">Unavailable venues excluded from occupancy</span><strong className="mt-1 block text-[#0d253d] dark:text-[#f7f8f8]">{spaceData?.unavailable_venues ?? 'Not measured'}</strong></li>
+                <li className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><span className="block text-[#475569] dark:text-[#8a8f98]">Latest saved audit coverage</span><strong className="mt-1 block text-[#0d253d] dark:text-[#f7f8f8]">{auditHistory?.latest ? `${auditHistory.latest.status}; ${auditHistory.latest.rule_coverage.evaluated.length}/${auditHistory.latest.rule_coverage.required.length} rules` : auditHistoryStatus === 'empty' ? 'No saved audit' : auditHistoryStatus === 'unavailable' ? 'History unavailable' : 'Loading audit history…'}</strong></li>
+                <li className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><span className="block text-[#475569] dark:text-[#8a8f98]">Analytics API /full ({fullRequestMetric?.scope === 'shared_redis_rolling_7d' ? 'shared 7-day' : fullRequestMetric ? 'process-local fallback' : 'telemetry'})</span><strong className="mt-1 block text-[#0d253d] dark:text-[#f7f8f8]">{fullRequestMetric ? `p50 ${fullRequestMetric.latency_ms_p50} ms · p95 ${fullRequestMetric.latency_ms_p95} ms` : 'No samples recorded'}</strong><span className="mt-1 block text-[#475569] dark:text-[#8a8f98]">{fullRequestMetric ? `${fullRequestMetric.rolling_sample_count} samples · ${fullRequestMetric.percentile_method === 'fixed_histogram_bucket_upper_bound' ? 'histogram bucket estimates' : 'exact local sample percentiles'} · ${Math.round(fullRequestMetric.response_bytes_mean / 1024)} KB average response · ${fullRequestMetric.database_queries_mean ?? '—'} DB queries/request · ${fullRequestMetric.cache_hit_rate == null ? 'cache not sampled' : `${Math.round(fullRequestMetric.cache_hit_rate * 100)}% cache hits`}` : 'Telemetry is unavailable or no requests have been sampled yet'}</span></li>
               </ul>
-              <p className="mt-3 border-t border-[#e3e8ee] dark:border-[#23252a] pt-3 text-xs text-[#64748d] dark:text-[#8a8f98]">
+              <p className="mt-3 border-t border-[#e3e8ee] dark:border-[#23252a] pt-3 text-xs text-[#475569] dark:text-[#8a8f98]">
                 {facultyData?.faculty_assignment_coverage.unassigned_teaching_entries ? 'Review unassigned teaching rows before using faculty workload for planning.' : 'Planning suggestions will appear when the selected version contains measured shortfalls.'}
                 {spaceData?.scatter_fit.filter((point) => point.fit_status === 'capacity_shortfall').length ? ` ${spaceData.scatter_fit.filter((point) => point.fit_status === 'capacity_shortfall').length} venue assignments show capacity shortfalls; inspect venue details before changing assignments.` : ''}
               </p>
@@ -601,9 +614,9 @@ export default function AnalyticsPage() {
                 <details className="mt-3 rounded-lg border border-[#e3e8ee] dark:border-[#23252a]">
                   <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Review measured capacity shortfalls</summary>
                   <ul className="grid gap-2 border-t border-[#e3e8ee] dark:border-[#23252a] p-3 text-xs sm:grid-cols-2">
-                    {spaceData.scatter_fit.filter((point) => point.fit_status === 'capacity_shortfall').slice(0, 10).map((point) => <li key={point.entry_id} className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><strong className="text-[#0d253d] dark:text-[#f7f8f8]">{point.section_name}</strong><span className="block text-[#64748d] dark:text-[#8a8f98]">{point.subject_code ?? 'Unmapped subject'} · {point.room_code}: {point.capacity ?? 'unknown'} seats for {point.strength ?? 'unknown'} students</span><span className="mt-1 block font-mono text-[#64748d] dark:text-[#8a8f98]">Source entry #{point.entry_id}</span></li>)}
+                    {spaceData.scatter_fit.filter((point) => point.fit_status === 'capacity_shortfall').slice(0, 10).map((point) => <li key={point.entry_id} className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><strong className="text-[#0d253d] dark:text-[#f7f8f8]">{point.section_name}</strong><span className="block text-[#475569] dark:text-[#8a8f98]">{point.subject_code ?? 'Unmapped subject'} · {point.room_code}: {point.capacity ?? 'unknown'} seats for {point.strength ?? 'unknown'} students</span><span className="mt-1 block font-mono text-[#475569] dark:text-[#8a8f98]">Source entry #{point.entry_id}</span></li>)}
                   </ul>
-                  {spaceData.scatter_fit.filter((point) => point.fit_status === 'capacity_shortfall').length > 10 && <p className="px-3 pb-3 text-xs text-[#64748d] dark:text-[#8a8f98]">Showing 10 of {spaceData.scatter_fit.filter((point) => point.fit_status === 'capacity_shortfall').length}. Review the Space tab for the full dataset.</p>}
+                  {spaceData.scatter_fit.filter((point) => point.fit_status === 'capacity_shortfall').length > 10 && <p className="px-3 pb-3 text-xs text-[#475569] dark:text-[#8a8f98]">Showing 10 of {spaceData.scatter_fit.filter((point) => point.fit_status === 'capacity_shortfall').length}. Review the Space tab for the full dataset.</p>}
                 </details>
               )}
             </div>
@@ -627,7 +640,7 @@ export default function AnalyticsPage() {
                   </span>
                 </div>
                 <h4 className="font-extrabold text-xs text-slate-900 dark:text-white">Space &amp; Venues</h4>
-                <p className="text-[11px] text-slate-500 mt-1 leading-snug">
+                <p className="text-[11px] text-slate-600 mt-1 leading-snug">
                   {overviewData?.available_rooms ?? '—'} available of {overviewData?.total_rooms ?? '—'} physical venues. Room audit: {overviewData?.clash_audit_status?.replaceAll('_', ' ').toLowerCase() ?? 'not measured'}.
                 </p>
               </div>
@@ -653,8 +666,8 @@ export default function AnalyticsPage() {
                   </span>
                 </div>
                 <h4 className="font-extrabold text-xs text-slate-900 dark:text-white">Faculty Workload</h4>
-                <p className="text-[11px] text-slate-500 mt-1 leading-snug">
-                  AICTE compliance: {overviewData?.aicte_compliance_status?.replaceAll('_', ' ').toLowerCase() ?? 'not evaluated'}. Assignment coverage: {facultyData?.faculty_assignment_coverage?.status?.replaceAll('_', ' ').toLowerCase() ?? 'not loaded'}.
+                <p className="text-[11px] text-slate-600 mt-1 leading-snug">
+                  Policy compliance: {overviewData?.aicte_compliance_status?.replaceAll('_', ' ').toLowerCase() ?? 'not evaluated'}. Assignment coverage: {facultyData?.faculty_assignment_coverage?.status?.replaceAll('_', ' ').toLowerCase() ?? 'not loaded'}.
                 </p>
               </div>
               <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] font-bold text-purple-600 dark:text-purple-400 group-hover:translate-x-0.5 transition-transform">
@@ -679,11 +692,11 @@ export default function AnalyticsPage() {
                   </span>
                 </div>
                 <h4 className="font-extrabold text-xs text-slate-900 dark:text-white">Curriculum &amp; Locks</h4>
-                <p className="text-[11px] text-slate-500 mt-1 leading-snug">
+                <p className="text-[11px] text-slate-600 mt-1 leading-snug">
                   {curriculumData?.section_quota_tracker?.length ?? 0} section records. Quota targets and protected locks require approved policy evidence.
                 </p>
               </div>
-              <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] font-bold text-emerald-600 dark:text-emerald-400 group-hover:translate-x-0.5 transition-transform">
+              <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] font-bold text-emerald-700 dark:text-emerald-400 group-hover:translate-x-0.5 transition-transform">
                 <span>View Curriculum Tab</span>
                 <ArrowRight className="w-3 h-3" />
               </div>
@@ -705,11 +718,11 @@ export default function AnalyticsPage() {
                   </span>
                 </div>
                 <h4 className="font-extrabold text-xs text-slate-900 dark:text-white">Student Welfare</h4>
-                <p className="text-[11px] text-slate-500 mt-1 leading-snug">
+                <p className="text-[11px] text-slate-600 mt-1 leading-snug">
                   {welfareData?.idle_gaps_comparison?.filter((item) => item.observed_idle_gaps != null).length ?? 0} observed idle-gap groups. Transit and compactness targets are not approved.
                 </p>
               </div>
-              <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] font-bold text-teal-600 dark:text-teal-400 group-hover:translate-x-0.5 transition-transform">
+              <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] font-bold text-teal-700 dark:text-teal-400 group-hover:translate-x-0.5 transition-transform">
                 <span>View Welfare Tab</span>
                 <ArrowRight className="w-3 h-3" />
               </div>
@@ -731,7 +744,7 @@ export default function AnalyticsPage() {
                   </span>
                 </div>
                 <h4 className="font-extrabold text-xs text-slate-900 dark:text-white">Solver Telemetry</h4>
-                <p className="text-[11px] text-slate-500 mt-1 leading-snug">
+                <p className="text-[11px] text-slate-600 mt-1 leading-snug">
                   Audit status: {overviewData?.clash_audit_status?.replaceAll('_', ' ').toLowerCase() ?? 'not evaluated'}. Solver run: {solverData?.solver_run?.status ?? 'not recorded'}.
                 </p>
               </div>
@@ -755,20 +768,20 @@ export default function AnalyticsPage() {
                     Institutional Invariant Guarantees
                   </h3>
                 </div>
-                <p className="text-[11px] text-slate-500 leading-relaxed mb-3">
+                <p className="text-[11px] text-slate-600 leading-relaxed mb-3">
                   Only recorded findings are shown here. This page does not certify all 15 constraints or claim a complete independent audit.
                 </p>
 
                 <div className="space-y-1.5 text-xs">
                   <div className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
                     <span className="font-bold text-slate-700 dark:text-slate-300">HC-01 Venue Exclusivity</span>
-                    <span className={`font-extrabold ${overviewData?.room_clashes == null ? "text-slate-500" : overviewData.room_clashes > 0 ? "text-red-600" : "text-emerald-600"}`}>
+                    <span className={`font-extrabold ${overviewData?.room_clashes == null ? "text-slate-600" : overviewData.room_clashes > 0 ? "text-red-600" : "text-emerald-600"}`}>
                       {overviewData?.room_clashes != null ? `${overviewData.room_clashes} Clashes` : "Not evaluated"}
                     </span>
                   </div>
                   <div className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
                     <span className="font-bold text-slate-700 dark:text-slate-300">HC-02 Faculty Exclusivity</span>
-                    <span className={`font-extrabold ${overviewData?.faculty_clashes == null ? "text-slate-500" : overviewData.faculty_clashes > 0 ? "text-red-600" : "text-emerald-600"}`}>
+                    <span className={`font-extrabold ${overviewData?.faculty_clashes == null ? "text-slate-600" : overviewData.faculty_clashes > 0 ? "text-red-600" : "text-emerald-600"}`}>
                       {overviewData?.faculty_clashes != null ? `${overviewData.faculty_clashes} Double-Bookings` : "Not evaluated"}
                     </span>
                   </div>
@@ -788,7 +801,7 @@ export default function AnalyticsPage() {
               </div>
 
               <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
-                <span className="text-slate-500 font-medium">Solver Backend</span>
+                <span className="text-slate-600 font-medium">Solver Backend</span>
                 <span className="font-mono font-bold text-slate-700 dark:text-slate-300">Google OR-Tools CP-SAT</span>
               </div>
             </div>
@@ -801,17 +814,17 @@ export default function AnalyticsPage() {
         <div className="space-y-6">
           {spaceData && spaceData.room_assignment_coverage.status !== 'MEASURED' && spaceData.room_assignment_coverage.status !== 'NOT_MEASURED' && (
             <section role="status" aria-live="polite" className="flex items-start gap-3 rounded-xl border border-[#e3e8ee] dark:border-[#23252a] bg-[#f6f9fc] dark:bg-[#141516] p-4 text-[#0d253d] dark:text-[#f7f8f8]">
-              <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#64748d] dark:text-[#8a8f98]" aria-hidden="true" />
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#475569] dark:text-[#8a8f98]" aria-hidden="true" />
               <div>
                 <h3 className="text-sm font-semibold">Room assignments are incomplete</h3>
-                <p className="mt-1 text-sm text-[#64748d] dark:text-[#8a8f98]">
+                <p className="mt-1 text-sm text-[#475569] dark:text-[#8a8f98]">
                   {spaceData.room_assignment_coverage.room_assigned_entries.toLocaleString()} of {spaceData.room_assignment_coverage.scheduled_entries.toLocaleString()} scheduled entries have a room. Utilization charts include assigned entries in currently available venues; {spaceData.room_assignment_coverage.roomless_entries.toLocaleString()} entries still need room assignments.
                 </p>
               </div>
             </section>
           )}
           {spaceData && spaceData.room_assignment_coverage.status === 'NOT_MEASURED' && (
-            <section role="status" aria-live="polite" className="rounded-xl border border-[#e3e8ee] dark:border-[#23252a] bg-[#f6f9fc] dark:bg-[#141516] p-4 text-sm text-[#64748d] dark:text-[#8a8f98]">
+            <section role="status" aria-live="polite" className="rounded-xl border border-[#e3e8ee] dark:border-[#23252a] bg-[#f6f9fc] dark:bg-[#141516] p-4 text-sm text-[#475569] dark:text-[#8a8f98]">
               Room assignment coverage is not measured because this version has no scheduled entry records.
             </section>
           )}
@@ -850,13 +863,13 @@ export default function AnalyticsPage() {
             <section className="rounded-2xl border border-[#e3e8ee] bg-white p-4 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:border-[#23252a] dark:bg-[#0f1011] dark:shadow-none" aria-labelledby="faculty-data-health-heading">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 id="faculty-data-health-heading" className="text-sm font-bold text-[#0d253d] dark:text-[#f7f8f8]">Faculty assignment data health</h3>
-                <span role="status" className="text-xs text-[#64748d] dark:text-[#8a8f98]">{facultyData.faculty_assignment_coverage.status.replaceAll('_', ' ').toLowerCase()}</span>
+                <span role="status" className="text-xs text-[#475569] dark:text-[#8a8f98]">{facultyData.faculty_assignment_coverage.status.replaceAll('_', ' ').toLowerCase()}</span>
               </div>
-              <p className="mt-1 text-xs text-[#64748d] dark:text-[#8a8f98]">Workload counts use normalized entry assignments first, then recorded legacy faculty IDs. Unassigned teaching entries are called out below.</p>
+              <p className="mt-1 text-xs text-[#475569] dark:text-[#8a8f98]">Workload counts use normalized entry assignments first, then recorded legacy faculty IDs. Unassigned teaching entries are called out below.</p>
               <dl className="mt-3 grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
-                <div className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><dt className="text-[#64748d] dark:text-[#8a8f98]">Normalized assignment entries</dt><dd className="mt-1 font-semibold tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">{facultyData.faculty_assignment_coverage.normalized_assignment_entries}</dd></div>
-                <div className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><dt className="text-[#64748d] dark:text-[#8a8f98]">Legacy assignment entries</dt><dd className="mt-1 font-semibold tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">{facultyData.faculty_assignment_coverage.legacy_assignment_entries}</dd></div>
-                <div className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><dt className="text-[#64748d] dark:text-[#8a8f98]">Unassigned teaching entries</dt><dd className="mt-1 font-semibold tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">{facultyData.faculty_assignment_coverage.unassigned_teaching_entries}</dd></div>
+                <div className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><dt className="text-[#475569] dark:text-[#8a8f98]">Normalized assignment entries</dt><dd className="mt-1 font-semibold tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">{facultyData.faculty_assignment_coverage.normalized_assignment_entries}</dd></div>
+                <div className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><dt className="text-[#475569] dark:text-[#8a8f98]">Legacy assignment entries</dt><dd className="mt-1 font-semibold tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">{facultyData.faculty_assignment_coverage.legacy_assignment_entries}</dd></div>
+                <div className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3"><dt className="text-[#475569] dark:text-[#8a8f98]">Unassigned teaching entries</dt><dd className="mt-1 font-semibold tabular-nums text-[#0d253d] dark:text-[#f7f8f8]">{facultyData.faculty_assignment_coverage.unassigned_teaching_entries}</dd></div>
               </dl>
               {facultyData.faculty_assignment_coverage.unassigned_teaching_rows.length > 0 && (() => {
                 const allRows = facultyData.faculty_assignment_coverage.unassigned_teaching_rows;
@@ -868,7 +881,7 @@ export default function AnalyticsPage() {
                     </summary>
                     <div className="max-h-72 overflow-auto border-t border-[#e3e8ee] dark:border-[#23252a]">
                       <table className="w-full min-w-[480px] text-left text-xs">
-                        <thead className="sticky top-0 z-10 bg-[#f6f9fc] text-[#64748d] dark:bg-[#141516] dark:text-[#8a8f98]">
+                        <thead className="sticky top-0 z-10 bg-[#f6f9fc] text-[#475569] dark:bg-[#141516] dark:text-[#8a8f98]">
                           <tr><th scope="col" className="px-3 py-2">Entry</th><th scope="col" className="px-3 py-2">Section</th><th scope="col" className="px-3 py-2">Subject</th><th scope="col" className="px-3 py-2">Slot</th></tr>
                         </thead>
                         <tbody>
@@ -877,7 +890,7 @@ export default function AnalyticsPage() {
                               <td className="px-3 py-2 font-mono text-[#0d253d] dark:text-[#f7f8f8]">#{row.entry_id}</td>
                               <td className="px-3 py-2 text-[#0d253d] dark:text-[#f7f8f8]">{row.section}</td>
                               <td className="px-3 py-2 text-[#0d253d] dark:text-[#f7f8f8]">{row.subject} · {row.entry_type}</td>
-                              <td className="px-3 py-2 text-[#64748d] dark:text-[#8a8f98]">{row.day ?? 'Day unknown'} {row.period ? `P${row.period}` : ''}</td>
+                              <td className="px-3 py-2 text-[#475569] dark:text-[#8a8f98]">{row.day ?? 'Day unknown'} {row.period ? `P${row.period}` : ''}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -885,7 +898,7 @@ export default function AnalyticsPage() {
                     </div>
                     {allRows.length > 25 && (
                       <div className="flex items-center justify-between border-t border-[#e3e8ee] bg-[#f6f9fc] px-3 py-2 text-xs dark:border-[#23252a] dark:bg-[#141516]">
-                        <span className="text-[#64748d] dark:text-[#8a8f98]">Showing {visibleRows.length} of {allRows.length}</span>
+                        <span className="text-[#475569] dark:text-[#8a8f98]">Showing {visibleRows.length} of {allRows.length}</span>
                         <button
                           type="button"
                           onClick={() => setShowAllUnassigned((prev) => !prev)}
@@ -919,7 +932,7 @@ export default function AnalyticsPage() {
               <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 tracking-tight mb-1">
                 Pedagogical Spaced Repetition & Lecture Distribution (SC-04)
               </h3>
-              <p className="text-[11px] text-slate-500 mb-4">
+              <p className="text-[11px] text-slate-600 mb-4">
                 Core theory lectures scheduled across alternating days (Mon-Wed-Fri or Tue-Thu-Sat) to maximize spaced memory retention.
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -928,7 +941,7 @@ export default function AnalyticsPage() {
                     <span className="text-xs font-bold text-slate-700 dark:text-slate-300">{item.pattern}</span>
                     <div className="flex items-baseline gap-2 mt-2">
                       <span className="text-2xl font-black text-blue-600 dark:text-blue-400">{item.percentage}%</span>
-                      <span className="text-[11px] text-slate-500">
+                      <span className="text-[11px] text-slate-600">
                         {item.target != null ? `Target: ${item.target}%` : 'Target not configured'}
                       </span>
                     </div>
@@ -962,7 +975,7 @@ export default function AnalyticsPage() {
                 Campus Block Locality & Physical Transit Burden (SC-07)
               </h3>
             </div>
-            <p className="text-[11px] text-slate-500 mb-4">
+            <p className="text-[11px] text-slate-600 mb-4">
               Recorded consecutive-period room changes for this version. Lunch-decoupling policy is not evaluated by this report.
             </p>
 
@@ -970,11 +983,11 @@ export default function AnalyticsPage() {
               {(welfareData?.campus_transit_burden || []).map((t, idx) => (
                 <div key={idx} className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700">
                   <div className="text-xs font-bold text-slate-800 dark:text-slate-200">{t.transition}</div>
-                  <div className="mt-2 text-[11px] text-slate-500">
+                  <div className="mt-2 text-[11px] text-slate-600">
                     Frequency: <span className="font-bold text-slate-700 dark:text-slate-300">{t.frequency_weekly} / week</span>
                   </div>
                   <div className="mt-1 flex items-center gap-1.5 text-xs font-bold text-emerald-600 dark:text-emerald-400">
-                    <span className="text-slate-500">{t.status?.replaceAll('_', ' ').toLowerCase() ?? 'Not evaluated'}</span>
+                    <span className="text-slate-600">{t.status?.replaceAll('_', ' ').toLowerCase() ?? 'Not evaluated'}</span>
                   </div>
                 </div>
               ))}
@@ -995,8 +1008,8 @@ export default function AnalyticsPage() {
             data={clashDistribution}
             datasetLabel={selectedVersionId === 5 ? 'V5 Baseline' : `Version ${selectedVersionId}`}
           />
-          {validationStatus === 'unavailable' && <p role="status" className="text-xs text-[#64748d] dark:text-[#8a8f98]">Clash distribution report unavailable for this version. Other analytics were loaded independently.</p>}
-          {validationStatus === 'empty' && <p role="status" className="text-xs text-[#64748d] dark:text-[#8a8f98]">This version has no entries to validate. Clash counts are not presented as a zero-clash result.</p>}
+          {validationStatus === 'unavailable' && <p role="status" className="text-xs text-[#475569] dark:text-[#8a8f98]">Clash distribution report unavailable for this version. Other analytics were loaded independently.</p>}
+          {validationStatus === 'empty' && <p role="status" className="text-xs text-[#475569] dark:text-[#8a8f98]">This version has no entries to validate. Clash counts are not presented as a zero-clash result.</p>}
           {clashDetails.length > 0 && (() => {
             const visibleClashes = showAllClashes ? clashDetails : clashDetails.slice(0, 15);
             return (
@@ -1004,22 +1017,22 @@ export default function AnalyticsPage() {
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e3e8ee] p-4 dark:border-[#23252a]">
                   <div>
                     <h2 id="clash-details-title" className="text-sm font-bold text-[#0d253d] dark:text-[#f7f8f8]">Recorded validation findings</h2>
-                    <p className="mt-1 text-xs text-[#64748d] dark:text-[#8a8f98]">Only the findings returned by the current ConflictChecker are listed. This does not establish full hard-rule coverage.</p>
+                    <p className="mt-1 text-xs text-[#475569] dark:text-[#8a8f98]">Only the findings returned by the current ConflictChecker are listed. This does not establish full hard-rule coverage.</p>
                   </div>
                   <span className="rounded-full bg-[#f6f9fc] px-2.5 py-0.5 text-xs font-semibold tabular-nums text-[#0d253d] dark:bg-[#141516] dark:text-[#f7f8f8]">{clashDetails.length} findings</span>
                 </div>
                 <div className="max-h-80 overflow-auto">
                   <table className="w-full min-w-[660px] text-left text-xs">
-                    <thead className="sticky top-0 z-10 bg-[#f6f9fc] text-[#64748d] dark:bg-[#141516] dark:text-[#8a8f98]">
+                    <thead className="sticky top-0 z-10 bg-[#f6f9fc] text-[#475569] dark:bg-[#141516] dark:text-[#8a8f98]">
                       <tr><th scope="col" className="px-3 py-2">Rule</th><th scope="col" className="px-3 py-2">Day / period</th><th scope="col" className="px-3 py-2">Sections / subject</th><th scope="col" className="px-3 py-2">Finding</th></tr>
                     </thead>
                     <tbody>
                       {visibleClashes.map((detail, index) => (
                         <tr key={`${detail.clash_type}-${detail.day}-${detail.period}-${index}`} className="border-t border-[#e3e8ee] dark:border-[#23252a]">
                           <td className="px-3 py-2 font-semibold text-[#0d253d] dark:text-[#f7f8f8]">{detail.clash_type}</td>
-                          <td className="px-3 py-2 text-[#64748d] dark:text-[#8a8f98]">{detail.day} P{detail.period}</td>
+                          <td className="px-3 py-2 text-[#475569] dark:text-[#8a8f98]">{detail.day} P{detail.period}</td>
                           <td className="px-3 py-2 text-[#0d253d] dark:text-[#f7f8f8]">{detail.section_a} {detail.subject_a && `· ${detail.subject_a}`}<br />{detail.section_b} {detail.subject_b && `· ${detail.subject_b}`}</td>
-                          <td className="px-3 py-2 text-[#64748d] dark:text-[#8a8f98]">{detail.message}</td>
+                          <td className="px-3 py-2 text-[#475569] dark:text-[#8a8f98]">{detail.message}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -1027,7 +1040,7 @@ export default function AnalyticsPage() {
                 </div>
                 {clashDetails.length > 15 && (
                   <div className="flex items-center justify-between border-t border-[#e3e8ee] bg-[#f6f9fc] px-4 py-2 text-xs dark:border-[#23252a] dark:bg-[#141516]">
-                    <span className="text-[#64748d] dark:text-[#8a8f98]">Showing {visibleClashes.length} of {clashDetails.length}</span>
+                    <span className="text-[#475569] dark:text-[#8a8f98]">Showing {visibleClashes.length} of {clashDetails.length}</span>
                     <button
                       type="button"
                       onClick={() => setShowAllClashes((prev) => !prev)}
@@ -1045,13 +1058,13 @@ export default function AnalyticsPage() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
             <h2 id="audit-history-title" className="text-sm font-bold text-[#0d253d] dark:text-[#f7f8f8]">Persisted validation audit history</h2>
-                <p className="mt-1 text-xs text-[#64748d] dark:text-[#8a8f98]">Each run records ConflictChecker coverage, tenant-scoped source and policy hashes, and an evidence hash. The current rule coverage is partial, so it cannot pass the zero-clash gate.</p>
+                <p className="mt-1 text-xs text-[#475569] dark:text-[#8a8f98]">Each run records ConflictChecker coverage, tenant-scoped source and policy hashes, and an evidence hash. The current rule coverage is partial, so it cannot pass the zero-clash gate.</p>
               </div>
               <button type="button" onClick={runIndependentAudit} disabled={auditBusy || selectedVersionId == null} className="min-h-9 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:opacity-50 motion-reduce:transition-none">
                 {auditBusy ? 'Validating…' : 'Run & save validation'}
               </button>
             </div>
-            {auditMessage && <p role="status" className="mt-3 text-xs text-[#64748d] dark:text-[#8a8f98]">{auditMessage}</p>}
+            {auditMessage && <p role="status" className="mt-3 text-xs text-[#475569] dark:text-[#8a8f98]">{auditMessage}</p>}
             <AuditHistoryPanel history={auditHistory} status={auditHistoryStatus} />
           </section>
 
@@ -1075,9 +1088,9 @@ export default function AnalyticsPage() {
               <details className="mb-3 rounded-lg border border-[#e3e8ee] dark:border-[#23252a] bg-card">
                 <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-[#0d253d] dark:text-[#f7f8f8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Solver job status timeline ({solverData.solver_run_events.length} events)</summary>
                 <ol className="grid gap-2 border-t border-[#e3e8ee] dark:border-[#23252a] p-3 sm:grid-cols-2">
-                  {solverData.solver_run_events.map((event) => <li key={event.sequence} className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3 text-xs"><strong className="text-[#0d253d] dark:text-[#f7f8f8]">{event.event_type.replaceAll('_', ' ')}</strong><span className="ml-2 rounded-full border border-[#e3e8ee] dark:border-[#23252a] px-2 py-0.5 text-[#64748d] dark:text-[#8a8f98]">{event.status}</span><time className="mt-1 block text-[#64748d] dark:text-[#8a8f98]">{event.at ? new Date(event.at).toLocaleString() : 'Time not recorded'}</time></li>)}
+                  {solverData.solver_run_events.map((event) => <li key={event.sequence} className="rounded-lg bg-[#f6f9fc] dark:bg-[#141516] p-3 text-xs"><strong className="text-[#0d253d] dark:text-[#f7f8f8]">{event.event_type.replaceAll('_', ' ')}</strong><span className="ml-2 rounded-full border border-[#e3e8ee] dark:border-[#23252a] px-2 py-0.5 text-[#475569] dark:text-[#8a8f98]">{event.status}</span><time className="mt-1 block text-[#475569] dark:text-[#8a8f98]">{event.at ? new Date(event.at).toLocaleString() : 'Time not recorded'}</time></li>)}
                 </ol>
-                <p className="px-3 pb-3 text-[11px] text-[#64748d] dark:text-[#8a8f98]">This is durable job status history; no per-iteration incumbent or bound samples are stored yet.</p>
+                <p className="px-3 pb-3 text-[11px] text-[#475569] dark:text-[#8a8f98]">This is durable job status history; no per-iteration incumbent or bound samples are stored yet.</p>
               </details>
             )}
             <div className="flex flex-wrap gap-2 text-[11px] font-mono">

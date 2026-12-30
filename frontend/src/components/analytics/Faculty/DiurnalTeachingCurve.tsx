@@ -42,18 +42,18 @@ export function DiurnalTeachingCurve({
               <span>HC-11 Gate</span>
             </span>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
             Shows reported teaching counts by period. This chart is descriptive and is not an independent HC-11 validation result.
           </p>
         </div>
 
-        <div role="status" className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+        <div role="status" className="text-xs font-semibold text-slate-600 dark:text-slate-400">
           {data.length ? `${data.length} period records reported` : 'Period data not measured'}
         </div>
       </div>
 
       {data.length === 0 ? (
-        <p role="status" className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">Diurnal teaching data not measured.</p>
+        <p role="status" className="py-8 text-center text-xs text-slate-600 dark:text-slate-400">Diurnal teaching data not measured.</p>
       ) : <div className="h-64 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={data} margin={{ top: 10, right: 20, bottom: 10, left: 0 }}>

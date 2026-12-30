@@ -38,7 +38,7 @@ export const ClashAnalyticsChart: React.FC<ClashAnalyticsChartProps> = ({
           <h3 className="text-base font-semibold text-slate-900 dark:text-white">
             Day-Wise Hard Violation Breakdown ({datasetLabel})
           </h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-slate-600 dark:text-slate-400">
             Clash distribution from the selected timetable data
           </p>
         </div>
@@ -54,13 +54,13 @@ export const ClashAnalyticsChart: React.FC<ClashAnalyticsChartProps> = ({
       </div>
 
       {data.length === 0 ? (
-        <p role="status" className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">No clash distribution data is available for this selection.</p>
+        <p role="status" className="py-8 text-center text-xs text-slate-600 dark:text-slate-400">No clash distribution data is available for this selection.</p>
       ) : <div className="pt-2 grid grid-cols-6 gap-3 text-center">
         {data.map((d, idx) => {
           const heightPercent = totalClashes > 0 ? (d.total / maxClash) * 100 : 0;
           return (
             <div key={idx} className="flex flex-col items-center gap-2">
-              <span className={`text-xs font-bold ${d.total > 0 ? "text-red-600 dark:text-red-400" : "text-slate-500 dark:text-slate-400"}`}>
+              <span className={`text-xs font-bold ${d.total > 0 ? "text-red-600 dark:text-red-400" : "text-slate-600 dark:text-slate-400"}`}>
                 {d.total}
               </span>
               <div className="w-full bg-slate-100 dark:bg-slate-800 rounded-lg h-32 flex items-end p-1">
@@ -79,7 +79,7 @@ export const ClashAnalyticsChart: React.FC<ClashAnalyticsChartProps> = ({
         })}
       </div>}
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between text-xs text-slate-500 dark:text-slate-400 border-t border-slate-100 dark:border-slate-800 pt-3 gap-2">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between text-xs text-slate-600 dark:text-slate-400 border-t border-slate-100 dark:border-slate-800 pt-3 gap-2">
         <div className="flex items-center gap-4 flex-wrap">
           <span className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-red-500 inline-block" />

@@ -91,7 +91,7 @@ export const FacultyWorkloadChart: React.FC<FacultyWorkloadChartProps> = ({ rank
           <h3 className="text-base font-semibold text-slate-900 dark:text-white">
             Faculty Rank &amp; Teaching Workload Distribution
           </h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-slate-600 dark:text-slate-400">
             Reported teaching workload by cadre. This view does not evaluate statutory compliance.
           </p>
         </div>
@@ -101,7 +101,7 @@ export const FacultyWorkloadChart: React.FC<FacultyWorkloadChartProps> = ({ rank
       </div>
 
       {displayRanks.length === 0 ? (
-        <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/40 rounded-xl">
+        <div className="p-6 text-center text-xs text-slate-600 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/40 rounded-xl">
           No complete faculty workload records are available for this version; compliance is not measured.
         </div>
       ) : (
@@ -125,7 +125,7 @@ export const FacultyWorkloadChart: React.FC<FacultyWorkloadChartProps> = ({ rank
 
                 <div className="space-y-1">
                   <div className="flex items-baseline justify-between text-xs">
-                    <span className="text-slate-500 dark:text-slate-400">Avg Assigned</span>
+                    <span className="text-slate-600 dark:text-slate-400">Avg Assigned</span>
                     <span className="font-semibold text-slate-900 dark:text-white">
                       {r.avgAssignedHours}h / {r.maxCapHours}h
                     </span>
@@ -138,9 +138,9 @@ export const FacultyWorkloadChart: React.FC<FacultyWorkloadChartProps> = ({ rank
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 pt-1">
+                <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400 pt-1">
                   <span>Max Cap: {r.maxCapHours} hrs/wk</span>
-                  <span className="text-slate-500 dark:text-slate-400 font-medium">Compliance not evaluated</span>
+                  <span className="text-slate-600 dark:text-slate-400 font-medium">Compliance not evaluated</span>
                 </div>
               </div>
             );

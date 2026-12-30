@@ -34,18 +34,18 @@ export function SwissCheeseGapIndex({ data = [], className = '' }: SwissCheeseGa
             <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
               Student &ldquo;Swiss-Cheese&rdquo; Idle Gap Index (SC-11)
             </h3>
-            <span role="status" className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+            <span role="status" className="text-[10px] font-semibold text-slate-600 dark:text-slate-400">
               {data.filter((item) => item.observed_idle_gaps != null).length} groups measured
             </span>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
             Counts open timetable periods between a section’s first and last scheduled period. Reference baselines are not configured, so no improvement claim is made.
           </p>
         </div>
       </div>
 
       {data.length === 0 ? (
-        <p role="status" className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">Idle gap comparison not measured.</p>
+        <p role="status" className="py-8 text-center text-xs text-slate-600 dark:text-slate-400">Idle gap comparison not measured.</p>
       ) : <div className="h-64 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={data} margin={{ top: 10, right: 20, bottom: 10, left: -10 }}>
@@ -102,7 +102,7 @@ export function SwissCheeseGapIndex({ data = [], className = '' }: SwissCheeseGa
         </ResponsiveContainer>
       </div>}
 
-      <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500">
+      <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-600">
         <span>Reference baseline: not configured</span>
         <span>{data.length ? 'Observed values are version scoped' : 'Student compactness not measured'}</span>
       </div>

@@ -44,10 +44,10 @@ export function RoomTypeDistribution({
     <div className={`grid grid-cols-1 lg:grid-cols-2 gap-4 ${className}`}>
       {/* Chart 1: Room Types */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none">
-        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
           Instructional Hours by Venue Category
         </h4>
-        <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-4">
+        <p className="text-[11px] text-slate-600 dark:text-slate-400 mb-4">
           Weekly teaching hours delivered across classrooms, programming labs, and GPU clusters.
         </p>
 
@@ -74,16 +74,16 @@ export function RoomTypeDistribution({
 
       {/* Chart 2: Campus Building Blocks */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 shadow-[0_8px_24px_rgba(0,55,112,0.06)] dark:shadow-none">
-        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
           Campus Zone Allocation Distribution
         </h4>
-        <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-4">
+        <p className="text-[11px] text-slate-600 dark:text-slate-400 mb-4">
           Load distribution across Aryabhatta (U-Block), Divisional (H-Block), and New Block.
         </p>
 
         <div className="h-56 w-full">
           {blocks.every((b) => !b.hours) ? (
-            <div className="flex h-full items-center justify-center text-center text-xs text-slate-500 dark:text-slate-400">
+            <div className="flex h-full items-center justify-center text-center text-xs text-slate-600 dark:text-slate-400">
               No room-assigned teaching hours recorded for this version.
             </div>
           ) : (

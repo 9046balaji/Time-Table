@@ -1,7 +1,6 @@
 'use client';
 
 import React from 'react';
-import { CheckCircle2, AlertCircle } from 'lucide-react';
 
 interface QuotaItem {
   section: string;
@@ -32,18 +31,18 @@ export function SectionQuotaTracker({ data = [], className = '' }: SectionQuotaT
               {comparable.length ? `${matching} / ${comparable.length} match configured target` : 'Targets not configured'}
             </span>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
             Actual scheduled hours are shown even when no approved target is configured. A target comparison does not establish full HC-12 compliance.
           </p>
         </div>
 
-        <div role="status" className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+        <div role="status" className="text-xs font-semibold text-slate-600 dark:text-slate-400">
           {measured.length ? `${measured.length} sections with observed hours` : 'Quota data not measured'}
         </div>
       </div>
 
       {data.length === 0 ? (
-        <p role="status" className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">Section quota comparison not measured.</p>
+        <p role="status" className="py-8 text-center text-xs text-slate-600 dark:text-slate-400">Section quota comparison not measured.</p>
       ) : <div className="grid max-h-[340px] grid-cols-1 gap-3 overflow-y-auto pr-1 md:grid-cols-2 lg:grid-cols-3">
         {data.map((item) => {
           const isMeasured = Number.isFinite(item.actual_hours);
@@ -60,7 +59,7 @@ export function SectionQuotaTracker({ data = [], className = '' }: SectionQuotaT
                 <span className="font-extrabold text-slate-900 dark:text-slate-100 truncate">
                   {item.section}
                 </span>
-                <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-800">
+                <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 bg-white dark:bg-slate-900 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-800">
                   Year {item.year_level}
                 </span>
               </div>
@@ -74,7 +73,7 @@ export function SectionQuotaTracker({ data = [], className = '' }: SectionQuotaT
                 />
               </div>
 
-              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
                 <span>
                   <strong>{isMeasured ? `${item.actual_hours}h` : 'Not measured'}</strong> / {hasTarget ? `${item.target_quota}h target` : 'target not configured'}
                 </span>

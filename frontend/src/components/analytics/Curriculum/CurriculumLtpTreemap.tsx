@@ -6,7 +6,6 @@ import {
   ResponsiveContainer,
   Tooltip,
 } from 'recharts';
-import { BookOpen, Layers } from 'lucide-react';
 
 interface LtpItem {
   name: string;
@@ -91,7 +90,7 @@ export function CurriculumLtpTreemap({ data = [], className = '' }: CurriculumLt
               {measuredData.length} / {data.length} categories measured
             </span>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+          <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
             L-T-P values come from tenant master-subject records; SL/EL, Minors/Honors and Library values come from the selected schedule.
           </p>
         </div>
@@ -126,7 +125,7 @@ export function CurriculumLtpTreemap({ data = [], className = '' }: CurriculumLt
           </Treemap>
         </ResponsiveContainer>
       </div>
-      <p className="text-xs text-slate-500">Measured L-T-P categories total {totalHours} hours of master-subject demand. This is not a selected-version coverage total.</p>
+      <p className="text-xs text-slate-600">Measured L-T-P categories total {totalHours} hours of master-subject demand. This is not a selected-version coverage total.</p>
     </div>
   );
 }

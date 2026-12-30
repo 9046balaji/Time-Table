@@ -16,7 +16,7 @@ import { VenueCapacityScatter } from './Space/VenueCapacityScatter';
 
 describe('analytics evidence labels', () => {
   it('shows missing metrics as not measured instead of success or zero', () => {
-    const { container } = render(
+    render(
       <>
         <MetricRibbon data={{}} />
         <ConstraintRadarChart data={[]} />
@@ -35,7 +35,7 @@ describe('analytics evidence labels', () => {
     expect(screen.getByText('Constraint scores not measured.')).toBeInTheDocument();
     expect(screen.getByText('Version clash history not measured.')).toBeInTheDocument();
     expect(screen.getByText('Agent activity not measured.')).toBeInTheDocument();
-    expect(screen.getByText('AICTE cap comparison not measured.')).toBeInTheDocument();
+    expect(screen.getByText('Policy cap comparison not measured.')).toBeInTheDocument();
     expect(screen.getByText('Diurnal teaching data not measured.')).toBeInTheDocument();
     expect(screen.getByText('Clash data not measured')).toBeInTheDocument();
     expect(screen.getByText('Protected-window status not measured.')).toBeInTheDocument();

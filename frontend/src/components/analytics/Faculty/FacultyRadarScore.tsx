@@ -30,12 +30,12 @@ export function FacultyRadarScore({ data = [], className = '' }: FacultyRadarSco
         <h3 className="text-sm font-extrabold text-slate-900 dark:text-slate-100 tracking-tight">
           Faculty Multi-Attribute Well-Being & Equity Radar
         </h3>
-        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+        <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
           Published multi-attribute scores will appear when approved targets and measured inputs are available.
         </p>
       </div>
 
-      {data.length === 0 ? <p role="status" className="py-8 text-center text-xs text-slate-500">Faculty score targets and results not measured.</p> : <div className="h-64 w-full">
+      {data.length === 0 ? <p role="status" className="py-8 text-center text-xs text-slate-600">Faculty score targets and results not measured.</p> : <div className="h-64 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <RadarChart cx="50%" cy="50%" outerRadius="75%" data={data}>
             <PolarGrid stroke="#cbd5e1" className="dark:opacity-20" />
