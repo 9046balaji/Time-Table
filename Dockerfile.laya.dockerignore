@@ -1,0 +1,13 @@
+# Allowlist build context for Dockerfile.laya / Dockerfile.laya.optimized
+# Minimizes context transfer and excludes datasets, weights, logs, git history, and frontend.
+**
+!Dockerfile.laya
+!Dockerfile.laya.optimized
+!requirements-laya.txt
+!requirements-laya-patched.txt
+!scripts/
+!scripts/gpu_laya_server.py
+!backend/
+!backend/solver/
+!backend/solver/__init__.py
+!backend/solver/neural_warm_start.py

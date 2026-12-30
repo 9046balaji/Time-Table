@@ -24,6 +24,8 @@ logs
 logs_*
 data/test_outputs
 models
+.quality
+research
 *.log
 *.xlsx
 *.xls

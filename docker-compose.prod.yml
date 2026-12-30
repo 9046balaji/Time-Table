@@ -1,10 +1,17 @@
-version: '3.8'
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
 
 services:
   postgres:
     image: postgres:16-alpine
     container_name: vfstr_postgres_prod
     restart: always
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER for PostgreSQL administration}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD through the deployment secret store}
@@ -28,6 +35,9 @@ services:
     image: redis:7.4-alpine
     container_name: vfstr_redis_prod
     restart: always
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
     command: redis-server --save 60 1 --loglevel warning --requirepass ${REDIS_PASSWORD:?Set REDIS_PASSWORD through the deployment secret store}
     volumes:
       - redis_prod_data:/data
@@ -49,6 +59,15 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     container_name: vfstr_backend_prod
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=100m,uid=65532,gid=65532
+      - /app/logs:rw,noexec,nosuid,size=64m,uid=65532,gid=65532
     volumes:
       - ./time_table:/app/time_table:ro
       - ./data:/app/data:ro
@@ -57,23 +76,33 @@ services:
       # Runtime service identity is fixed to the RLS-restricted role. Keep
       # administrator/migration credentials out of API and worker containers.
       DATABASE_URL: postgresql+asyncpg://timetable_app:${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD for the restricted runtime role}@postgres:5432/${POSTGRES_DB:-timetable_db}
+      # Optional dedicated connection URL whose login role holds `timetable_platform_admin`
+      # for SUPER_ADMIN provisioning/suspension/reactivation (NEW-46/47).
+      METADATA_DATABASE_URL: ${METADATA_DATABASE_URL:-}
+      PLATFORM_ADMIN_DATABASE_URL: ${PLATFORM_ADMIN_DATABASE_URL:-}
+      # Fail-closed distributed guards for multi-worker production (NEW-51/52).
+      TOKEN_GOVERNOR_REQUIRE_REDIS: ${TOKEN_GOVERNOR_REQUIRE_REDIS:-true}
+      EPHEMERAL_BRANCH_REQUIRE_REDIS: ${EPHEMERAL_BRANCH_REQUIRE_REDIS:-true}
       REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD through the deployment secret store}@redis:6379/0
       CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD through the deployment secret store}@redis:6379/0
       CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD through the deployment secret store}@redis:6379/1
+      TIMETABLE_EXPORT_DIR: /tmp/generated_exports
+      TIMETABLE_EXPORT_MAX_FILES_PER_TENANT: "50"
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY through the deployment secret store}
       LAYA_DEVICE: ${LAYA_DEVICE:-cpu}
       # Production Compose does not include a laya_gpu service. Require an
       # explicitly reachable external endpoint instead of a dead service name.
-      LAYA_SERVICE_URL: ${LAYA_SERVICE_URL:?Set an externally reachable LAYA_SERVICE_URL}
+      LAYA_SERVICE_URL: ${LAYA_SERVICE_URL:-}
       DECISION_ENGINE_BACKEND: ${DECISION_ENGINE_BACKEND:-auto}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?Set production ALLOWED_ORIGINS as a JSON array}
+      TRUSTED_HOSTS: ${TRUSTED_HOSTS:?Set production TRUSTED_HOSTS to exact comma-separated hostnames}
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:?Set production MCP_ALLOWED_HOSTS to exact trusted hostnames}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash}
       # Production does not include a WAHA container. These variables must
       # identify and authenticate to the externally operated gateway.
       WHATSAPP_GATEWAY_MODE: ${WHATSAPP_GATEWAY_MODE:-waha}
-      WAHA_BASE_URL: ${WAHA_BASE_URL:?Set an externally reachable WAHA_BASE_URL}
+      WAHA_BASE_URL: ${WAHA_BASE_URL:-}
       WAHA_SESSION: ${WAHA_SESSION:-default}
       WAHA_API_KEY_PLAIN: ${WAHA_API_KEY_PLAIN:?Set WAHA_API_KEY_PLAIN in the deployment secret store}
       WAHA_WEBHOOK_HMAC_KEY: ${WAHA_WEBHOOK_HMAC_KEY:?Set WAHA_WEBHOOK_HMAC_KEY in the deployment secret store}
@@ -88,7 +117,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "python -c 'import urllib.request; urllib.request.urlopen(\"http://localhost:8000/ready\")'"]
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready', timeout=4)"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -106,7 +135,16 @@ services:
       dockerfile: Dockerfile
     container_name: vfstr_celery_prod
     restart: always
-    command: celery -A backend.tasks.celery_app worker --loglevel=info --concurrency=2 --max-tasks-per-child=50
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=100m,uid=65532,gid=65532
+      - /app/logs:rw,noexec,nosuid,size=64m,uid=65532,gid=65532
+    command: ["celery", "-A", "backend.tasks.celery_app", "worker", "-Q", "celery,solver,notifications", "-E", "--loglevel=info", "--concurrency=2", "--max-tasks-per-child=50"]
     volumes:
       - ./time_table:/app/time_table:ro
       - ./data:/app/data:ro
@@ -115,18 +153,26 @@ services:
       # Runtime service identity is fixed to the RLS-restricted role. Keep
       # administrator/migration credentials out of API and worker containers.
       DATABASE_URL: postgresql+asyncpg://timetable_app:${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD for the restricted runtime role}@postgres:5432/${POSTGRES_DB:-timetable_db}
+      # Optional dedicated connection URL whose login role holds `timetable_platform_admin`
+      # for SUPER_ADMIN provisioning/suspension/reactivation (NEW-46/47).
+      PLATFORM_ADMIN_DATABASE_URL: ${PLATFORM_ADMIN_DATABASE_URL:-}
+      # Fail-closed distributed guards for multi-worker production (NEW-51/52).
+      TOKEN_GOVERNOR_REQUIRE_REDIS: ${TOKEN_GOVERNOR_REQUIRE_REDIS:-true}
+      EPHEMERAL_BRANCH_REQUIRE_REDIS: ${EPHEMERAL_BRANCH_REQUIRE_REDIS:-true}
       REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD through the deployment secret store}@redis:6379/0
       CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD through the deployment secret store}@redis:6379/0
       CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD through the deployment secret store}@redis:6379/1
+      TIMETABLE_EXPORT_DIR: /tmp/generated_exports
+      TIMETABLE_EXPORT_MAX_FILES_PER_TENANT: "50"
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY through the deployment secret store}
       LAYA_DEVICE: ${LAYA_DEVICE:-cpu}
       # Keep API and worker inference routing identical.
-      LAYA_SERVICE_URL: ${LAYA_SERVICE_URL:?Set an externally reachable LAYA_SERVICE_URL}
+      LAYA_SERVICE_URL: ${LAYA_SERVICE_URL:-}
       DECISION_ENGINE_BACKEND: ${DECISION_ENGINE_BACKEND:-auto}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash}
       WHATSAPP_GATEWAY_MODE: ${WHATSAPP_GATEWAY_MODE:-waha}
-      WAHA_BASE_URL: ${WAHA_BASE_URL:?Set an externally reachable WAHA_BASE_URL}
+      WAHA_BASE_URL: ${WAHA_BASE_URL:-}
       WAHA_SESSION: ${WAHA_SESSION:-default}
       WAHA_API_KEY_PLAIN: ${WAHA_API_KEY_PLAIN:?Set WAHA_API_KEY_PLAIN in the deployment secret store}
       WAHA_WEBHOOK_HMAC_KEY: ${WAHA_WEBHOOK_HMAC_KEY:?Set WAHA_WEBHOOK_HMAC_KEY in the deployment secret store}
@@ -153,19 +199,48 @@ services:
   # provisioned through the deployment secret store and must not be the app
   # runtime or administrator login. Bounded retries avoid looping when the
   # default-disabled process exits cleanly.
+  celery_beat:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: vfstr_celery_beat_prod
+    restart: always
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=20m,uid=65532,gid=65532
+    command: ["celery", "-A", "backend.tasks.celery_app", "beat", "--loglevel=info", "--schedule=/tmp/celerybeat-schedule"]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://timetable_app:${TIMETABLE_APP_PASSWORD:?Set TIMETABLE_APP_PASSWORD for the restricted runtime role}@postgres:5432/${POSTGRES_DB:-timetable_db}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD through the deployment secret store}@redis:6379/0
+      CELERY_BROKER_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD through the deployment secret store}@redis:6379/0
+      CELERY_RESULT_BACKEND: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD through the deployment secret store}@redis:6379/1
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY through the deployment secret store}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - internal_network
+
   dispatch_reconciler:
     build:
       context: ./backend
       dockerfile: Dockerfile
     profiles: ["dispatch-reconciler"]
-    command: ["python", "-m", "backend.tasks.dispatch_reconciler"]
+    command: ["python3", "-m", "backend.tasks.dispatch_reconciler"]
     restart: "on-failure:5"
     security_opt:
       - no-new-privileges:true
     cap_drop:
       - ALL
     tmpfs:
-      - /tmp:rw,noexec,nosuid,size=100m
+      - /tmp:rw,noexec,nosuid,size=100m,uid=65532,gid=65532
     environment:
       TIMETABLE_DISPATCH_RECONCILER_ENABLED: ${TIMETABLE_DISPATCH_RECONCILER_ENABLED:-false}
       # Blank is tolerated only while disabled; enabled startup validates both
@@ -187,10 +262,18 @@ services:
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?Set the public API URL for the production frontend build}
         NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:?Set the public WebSocket URL for the production frontend build}
-        NEXT_PUBLIC_DEMO_USERNAME: ""
-        NEXT_PUBLIC_DEMO_PASSWORD: ""
+        BACKEND_INTERNAL_URL: ${BACKEND_INTERNAL_URL:-http://backend:8000}
     container_name: vfstr_frontend_prod
     restart: always
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /app/.next/cache:rw,noexec,nosuid,size=64m
     environment:
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:?Set the public API URL for the production frontend build}
       NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:?Set the public WebSocket URL for the production frontend build}
@@ -210,9 +293,12 @@ services:
       - internal_network
 
   nginx:
-    image: nginx:1.25-alpine
+    image: nginx:1.27-alpine
     container_name: vfstr_nginx_prod
     restart: always
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "80:80"
       - "443:443"

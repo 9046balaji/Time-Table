@@ -70,6 +70,26 @@ research/unitime
 data/findings
 logs/
 logs_*/
+
+# Code quality audit deliverables and their generated, potentially sensitive diagnostics.
+.quality/
+!docs/
+docs/*
+!docs/CODE_QUALITY_IMPLEMENTATION_PLAN.md
+!docs/CODE_QUALITY_PROGRESS.md
+!docs/CODE_QUALITY_AUDIT_REPORT.md
+!scripts/
+scripts/*
+!scripts/verify_metadata_authority.py
+!scripts/quality.py
+!scripts/quality.ps1
+!scripts/gitleaks_scoped_scan.py
+!scripts/hardcoding_audit.py
+!scripts/hardcoding-audit.cjs
+!scripts/tests/
+!scripts/tests/test_hardcoding_audit.py
+!scripts/tests/hardcoding-audit.test.cjs
+verification_artifacts
 # Node / Next.js
 frontend/node_modules/
 frontend/.next/
@@ -105,32 +125,47 @@ verification_artifacts
 # Keep Phase 7 benchmark tooling and its sanitized, reproducible result JSONs.
 !backend/scripts/
 !backend/scripts/run_phase7_benchmarks.py
-!verification_artifacts/
+verification_artifacts/
 verification_artifacts/*
 !verification_artifacts/phase7_benchmarks/
 verification_artifacts/phase7_benchmarks/*
 !verification_artifacts/phase7_benchmarks/**
 # Benchmarks output
 benchmarks/
+scratch_pt_v11_full
 backup
 phase 0 to 1
 # WAHA WhatsApp Session Storage
 waha_sessions/
-
+backups
 backend/models
 frontend/test-results/
 frontend/playwright-report/
+.codex-tmp-solve-lifecycle
+# Ignore local agent memory/skills, tooling configs, and root audit/plan docs.
+.agents/
+.codex/hooks.json
+.impeccable/
+skills-lock.json
+AGENTS.md
+PRODUCT.md
+RTK.md
+DATABASE_BACKEND_REMEDIATION_STATUS_2026-11-30.md
+FULLY_CONFIGURABLE_TIMETABLE_SYSTEM_REPORT.md
+INSTITUTION_ONBOARDING_CONFIGURATION_IMPLEMENTATION_PLAN_2026-12-02.md
+MASTER_DATA_REMAINING_ROOT_CAUSE_PLAN_2026-12-03.md
+MULTI_COLLEGE_COMPLETION_PLAN_2026-11-30.md
+MULTI_COLLEGE_CONFIGURATION_AUDIT_2026-11-30.md
+MULTI_COLLEGE_IMPLEMENTATION_PLAN.md
+MULTI_COLLEGE_MASTER_RECONCILIATION_2026-11-09.md
+MULTI_COLLEGE_MASTER_STATUS_AUDIT_2026-11-08.md
+PROJECT_CURRENT_GATES.md
+PROJECT_MEMORY.md
+REMAINING_BACKEND_REMEDIATION_PLAN_2026-12-01.md
+REMEDIATION_COMPLETE_REPORT.md
 
-# Expose only the maintained Codex project memory and its two project skills.
-!.agents/
-.agents/*
-!.agents/memory/
-!.agents/memory/**
-!.agents/skills/
-.agents/skills/*
-!.agents/skills/project-memory/
-!.agents/skills/project-memory/**
-!.agents/skills/timetable-generation-audit/
-!.agents/skills/timetable-generation-audit/**
-.agents/memory/state/
-.agents/memory/scripts/__pycache__/
+# Local unwanted / institutional / generated tool artifacts
+unwanted/
+*.xlsx
+.schemathesis/
+frontend/coverage/
