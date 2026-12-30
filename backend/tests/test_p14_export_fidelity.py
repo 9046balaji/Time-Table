@@ -22,6 +22,7 @@ def test_span_metadata_does_not_hide_different_following_class():
     ]
     book = openpyxl.load_workbook(io.BytesIO(ExcelTimetableExporter().export_timetable({"sections": [{"name": "A"}], "slots": slots})))
     ws = book.active
+    assert ws is not None
     monday = next(row for row in range(1, 40) if str(ws.cell(row=row, column=1).value or "").strip().upper() == "MON")
     assert "AI(P)" in str(ws.cell(row=monday, column=5).value)
     assert "DATABASE" in str(ws.cell(row=monday, column=6).value)
@@ -31,6 +32,7 @@ def test_unpaired_period_row_does_not_invent_continuation():
     slots = [{"section": "A", "day": "MON", "period": 3, "subject": "AI(P)", "entry_type": "P", "span_periods": 2}]
     book = openpyxl.load_workbook(io.BytesIO(ExcelTimetableExporter().export_timetable({"sections": [{"name": "A"}], "slots": slots})))
     ws = book.active
+    assert ws is not None
     monday = next(row for row in range(1, 40) if str(ws.cell(row=row, column=1).value or "").strip().upper() == "MON")
     assert not any(ws.cell(row=monday, column=6).coordinate in merged for merged in ws.merged_cells.ranges)
 

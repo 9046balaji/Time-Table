@@ -1,6 +1,8 @@
 import pytest
 import os
 import sys
+import hashlib
+import json
 from io import BytesIO
 from pathlib import Path
 
@@ -28,7 +30,11 @@ V7_CANDIDATES = [
     "time_table/ACSE_TIMETABLE_V7.xlsx",
 ]
 V7_FILE_PATH = next((p for p in V7_CANDIDATES if os.path.exists(p)), V7_CANDIDATES[0])
-APPROVAL_MAPPINGS_PATH = Path(ROOT_DIR) / "CSE4_Source_Based_Approval_Mappings.xlsx"
+_APPROVAL_CANDIDATES = (
+    Path(ROOT_DIR) / "CSE4_Source_Based_Approval_Mappings.xlsx",
+    Path(ROOT_DIR) / "unwanted" / "CSE4_Source_Based_Approval_Mappings.xlsx",
+)
+APPROVAL_MAPPINGS_PATH = next((p for p in _APPROVAL_CANDIDATES if p.is_file()), _APPROVAL_CANDIDATES[0])
 
 
 @pytest.mark.asyncio
@@ -67,7 +73,84 @@ def test_import_rejects_legacy_xls_container_renamed_as_xlsx():
 
 
 def test_import_accepts_ooxml_zip_container_header():
-    _validate_excel_container_header(b"PK\x03\x04" + b"xlsx")
+    _validate_excel_container_header(_small_generic_workbook())
+
+
+def _small_generic_workbook() -> bytes:
+    import openpyxl
+
+    workbook = openpyxl.Workbook()
+    sections = workbook.active
+    assert sections is not None
+    sections.title = "Sections"
+    sections.append(["Cohort", "Program"])
+    sections.append(["North A", "BIO-X"])
+    calendar = workbook.create_sheet("Calendar")
+    calendar.append(["Shift", "Period", "Start", "End"])
+    calendar.append(["DAY-X", 1, "08:30", "09:20"])
+    output = BytesIO()
+    workbook.save(output)
+    workbook.close()
+    return output.getvalue()
+
+
+def test_generic_workbook_evidence_commit_persists_raw_rows_and_reads_back_by_tenant():
+    content = _small_generic_workbook()
+    fingerprint = hashlib.sha256(content).hexdigest()
+    response = client.post(
+        "/api/v1/import/excel/evidence/commit",
+        data={
+            "expected_sha256": fingerprint,
+            "proposed_column_mapping": json.dumps({"section_name": "Cohort", "subject_code": "Course Code"}),
+        },
+        files={"file": ("institution_source.xlsx", content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+
+    assert response.status_code == 200, response.text
+    committed = response.json()
+    assert committed["source_kind"] == "GENERIC_WORKBOOK_PENDING_EVIDENCE"
+    assert committed["operational_configuration_applied"] is False
+    assert committed["proposal_state"] == "PENDING_REVIEW"
+    assert committed["readback_complete"] is True
+    assert committed["field_diff_total"] == 0
+    assert committed["total_source_rows"] == committed["total_readback_rows"] == 4
+    assert committed["counts"]["Sections"]["readback"] == 2
+    assert committed["counts"]["Calendar"]["readback"] == 2
+
+    latest = client.get("/api/v1/import/excel/evidence/latest")
+    assert latest.status_code == 200, latest.text
+    latest_batch = latest.json()
+    assert latest_batch["batch_id"] == committed["batch_id"]
+    assert latest_batch["institution_id"] == committed["institution_id"]
+    assert latest_batch["total_readback_rows"] == 4
+
+    retried = client.post(
+        "/api/v1/import/excel/evidence/commit",
+        data={
+            "expected_sha256": fingerprint,
+            "proposed_column_mapping": json.dumps({"section_name": "Cohort", "subject_code": "Course Code"}),
+        },
+        files={"file": ("institution_source.xlsx", content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["batch_id"] == committed["batch_id"]
+    assert retried.json()["idempotent"] is True
+
+    loaded = client.get(f"/api/v1/import/excel/evidence/batches/{committed['batch_id']}")
+    assert loaded.status_code == 200, loaded.text
+    assert loaded.json()["counts"] == committed["counts"]
+
+
+def test_generic_workbook_evidence_commit_rejects_stale_preview_fingerprint():
+    content = _small_generic_workbook()
+    response = client.post(
+        "/api/v1/import/excel/evidence/commit",
+        data={"expected_sha256": "0" * 64},
+        files={"file": ("institution_source.xlsx", content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+    )
+
+    assert response.status_code == 409
+    assert "changed after preview" in response.json()["detail"].lower()
 
 
 @pytest.mark.asyncio

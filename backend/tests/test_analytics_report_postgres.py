@@ -191,6 +191,7 @@ async def test_authenticated_scheduled_report_dispatches_once_with_complete_audi
         "import json, os\n"
         "from pathlib import Path\n"
         "from app.services.notifications.omnichannel_dispatcher import OmnichannelDispatcher\n"
+        "from app.services import analytics_report_schedule\n"
         "async def _fake_dispatch(cls, targets):\n"
         "    marker = Path(os.environ['TIMETABLE_REPORT_FAKE_CALLS'])\n"
         "    calls = json.loads(marker.read_text(encoding='utf-8')) if marker.exists() else []\n"
@@ -199,7 +200,10 @@ async def test_authenticated_scheduled_report_dispatches_once_with_complete_audi
         "    marker.write_text(json.dumps(calls), encoding='utf-8')\n"
         "    return [{'status': 'delivered', 'channel': 'EMAIL', 'sendgrid_message_id': 'fake-test-receipt'}\n"
         "            for _ in targets]\n"
-        "OmnichannelDispatcher.dispatch_all = classmethod(_fake_dispatch)\n",
+        "async def _fake_dispatch_targets(dispatcher, targets, provider_key):\n"
+        "    return await _fake_dispatch(dispatcher, targets)\n"
+        "OmnichannelDispatcher.dispatch_all = classmethod(_fake_dispatch)\n"
+        "analytics_report_schedule.dispatch_report_targets = _fake_dispatch_targets\n",
         encoding="utf-8",
     )
     fake_calls_path.write_text("[]", encoding="utf-8")
@@ -362,9 +366,13 @@ async def test_authenticated_scheduled_report_dispatches_once_with_complete_audi
             )
             route_queue = getattr(route.get("queue"), "name", None)
             queue_depths = {}
+            import inspect
+            from typing import Awaitable, cast
+
             for key in await redis_probe.keys("*"):
                 if await redis_probe.type(key) == "list":
-                    queue_depths[key] = await redis_probe.llen(key)
+                    raw_len = redis_probe.llen(key)
+                    queue_depths[key] = await cast(Awaitable[int], raw_len) if inspect.isawaitable(raw_len) else raw_len
             assert task_app.conf.broker_url == redis_url and route_queue == "notifications", (
                 f"Publisher broker/route mismatch: broker={task_app.conf.broker_url!r}, "
                 f"route={route_queue!r}, redis_queue_depths={queue_depths!r}"

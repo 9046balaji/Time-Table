@@ -3,6 +3,8 @@
 import io
 
 import openpyxl
+import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from backend.main import app
@@ -24,6 +26,7 @@ _DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 def _source_section_workbook_bytes():
     workbook = openpyxl.Workbook()
     sheet = workbook.active
+    assert sheet is not None
     sheet.title = "sec1"
     sheet["A1"] = "SECTION-1"
     sheet.cell(2, 2, "Day")
@@ -46,6 +49,7 @@ def _source_section_workbook_bytes():
 def _structured_extraction_workbook_bytes():
     workbook = openpyxl.Workbook()
     activity = workbook.active
+    assert activity is not None
     activity.title = "Activity Blocks"
     activity_headers = [
         "Activity ID", "Section", "Source sheet", "Day", "Anchor cell", "Merge range",
@@ -97,6 +101,7 @@ def _structured_extraction_workbook_bytes():
 def _configuration_report_workbook_bytes():
     workbook = openpyxl.Workbook()
     profiles = workbook.active
+    assert profiles is not None
     profiles.title = "Calendar Profiles"
     profiles.append([
         "Calendar ID", "Study year", "Academic session year", "Term", "Shift ID", "Shift label",
@@ -171,8 +176,8 @@ def _source_only_setup_report_bytes():
     occurrences.cell(2, 22, "Candidate A / Candidate B")
     occurrences.cell(2, 24, 2)
     for row in workbook["Grid Positions"].iter_rows(min_row=2):
-        row[16].value = "N-313"
-        row[17].value = "Header fallback (inferred)"
+        workbook["Grid Positions"].cell(row[16].row, 17, "N-313")
+        workbook["Grid Positions"].cell(row[17].row, 18, "Header fallback (inferred)")
 
     for name, headers, row in [
         ("Subject Mapping", ["Canonical alias"], ["AAI"]),
@@ -215,6 +220,7 @@ def test_original_section_import_skips_weekday_label_and_expands_merged_sessions
     assert [(slot.period, slot.session_start_period, slot.session_span_periods) for slot in spanning] == [
         (2, 2, 2), (3, 2, 2),
     ]
+    assert result.calendar_evidence is not None
     profile = result.calendar_evidence["profiles"][0]
     assert profile["working_days"] == ["MON", "TUE", "WED", "THU", "FRI", "SAT"]
     assert profile["break_windows"][0]["days"] == profile["working_days"]
@@ -236,6 +242,7 @@ def test_structured_extraction_workbook_preserves_provenance_and_preview_only_sc
     assert all(slot.faculty_list == [] for slot in result.raw_entries)
     assert all(slot.room_candidate == "N-301" for slot in result.raw_entries if slot.subject_code == "BDA")
     evidence = result.calendar_evidence
+    assert evidence is not None
     assert evidence["source_format"] == "STRUCTURED_EXTRACTION_WORKBOOK"
     assert evidence["academic_year_id"] is None
     assert evidence["shift_code"] is None
@@ -302,6 +309,7 @@ def test_source_only_setup_report_keeps_candidates_unassigned_and_flags_grid_roo
         path.write_bytes(_source_only_setup_report_bytes())
         parsed = ExcelTimetableParser().parse_file(str(path))
 
+    assert parsed.calendar_evidence is not None
     assert parsed.calendar_evidence["source_format"] == "CSE_FOURTH_YEAR_SOURCE_ONLY_SETUP_REPORT"
     assert parsed.calendar_evidence["proposed_shift_code"] == "SHIFT-Y4-01"
     assert parsed.calendar_evidence["term"] == "Semester 1"
@@ -334,4 +342,30 @@ def test_source_only_setup_upload_exposes_pending_evidence_without_persisting():
     assert calendar["source_data_status"]["grid_room_candidates_ignored"] == 2
     assert payload["faculty_candidates_report"][0]["candidate_only"] is True
     assert payload["faculty_report"] == []
+
+
+@pytest.mark.no_db
+@pytest.mark.parametrize(
+    "generated_values",
+    [False, {"cse4_approval_review": False}, {"cse4_approval_review": {"history": "bad"}}],
+)
+def test_cse4_review_readback_rejects_malformed_persisted_json(generated_values):
+    from types import SimpleNamespace
+
+    from app.services.college_workbook_import_service import CollegeWorkbookImportService
+
+    record = SimpleNamespace(
+        id=1,
+        batch_id=2,
+        worksheet="Faculty",
+        source_row=3,
+        record_key="faculty:3",
+        payload={},
+        generated_values=generated_values,
+    )
+
+    with pytest.raises(HTTPException) as error:
+        CollegeWorkbookImportService._cse4_review_record(record)
+
+    assert error.value.status_code == 409
 

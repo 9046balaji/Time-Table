@@ -1,4 +1,5 @@
 from datetime import time, datetime, timezone
+from inspect import signature
 from sqlalchemy import event, func, select
 
 from app.models.academic_year import AcademicYear
@@ -18,6 +19,7 @@ from app.schemas.analytics import AnalyticsDashboard
 from app.api.v1.analytics import (
     _audit_hard_rule_coverage,
     _validate_version_scope,
+    get_curriculum_analytics,
     compare_analytics_versions,
     create_analytics_audit_run,
     get_analytics_audit_history,
@@ -25,7 +27,16 @@ from app.api.v1.analytics import (
 from app.services.analytics_service import AnalyticsService
 
 
-async def _version(async_db_session, label="V5"):
+async def _version(
+    async_db_session,
+    label="V5",
+    *,
+    day: str = "MON",
+    period: int = 1,
+    start_time: time = time(8, 0),
+    end_time: time = time(8, 50),
+    create_default_slot: bool = True,
+):
     latest_year = await async_db_session.scalar(select(func.max(AcademicYear.year)))
     year = AcademicYear(
         institution_id=1,
@@ -36,12 +47,46 @@ async def _version(async_db_session, label="V5"):
     )
     async_db_session.add(year)
     await async_db_session.flush()
+    snapshot = None
+    if create_default_slot:
+        slot = TimeSlot(
+            institution_id=1,
+            academic_year_id=year.id,
+            shift_code="REGULAR",
+            day=day,
+            period=period,
+            slot_label=f"P{period}",
+            start_time=start_time,
+            end_time=end_time,
+            is_blocked=False,
+        )
+        async_db_session.add(slot)
+        await async_db_session.flush()
+        from app.services.wizard_generation_provenance import build_period_config_snapshot
+        snapshot = build_period_config_snapshot(
+            institution_id=1,
+            academic_year_id=int(year.id),
+            shift_code="REGULAR",
+            calendar_status="ACTIVE",
+            teaching_slots=[
+                {
+                    "id": slot.id,
+                    "day": slot.day,
+                    "period": slot.period,
+                    "start_time": start_time.strftime("%H:%M"),
+                    "end_time": end_time.strftime("%H:%M"),
+                    "coordinate_span": 1,
+                }
+            ],
+            blocked_intervals=[],
+        )
     version = TimetableVersion(
         institution_id=1,
         academic_year_id=year.id,
         version_label=label,
         is_current=True,
         source="MANUAL",
+        period_config_snapshot=snapshot,
     )
     async_db_session.add(version)
     await async_db_session.commit()
@@ -261,6 +306,13 @@ async def test_curriculum_and_welfare_do_not_inject_counts_or_approved_locks(asy
     assert welfare["campus_transit_burden"] == []
 
 
+def test_curriculum_analytics_year_filter_has_no_institution_level_ceiling():
+    year_query = signature(get_curriculum_analytics).parameters["year"].default
+
+    assert any(getattr(m, "ge", None) == 1 for m in getattr(year_query, "metadata", []))
+    assert not any(hasattr(m, "le") for m in getattr(year_query, "metadata", []))
+
+
 async def test_faculty_analytics_does_not_claim_aicte_or_fatigue_compliance_without_evidence(async_db_session):
     version = await _version(async_db_session, "V_EMPTY")
     async_db_session.add(Faculty(institution_id=1, name="Synthetic Faculty"))
@@ -273,8 +325,16 @@ async def test_faculty_analytics_does_not_claim_aicte_or_fatigue_compliance_with
     assert all(row["aicte_cap"] is None for row in result["aicte_cap_compliance"])
     assert all(row["compliance_status"] == "NOT_EVALUATED_NO_APPROVED_POLICY" for row in result["aicte_cap_compliance"])
     assert all(row["assigned_hours"] is None for row in result["aicte_cap_compliance"])
-    assert result["daily_fatigue_histogram"] == []
-    assert result["diurnal_teaching_curve"] == []
+    assert all(
+        row.get(k) is None
+        for row in result["daily_fatigue_histogram"]
+        for k in ("Observed 1-2h", "Observed 3-4h", "Observed exactly 5h", "Observed over 5h")
+    )
+    assert all(
+        row.get(k) is None
+        for row in result["diurnal_teaching_curve"]
+        for k in ("Faculty / Instructors", "Senior Leadership")
+    )
     assert result["top_faculty_leaderboard"][0]["hours"] is None
     assert result["top_faculty_leaderboard"][0]["max_cap"] is None
 
@@ -363,7 +423,14 @@ async def test_faculty_analytics_counts_normalized_co_instructors(async_db_sessi
 
 
 async def test_overview_occupancy_excludes_unavailable_rooms(async_db_session):
-    version = await _version(async_db_session, "V_ROOM_AVAILABILITY")
+    version = await _version(
+        async_db_session,
+        "V_ROOM_AVAILABILITY",
+        day="MON",
+        period=3,
+        start_time=time(10, 10),
+        end_time=time(11, 0),
+    )
     department = Department(institution_id=1, code="ROOM-AN", name="Room Analytics")
     async_db_session.add(department)
     await async_db_session.flush()
@@ -380,11 +447,10 @@ async def test_overview_occupancy_excludes_unavailable_rooms(async_db_session):
     )
     available = Room(institution_id=1, code="AN-OPEN", room_type="classroom", capacity=50, block="AN", is_available=True)
     unavailable = Room(institution_id=1, code="AN-CLOSED", room_type="classroom", capacity=50, block="AN", is_available=False)
-    slot = TimeSlot(
-        institution_id=1, day="MON", period=3, slot_label="P3",
-        start_time=time(10, 10), end_time=time(11, 0), is_blocked=False,
-    )
-    async_db_session.add_all([section, roomless_section, available, unavailable, slot])
+    slot = (await async_db_session.execute(
+        select(TimeSlot).where(TimeSlot.institution_id == 1, TimeSlot.academic_year_id == version.academic_year_id)
+    )).scalar_one()
+    async_db_session.add_all([section, roomless_section, available, unavailable])
     await async_db_session.flush()
     async_db_session.add(TimetableEntry(
         institution_id=1, timetable_version_id=version.id, section_id=section.id,
@@ -443,17 +509,15 @@ async def test_overview_occupancy_uses_only_the_selected_version_calendar(async_
         institution_id=1, code="OCC-ROOM", room_type="classroom", capacity=40,
         block="OA", is_available=True,
     )
-    selected_slot = TimeSlot(
-        institution_id=1, academic_year_id=version.academic_year_id, shift_code="REGULAR",
-        day="MON", period=1, slot_label="P1", start_time=time(8, 0),
-        end_time=time(8, 50), is_blocked=False,
-    )
+    selected_slot = (await async_db_session.execute(
+        select(TimeSlot).where(TimeSlot.institution_id == 1, TimeSlot.academic_year_id == version.academic_year_id)
+    )).scalar_one()
     latest_year = await async_db_session.scalar(select(func.max(AcademicYear.year)))
     other_year = AcademicYear(
         institution_id=1, year=int(latest_year or 2025) + 1, semester=1,
         label="Out-of-version occupancy calendar", is_current=False,
     )
-    async_db_session.add_all([section, room, selected_slot, other_year])
+    async_db_session.add_all([section, room, other_year])
     await async_db_session.flush()
     other_slot = TimeSlot(
         institution_id=1, academic_year_id=other_year.id, shift_code="REGULAR",
@@ -589,7 +653,9 @@ async def test_analytics_audit_history_persists_partial_evidence(async_db_sessio
     assert "HC-04" not in created["rule_coverage"]["evaluated"]
     assert created["summary"]["zero_clash_gate"] is None
     assert created["source_sha256"] != created["evidence_sha256"]
-    assert history["latest"]["audit_run_key"] == created["audit_run_key"]
+    latest = history["latest"]
+    assert latest is not None
+    assert latest["audit_run_key"] == created["audit_run_key"]
 
 
 async def test_version_comparison_marks_unverified_clashes_not_comparable(async_db_session):

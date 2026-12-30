@@ -110,4 +110,5 @@ def test_ical_route_uses_active_tenant_version_when_query_version_is_omitted(mon
 
     assert response.status_code == 200, response.text
     generated.assert_awaited_once()
+    assert generated.await_args is not None
     assert generated.await_args.kwargs["version_id"] == 81

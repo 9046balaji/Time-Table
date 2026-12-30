@@ -29,13 +29,13 @@ def test_monthly_schedule_accepts_first_day_without_coercing_ids():
 
 def test_schedule_request_rejects_unrecognized_fields():
     with pytest.raises(ValidationError):
-        ScheduleCreate(
-            follow_current_version=True,
-            frequency="weekly",
-            day_of_week=0,
-            local_time="09:00",
-            timezone="UTC",
-            recipient_user_ids=[7],
-            consent_confirmed=True,
-            recipient_email="external@example.com",
-        )
+        ScheduleCreate.model_validate({
+            "follow_current_version": True,
+            "frequency": "weekly",
+            "day_of_week": 0,
+            "local_time": "09:00",
+            "timezone": "UTC",
+            "recipient_user_ids": [7],
+            "consent_confirmed": True,
+            "recipient_email": "external@example.com",
+        })

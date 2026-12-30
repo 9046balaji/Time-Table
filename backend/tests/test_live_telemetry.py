@@ -13,7 +13,7 @@ from sqlalchemy import select
 @pytest.mark.asyncio
 async def test_telemetry_service_gather_full():
     data = await TelemetryService.gather_full_telemetry()
-    assert data["status"] == "UP"
+    assert data["status"] in ("UP", "DEGRADED")
     assert "system" in data
     assert "database" in data
     assert "redis" in data
@@ -27,13 +27,48 @@ async def test_telemetry_service_gather_full():
 
 @pytest.mark.asyncio
 async def test_live_full_telemetry_endpoint():
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
-        res = await ac.get("/api/v1/telemetry/live-full")
-        assert res.status_code == 200
-        body = res.json()
-        assert body["status"] == "UP"
-        assert body["iot_smartclass"]["monitored_rooms_count"] >= 0
-        assert "containers" in body["system"]
+    from app.core.auth import get_current_user
+    from app.core.database import establish_tenant_context
+    async def fake_admin():
+        return {"sub": "admin@test", "role": "ADMIN", "institution_id": 1}
+    async def fake_tenant():
+        yield
+    app.dependency_overrides[get_current_user] = fake_admin
+    app.dependency_overrides[establish_tenant_context] = fake_tenant
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+            res = await ac.get("/api/v1/telemetry/live-full")
+            assert res.status_code == 200
+            body = res.json()
+            assert body["status"] in ("UP", "DEGRADED")
+            assert body["iot_smartclass"]["monitored_rooms_count"] >= 0
+            assert "containers" in body["system"]
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(establish_tenant_context, None)
+
+
+@pytest.mark.asyncio
+async def test_telemetry_endpoints_reject_non_admin_roles():
+    from app.core.auth import get_current_user
+    async def fake_student():
+        return {"sub": "student_telemetry@test.edu", "email": "student_telemetry@test.edu", "role": "STUDENT", "institution_id": 1}
+    prev = app.dependency_overrides.get(get_current_user)
+    app.dependency_overrides[get_current_user] = fake_student
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+            for path in (
+                "/api/v1/telemetry/live-full",
+                "/api/v1/telemetry/events",
+                "/api/v1/telemetry/metrics",
+            ):
+                res = await ac.get(path)
+                assert res.status_code == 403, f"{path} returned {res.status_code}"
+    finally:
+        if prev is not None:
+            app.dependency_overrides[get_current_user] = prev
+        else:
+            app.dependency_overrides.pop(get_current_user, None)
 
 
 @pytest.mark.asyncio

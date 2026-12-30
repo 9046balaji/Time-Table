@@ -108,12 +108,19 @@ class TestWorkbookGapsRemediationSuite:
         assert ConstraintRules.is_saturday_period_8_blocked("FRI", 8) is False
 
     def test_r11_reserved_room_nb219(self):
-        """Rule R-11: NB-219 is closed/reserved and must be rejected as unavailable."""
-        assert ConstraintRules.is_room_available("NB-219") is False
-        assert ConstraintRules.is_room_available("NB219") is False
-        assert ConstraintRules.is_room_available("219") is False
-        assert ConstraintRules.is_room_available("NB607") is True
-        assert ConstraintRules.is_room_available("AFTF-12") is True
+        """Rule R-11: Dynamic institutional reservation rejects NB-219 without blocking other tenants globally."""
+        assert ConstraintRules.is_room_available("NB-219") is True
+        prev = set(ConstraintRules.RESERVED_ROOM_CODES)
+        try:
+            ConstraintRules.RESERVED_ROOM_CODES.update({"219", "NB219", "NB-219"})
+            assert ConstraintRules.is_room_available("NB-219") is False
+            assert ConstraintRules.is_room_available("NB219") is False
+            assert ConstraintRules.is_room_available("219") is False
+            assert ConstraintRules.is_room_available("NB607") is True
+            assert ConstraintRules.is_room_available("AFTF-12") is True
+        finally:
+            ConstraintRules.RESERVED_ROOM_CODES.clear()
+            ConstraintRules.RESERVED_ROOM_CODES.update(prev)
 
     # -------------------------------------------------------------------------
     # Phase 3: Pedagogical & Curriculum Rules (Rules S11, Y2, Y3, G8, G9)
@@ -242,8 +249,8 @@ class TestWorkbookGapsRemediationSuite:
         # 2. Solver skips full internship sections
         solver = CPSATSolver()
         sections = [
-            {"id": "SEC_REGULAR", "name": "II AIML-A", "year_level": 2},
-            {"id": "SEC_INTERN", "name": "II MTECH(DS)", "year_level": 2, "is_internship_semester": True},
+            {"id": "SEC_REGULAR", "name": "II AIML-A", "year_level": 2, "student_count": 60},
+            {"id": "SEC_INTERN", "name": "II MTECH(DS)", "year_level": 2, "student_count": 60, "is_internship_semester": True},
         ]
         section_subjects = [
             {"section_id": "SEC_REGULAR", "subject_id": "SUB1", "subject_code": "OS", "subject_type": "L", "total_slots_needed": 3}
@@ -358,14 +365,21 @@ class TestWorkbookGapsRemediationSuite:
         assert ConstraintRules.is_lab_only_faculty("Dr. Eva Patel", faculty_cadre="Professor") is False
 
     def test_gap07_3rd_year_curriculum_requirements(self):
-        """Rule Y2 & Gap Row 7: 3rd-year branch curriculum differences (III BS(DS) has 0 IDP, 0 CRT)."""
-        eng_req = ConstraintRules.get_3rd_year_curriculum_requirements("III AIML")
-        assert eng_req["IDP"] == 2
-        assert eng_req["CRT"] == 4
-        assert eng_req["QALR"] == 3
-        assert eng_req["MINOR_HONORS"] == 4
+        """Rule Y2 & Gap Row 7: Requirements come from approved institutional policy, never hardcoded defaults."""
+        # Without approved institutional policy, no VFSTR demands are fabricated
+        assert ConstraintRules.get_3rd_year_curriculum_requirements("III AIML") == {}
+        assert ConstraintRules.get_3rd_year_curriculum_requirements("III BS(DS)") == {}
 
-        bs_req = ConstraintRules.get_3rd_year_curriculum_requirements("III BS(DS)")
+        eng_req = ConstraintRules.get_3rd_year_curriculum_requirements(
+            "III AIML",
+            policy_requirements={"IDP": 2, "CRT": 4, "QALR": 3, "MINOR_HONORS": 4},
+        )
+        assert eng_req == {"IDP": 2, "CRT": 4, "QALR": 3, "MINOR_HONORS": 4}
+
+        bs_req = ConstraintRules.get_3rd_year_curriculum_requirements(
+            "III BS(DS)",
+            policy_requirements={"IDP": 0, "CRT": 0, "QALR": 3, "OE": 1, "MINOR_HONORS": 4, "SL": 0},
+        )
         assert bs_req["IDP"] == 0
         assert bs_req["CRT"] == 0
         assert bs_req["QALR"] == 3
@@ -390,7 +404,7 @@ class TestWorkbookGapsRemediationSuite:
         """Fix F1 / Conflict R2: Empty Period 1 penalty is skipped for blank morning cohorts."""
         solver = CPSATSolver()
         sections = [
-            {"id": "SEC_SENIOR", "name": "IV AIML-A", "year_level": 4},
+            {"id": "SEC_SENIOR", "name": "IV AIML-A", "year_level": 4, "student_count": 60},
         ]
         section_subjects = [
             {"section_id": "SEC_SENIOR", "subject_id": "SUB1", "subject_code": "NLP", "subject_type": "L", "total_slots_needed": 3}
@@ -412,7 +426,7 @@ class TestWorkbookGapsRemediationSuite:
         """Fix F4 / Gap Row 4: Weekly faculty workload is constrained by statutory cadre bounds."""
         solver = CPSATSolver(SolverConfig(algorithm="CP-SAT", use_hierarchical=False, timeout_seconds=10))
         sections = [
-            {"id": f"SEC_{i}", "name": f"II AIML-{chr(65+i)}", "year_level": 2}
+            {"id": f"SEC_{i}", "name": f"II AIML-{chr(65+i)}", "year_level": 2, "student_count": 60}
             for i in range(4)
         ]
         # Total needed = 8 slots, exactly equals Dean abs_max = 8
@@ -446,3 +460,9 @@ class TestWorkbookGapsRemediationSuite:
         # Absolute max for Dean is 8
         assert len(dean_slots) <= 8
 
+@pytest.fixture(scope="module", autouse=True)
+def _vfstr_legacy_scope():
+    """Explicit test-only opt-in to legacy VFSTR registries (production stays fail-closed)."""
+    from tests._legacy_vfstr_opt_in import vfstr_legacy_test_opt_in
+    with vfstr_legacy_test_opt_in():
+        yield

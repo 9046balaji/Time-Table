@@ -36,10 +36,13 @@ def test_v7_file_hash_lock():
     assert len(file_hash) == 64, "SHA-256 file hash computation failed"
 
 
-def test_v7_baseline_parsing():
-    """VFSTR ACSE V7 snapshot parses and reports its current clash totals."""
+def test_v7_baseline_parsing(monkeypatch):
+    """VFSTR ACSE V7 snapshot parses and reports its historical clash totals under legacy alias opt-in."""
     if not os.path.exists(V7_FILE_PATH):
         pytest.skip(f"V7 Excel file not found at {V7_FILE_PATH}")
+
+    monkeypatch.setenv("ENABLE_LEGACY_VFSTR_ROOM_ALIASES", "true")
+    monkeypatch.setenv("ENABLE_LEGACY_VFSTR_SUBJECT_ALIASES", "true")
 
     parser = ExcelTimetableParser()
     result = parser.parse_file(V7_FILE_PATH)
@@ -88,4 +91,9 @@ if __name__ == "__main__":
     test_v7_baseline_parsing()
     test_10_sections_focused_testing()
 
-
+@pytest.fixture(scope="module", autouse=True)
+def _vfstr_legacy_scope():
+    """Explicit test-only opt-in to legacy VFSTR registries (production stays fail-closed)."""
+    from tests._legacy_vfstr_opt_in import vfstr_legacy_test_opt_in
+    with vfstr_legacy_test_opt_in():
+        yield

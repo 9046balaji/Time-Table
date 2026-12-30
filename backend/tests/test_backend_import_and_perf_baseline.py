@@ -182,11 +182,18 @@ async def test_import_excel_route_analyzes_upload_without_persisting_master_or_t
             for model in tables
         }
 
+    from io import BytesIO
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    buf = BytesIO()
+    wb.save(buf)
+    wb.close()
     before = await row_counts()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.post(
             "/api/v1/import/excel",
-            files={"file": ("analysis_only.xlsx", b"PK\x03\x04" + b"x" * 256, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            files={"file": ("analysis_only.xlsx", buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
         )
     after = await row_counts()
 

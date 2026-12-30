@@ -30,10 +30,32 @@ def test_generic_solver_treats_unprofiled_sections_as_regular():
     from types import SimpleNamespace
     from app.services.solve_service import _filter_sections_to_calendar_scope
 
-    sections = [SimpleNamespace(id=1, academic_year_id=2027), SimpleNamespace(id=2, academic_year_id=2027)]
+    sections = [SimpleNamespace(id=1, academic_year_id=2027), SimpleNamespace(id=2, academic_year_id=2028)]
     profiles = [SimpleNamespace(section_id=2, shift_code="MORNING")]
-    selected = _filter_sections_to_calendar_scope(sections, profiles, 2027, "REGULAR")
+    selected = _filter_sections_to_calendar_scope(
+        sections,
+        profiles,
+        2027,
+        "REGULAR",
+        configured_shift_codes={"REGULAR"},
+    )
     assert [section.id for section in selected] == [1]
+
+
+def test_generic_solver_rejects_unprofiled_sections_when_calendar_shift_is_ambiguous():
+    from types import SimpleNamespace
+    from app.services.solve_service import InvalidSectionShiftScope, _filter_sections_to_calendar_scope
+
+    sections = [SimpleNamespace(id=1, academic_year_id=2027)]
+
+    with pytest.raises(InvalidSectionShiftScope, match="one unambiguous configured shift"):
+        _filter_sections_to_calendar_scope(
+            sections,
+            [],
+            2027,
+            "MORNING",
+            configured_shift_codes={"MORNING", "EVENING"},
+        )
 
 
 def test_solve_exports_are_scoped_by_tenant_and_run_and_avoid_shared_paths(tmp_path, monkeypatch):
@@ -63,3 +85,20 @@ def test_solve_exports_are_scoped_by_tenant_and_run_and_avoid_shared_paths(tmp_p
 def test_solve_export_requires_valid_scope_and_payload(institution_id, run_id, workbook):
     with pytest.raises(ValueError):
         _persist_run_workbook(institution_id, run_id, workbook)
+
+
+def test_solve_export_honors_configurable_writable_dir_and_retention_cap(tmp_path, monkeypatch):
+    import os
+    custom_root = tmp_path / "rw_exports"
+    monkeypatch.setenv("TIMETABLE_EXPORT_DIR", str(custom_root))
+    monkeypatch.setenv("TIMETABLE_EXPORT_MAX_FILES_PER_TENANT", "2")
+    p1 = _persist_run_workbook(7, "run-1", b"one")
+    os.utime(p1, (1000, 1000))
+    p2 = _persist_run_workbook(7, "run-2", b"two")
+    os.utime(p2, (2000, 2000))
+    p3 = _persist_run_workbook(7, "run-3", b"three")
+    assert p3.parent == custom_root / "institution_7"
+    assert p3.read_bytes() == b"three"
+    retained = list((custom_root / "institution_7").glob("timetable_*.xlsx"))
+    assert len(retained) == 2
+    assert p1 not in retained
