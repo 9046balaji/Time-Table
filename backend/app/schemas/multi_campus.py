@@ -3,6 +3,7 @@
 from datetime import datetime, time
 from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
+from app.core.calendar_limits import MAX_CALENDAR_PERIODS
 
 
 ALL_WEEKDAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
@@ -55,8 +56,8 @@ def normalize_per_day_period_caps(value: Optional[Dict[str, StrictInt]]) -> Opti
             raise ValueError(f"Unsupported weekday in per_day_period_caps: {raw_day!r}")
         if day in normalized:
             raise ValueError(f"Per-day period cap for {day} is configured more than once.")
-        if cap < 1 or cap > 16:
-            raise ValueError("Per-day period caps must be between 1 and 16.")
+        if cap < 1 or cap > MAX_CALENDAR_PERIODS:
+            raise ValueError(f"Per-day period caps must be between 1 and {MAX_CALENDAR_PERIODS}.")
         normalized[day] = cap
     return normalized
 
@@ -87,8 +88,8 @@ def _normalize_calendar_expectations(
         if day not in VALID_WEEKDAYS_SET:
             raise ValueError(f"Unsupported weekday in expected_periods_by_day: {raw_day}")
         periods = list(raw_periods)
-        if not periods or any(type(period) is not int or not 1 <= period <= 16 for period in periods):
-            raise ValueError(f"Expected periods for {day} must be a non-empty list of period numbers 1–16")
+        if not periods or any(type(period) is not int or not 1 <= period <= MAX_CALENDAR_PERIODS for period in periods):
+            raise ValueError(f"Expected periods for {day} must be a non-empty list of period numbers 1–{MAX_CALENDAR_PERIODS}")
         if len(set(periods)) != len(periods):
             raise ValueError(f"Expected periods for {day} must be unique")
         normalized_periods[day] = sorted(periods)
@@ -161,9 +162,10 @@ class AcademicRegulationCreate(BaseModel):
     program_id: Optional[int] = Field(default=None, gt=0)
     code: str = Field(min_length=1, max_length=30)
     name: str = Field(min_length=1, max_length=150)
-    min_weekly_periods: int = Field(default=20, ge=1, le=80)
-    max_weekly_periods: int = Field(default=48, ge=1, le=96)
-    default_lab_block_size: int = Field(default=2, ge=1, le=4)
+    min_weekly_periods: int = Field(default=20, ge=1, le=168)
+    max_weekly_periods: int = Field(default=48, ge=1, le=168)
+    default_lab_block_size: int = Field(default=2, ge=1, le=12)
+    max_lab_block_size: Optional[int] = Field(default=None, ge=1, le=12)
     is_active: bool = True
 
     @field_validator("code")
@@ -175,6 +177,8 @@ class AcademicRegulationCreate(BaseModel):
     def validate_bounds(self):
         if self.min_weekly_periods > self.max_weekly_periods:
             raise ValueError("min_weekly_periods cannot exceed max_weekly_periods")
+        if self.max_lab_block_size is not None and self.max_lab_block_size < self.default_lab_block_size:
+            raise ValueError("max_lab_block_size cannot be less than default_lab_block_size")
         return self
 
 
@@ -200,6 +204,10 @@ class CalendarShiftCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_times(self):
+        if (self.start_time.tzinfo is not None) != (self.end_time.tzinfo is not None):
+            raise ValueError("Shift start_time and end_time must both be local wall-clock times without timezone offsets")
+        if self.start_time.tzinfo is not None or self.end_time.tzinfo is not None:
+            raise ValueError("Shift times must be local wall-clock times without timezone offsets")
         if self.end_time <= self.start_time:
             raise ValueError("Shift end_time must be after start_time")
         return self
@@ -246,11 +254,11 @@ class PeriodConfigSlotInput(BaseModel):
     # Negative coordinates are storage keys for explicitly blocked intervals;
     # zero is also accepted only for a labelled blocked interval for legacy API
     # compatibility. The solver never treats either as a teaching period.
-    period: StrictInt = Field(le=16)
+    period: StrictInt = Field(le=MAX_CALENDAR_PERIODS)
     slot_label: Optional[str] = Field(default=None, max_length=20)
     start_time: time
     end_time: time
-    coordinate_span: StrictInt = Field(default=1, ge=1, le=16)
+    coordinate_span: StrictInt = Field(default=1, ge=1, le=MAX_CALENDAR_PERIODS)
     is_blocked: bool = False
     block_reason: Optional[str] = Field(default=None, max_length=50)
     interval_type: INTERVAL_TYPES = "TEACHING_PERIOD"
@@ -270,6 +278,8 @@ class PeriodConfigSlotInput(BaseModel):
 
     @model_validator(mode="after")
     def check_bounds(self):
+        if self.start_time.tzinfo is not None or self.end_time.tzinfo is not None:
+            raise ValueError("Period times must be local wall-clock times without timezone offsets")
         if self.end_time <= self.start_time:
             raise ValueError("Period end_time must be after start_time")
         if self.interval_type == "TRANSITION" and (
@@ -296,13 +306,14 @@ class PeriodConfigResponse(BaseModel):
     id: int
     academic_year_id: Optional[int] = None
     shift_id: str
+    shift_profile_id: Optional[int] = None
     day: str
     period: int
     slot_label: Optional[str] = None
     start_time: time
     end_time: time
     duration_minutes: int
-    coordinate_span: int = Field(default=1, ge=1, le=16)
+    coordinate_span: int = Field(default=1, ge=1, le=MAX_CALENDAR_PERIODS)
     is_blocked: bool
     block_reason: Optional[str] = None
     interval_type: str = "TEACHING_PERIOD"
@@ -349,7 +360,7 @@ class PeriodConfigCalendarReplace(BaseModel):
 class BreakWindowInput(BaseModel):
     label: str = Field(min_length=1, max_length=20)
     interval_type: BREAK_INTERVAL_TYPES = "INSTITUTIONAL_BREAK"
-    after_period: StrictInt = Field(ge=1, le=16)
+    after_period: StrictInt = Field(ge=1, le=MAX_CALENDAR_PERIODS)
     duration_minutes: StrictInt = Field(ge=5, le=180)
     days: Optional[List[str]] = None
 
@@ -388,13 +399,20 @@ class TimeGridPresetRequest(BaseModel):
     expected_working_days: Optional[List[str]] = None
     expected_periods_by_day: Optional[Dict[str, List[StrictInt]]] = None
     working_days: Optional[List[str]] = None
-    daily_periods: Optional[StrictInt] = Field(default=None, ge=1, le=16)
+    daily_periods: Optional[StrictInt] = Field(default=None, ge=1, le=MAX_CALENDAR_PERIODS)
     per_day_period_caps: Optional[Dict[str, StrictInt]] = None
     period_duration_minutes: Optional[StrictInt] = Field(default=None, ge=20, le=180)
     morning_start: Optional[time] = None
     breaks: Optional[List[BreakWindowInput]] = None
     replace_existing_shift: bool = True
     sync_legacy_time_slots: bool = False
+
+    @field_validator("morning_start")
+    @classmethod
+    def reject_tz_aware_morning_start(cls, v: Optional[time]) -> Optional[time]:
+        if v is not None and v.tzinfo is not None:
+            raise ValueError("Wall-clock morning_start must not include a timezone offset.")
+        return v
 
     @field_validator("shift_code")
     @classmethod
@@ -444,7 +462,7 @@ class ElectiveBasketCreate(BaseModel):
     academic_year_id: int = Field(gt=0)
     code: str = Field(min_length=1, max_length=30)
     name: str = Field(min_length=1, max_length=100)
-    year_level: int = Field(ge=1, le=6)
+    year_level: int = Field(ge=1)
     slots_per_week: int = Field(default=3, ge=1, le=12)
     subject_ids: List[int] = Field(default_factory=list)
     is_active: bool = True
@@ -459,7 +477,7 @@ class ElectiveBasketUpdate(BaseModel):
     academic_year_id: Optional[int] = Field(default=None, gt=0)
     code: Optional[str] = Field(default=None, min_length=1, max_length=30)
     name: Optional[str] = Field(default=None, min_length=1, max_length=100)
-    year_level: Optional[int] = Field(default=None, ge=1, le=6)
+    year_level: Optional[int] = Field(default=None, ge=1)
     slots_per_week: Optional[int] = Field(default=None, ge=1, le=12)
     subject_ids: Optional[List[int]] = None
     is_active: Optional[bool] = None
@@ -533,6 +551,16 @@ class RoomProfileUpsert(BaseModel):
     def norm_tags(cls, v: List[str]) -> List[str]:
         return sorted({_norm_code(item) for item in v if item.strip()})
 
+    @field_validator("allowed_shift_codes")
+    @classmethod
+    def norm_allowed_shifts(cls, values: Optional[List[str]]) -> Optional[List[str]]:
+        if values is None:
+            return None
+        normalized = [_norm_code(value) for value in values]
+        if any(not value for value in normalized):
+            raise ValueError("Allowed shift codes cannot be blank")
+        return sorted(set(normalized))
+
 
 class SectionProfileUpsert(BaseModel):
     section_id: int = Field(gt=0)
@@ -540,6 +568,23 @@ class SectionProfileUpsert(BaseModel):
     program_id: Optional[int] = Field(default=None, gt=0)
     regulation_id: Optional[int] = Field(default=None, gt=0)
     shift_code: str = Field(default="REGULAR", min_length=1, max_length=20)
+
+    @field_validator("shift_code")
+    @classmethod
+    def norm_shift(cls, v: str) -> str:
+        return _norm_code(v)
+
+
+class SectionProfileBulkShiftRequest(BaseModel):
+    section_ids: List[int] = Field(min_length=1, max_length=500)
+    shift_code: str = Field(min_length=1, max_length=20)
+
+    @field_validator("section_ids")
+    @classmethod
+    def validate_section_ids(cls, values: List[int]) -> List[int]:
+        if any(type(v) is not int or v < 1 for v in values):
+            raise ValueError("section_ids must contain positive integers")
+        return sorted(set(values))
 
     @field_validator("shift_code")
     @classmethod

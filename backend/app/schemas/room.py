@@ -5,16 +5,24 @@ from app.schemas.configure import ROOM_RESPONSE_TYPES, ROOM_TYPES
 
 class RoomBase(BaseModel):
     code: str = Field(..., min_length=1, max_length=20, json_schema_extra={"example": "604"})
-    room_type: str = Field("classroom", json_schema_extra={"example": "computer_lab"})
+    room_type: str = Field(..., json_schema_extra={"example": "computer_lab"})
     type: Optional[str] = Field(None, json_schema_extra={"example": "computer_lab"})
-    capacity: int = Field(60, ge=1, le=5000)
-    floor: Optional[Union[str, int]] = Field("6", json_schema_extra={"example": "6"})
-    block: str = Field("U-Block", min_length=1, max_length=30, json_schema_extra={"example": "U-Block"})
+    capacity: int = Field(..., ge=1, le=5000)
+    floor: Optional[Union[str, int]] = Field(None, json_schema_extra={"example": "6"})
+    block: str = Field(..., min_length=1, max_length=30, json_schema_extra={"example": "U-Block"})
     gpu_capable: bool = Field(False, json_schema_extra={"example": False})
     is_available: bool = Field(True, json_schema_extra={"example": True})
     aliases: List[str] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+    @field_validator("block")
+    @classmethod
+    def normalize_block(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Institution-defined building or block is required")
+        return normalized
 
     @model_validator(mode="before")
     @classmethod

@@ -6,6 +6,7 @@ from datetime import datetime, time
 from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
+from app.core.calendar_limits import MAX_CALENDAR_PERIODS
 
 from app.schemas.multi_campus import (
     ALL_WEEKDAYS,
@@ -22,7 +23,7 @@ class InstitutionCreateRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=200)
     short_name: str = Field(..., min_length=2, max_length=50)
     domain: Optional[str] = Field(default=None, max_length=100)
-    country: str = Field(default="India", max_length=60)
+    country: Optional[str] = Field(default=None, max_length=60)
     timezone: str = Field(default="UTC", max_length=50)
     academic_year_start_month: StrictInt = Field(default=7, ge=1, le=12)
     preset_key: TIMEGRID_PRESETS = Field(
@@ -30,9 +31,14 @@ class InstitutionCreateRequest(BaseModel):
         description="CUSTOM | INDIAN_AICTE_6X8 | INTERNATIONAL_5X7_MWF | MIDDLE_EAST_SUN_THU | DUAL_SHIFT_MORNING_EVENING",
     )
     working_days: Optional[List[str]] = Field(default=None, min_length=1)
-    daily_periods: Optional[StrictInt] = Field(default=None, ge=4, le=16)
+    daily_periods: Optional[StrictInt] = Field(default=None, ge=1, le=MAX_CALENDAR_PERIODS)
     period_duration_minutes: Optional[StrictInt] = Field(default=None, ge=25, le=120)
     morning_start: Optional[str] = Field(default=None, pattern=r"^\d{2}:\d{2}(:\d{2})?$")
+    evening_start: Optional[str] = Field(
+        default=None,
+        pattern=r"^\d{2}:\d{2}(:\d{2})?$",
+        description="Optional separate start time for the EVENING shift when using DUAL_SHIFT_MORNING_EVENING.",
+    )
     breaks: Optional[List[BreakWindowInput]] = None
     per_day_period_caps: Optional[Dict[str, StrictInt]] = None
     defer_timegrid: bool = Field(
@@ -86,6 +92,17 @@ class InstitutionCreateRequest(BaseModel):
             raise ValueError("morning_start must be a valid 24-hour time") from exc
         return value
 
+    @field_validator("evening_start")
+    @classmethod
+    def validate_evening_start(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        try:
+            time.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError("evening_start must be a valid 24-hour time") from exc
+        return value
+
     @field_validator("per_day_period_caps")
     @classmethod
     def normalize_period_caps(cls, value: Optional[Dict[str, StrictInt]]) -> Optional[Dict[str, StrictInt]]:
@@ -93,13 +110,48 @@ class InstitutionCreateRequest(BaseModel):
 
 
 class InstitutionUpdateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_timezone(cls, value: Optional[str]) -> Optional[str]:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        if value is not None:
+            try:
+                ZoneInfo(value)
+            except (ValueError, ZoneInfoNotFoundError) as exc:
+                raise ValueError("Expected an IANA timezone") from exc
+        return value
 
     name: Optional[str] = Field(default=None, min_length=2, max_length=200)
     domain: Optional[str] = Field(default=None, max_length=100)
     country: Optional[str] = Field(default=None, max_length=60)
     timezone: Optional[str] = Field(default=None, max_length=50)
     academic_year_start_month: Optional[StrictInt] = Field(default=None, ge=1, le=12)
+    logo_url: Optional[str] = Field(default=None, max_length=500)
+
+    @field_validator("logo_url")
+    @classmethod
+    def validate_logo_url(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+            raise ValueError("logo_url must not contain control characters")
+        if cleaned.startswith("//"):
+            raise ValueError("logo_url must not be protocol-relative")
+        if cleaned.startswith(("https://", "http://")):
+            after_scheme = cleaned.split("://", 1)[1]
+            host = after_scheme.split("/", 1)[0].strip()
+            if not host or any(ch.isspace() for ch in host):
+                raise ValueError("logo_url must include a valid host after scheme")
+            return cleaned
+        if cleaned.startswith("/"):
+            return cleaned
+        raise ValueError("logo_url must start with https://, http://, or a single /")
 
 
 class InstitutionAdminUserCreate(BaseModel):
@@ -121,50 +173,52 @@ class InstitutionSummary(BaseModel):
     working_days: List[str]
     daily_periods: int
     period_duration_minutes: int
-    morning_start: str
+    morning_start: Optional[str] = None
+    logo_url: Optional[str] = None
     is_active: bool
 
 
 class BootstrapRoomItem(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     code: str = Field(..., min_length=1, max_length=20)
-    room_type: str = Field(default="classroom", max_length=30)
-    capacity: int = Field(default=60, ge=1, le=1000)
-    block: str = Field(default="MAIN", max_length=30)
+    room_type: str = Field(..., min_length=1, max_length=30)
+    capacity: int = Field(..., ge=1, le=1000)
+    block: str = Field(..., min_length=1, max_length=30)
     floor: Optional[str] = Field(default=None, max_length=10)
-    gpu_capable: bool = False
+    gpu_capable: bool
     equipment_tags: List[str] = Field(default_factory=list)
     allowed_shift_codes: Optional[List[str]] = None
-    is_ada_accessible: bool = True
+    is_ada_accessible: bool
 
 
 class BootstrapFacultyItem(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     employee_id: str = Field(..., min_length=1, max_length=30)
     name: str = Field(..., min_length=1, max_length=120)
-    designation: str = Field(default="Assistant Professor", max_length=50)
-    max_hours_per_week: int = Field(default=18, ge=1, le=45)
-    max_daily_classes: int = Field(default=5, ge=1, le=16)
+    designation: str = Field(..., min_length=1, max_length=50)
+    max_hours_per_week: int = Field(..., ge=1, le=45)
+    max_daily_classes: int = Field(..., ge=1, le=16)
+    is_lab_only: Optional[bool] = None
     email: Optional[str] = Field(default=None, max_length=100)
 
 
 class BootstrapSubjectItem(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     code: str = Field(..., min_length=1, max_length=30)
     full_name: str = Field(..., min_length=1, max_length=200)
-    lecture_hours: int = Field(default=3, ge=0, le=20)
-    tutorial_hours: int = Field(default=0, ge=0, le=10)
-    lab_hours: int = Field(default=0, ge=0, le=20)
-    is_lab: bool = False
-    gpu_required: bool = False
-    slot_type: str = Field(default="L", max_length=20)
-    delivery_modality: str = Field(default="THEORY", max_length=30)
+    lecture_hours: int = Field(..., ge=0, le=20)
+    tutorial_hours: int = Field(..., ge=0, le=10)
+    lab_hours: int = Field(..., ge=0, le=20)
+    is_lab: bool
+    gpu_required: bool
+    slot_type: str = Field(..., min_length=1, max_length=20)
+    delivery_modality: str = Field(..., min_length=1, max_length=30)
     required_equipment_tags: List[str] = Field(default_factory=list)
-    lab_batch_required: bool = False
-    requires_consecutive: Optional[int] = Field(default=None, ge=1, le=2)
+    lab_batch_required: bool
+    requires_consecutive: Optional[int] = Field(default=None, ge=1, le=12)
     credits: Optional[float] = Field(default=None, ge=0, le=20)
 
 
@@ -178,21 +232,29 @@ class BootstrapBatchItem(BaseModel):
 class BootstrapSectionItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    year_level: int = Field(default=2, ge=1, le=6)
+    year_level: int = Field(..., ge=1)
     label: str = Field(..., min_length=1, max_length=50)
     name: str = Field(..., min_length=1, max_length=50)
-    strength: int = Field(default=60, ge=1, le=500)
-    shift_code: str = Field(default="REGULAR", max_length=20)
+    strength: int = Field(..., ge=1, le=500)
+    shift_code: str = Field(..., min_length=1, max_length=20)
     batches: List[BootstrapBatchItem] = Field(default_factory=list)
+
+    @field_validator("shift_code")
+    @classmethod
+    def require_nonblank_shift_code(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("shift_code must name a configured calendar shift")
+        return normalized
 
 
 class BootstrapElectiveBasketItem(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     code: str = Field(..., min_length=1, max_length=30)
     name: str = Field(..., min_length=1, max_length=100)
-    year_level: int = Field(default=3, ge=1, le=6)
-    slots_per_week: int = Field(default=3, ge=1, le=15)
+    year_level: int = Field(..., ge=1)
+    slots_per_week: int = Field(..., ge=1, le=15)
     subject_codes: List[str] = Field(default_factory=list)
 
 
@@ -201,13 +263,13 @@ class BootstrapAssignmentItem(BaseModel):
 
     section_name: str = Field(..., min_length=1, max_length=50)
     subject_code: str = Field(..., min_length=1, max_length=30)
-    lecture_slots: int = Field(default=0, ge=0, le=20)
-    tutorial_slots: int = Field(default=0, ge=0, le=10)
-    lab_slots: int = Field(default=0, ge=0, le=20)
+    lecture_slots: int = Field(..., ge=0, le=20)
+    tutorial_slots: int = Field(..., ge=0, le=10)
+    lab_slots: int = Field(..., ge=0, le=20)
     lecture_faculty_emp_id: Optional[str] = None
     tutorial_faculty_emp_id: Optional[str] = None
     lab_faculty_emp_id: Optional[str] = None
-    lab_consecutive_override: Optional[int] = Field(default=None, ge=1, le=2)
+    lab_consecutive_override: Optional[int] = Field(default=None, ge=1, le=12)
 
 
 class InstitutionBootstrapRequest(BaseModel):

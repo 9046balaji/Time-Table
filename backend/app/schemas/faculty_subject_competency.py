@@ -1,12 +1,24 @@
 """API contracts for faculty competence ratings by subject component."""
 
-from typing import List, Literal
+from typing import Annotated, List, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 
 CompetencyComponent = Literal["L", "T", "P"]
-CompetencyRating = Literal[0.0, 0.7, 1.0]
+
+
+def _validate_competency_rating(value: float) -> float:
+    if value not in (0.0, 0.7, 1.0):
+        raise ValueError("Rating must be 0.0, 0.7, or 1.0")
+    return value
+
+
+CompetencyRating = Annotated[
+    float,
+    AfterValidator(_validate_competency_rating),
+    Field(json_schema_extra={"enum": [0.0, 0.7, 1.0]}),
+]
 
 
 class FacultySubjectCompetencyInput(BaseModel):

@@ -2,6 +2,7 @@ from datetime import date, time, datetime
 from typing import List, Optional, Literal, ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from app.core.calendar_limits import MAX_CALENDAR_PERIODS
 
 
 WEEKDAYS = {"MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"}
@@ -252,8 +253,8 @@ class CombinedCohortResponse(CombinedCohortCreate):
 class InstitutionalSlotLockCreate(BaseModel):
     lock_type: str = Field(min_length=1, max_length=50)
     day: str
-    period: int = Field(ge=1, le=16)
-    target_year_level: Optional[int] = Field(default=None, ge=1, le=4)
+    period: int = Field(ge=1, le=MAX_CALENDAR_PERIODS)
+    target_year_level: Optional[int] = Field(default=None, ge=1)
     description: Optional[str] = Field(default=None, max_length=200)
     is_active: bool = True
 
@@ -270,8 +271,8 @@ class InstitutionalSlotLockUpdate(InstitutionalPatch):
     required_values = ("lock_type", "day", "period", "is_active")
     lock_type: Optional[str] = Field(default=None, min_length=1, max_length=50)
     day: Optional[str] = None
-    period: Optional[int] = Field(default=None, ge=1, le=16)
-    target_year_level: Optional[int] = Field(default=None, ge=1, le=4)
+    period: Optional[int] = Field(default=None, ge=1, le=MAX_CALENDAR_PERIODS)
+    target_year_level: Optional[int] = Field(default=None, ge=1)
     description: Optional[str] = Field(default=None, max_length=200)
     is_active: Optional[bool] = None
 
@@ -294,11 +295,11 @@ class TimeSlotCreate(BaseModel):
     shift_code: str = Field(default="REGULAR", min_length=1, max_length=20)
     day: str
     # Blocked inter-period intervals may use period 0 or None alongside explicit clock bounds.
-    period: Optional[int] = Field(default=None, ge=0, le=16)
+    period: Optional[int] = Field(default=None, ge=0, le=MAX_CALENDAR_PERIODS)
     slot_label: Optional[str] = Field(default=None, max_length=20)
     start_time: time
     end_time: time
-    coordinate_span: int = Field(default=1, ge=1, le=16)
+    coordinate_span: int = Field(default=1, ge=1, le=MAX_CALENDAR_PERIODS)
     is_blocked: bool = False
 
     @field_validator("day")
@@ -314,6 +315,8 @@ class TimeSlotCreate(BaseModel):
         self.shift_code = self.shift_code.strip().upper()
         if not self.shift_code:
             raise ValueError("Calendar shift code is required")
+        if self.start_time.tzinfo is not None or self.end_time.tzinfo is not None:
+            raise ValueError("Time slot times must be local wall-clock times without timezone offsets")
         if self.end_time <= self.start_time:
             raise ValueError("Time slot end must be later than its start")
         if self.period in (None, 0) and (not self.is_blocked or not self.slot_label):
@@ -328,11 +331,11 @@ class TimeSlotUpdate(InstitutionalPatch):
     academic_year_id: Optional[int] = Field(default=None, gt=0)
     shift_code: Optional[str] = Field(default=None, min_length=1, max_length=20)
     day: Optional[str] = None
-    period: Optional[int] = Field(default=None, ge=0, le=16)
+    period: Optional[int] = Field(default=None, ge=0, le=MAX_CALENDAR_PERIODS)
     slot_label: Optional[str] = Field(default=None, max_length=20)
     start_time: Optional[time] = None
     end_time: Optional[time] = None
-    coordinate_span: Optional[int] = Field(default=None, ge=1, le=16)
+    coordinate_span: Optional[int] = Field(default=None, ge=1, le=MAX_CALENDAR_PERIODS)
     is_blocked: Optional[bool] = None
 
     @field_validator("day")

@@ -227,7 +227,10 @@ class PeriodProjection(ContractModel):
 
 
 def validate_session_against_calendar(
-    calendar: CalendarDefinition, session: TeachingSession
+    calendar: CalendarDefinition,
+    session: TeachingSession,
+    *,
+    max_practical_periods: int = 2,
 ) -> TeachingSession:
     """Validate all period/resource-independent invariants for one session.
 
@@ -287,8 +290,18 @@ def validate_session_against_calendar(
     for brk in day_breaks:
         if starts_local.time().replace(tzinfo=None) < brk.ends_at and brk.starts_at < ends_local.time().replace(tzinfo=None):
             raise ValueError(f"session crosses protected break {brk.break_id}")
-    if session.activity_kind == "TEACHING" and session.activity_type.upper() in {"P", "PRACTICAL", "LAB"} and len(periods) > 2:
-        raise ValueError("practical/lab sessions are limited to two continuous periods")
+    if max_practical_periods < 1:
+        raise ValueError("max_practical_periods must be >= 1")
+    if (
+        session.activity_kind == "TEACHING"
+        and session.activity_type.upper() in {"P", "PRACTICAL", "LAB"}
+        and len(periods) > max_practical_periods
+    ):
+        if max_practical_periods == 2:
+            raise ValueError("practical/lab sessions are limited to two continuous periods")
+        raise ValueError(
+            f"practical/lab sessions are limited to {max_practical_periods} continuous periods"
+        )
     return session
 
 

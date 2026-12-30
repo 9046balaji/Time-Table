@@ -7,19 +7,29 @@ FACULTY_AVAILABILITY_STATES = {"AVAILABLE", "PREFERRED", "DISCOURAGED", "UNAVAIL
 
 
 class FacultyBase(BaseModel):
-    name: str = Field(..., json_schema_extra={"example": "Dr. S. Srikantha Reddy"})
+    name: str = Field(..., json_schema_extra={"example": "Dr. A. Faculty"})
     employee_id: Optional[str] = Field(None, json_schema_extra={"example": "EMP0101"})
-    designation: str = Field("Assistant Professor", json_schema_extra={"example": "Associate Professor"})
+    designation: str = Field(..., max_length=50, json_schema_extra={"example": "Associate Professor"})
     cadre: Optional[str] = Field(None, json_schema_extra={"example": "CADRE_REGULAR_ASST_PROF"})
     admin_role: Optional[str] = Field(None, json_schema_extra={"example": "Dean / HoD"})
-    relief_hours: int = Field(0, ge=0, le=20)
-    max_hours_per_week: int = Field(16, ge=1, le=60)
+    relief_hours: int = Field(..., ge=0, le=20)
+    max_hours_per_week: int = Field(..., ge=1, le=60)
+    max_daily_classes: int = Field(..., ge=1, le=8)
     is_external: bool = False
+    is_lab_only: bool = False
     availability: Optional[Dict[str, Any]] = None
     subject_preferences: Optional[List[str]] = Field(
         default_factory=list,
         description="Ordered advisory subject codes, highest preference first (up to five). Saved for reference; currently does not influence generated assignments.",
     )
+
+    @field_validator("designation")
+    @classmethod
+    def normalize_designation(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Institution-defined faculty designation is required")
+        return normalized
 
     @field_validator("availability")
     @classmethod
@@ -119,7 +129,9 @@ class FacultyUpdate(BaseModel):
     admin_role: Optional[str] = None
     relief_hours: Optional[int] = Field(None, ge=0, le=20)
     max_hours_per_week: Optional[int] = Field(None, ge=1, le=60)
+    max_daily_classes: Optional[int] = Field(None, ge=1, le=8)
     is_external: Optional[bool] = None
+    is_lab_only: Optional[bool] = None
     availability: Optional[Dict[str, Any]] = None
     subject_preferences: Optional[List[str]] = None
 

@@ -31,27 +31,19 @@ class FacultyCreate(BaseModel):
     # Keep bounded request fields aligned with their SQL column widths to fail
     # at validation instead of at persistence on PostgreSQL.
     employee_id: Optional[str] = Field(None, max_length=30, description="Unique institutional ID")
-    dept_id: Optional[int] = Field(1, description="Department ID")
-    designation: str = Field("Assistant Professor", max_length=50, description="Professor | Associate Professor | Assistant Professor")
+    dept_id: Optional[int] = Field(None, description="Department ID; leave unset for institution-wide faculty")
+    designation: str = Field(..., max_length=50, description="Institution-defined academic designation")
     cadre: Optional[str] = Field(None, max_length=60, description="Faculty cadre: CADRE_PROF_DIRECTOR ... CADRE_CONTRACT")
     admin_role: Optional[str] = Field(None, max_length=60, description="Administrative designation: Dean / HoD, etc.")
-    relief_hours: int = Field(0, ge=0, le=20, description="Administrative teaching relief hours per week")
-    phone: Optional[str] = Field("N/A", max_length=30, description="Contact Phone Number")
+    relief_hours: int = Field(..., ge=0, le=20, description="Administrative teaching relief hours per week")
+    phone: Optional[str] = Field(None, max_length=30, description="Contact Phone Number")
     email: Optional[str] = Field(None, max_length=100, description="Institutional Email Address")
-    max_hours_per_week: int = Field(16, ge=1, le=60, description="Weekly hours limit")
-    max_daily_classes: int = Field(5, ge=1, le=8, description="Max classes allowed per day")
+    max_hours_per_week: int = Field(..., ge=1, le=60, description="Institution-approved weekly teaching limit")
+    max_daily_classes: int = Field(..., ge=1, le=8, description="Institution-approved daily teaching limit")
     is_external: bool = Field(False, description="Industry or external instructor flag")
     availability: Optional[Dict[str, List[int]]] = Field(
-        default_factory=lambda: {
-            "MON": list(range(1, 17)),
-            "TUE": list(range(1, 17)),
-            "WED": list(range(1, 17)),
-            "THU": list(range(1, 17)),
-            "FRI": list(range(1, 17)),
-            "SAT": list(range(1, 17)),
-            "SUN": list(range(1, 17)),
-        },
-        description="Availability grid: {'MON': [1,2,3...], ...}"
+        None,
+        description="Optional period allow-list. Omitted/NULL availability is unrestricted and does not assume a fixed calendar length.",
     )
     subject_preferences: Optional[List[str]] = Field(
         default_factory=list,
@@ -60,6 +52,14 @@ class FacultyCreate(BaseModel):
     subjects_taught: Optional[List[str]] = Field(default_factory=list, description="List of subject codes taught")
     assigned_sections: Optional[List[str]] = Field(default_factory=list, description="List of section names taught")
     current_weekly_hours: Optional[int] = Field(0, description="Computed weekly workload hours")
+
+    @field_validator("designation")
+    @classmethod
+    def normalize_designation(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Institution-defined faculty designation is required")
+        return normalized
 
     @field_validator("availability")
     @classmethod
@@ -144,17 +144,25 @@ class FacultyResponse(FacultyCreate):
 
 class RoomCreate(BaseModel):
     code: str = Field(..., min_length=1, max_length=20, description="Room code e.g. 601, 604, AFTF-12")
-    dept_id: Optional[int] = Field(1, description="Department ID")
-    room_type: str = Field("classroom", description="Canonical venue category")
-    capacity: int = Field(60, ge=1, le=5000, description="Student seating capacity")
-    floor: Optional[str] = Field("6", max_length=10, description="Floor tag: 6, 5, AFTF, AFF, NB")
-    block: str = Field("U-Block", min_length=1, max_length=30, description="Canonical campus building or block")
+    dept_id: Optional[int] = Field(None, description="Department ID; leave unset for institution-wide venues")
+    room_type: str = Field(..., description="Canonical venue category")
+    capacity: int = Field(..., ge=1, le=5000, description="Student seating capacity")
+    floor: Optional[str] = Field(None, max_length=10, description="Optional institution-specific floor label")
+    block: str = Field(..., min_length=1, max_length=30, description="Institution-specific building or block")
     gpu_capable: bool = Field(False, description="High-GPU compute capable flag")
     is_available: bool = Field(True, description="Maintenance or active availability status")
     aliases: List[str] = Field(default_factory=list, description="Alternate room codes used by imports and solver matching")
     occupied_slots: Optional[int] = Field(0, description="Occupied slots in current schedule")
     session_count: Optional[int] = Field(0, description="Number of scheduled session records")
     utilization_pct: Optional[float] = Field(0.0, description="Weekly utilization percentage")
+
+    @field_validator("block")
+    @classmethod
+    def normalize_block(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Institution-defined building or block is required")
+        return normalized
 
     @field_validator("code")
     @classmethod
@@ -243,7 +251,7 @@ class SubjectCreate(BaseModel):
     is_lab: bool = Field(False, description="Requires practical lab room")
     gpu_required: bool = Field(False, description="Requires High-GPU lab")
     slot_type: str = Field("L", max_length=20, description="L | T | P | LIBRARY | IIC | SL_EL | OE | CRT | IDP | M_H")
-    requires_consecutive: Optional[int] = Field(None, ge=1, le=2, description="Maximum consecutive practical periods (1 or 2)")
+    requires_consecutive: Optional[int] = Field(None, ge=1, le=12, description="Consecutive periods preference/requirement (technical ceiling 12)")
 
     @field_validator("code", "full_name")
     @classmethod
@@ -263,7 +271,7 @@ class SubjectUpdate(BaseModel):
     is_lab: Optional[bool] = None
     gpu_required: Optional[bool] = None
     slot_type: Optional[str] = Field(None, max_length=20)
-    requires_consecutive: Optional[int] = Field(None, ge=1, le=2)
+    requires_consecutive: Optional[int] = Field(None, ge=1, le=12)
 
     @field_validator("code", "full_name")
     @classmethod
@@ -292,16 +300,28 @@ class SubjectResponse(SubjectCreate):
 
 
 class SectionCreate(BaseModel):
-    branch_id: int = Field(1, description="Branch ID")
-    year_level: int = Field(2, ge=1, le=4, description="Year level: 1, 2, 3, 4")
-    label: str = Field("A", description="Section label: A, B, C...")
-    name: str = Field("II AIML-A", description="Full section name")
-    strength: int = Field(60, ge=1, le=120, description="Student strength")
-    academic_year_id: int = Field(1, description="Academic year ID")
+    # These are institution-owned configuration values. Requiring them avoids
+    # silently assigning new sections to the first branch/year or to a VFSTR
+    # sample section when another tenant omits a field.
+    branch_id: int = Field(..., gt=0, description="Institution branch ID")
+    year_level: int = Field(..., ge=1, description="Positive institution-configured year level")
+    label: str = Field(..., description="Section label: A, B, C...")
+    name: str = Field(..., description="Full section name")
+    strength: int = Field(..., ge=1, description="Positive institution-configured student strength")
+    academic_year_id: int = Field(..., gt=0, description="Institution academic year ID")
     is_active: bool = Field(True, description="Active schedule status")
     scheduled_slots: Optional[int] = Field(0, description="Total scheduled slots in active version")
     anchor_room_id: Optional[int] = Field(None, gt=0)
     anchor_room_code: Optional[str] = Field(None, max_length=20)
+    shift_code: Optional[str] = Field(None, max_length=20, description="Optional calendar shift code to bind on creation")
+
+    @field_validator("shift_code")
+    @classmethod
+    def normalize_shift_code(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip().upper()
+        return cleaned or None
 
     @field_validator("name", "label")
     @classmethod
@@ -315,11 +335,11 @@ class SectionCreate(BaseModel):
 
 class SectionUpdate(BaseModel):
     branch_id: Optional[int] = Field(None, gt=0)
-    year_level: Optional[int] = Field(None, ge=1, le=4)
+    year_level: Optional[int] = Field(None, ge=1)
     academic_year_id: Optional[int] = Field(None, gt=0)
     label: Optional[str] = None
     name: Optional[str] = None
-    strength: Optional[int] = Field(None, ge=1, le=120)
+    strength: Optional[int] = Field(None, ge=1)
     is_active: Optional[bool] = None
     anchor_room_id: Optional[int] = Field(None, gt=0)
     anchor_room_code: Optional[str] = Field(None, max_length=20)
@@ -341,6 +361,7 @@ class SectionUpdate(BaseModel):
 
 
 class SectionResponse(SectionCreate):
+    year_level: int = Field(..., ge=1, description="Positive institution-configured year level")
     id: int
     updated_at: Optional[datetime] = None
 
@@ -362,14 +383,14 @@ class SectionSubjectMapRequest(BaseModel):
     tutorial_faculty_id: Optional[int] = None
     lab_lead_faculty_id: Optional[int] = None
     lab_co_faculty_ids: Optional[List[int]] = Field(default_factory=list)
-    lecture_slots_needed: int = Field(3, ge=0, le=48)
-    tutorial_slots_needed: int = Field(0, ge=0, le=48)
-    lab_slots_needed: int = Field(0, ge=0, le=48)
+    lecture_slots_needed: int = Field(..., ge=0, le=168)
+    tutorial_slots_needed: int = Field(..., ge=0, le=168)
+    lab_slots_needed: int = Field(..., ge=0, le=168)
     lab_consecutive_override: Optional[int] = Field(
         default=None,
         ge=1,
-        le=3,
-        description="Practical block length in periods; legacy values above 2 may only be retained unchanged",
+        le=12,
+        description="Practical block length in periods (bounded by institution AcademicRegulation and calendar continuity; technical ceiling 12, default max 2)",
     )
 
 
