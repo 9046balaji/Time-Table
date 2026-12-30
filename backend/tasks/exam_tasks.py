@@ -103,7 +103,13 @@ def run_exam_task(options):
                 run_record.error_message = None
                 await db.commit()
                 run_id = run_record.id
-                allowed = {"exam_type", "start_date", "num_days", "spacing_factor", "target_sections", "exam_mode", "papers_per_section", "max_exams_per_day", "selected_subjects", "session_id", "excluded_dates", "exam_inputs", "practical_batch_size", "practical_minutes"}
+                allowed = {
+                    "exam_type", "start_date", "num_days", "spacing_factor", "target_sections",
+                    "exam_mode", "papers_per_section", "max_exams_per_day", "selected_subjects",
+                    "session_id", "excluded_dates", "exam_inputs", "practical_batch_size",
+                    "practical_minutes", "morning_start", "morning_end", "afternoon_start",
+                    "afternoon_end", "session_time_overrides",
+                }
                 try:
                     result = await ExamSchedulerAgent.generate_exam_schedule(db, **{k: v for k, v in options.items() if k in allowed})
                     run_record.status = "completed" if result["status"] == "COMPLETED" else "failed"

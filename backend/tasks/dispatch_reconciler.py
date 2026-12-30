@@ -113,7 +113,7 @@ async def validate_dispatcher_login(pool: Any) -> None:
 async def claim_due(connection: Any, *, limit: int, lease_seconds: int) -> list[dict[str, Any]]:
     records = await _call_as_dispatcher(
         connection,
-        "SELECT institution_id, job_id, dispatch_attempt "
+        "SELECT institution_id, job_id, dispatch_attempts "
         "FROM public.claim_due_solve_dispatches($1, $2)",
         limit,
         lease_seconds,
@@ -194,7 +194,7 @@ async def dispatch_batch(
     for item in claimed:
         institution_id = int(item["institution_id"])
         job_id = str(item["job_id"])
-        attempt = int(item["dispatch_attempt"])
+        attempt = int(item["dispatch_attempts"])
         error_code = None
         try:
             await asyncio.wait_for(

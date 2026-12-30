@@ -44,9 +44,11 @@ async def _poll_due() -> dict:
             ))
             if existing is None:
                 delivery = AnalyticsReportDelivery(institution_id=tenant, schedule_id=row.id, period_key=key, status="PENDING")
-                db.add(delivery); count += 1
+                db.add(delivery)
+                count += 1
             row.last_period_key = key
             row.next_run_at = next_occurrence(due, row.frequency, row.day_of_week, row.day_of_month, row.local_time, row.timezone)
+        await db.flush()
         if len(queued) < 500:
             pending = (await db.execute(select(AnalyticsReportDelivery).where(
                 AnalyticsReportDelivery.institution_id == tenant,
@@ -88,28 +90,41 @@ async def _deliver(institution_id: int, delivery_id: int) -> dict:
             AnalyticsReportSchedule.institution_id == institution_id,
         ))
         if schedule is None or schedule.status != "ACTIVE":
-            delivery.status = "SKIPPED"; delivery.failure_code = delivery_skip_reason(schedule_active=False, version_available=True, audit_status="complete", recipients_eligible=True); delivery.completed_at = datetime.now(timezone.utc)
-            await db.commit(); return {"status": "SKIPPED"}
+            delivery.status = "SKIPPED"
+            delivery.failure_code = delivery_skip_reason(schedule_active=False, version_available=True, audit_status="complete", recipients_eligible=True)
+            delivery.completed_at = datetime.now(timezone.utc)
+            await db.commit()
+            return {"status": "SKIPPED"}
         if schedule.follow_current_version:
             version = await db.scalar(select(TimetableVersion).where(TimetableVersion.institution_id == institution_id, TimetableVersion.is_current.is_(True)))
             version_id = version.id if version else None
         else:
             version_id = schedule.version_id
         if version_id is None:
-            delivery.status = "SKIPPED"; delivery.failure_code = delivery_skip_reason(schedule_active=True, version_available=False, audit_status="complete", recipients_eligible=True); delivery.completed_at = datetime.now(timezone.utc)
-            await db.commit(); return {"status": "SKIPPED"}
+            delivery.status = "SKIPPED"
+            delivery.failure_code = delivery_skip_reason(schedule_active=True, version_available=False, audit_status="complete", recipients_eligible=True)
+            delivery.completed_at = datetime.now(timezone.utc)
+            await db.commit()
+            return {"status": "SKIPPED"}
         audit = await db.scalar(select(AnalyticsAuditRun).where(
             AnalyticsAuditRun.institution_id == institution_id,
             AnalyticsAuditRun.timetable_version_id == version_id,
             AnalyticsAuditRun.status == "complete",
         ).order_by(AnalyticsAuditRun.completed_at.desc()).limit(1))
         if audit is None:
-            delivery.status = "SKIPPED"; delivery.failure_code = delivery_skip_reason(schedule_active=True, version_available=True, audit_status=None, recipients_eligible=True); delivery.timetable_version_id = version_id; delivery.completed_at = datetime.now(timezone.utc)
-            await db.commit(); return {"status": "SKIPPED"}
+            delivery.status = "SKIPPED"
+            delivery.failure_code = delivery_skip_reason(schedule_active=True, version_available=True, audit_status=None, recipients_eligible=True)
+            delivery.timetable_version_id = version_id
+            delivery.completed_at = datetime.now(timezone.utc)
+            await db.commit()
+            return {"status": "SKIPPED"}
         users = (await db.execute(select(User).where(User.institution_id == institution_id, User.is_active.is_(True), User.id.in_(schedule.recipient_user_ids)))).scalars().all()
         if not recipient_ids_are_eligible(schedule.recipient_user_ids, [u.id for u in users]) or any(not u.email for u in users):
-            delivery.status = "SKIPPED"; delivery.failure_code = delivery_skip_reason(schedule_active=True, version_available=True, audit_status=audit.status, recipients_eligible=False); delivery.completed_at = datetime.now(timezone.utc)
-            await db.commit(); return {"status": "SKIPPED"}
+            delivery.status = "SKIPPED"
+            delivery.failure_code = delivery_skip_reason(schedule_active=True, version_available=True, audit_status=audit.status, recipients_eligible=False)
+            delivery.completed_at = datetime.now(timezone.utc)
+            await db.commit()
+            return {"status": "SKIPPED"}
         # Only carry aggregate audit fields into email, never row-level evidence.
         summary = {"version_id": version_id, "audit_run_key": audit.audit_run_key, "audit_status": audit.status,
                    "completed_at": audit.completed_at.isoformat(), "evidence_sha256": audit.evidence_sha256,
@@ -123,18 +138,25 @@ async def _deliver(institution_id: int, delivery_id: int) -> dict:
         digest = hashlib.sha256(body.encode()).hexdigest()
         dispatch = NotificationDispatch(institution_id=institution_id, version_id=version_id, trigger_source="scheduled_analytics_report",
             change_summary=f"Scheduled analytics evidence report {delivery.period_key}", total_recipients=len(users), metadata_json={"delivery_id": delivery.id, "period_key": delivery.period_key, "evidence_sha256": audit.evidence_sha256})
-        db.add(dispatch); await db.flush()
+        db.add(dispatch)
+        await db.flush()
         targets = []
         recipient_rows = []
         for user in users:
             row = NotificationRecipient(institution_id=institution_id, dispatch_id=dispatch.id, stakeholder_type="USER",
                 stakeholder_id=str(user.id), stakeholder_name=user.email, channel=NotificationChannel.EMAIL,
                 status=NotificationStatus.PENDING, message_body=body)
-            db.add(row); recipient_rows.append(row)
+            db.add(row)
+            recipient_rows.append(row)
             targets.append(NotificationTarget("USER", str(user.id), user.email, "EMAIL", user.email, body))
-        delivery.timetable_version_id = version_id; delivery.audit_run_id = audit.id; delivery.notification_dispatch_id = dispatch.id
-        delivery.status = "SENDING"; delivery.claimed_at = datetime.now(timezone.utc); delivery.attempt_count += 1
-        delivery.recipient_count = len(users); delivery.payload_sha256 = digest
+        delivery.timetable_version_id = version_id
+        delivery.audit_run_id = audit.id
+        delivery.notification_dispatch_id = dispatch.id
+        delivery.status = "SENDING"
+        delivery.claimed_at = datetime.now(timezone.utc)
+        delivery.attempt_count += 1
+        delivery.recipient_count = len(users)
+        delivery.payload_sha256 = digest
         await db.commit()
         # External side effect is after a committed SENDING claim. A crashed claim
         # is UNKNOWN and never automatically resent (at-most-once semantics).
@@ -143,24 +165,36 @@ async def _deliver(institution_id: int, delivery_id: int) -> dict:
             for recipient in recipient_rows:
                 recipient.status = NotificationStatus.FAILED
                 recipient.error_detail = "provider_not_configured"
-            dispatch.failed_count = len(users); dispatch.dispatch_completed_at = datetime.now(timezone.utc)
-            delivery.failed_count = len(users); delivery.status = "SKIPPED"
-            delivery.failure_code = "PROVIDER_UNAVAILABLE"; delivery.completed_at = datetime.now(timezone.utc)
-            schedule.last_delivery_status = "SKIPPED"; schedule.last_failure_code = "PROVIDER_UNAVAILABLE"
+            dispatch.failed_count = len(users)
+            dispatch.dispatch_completed_at = datetime.now(timezone.utc)
+            delivery.failed_count = len(users)
+            delivery.status = "SKIPPED"
+            delivery.failure_code = "PROVIDER_UNAVAILABLE"
+            delivery.completed_at = datetime.now(timezone.utc)
+            schedule.last_delivery_status = "SKIPPED"
+            schedule.last_failure_code = "PROVIDER_UNAVAILABLE"
             await db.commit()
             return {"status": "SKIPPED", "reason": "PROVIDER_UNAVAILABLE"}
         delivered = failed = 0
         for recipient, result in zip(recipient_rows, results):
             status = result.get("status")
             if status == "delivered":
-                recipient.status = NotificationStatus.DELIVERED; delivered += 1
+                recipient.status = NotificationStatus.DELIVERED
+                delivered += 1
             elif status == "simulated":
                 # A missing SendGrid provider is not proof of delivery.
-                recipient.status = NotificationStatus.FAILED; recipient.error_detail = "provider_not_configured"; failed += 1
+                recipient.status = NotificationStatus.FAILED
+                recipient.error_detail = "provider_not_configured"
+                failed += 1
             else:
-                recipient.status = NotificationStatus.FAILED; recipient.error_detail = str(result.get("error") or status)[:500]; failed += 1
-        dispatch.delivered_count = delivered; dispatch.failed_count = failed; dispatch.dispatch_completed_at = datetime.now(timezone.utc)
-        delivery.delivered_count = delivered; delivery.failed_count = failed
+                recipient.status = NotificationStatus.FAILED
+                recipient.error_detail = str(result.get("error") or status)[:500]
+                failed += 1
+        dispatch.delivered_count = delivered
+        dispatch.failed_count = failed
+        dispatch.dispatch_completed_at = datetime.now(timezone.utc)
+        delivery.delivered_count = delivered
+        delivery.failed_count = failed
         delivery.status = "SENT" if delivered == len(users) else "PARTIAL" if delivered else "FAILED"
         delivery.completed_at = datetime.now(timezone.utc)
         schedule.last_delivery_status = delivery.status
@@ -184,7 +218,9 @@ async def _mark_expired_unknown() -> int:
             AnalyticsReportDelivery.status == "SENDING", AnalyticsReportDelivery.claimed_at < cutoff
         ).limit(500).with_for_update(skip_locked=True))).scalars().all()
         for row in stale:
-            row.status = "UNKNOWN"; row.failure_code = "WORKER_LOST_AFTER_SEND_CLAIM"; row.completed_at = datetime.now(timezone.utc)
+            row.status = "UNKNOWN"
+            row.failure_code = "WORKER_LOST_AFTER_SEND_CLAIM"
+            row.completed_at = datetime.now(timezone.utc)
         changed += len(stale)
         await db.commit()
     return changed

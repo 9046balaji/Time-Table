@@ -1,6 +1,12 @@
 import os
 from celery import Celery
 
+try:
+    from app.core.security_mitigations import apply_pillow_imagemath_mitigation as _apply_pillow_mitigation
+except ImportError:
+    from backend.app.core.security_mitigations import apply_pillow_imagemath_mitigation as _apply_pillow_mitigation
+_apply_pillow_mitigation()
+
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", REDIS_URL)
 CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", REDIS_URL)
@@ -16,7 +22,7 @@ celery_app.conf.update(
     task_serializer="json",
     accept_content=["json"],
     result_serializer="json",
-    timezone="Asia/Kolkata",
+    timezone="UTC",
     enable_utc=True,
     broker_connection_retry_on_startup=True,
     task_acks_late=True,

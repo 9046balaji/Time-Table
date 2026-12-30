@@ -191,7 +191,7 @@ def _ga_available_coordinates(time_slots: Any) -> list[tuple[str, int]]:
 
 
 def _optimize_ga_candidate(optimizer: Any, entries: list[dict], time_slots: Any,
-                          *, output_roomless: bool) -> Any:
+                          *, output_roomless: bool, validation_context: Optional[dict] = None) -> Any:
     """Pass calendar/class-only controls to the production GA, preserving legacy adapters."""
     try:
         parameters = inspect.signature(optimizer.optimize).parameters
@@ -202,6 +202,10 @@ def _optimize_ga_candidate(optimizer: Any, entries: list[dict], time_slots: Any,
     options: dict[str, Any] = {}
     if accepts_kwargs or "available_coordinates" in parameters:
         options["available_coordinates"] = _ga_available_coordinates(time_slots)
+    if "time_slots" in parameters:
+        options["time_slots"] = time_slots
+    if "validation_context" in parameters:
+        options["validation_context"] = validation_context
     if accepts_kwargs or "output_roomless" in parameters:
         options["output_roomless"] = output_roomless
     return optimizer.optimize(entries, **options)
@@ -372,7 +376,7 @@ def run_solver_task(
                 for _ in range(needed):
                     first_room = rooms[0] if rooms else {}
                     room_code = (f"__CLASS_ONLY__:{s_id}" if class_coverage_only else
-                                 str(first_room.get("code") or first_room.get("id") or "601"))
+                                 str(first_room.get("code") or first_room.get("id") or ""))
                     initial_entries.append({
                         "section_id": s_id,
                         "section": sec.get("name", str(s_id)),
@@ -395,29 +399,67 @@ def run_solver_task(
             mutation_rate=config_dict.get("mutation_rate", 0.05)
         )
         result = _normalize_genetic_algorithm_result(
-            _optimize_ga_candidate(ga, initial_entries, time_slots,
-                                   output_roomless=class_coverage_only),
+            _optimize_ga_candidate(
+                ga, initial_entries, time_slots, output_roomless=class_coverage_only,
+                validation_context={"sections": sections, "rooms": rooms, "section_subjects": section_subjects},
+            ),
             expected_entries=len(initial_entries),
         )
     else:
         cfg = SolverConfig.model_validate(config_dict)
         if not cfg.allow_dynamic_calendar and _looks_dynamic_calendar(time_slots):
             cfg = cfg.model_copy(update={"allow_dynamic_calendar": True})
+        if "use_hierarchical" not in config_dict:
+            from backend.solver.strategy_selector import select_solver_strategy
+            _strat = select_solver_strategy(
+                sections=sections,
+                section_subjects=section_subjects,
+                rooms=rooms,
+                time_slots=time_slots,
+                timeout_seconds=cfg.timeout_seconds,
+            )
+            cfg = cfg.model_copy(update={"use_hierarchical": _strat.use_hierarchical})
+            logger.info("[SolverTask] Strategy selected: %s (%s) metrics=%s", _strat.strategy, _strat.reason, _strat.metrics)
         solver = CPSATSolver(cfg)
-        result = solver.solve(
-            sections=sections,
-            section_subjects=section_subjects,
-            rooms=rooms,
-            time_slots=time_slots,
-            faculty_subject_map=faculty_map or {},
-            elective_baskets=ConstraintContextService.get_elective_baskets(),
-            room_profiles=ConstraintContextService.get_room_profiles(),
-            section_profiles=ConstraintContextService.get_section_profiles(),
-            subject_profiles=ConstraintContextService.get_subject_profiles(),
-            section_batches=ConstraintContextService.get_section_batches(),
-            progress_callback=progress_callback,
-        )
+        from backend.solver.legacy_compat import legacy_policy_scope
+        import time as _time
+        _task_deadline = _time.monotonic() + max(1.0, float(cfg.timeout_seconds or 300.0))
 
+        def _celery_cancel_check() -> bool:
+            try:
+                if r_client is not None and r_client.get(f"solver_cancel:{task_id}"):
+                    return True
+            except Exception:
+                pass
+            return False
+
+        _policy_scope_dict = config_dict.get("legacy_compatibility") if isinstance(config_dict.get("legacy_compatibility"), dict) else {"enable_legacy_vfstr_room_aliases": False, "enable_legacy_vfstr_subject_aliases": False}
+        with legacy_policy_scope(_policy_scope_dict):
+            result = solver.solve(
+                sections=sections,
+                section_subjects=section_subjects,
+                rooms=rooms,
+                time_slots=time_slots,
+                faculty_subject_map=faculty_map or {},
+                elective_baskets=ConstraintContextService.get_elective_baskets(),
+                room_profiles=ConstraintContextService.get_room_profiles(),
+                section_profiles=ConstraintContextService.get_section_profiles(),
+                subject_profiles=ConstraintContextService.get_subject_profiles(),
+                section_batches=ConstraintContextService.get_section_batches(),
+                progress_callback=progress_callback,
+                deadline_monotonic=_task_deadline,
+                cancel_check=_celery_cancel_check,
+            )
+
+    try:
+        requested_cancel = r_client is not None and r_client.get(f"solver_cancel:{task_id}")
+    except Exception:
+        logger.warning("Redis cancellation check unavailable")
+        requested_cancel = False
+    if result.get("status") == "CANCELLED" or requested_cancel:
+        return {**result, "status":"CANCELLED", "entries":[], "is_complete":False,
+                "accepted":False, "validation_status":"NOT_EVALUATED",
+                "persistence_status":"NOT_ATTEMPTED", "optimality_scope":"NONE"}
     raw_solver_status = result.get("status")
     calendar_errors = _calendar_candidate_errors(result.get("entries", []), time_slots)
     if calendar_errors:
@@ -473,11 +515,23 @@ def run_solver_task(
         result["status"] = "PARTIAL"
         result["hard_violations"] = int(result.get("hard_violations", 0)) + 1
 
+    from backend.solver.strategy_selector import dispatch_fields
+    dispatch = dispatch_fields(result, algorithm)
+    if use_genetic_algorithm_adapter:
+        dispatch.update(actual_executed_solver="GA", selection_reason="EXPLICIT_GENETIC_ADAPTER")
+    result.update(dispatch)
     complete_msg = {
+        **dispatch,
         "type": "complete",
         # This task generates candidates; no persistence path is executed here.
         "version_id": None,
         "solver_status": raw_solver_status,
+        "optimality_scope": result.get("optimality_scope"),
+        "all_stages_optimal": result.get("all_stages_optimal"),
+        "relative_gap_limit": result.get("relative_gap_limit"),
+        "relative_gap_achieved": result.get("relative_gap_achieved"),
+        "objective_value": result.get("objective_value"),
+        "best_objective_bound": result.get("best_objective_bound"),
         "validation_status": "DEMAND_VALIDATED" if result.get("is_complete") and not calendar_errors else "REJECTED",
         "persistence_status": "NOT_ATTEMPTED",
         "publication_status": "NOT_APPLICABLE",
@@ -547,16 +601,29 @@ def run_async_local_repair(
     disrupted_faculty_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Celery task running local repair algorithm off the main event loop."""
-    if not isinstance(institution_id, int) or institution_id < 1:
+    if type(institution_id) is not int or institution_id < 1:
         raise ValueError("Repair task requires an authenticated institution membership")
+    if any(e.get("institution_id") != institution_id for e in current_entries):
+        raise ValueError("Repair task requires version entries from the authenticated institution")
     _hydrate_constraints(institution_id)
     solver = CPSATSolver()
-    return solver.solve_local_repair(
+    result = solver.solve_local_repair(
         current_entries=current_entries,
         available_rooms=available_rooms,
         disrupted_room_code=disrupted_room_code,
         disrupted_faculty_name=disrupted_faculty_name,
     )
+    # This legacy task receives only a proposal, without a trusted version
+    # reference. It cannot attest curriculum or policy on behalf of an API.
+    result.update(status="NOT_EVALUATED", candidate_status=result.get("status"),
+                  requested_solver="LOCAL_REPAIR", actual_executed_solver="LOCAL_REPAIR",
+                  selection_reason="LEGACY_MISSING_AUTHORITATIVE_CONTEXT",
+                  reason="LEGACY_MISSING_AUTHORITATIVE_CONTEXT",
+                  fallback_reason=None,
+                  persistence_status="NOT_ATTEMPTED", is_validated=False,
+                  accepted=False, repair_accepted=False, validation_status="NOT_EVALUATED",
+                  acceptance_reason="Version-bound repair evidence required")
+    return result
 
 
 @celery_app.task(bind=True, name="dispatch_substitute_whatsapp_task", acks_late=True, reject_on_worker_lost=True)

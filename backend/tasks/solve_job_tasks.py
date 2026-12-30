@@ -84,6 +84,24 @@ async def _execute(
             await transition_job(db, institution_id, job_id, "cancelled", payload={"cancelled_before_start": True},
                                  expected_attempt_count=attempt_count)
             return {"run_id": job_id, "status": "cancelled"}
+        from app.models.institution import Institution
+        from sqlalchemy import select as _select
+        _inst_active = (
+            await db.execute(_select(Institution.is_active).where(Institution.id == institution_id))
+        ).scalar_one_or_none()
+        if _inst_active is not True:
+            await transition_job(
+                db,
+                institution_id,
+                job_id,
+                "failed",
+                event_type="failed",
+                error_code="INSTITUTION_SUSPENDED",
+                error_message="Institution is suspended; queued solve job was aborted.",
+                payload={"code": "INSTITUTION_SUSPENDED"},
+                expected_attempt_count=attempt_count,
+            )
+            return {"run_id": job_id, "status": "failed", "error_code": "INSTITUTION_SUSPENDED"}
         try:
             await verify_source_fingerprint(db, job)
         except Exception as exc:
@@ -186,7 +204,28 @@ async def _execute(
             from app.schemas.wizard import TimetableGenerationRequest
             from app.api.v1.wizard_solve import execute_wizard_generation
             req = TimetableGenerationRequest.model_validate(request_snapshot)
-            result = await execute_wizard_generation(req)
+            from threading import Event
+            from app.services.durable_solve_jobs import cancellation_requested
+            cancelled = Event()
+
+            async def watch():
+                while not cancelled.is_set():
+                    await asyncio.sleep(0.5)
+                    try:
+                        async with AsyncSessionLocal() as reader:
+                            reader.info["institution_id"] = institution_id
+                            if await cancellation_requested(reader, institution_id, job_id):
+                                cancelled.set()
+                    except Exception:
+                        logger.warning("Durable cancellation check unavailable")
+                        cancelled.set()
+
+            watcher = asyncio.create_task(watch())
+            try:
+                result = await execute_wizard_generation(req, cancel_check=cancelled.is_set)
+            finally:
+                watcher.cancel()
+                await asyncio.gather(watcher, return_exceptions=True)
             result_data = result.model_dump(mode="json") if hasattr(result, "model_dump") else dict(result)
         elif request_kind == "solve_config":
             from backend.solver.csat_solver import SolverConfig
@@ -254,9 +293,10 @@ async def _execute(
             current = await get_job(db, institution_id, job_id)
             if current is None or current.status in {"draft", "published", "what_if_complete", "failed", "cancelled"}:
                 return {"run_id": job_id, "status": current.status if current else "NOT_FOUND"}
-            if request_kind == "what_if" and current.cancel_requested:
+            if current.cancel_requested:
                 await transition_job(db, institution_id, job_id, "cancelled", outcome=None,
                                      expected_attempt_count=attempt_count)
+                return {"run_id": job_id, "status": "cancelled"}
             elif request_kind == "what_if" and result_data.get("status") == "COMPLETED":
                 from app.models.what_if_scenario import WhatIfScenarioEvidence
                 evidence = result_data["outcome"]
