@@ -1,0 +1,5 @@
+# Isolated scanners and property-test dependencies used by the hardcoding profile and CI.
+semgrep==1.189.0
+ruff==0.6.9
+pytest==9.0.3
+hypothesis==6.174.1

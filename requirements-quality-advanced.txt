@@ -1,0 +1,3 @@
+# Optional static diagnostics. Install only for the advanced-static profile.
+radon==6.0.1
+import-linter==2.17
