@@ -3,6 +3,31 @@
 from solver.lns_repair_solver import LearnedLNSRepairSolver
 
 
+def test_repair_consumers_require_both_native_approval_and_validated_entries():
+    result = {
+        "status": "FEASIBLE",
+        "entries": [{"id": "candidate"}],
+        "moved_count": 1,
+        "accepted": True,
+        "validation_status": "VALIDATED",
+    }
+    accepted = LearnedLNSRepairSolver.is_accepted_repair
+    assert accepted(result)
+    assert accepted({**result, "status": "OPTIMAL"})
+    for key in ("status", "entries", "accepted", "validation_status"):
+        assert not accepted({k: v for k, v in result.items() if k != key})
+    for key, value in (
+        ("status", "PARTIAL"),
+        ("accepted", False),
+        ("accepted", "true"),
+        ("validation_status", "NOT_EVALUATED"),
+        ("validation_status", "REJECTED"),
+        ("entries", []),
+        ("entries", "invalid"),
+    ):
+        assert not accepted({**result, key: value})
+
+
 def slot(day: str, period: int, *, blocked: bool = False, label: str = ""):
     return {"id": f"{day}-{period}", "day": day, "period": period, "is_blocked": blocked, "slot_label": label}
 

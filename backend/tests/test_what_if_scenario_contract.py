@@ -66,6 +66,7 @@ class _Result:
 class _DB:
     def __init__(self, version, room, rooms):
         self.results = [_Result(version), _Result(room), _Result(rows=rooms), _Result(rows=[])]
+        self.info: dict[str, int] = {}
 
     async def execute(self, _statement):
         return self.results.pop(0)
@@ -168,7 +169,10 @@ async def test_scenario_api_validates_and_creates_tenant_scoped_async_job(monkey
     assert created_request["request_snapshot"]["baseline_sha256"] == canonical_hash(baseline_rows)
     assert created_request["idempotency_key"] == "scenario-idempotency-key"
     assert result["status"] == "queued" and result["publishable"] is False
+    from fastapi.routing import APIRoute
+
     route = next(item for item in scenario_api.router.routes if getattr(item, "path", "").endswith("/simulate"))
+    assert isinstance(route, APIRoute)
     assert route.status_code == 202
 
 

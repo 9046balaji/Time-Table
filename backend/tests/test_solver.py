@@ -10,8 +10,8 @@ from backend.solver.csat_solver import CPSATSolver, SolverConfig
 
 def test_cp_sat_solver_basic():
     sections = [
-        {"id": 1, "name": "SEC-A"},
-        {"id": 2, "name": "SEC-B"},
+        {"id": 1, "name": "SEC-A", "student_count": 60},
+        {"id": 2, "name": "SEC-B", "student_count": 60},
     ]
     section_subjects = [
         {"section_id": 1, "subject_id": 101, "total_slots_needed": 3},
@@ -20,8 +20,8 @@ def test_cp_sat_solver_basic():
         {"section_id": 2, "subject_id": 102, "total_slots_needed": 3},
     ]
     rooms = [
-        {"id": 1, "code": "601", "type": "classroom"},
-        {"id": 2, "code": "602", "type": "classroom"},
+        {"id": 1, "code": "601", "type": "classroom", "capacity": 60},
+        {"id": 2, "code": "602", "type": "classroom", "capacity": 60},
     ]
     # Provide MON + TUE usable periods (max 5 teaching hours per day per section)
     time_slots = [
@@ -65,7 +65,7 @@ def test_lab_start_period_diversity_across_week():
     Student section practical labs must NOT all start at the same period every weekday (e.g. all P1-P2 or all P3-P4).
     Labs must exhibit intra-week start period diversity across available windows (P1, P3, P6).
     """
-    sections = [{"id": 1, "name": "III AIML-D"}]
+    sections = [{"id": 1, "name": "III AIML-D", "student_count": 60}]
     # 3 distinct practical labs (each 2 continuous hours, requiring 2 slots)
     section_subjects = [
         {"section_id": 1, "subject_id": 201, "subject_code": "DL(P)", "subject_type": "P", "total_slots_needed": 2, "continuous_slots": 2, "faculty_name": "Dr. Deep"},
@@ -84,7 +84,11 @@ def test_lab_start_period_diversity_across_week():
             time_slots.append({"id": ts_id, "day": day, "period": p, "is_blocked": False})
             ts_id += 1
 
-    solver = CPSATSolver(config=SolverConfig(timeout_seconds=5, use_hierarchical=False))
+    # This assertion measures a soft objective. Require an exact solve of the
+    # small fixture so an incumbent within the default gap cannot mask it.
+    solver = CPSATSolver(config=SolverConfig(
+        timeout_seconds=15, use_hierarchical=False, relative_gap_limit=0.0, num_search_workers=1,
+    ))
     result = solver.solve(sections, section_subjects, rooms, time_slots)
 
     assert result["status"] in ("OPTIMAL", "FEASIBLE")
@@ -109,6 +113,26 @@ def test_lab_start_period_diversity_across_week():
     assert len(set(start_periods)) >= 2, f"Labs must not all start at the same period! Got: {start_periods}"
 
 
+def test_cp_sat_solver_rejects_missing_strength_or_physical_room_capacity():
+    solver = CPSATSolver(config=SolverConfig(timeout_seconds=1, use_hierarchical=False))
+    section = {"id": 1, "name": "Configured Section", "student_count": 41}
+    room = {"id": 10, "code": "ROOM-10", "room_type": "classroom", "capacity": 45}
+
+    with pytest.raises(ValueError, match="section strength missing/invalid"):
+        solver.solve([{**section, "student_count": None}], [], [room], [])
+    with pytest.raises(ValueError, match="room capacity missing/invalid"):
+        solver.solve([section], [], [{key: value for key, value in room.items() if key != "capacity"}], [])
+
+
 if __name__ == "__main__":
     test_cp_sat_solver_basic()
     test_lab_start_period_diversity_across_week()
+
+def test_optimality_requires_unrounded_bound_equality():
+    from backend.solver.csat_solver import _certify_cp_status
+
+    assert _certify_cp_status("OPTIMAL", 19946, 19892) == ("FEASIBLE", "WITHIN_GAP_TOLERANCE")
+    assert _certify_cp_status("OPTIMAL", 100000000, 99999999)[0] == "FEASIBLE"
+    assert _certify_cp_status("OPTIMAL", None, None)[0] == "FEASIBLE"
+    assert _certify_cp_status("OPTIMAL", 42, 42) == ("OPTIMAL", "GLOBAL_OPTIMAL")
+    assert _certify_cp_status("PARTIAL", 42, 42)[0] == "PARTIAL"

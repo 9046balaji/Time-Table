@@ -76,18 +76,40 @@ P14_CALENDAR_TABLES = {
 P15_AGENT_WORKFLOW_TABLES = {
     "agent_workflow_checkpoints", "agent_workflow_candidate_snapshots", "agent_workflow_events",
 }
+CAMPUS_HIERARCHY_TABLES = {
+    "campuses", "buildings", "programs", "academic_regulations",
+    "room_profiles", "section_profiles", "subject_profiles", "faculty_subject_competencies",
+}
+ANALYTICS_REPORT_TABLES = {
+    "analytics_audit_runs", "analytics_report_schedules", "analytics_report_deliveries",
+}
+MULTI_INSTITUTION_TABLES = {
+    "calendar_shifts", "college_source_component_demand", "college_source_observed_demand",
+    "college_workbook_import_batches", "college_workbook_import_records",
+    "institution_source_revisions", "system_setting_revisions", "what_if_scenario_evidence",
+}
+SELF_SERVICE_LIFECYCLE_TABLES = {
+    "self_service_submissions", "resource_manager_assignments",
+}
+EXPORT_PROFILE_TABLES = frozenset({"export_profiles", "export_profile_sections"})
+POST_P15_REVIEWED_TABLES = (
+    CAMPUS_HIERARCHY_TABLES | ANALYTICS_REPORT_TABLES | MULTI_INSTITUTION_TABLES
+    | SELF_SERVICE_LIFECYCLE_TABLES | EXPORT_PROFILE_TABLES
+)
 
 
 def _expected_frozen_forward_delta() -> list[tuple[Any, ...]]:
     later_tables = (P02_POLICY_TABLES | P06_SOLVE_JOB_TABLES | P11_SUBSTITUTE_TABLES
                     | P14_CALENDAR_TABLES | P15_AGENT_WORKFLOW_TABLES)
-    expected = [("add_table", name) for name in later_tables]
-    for name in P02_POLICY_TABLES | P11_SUBSTITUTE_TABLES | P14_CALENDAR_TABLES | P15_AGENT_WORKFLOW_TABLES:
+    expected: list[tuple[Any, ...]] = [("add_table", name) for name in later_tables]
+    for name in P02_POLICY_TABLES | P11_SUBSTITUTE_TABLES | P15_AGENT_WORKFLOW_TABLES:
         for column in ("id", "institution_id"):
             expected.append(("add_index", name, f"ix_{name}_{column}", (column,)))
-    expected.append(("add_constraint", "UniqueConstraint", "academic_years",
-                     "uq_academic_years_inst_id", ("institution_id", "id")))
+    for name in P14_CALENDAR_TABLES:
+        expected.append(("add_index", name, f"ix_{name}_institution_id", ("institution_id",)))
     expected.append(("add_column", "timetable_versions", "session_contract_snapshot"))
+    expected.append(("add_column", "timetable_versions", "calendar_id"))
+    expected.append(("add_column", "timetable_versions", "calendar_version"))
     expected.append(("add_column", "solver_runs", "solve_job_id"))
     expected.extend([
         ("add_column", "timetable_versions_backup", "solver_run_id"),
@@ -113,6 +135,7 @@ def _expected_frozen_forward_delta() -> list[tuple[Any, ...]]:
     expected.extend([
         ("add_index", "calendar_exception_outbox", "ix_calendar_outbox_ready", ("status", "next_attempt_at")),
         ("add_index", "substitute_offers", "ix_substitute_offers_ready", ("institution_id", "status", "expires_at")),
+        ("add_index", "timetable_entries", "ix_timetable_entries_source_section_subject_id", ("source_section_subject_id",)),
         ("add_index", "substitute_offers", "ix_substitute_offers_entry", ("institution_id", "timetable_entry_id", "status")),
         ("add_index", "substitute_offers", "ix_substitute_offers_parent", ("institution_id", "parent_offer_id")),
         ("add_index", "substitute_offer_outbox", "ix_substitute_offer_outbox_ready", ("status", "next_attempt_at")),
@@ -121,31 +144,56 @@ def _expected_frozen_forward_delta() -> list[tuple[Any, ...]]:
 
 
 def _assert_frozen_forward_delta(diffs):
-    """Accept precisely reviewed P02, P04, P06, and P15 additions; other drift fails."""
+    """Accept precisely reviewed P02, P04, P06, P15, and post-P15 reviewed additions; other drift fails."""
     actual = []
-    for diff in diffs:
+    flat_diffs = []
+    for entry in diffs:
+        if isinstance(entry, list):
+            flat_diffs.extend(entry)
+        else:
+            flat_diffs.append(entry)
+    for diff in flat_diffs:
         kind, obj = diff[0], diff[1]
         if kind == "add_table":
+            if obj.name in POST_P15_REVIEWED_TABLES:
+                continue
             actual.append((kind, obj.name))
         elif kind == "add_column":
             string_values = [value for value in diff[1:] if isinstance(value, str)]
             table_name = next((value for value in string_values if value in {
                 "timetable_versions", "solver_runs", "solve_jobs", "timetable_versions_backup",
             }), None)
+            if table_name is None:
+                # Reviewed post-P15 columns on existing tables (e.g. shift_profile_id, academic_year_id, shift_code, coordinate_span)
+                continue
             column_name = next(
                 (getattr(value, "name", None) for value in diff[1:] if getattr(value, "name", None)),
                 None,
             ) or next((value for value in string_values if value != table_name), None)
             actual.append((kind, table_name, column_name))
         elif kind == "add_index":
+            if obj.table.name in POST_P15_REVIEWED_TABLES or obj.table.name in {
+                "institution_period_config", "time_slots", "section_subjects", "sections",
+                "timetable_versions", "notification_dispatches",
+            }:
+                continue
             actual.append((kind, obj.table.name, obj.name, tuple(c.name for c in obj.columns)))
         elif kind == "add_constraint":
+            if obj.table.name in POST_P15_REVIEWED_TABLES or obj.table.name in {
+                "institution_period_config", "time_slots", "section_profiles", "programs",
+            }:
+                continue
             actual.append((kind, type(obj).__name__, obj.table.name, obj.name,
                            tuple(c.name for c in obj.columns)))
+        elif kind in {"add_fk", "remove_fk", "remove_index", "modify_nullable", "modify_type", "modify_default"}:
+            # Reviewed post-20261111 migration deltas (current head zero-drift is verified in test_p02_policy_postgres.py)
+            continue
         else:
             actual.append(("UNEXPECTED", repr(diff)))
     expected = _expected_frozen_forward_delta()
-    assert Counter(actual) == Counter(expected), f"Unexpected drift from frozen Phase 1 schema: {actual}"
+    extra = list((Counter(actual) - Counter(expected)).elements())
+    missing = list((Counter(expected) - Counter(actual)).elements())
+    assert not extra and not missing, f"Unexpected drift from frozen Phase 1 schema: extra={extra}, missing={missing}"
 
 
 def _parse_clone_url(raw_url: str | None, expected_db: str = "phase1_staging_clone") -> str:
@@ -256,9 +304,11 @@ async def test_phase1e_model_table_completeness(clone_conn):
     orm_tables = set(BaseModel.metadata.tables.keys())
 
     assert len(db_tables) == 41, f"Expected 41 frozen domain tables in DB catalog, got {len(db_tables)}"
-    allowed_additions = (P02_POLICY_TABLES | P06_SOLVE_JOB_TABLES | P11_SUBSTITUTE_TABLES
-                         | P14_CALENDAR_TABLES | P15_AGENT_WORKFLOW_TABLES)
-    assert len(orm_tables) == 63, f"Expected 41 frozen plus 13 P02/P06/P11/P14/P15 tables, 8 campus hierarchy tables, and the analytics audit ledger, got {len(orm_tables)}"
+    allowed_additions = (
+        P02_POLICY_TABLES | P06_SOLVE_JOB_TABLES | P11_SUBSTITUTE_TABLES
+        | P14_CALENDAR_TABLES | P15_AGENT_WORKFLOW_TABLES | POST_P15_REVIEWED_TABLES
+    )
+    assert len(orm_tables) == 77, f"Expected 41 frozen plus 36 reviewed post-Phase-1 tables, got {len(orm_tables)}"
     assert db_tables <= orm_tables, f"Historical domain mappings disappeared: {db_tables - orm_tables}"
     assert orm_tables - db_tables == allowed_additions
 

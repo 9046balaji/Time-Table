@@ -24,13 +24,26 @@ async def test_apply_timetable_change_faculty_persistence(async_db_session, monk
     sec = Section(name="II AIML A", label="A", branch_id=1, academic_year_id=1, year_level=2)
     rm = Room(code="601", capacity=60, room_type="classroom")
     subj = Subject(code="DS", full_name="Data Structures", slot_type="L")
-    slot = TimeSlot(day="MON", period=1, start_time=datetime.time(8, 15), end_time=datetime.time(9, 5))
+    slot = TimeSlot(academic_year_id=1, shift_code="REGULAR", day="MON", period=1, start_time=datetime.time(8, 15), end_time=datetime.time(9, 5))
     f1 = Faculty(name="Dr. S. Srikantha Reddy", designation="Professor", max_hours_per_week=12)
     f2 = Faculty(name="Dr. P. Kalpana", designation="Associate Professor", max_hours_per_week=14)
-    ver = TimetableVersion(academic_year_id=1, version_label="TEST-V5", is_current=True)
+    ver = TimetableVersion(academic_year_id=1, version_label="TEST-V5", is_current=False)
 
     async_db_session.add_all([sec, rm, subj, slot, f1, f2, ver])
     await async_db_session.flush()
+    from app.services.wizard_generation_provenance import build_period_config_snapshot
+    ver.period_config_snapshot = build_period_config_snapshot(
+        institution_id=1,
+        academic_year_id=1,
+        shift_code="REGULAR",
+        calendar_status="ACTIVE",
+        teaching_slots=[{
+            "id": slot.id, "day": "MON", "period": 1, "slot_name": "P1",
+            "start_time": "08:15", "end_time": "09:05", "duration_minutes": 50,
+            "coordinate_span": 1, "is_blocked": False,
+        }],
+        blocked_intervals=[],
+    )
 
     entry = TimetableEntry(
         timetable_version_id=ver.id,
@@ -115,6 +128,8 @@ async def test_publish_schedule_and_delete_entry(async_db_session, monkeypatch):
 
     sess = AgentSession(goal="Test Publish & Delete", status="active")
     async_db_session.add(sess)
+    from app.models.campus import SectionProfile
+    async_db_session.add(SectionProfile(institution_id=1, section_id=sec.id, shift_code="REGULAR"))
     from wizard_persistence_support import ensure_synthetic_calendar
     await ensure_synthetic_calendar(async_db_session, institution_id=1, academic_year_id=1)
     calendar_rows = (await async_db_session.execute(select(TimeSlot).where(
@@ -412,6 +427,8 @@ async def test_publish_refuses_unmapped_entries_before_creating_a_version(async_
         institution_id=1, section_id=sec.id, subject_id=subj.id,
         lecture_slots_needed=1, tutorial_slots_needed=0, lab_slots_needed=0,
     ))
+    from app.models.campus import SectionProfile
+    async_db_session.add(SectionProfile(institution_id=1, section_id=sec.id, shift_code="REGULAR"))
     from wizard_persistence_support import ensure_synthetic_calendar
     await ensure_synthetic_calendar(async_db_session, institution_id=1, academic_year_id=1)
     calendar_rows = (await async_db_session.execute(select(TimeSlot).where(
@@ -483,5 +500,23 @@ async def test_publish_refuses_unmapped_entries_before_creating_a_version(async_
             version_label="UNMAPPED-TEST",
             source_version_id=None,
             period_config_snapshot=calendar_snapshot,
+        )
+
+
+@pytest.mark.asyncio
+async def test_publish_without_source_or_calendar_snapshot_fails_with_clear_error(async_db_session):
+    async_db_session.info["institution_id"] = 1
+
+    with pytest.raises(
+        ValueError,
+        match="without a source version or a verified year/shift calendar snapshot",
+    ):
+        await publish_schedule(
+            db=async_db_session,
+            session_id=1,
+            entries=[],
+            version_label="MISSING-CALENDAR-SNAPSHOT",
+            source_version_id=None,
+            period_config_snapshot=None,
         )
 

@@ -21,7 +21,7 @@ from backend.solver.conflict_checker import ConflictChecker
 
 def test_prm_dense_evaluation_and_lunch_guard_pruning():
     """Verify that PRM immediately awards reward 0.0 to prune HC-08 violations and hard clashes."""
-    prm = ProcessRewardModel()
+    prm = ProcessRewardModel(allowed_lab_starts=(1, 3, 4, 6, 7), max_lab_duration=2)
 
     current_schedule = [
         {
@@ -119,7 +119,7 @@ def test_prm_accepts_two_period_labs_at_allowed_starts(period):
     [(2, 2), (8, 2), (3, 3)],
 )
 def test_prm_rejects_lab_start_or_duration_outside_hc08(period, duration):
-    result = ProcessRewardModel().evaluate_step([], {
+    result = ProcessRewardModel(allowed_lab_starts=(1, 3, 4, 6, 7), max_lab_duration=2).evaluate_step([], {
         "id": f"invalid-lab-{period}-{duration}",
         "day": "MON",
         "period": period,

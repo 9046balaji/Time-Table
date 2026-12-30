@@ -107,7 +107,8 @@ def test_cp_sat_reported_effective_parameters_match_flat_solver_runtime(monkeypa
     assert captured
     actual = captured[0].parameters
     expected = _effective_solver_parameters("CP-SAT", seed=17, timeout_seconds=1)
-    assert actual.max_time_in_seconds == expected["max_time_in_seconds"]
+    # End-to-end deadline accounting deducts model-build elapsed time from max_time_in_seconds.
+    assert 0.0 < actual.max_time_in_seconds <= expected["max_time_in_seconds"]
     assert actual.num_search_workers == expected["num_search_workers"]
     assert actual.random_seed == expected["random_seed"]
     assert actual.cp_model_presolve is expected["cp_model_presolve"]
@@ -116,7 +117,7 @@ def test_cp_sat_reported_effective_parameters_match_flat_solver_runtime(monkeypa
     assert actual.search_branching == csat_solver.cp_model.PORTFOLIO_SEARCH
     assert actual.log_search_progress is expected["log_search_progress"]
     assert actual.relative_gap_limit == expected["relative_gap_limit"]
-    assert result["solver_diagnostics"]["reproducibility"]["stage_search_cap_seconds"] == 1.0
+    assert 0.0 < result["solver_diagnostics"]["reproducibility"]["stage_search_cap_seconds"] <= 1.0
 
 
 def test_hybrid_reported_effective_parameters_match_flat_solver_runtime(monkeypatch):
@@ -137,7 +138,8 @@ def test_hybrid_reported_effective_parameters_match_flat_solver_runtime(monkeypa
     assert captured
     actual = captured[0].parameters
     expected = _effective_solver_parameters("HYBRID", seed=17, timeout_seconds=1)
-    assert actual.max_time_in_seconds == expected["max_time_in_seconds"]
+    # End-to-end deadline accounting deducts model-build elapsed time from max_time_in_seconds.
+    assert 0.0 < actual.max_time_in_seconds <= expected["max_time_in_seconds"]
     assert actual.num_search_workers == expected["num_search_workers"]
     assert actual.random_seed == expected["random_seed"]
     assert actual.cp_model_presolve is expected["cp_model_presolve"]

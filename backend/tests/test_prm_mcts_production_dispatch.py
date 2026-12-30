@@ -160,10 +160,13 @@ async def test_local_repair_dispatch_tries_mcts_after_lns_before_cpsat(monkeypat
     async def load_rooms(db):
         return rooms
 
+    async def load_sections(db):
+        return [{"id": 7, "name": "II SYNTH-A", "student_count": 50}]
+
     async def mcts_candidate(db, **kwargs):
         calls.append(kwargs)
         candidate = [dict(entry) for entry in entries]
-        candidate[0]["room"] = "ROOM-ALT"
+        candidate[0].update(room="ROOM-ALT", roomCode="ROOM-ALT")
         return {"status": "FEASIBLE", "entries": candidate,
                 "class_coverage_status": "PASS", "accepted": False}
 
@@ -183,6 +186,7 @@ async def test_local_repair_dispatch_tries_mcts_after_lns_before_cpsat(monkeypat
     monkeypatch.setattr(tool_registry.TimetableService, "_resolve_version_id", staticmethod(resolve_version))
     monkeypatch.setattr(ToolRegistry, "get_current_timetable", staticmethod(load_timetable))
     monkeypatch.setattr(ToolRegistry, "get_rooms", staticmethod(load_rooms))
+    monkeypatch.setattr(ToolRegistry, "get_sections", staticmethod(load_sections))
     monkeypatch.setattr(ToolRegistry, "_try_mcts_single_room_outage_repair", staticmethod(mcts_candidate))
     monkeypatch.setattr(ToolRegistry, "detect_conflicts", staticmethod(no_conflicts))
     monkeypatch.setattr(ToolRegistry, "calculate_disruption_metrics", staticmethod(metrics))
@@ -204,6 +208,29 @@ async def test_local_repair_dispatch_tries_mcts_after_lns_before_cpsat(monkeypat
     )
 
     assert calls and calls[0]["room_code"] == "ROOM-OUT"
+    assert result["acceptance"]["accepted"] is True, result["acceptance"]
     assert result["status"] == "FEASIBLE"
     assert result["entries"][0]["room"] == "ROOM-ALT"
     assert result["accepted"] is False
+    assert result["validation_status"] == "NOT_EVALUATED"
+    assert result["repair_validation"]["status"] == "NOT_EVALUATED"
+    assert result["is_validated"] is False
+
+    # A native validation claim cannot override the authoritative room capacity.
+    invalid = dict(entries[0], room="ROOM-TOO-SMALL", roomCode="ROOM-TOO-SMALL")
+    monkeypatch.setattr(
+        "backend.solver.lns_repair_solver.LearnedLNSRepairSolver.solve_bounded_local_repair",
+        lambda **kwargs: {
+            "status": "FEASIBLE", "accepted": True, "validation_status": "VALIDATED",
+            "is_validated": True, "moved_count": 1, "entries": [invalid],
+        },
+    )
+    denied = await ToolRegistry.run_local_repair(
+        db=object(), session_id=9, room_code="ROOM-OUT", affected_sections=["II SYNTH-A"],
+        version_id=44,
+    )
+    assert denied["entries"][0]["room"] == "ROOM-TOO-SMALL"
+    assert denied["acceptance"]["accepted"] is False
+    assert denied["status"] == "REJECTED"
+    assert denied["accepted"] is False
+    assert denied["is_validated"] is False
