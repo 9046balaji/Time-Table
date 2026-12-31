@@ -109,7 +109,7 @@ def test_gnn_offline_trainer_and_checkpoint_roundtrip(tmp_path):
     ckpt.with_name(f"{ckpt.name}.manifest.json").write_text(
         json.dumps({"training_verified": True, "sha256": ckpt_sha}), encoding="utf-8"
     )
-    assert gnn_reloaded.load_checkpoint(str(ckpt)) is True
+    assert gnn_reloaded.load_checkpoint(str(ckpt), allowed_base_dir=str(tmp_path)) is True
     assert gnn_reloaded._inference_enabled is True
 
 

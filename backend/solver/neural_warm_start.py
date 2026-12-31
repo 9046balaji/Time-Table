@@ -180,33 +180,25 @@ class HeterogeneousGNNWarmStarter:
         if not checkpoint_path or "\x00" in str(checkpoint_path):
             return False
 
+        # Always enforce base-directory containment (fail closed by default).
+        resolved_base = os.path.realpath(allowed_base_dir or os.getenv("LAYA_MODELS_DIR", "/app/models"))
         resolved_ckpt = os.path.realpath(checkpoint_path)
-        if allowed_base_dir is not None:
-            resolved_base = os.path.realpath(allowed_base_dir)
-            try:
-                if os.path.commonpath([resolved_base, resolved_ckpt]) != resolved_base:
-                    logger.warning("HeterogeneousGNNWarmStarter: rejected checkpoint outside allowed directory")
-                    self.policy_status = {
-                        "available": False,
-                        "status": "rejected_path_outside_allowed_dir",
-                        "fallback": "deterministic_rule_based",
-                    }
-                    return False
-            except ValueError:
-                return False
+        if not resolved_ckpt.startswith(resolved_base + os.sep):
+            logger.warning("HeterogeneousGNNWarmStarter: rejected checkpoint outside allowed directory")
+            self.policy_status = {
+                "available": False,
+                "status": "rejected_path_outside_allowed_dir",
+                "fallback": "deterministic_rule_based",
+            }
+            return False
 
         if not os.path.isfile(resolved_ckpt):
             return False
         # Require explicit verified provenance sidecar (<ckpt>.manifest.json) before
         # enabling neural inference (UE-06 / UE-12 / checkpoint provenance mandate).
         manifest_path = os.path.realpath(f"{resolved_ckpt}.manifest.json")
-        if allowed_base_dir is not None:
-            resolved_base = os.path.realpath(allowed_base_dir)
-            try:
-                if os.path.commonpath([resolved_base, manifest_path]) != resolved_base:
-                    return False
-            except ValueError:
-                return False
+        if not manifest_path.startswith(resolved_base + os.sep):
+            return False
         if not os.path.isfile(manifest_path):
             logger.warning("HeterogeneousGNNWarmStarter: rejecting checkpoint without provenance manifest")
             self.policy_status = {
