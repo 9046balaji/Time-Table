@@ -60,6 +60,8 @@ def main() -> int:
         command = [
             executable,
             "dir",
+            "--config",
+            str(ROOT / "config" / "quality" / ".gitleaks.toml"),
             "--redact",
             "--no-banner",
             "--report-format",

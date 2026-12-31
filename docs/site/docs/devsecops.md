@@ -1,6 +1,6 @@
 # DevSecOps, CI/CD & Container Topology
 
-**Evidence:** `repo://.github/workflows/ci.yml#L1-L80`, `repo://.github/workflows/security-scan.yml#L1-L80`, `repo://.gitleaks.toml#L1-L50`, `repo://docker-compose.yml`
+**Evidence:** `repo://.github/workflows/ci.yml#L1-L80`, `repo://.github/workflows/security-scan.yml#L1-L80`, `repo://config/quality/.gitleaks.toml#L1-L50`, `repo://docker-compose.yml`
 **Scope:** Static workflow and Compose inspection (no CI run or container mutation executed).
 
 ## GitHub Actions Workflows (8)
@@ -15,7 +15,7 @@ All inspected actions (`actions/checkout`, `actions/setup-python`, `actionlint`,
 
 ## Secret Allowlist Governance
 
-`.gitleaks.toml` extends default rules and narrowly scopes allowlists to caches/logs, two non-secret code constants (`GENERATION_PROVENANCE_KEY`, `leadership_faculty_period_1_2_ban`), and synthetic test fixtures.
+`config/quality/.gitleaks.toml` extends default rules and narrowly scopes allowlists to caches/logs, two non-secret code constants (`GENERATION_PROVENANCE_KEY`, `leadership_faculty_period_1_2_ban`), and synthetic test fixtures.
 
 ## Docker Compose Container Names (10)
 
