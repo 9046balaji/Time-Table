@@ -529,7 +529,10 @@ REVOKE DELETE, TRUNCATE ON public.calendar_exception_outbox FROM timetable_app;
         if jobs_ready.get("status") != "ready":
             raise HarnessError(f"P10 isolated Celery worker is not ready: {jobs_ready}")
 
-        seed_container = ["docker", "exec", "-e", f"P10_ADMIN_DATABASE_URL=postgresql+asyncpg://codex:{pg_admin_password}@p10-postgres:5432/{database_name}",
+        seed_password = secrets.token_urlsafe(32)
+        seed_container = ["docker", "exec",
+                          "-e", f"P10_ADMIN_DATABASE_URL=postgresql+asyncpg://codex:{pg_admin_password}@p10-postgres:5432/{database_name}",
+                          "-e", f"P10_SEED_PASSWORD={seed_password}",
                           api_name, "/opt/venv/bin/python", "/app/scripts/p10_browser_seed.py"]
         try:
             seeded = run(seed_container, timeout=180)
@@ -582,7 +585,7 @@ REVOKE DELETE, TRUNCATE ON public.calendar_exception_outbox FROM timetable_app;
             "P10_RESULT_PATH": "/artifacts/real_browser_result.json",
             "P10_PLAYWRIGHT_ARTIFACT_DIR": "/artifacts/playwright",
             "P10_USERNAME": seed_payload["username"],
-            "P10_PASSWORD": seed_payload["password"],
+            "P10_PASSWORD": seed_password,
             "P10_SYNTHETIC_SECTIONS_JSON": json.dumps(section_names),
             "P10_EXPECTED_COMPONENT_COUNT": str(seed_payload["source_component_count"]),
             "P10_EXPECTED_PERIODS": str(seed_payload["expected_periods"]),

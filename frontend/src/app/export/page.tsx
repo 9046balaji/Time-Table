@@ -763,7 +763,14 @@ export default function ExportPage() {
   const handleOpenAppleCalendar = (type: 'master' | 'cohort' | 'section' | 'faculty') => {
     if (!canUseCalendar(type)) return;
     const details = getFeedDetails(type);
-    window.location.href = details.webcalUrl;
+    try {
+      const parsed = new URL(details.webcalUrl);
+      if (parsed.protocol === 'webcal:' || parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        window.location.assign(parsed.toString());
+      }
+    } catch {
+      // Ignore malformed calendar URLs
+    }
   };
 
   const handleOpenOutlook = (type: 'master' | 'cohort' | 'section' | 'faculty', isOffice: boolean = false) => {
