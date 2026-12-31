@@ -92,6 +92,7 @@ docs/architecture/source/structurizr_exports/*-key.puml
 !docs/site/**
 docs/site/docs/assets/
 !docs/zensical.toml
+!docs/vercel.json
 docs/site_build/
 !docs/testing_environments.md
 !docs/FINAL_DATABASE_MIGRATION_RUNBOOK.md
