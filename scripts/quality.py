@@ -62,13 +62,13 @@ def command_for(label: str) -> list[str] | None:
 
     if label == "ruff":
         exe = shutil.which("ruff")
-        return [exe, "check", "backend", "scripts", "--config", "ruff.toml", "--no-cache", "--output-format", "json"] if exe else None
+        return [exe, "check", "backend", "scripts", "--config", "config/quality/ruff.toml", "--no-cache", "--output-format", "json"] if exe else None
     if label == "pyrefly":
         exe = shutil.which("pyrefly")
         return [exe, "check"] if exe else None
     if label == "mypy":
         exe = shutil.which("mypy")
-        return [exe, "backend/app", "backend/solver", "backend/parser", "backend/tasks", "--config-file", "mypy.ini", "--no-incremental", "--show-error-codes", "--no-error-summary"] if exe else None
+        return [exe, "backend/app", "backend/solver", "backend/parser", "backend/tasks", "--config-file", "config/quality/mypy.ini", "--no-incremental", "--show-error-codes", "--no-error-summary"] if exe else None
     if label == "pytest":
         return python + ["-m", "pytest", "backend/tests", "--local-only", "-m", "not slow", "-v", "--tb=short"]
     if label == "tsc":
@@ -86,7 +86,7 @@ def command_for(label: str) -> list[str] | None:
                 node,
                 str(script),
                 "--config",
-                ".jscpd.json",
+                "config/quality/.jscpd.json",
                 "backend/app",
                 "backend/solver",
                 "backend/parser",
@@ -94,7 +94,7 @@ def command_for(label: str) -> list[str] | None:
                 "frontend/src",
             ]
         exe = shutil.which("jscpd")
-        return [exe, "--config", ".jscpd.json", "backend/app", "backend/solver", "backend/parser", "backend/tasks", "frontend/src"] if exe else None
+        return [exe, "--config", "config/quality/.jscpd.json", "backend/app", "backend/solver", "backend/parser", "backend/tasks", "frontend/src"] if exe else None
     if label == "radon":
         exe = find_quality_tool("radon")
         return [exe, "cc", "--json", "backend/app", "backend/solver", "backend/parser", "backend/tasks", "scripts"] if exe else None
@@ -108,7 +108,7 @@ def command_for(label: str) -> list[str] | None:
             "-m", "ruff", "check",
             "backend/app", "backend/solver", "backend/parser", "backend/tasks",
             "backend/alembic", "scripts",
-            "--config", "ruff.toml", "--no-cache", "--select", "PLR2004", "--output-format", "json",
+            "--config", "config/quality/ruff.toml", "--no-cache", "--select", "PLR2004", "--output-format", "json",
         ]
     if label == "hardcoding-python-properties":
         isolated_python = next(
@@ -165,7 +165,7 @@ def command_for(label: str) -> list[str] | None:
                 if path.is_file()
             ]
             return [exe, *[str(path.relative_to(ROOT)) for path in dockerfiles]] if dockerfiles else None
-        scripts = [path for path in (ROOT / "start.sh",) if path.is_file()]
+        scripts = []
         script_root = ROOT / "scripts"
         if script_root.is_dir():
             excluded = {"node_modules", ".venv", ".quality", ".git", "logs", "waha_sessions", "__pycache__"}
@@ -251,6 +251,8 @@ def run_check(label: str) -> dict[str, Any]:
         if not (FRONTEND / "eslint.config.mjs").is_file() and not (FRONTEND / "eslint.config.js").is_file():
             env["ESLINT_USE_FLAT_CONFIG"] = "false"
         env["NODE_NO_WARNINGS"] = "1"
+    if label == "radon":
+        env["RADONCFG"] = str(ROOT / "config" / "quality" / "radon.cfg")
     if label == "import-linter":
         backend_root = str(ROOT / "backend")
         existing_pythonpath = env.get("PYTHONPATH")
@@ -498,7 +500,7 @@ def main() -> int:
         ruff = shutil.which("ruff")
         if not ruff:
             parser.error("the Ruff executable is not available on PATH")
-        command = [ruff, "check", "--fix", "--config", "ruff.toml", *targets]
+        command = [ruff, "check", "--fix", "--config", "config/quality/ruff.toml", *targets]
         return subprocess.run(command, cwd=ROOT, check=False).returncode
     selected = list(dict.fromkeys(sum(CHECKS.values(), []))) if args.profile == "all" else CHECKS[args.profile]
     results = [run_check(label) for label in selected]
