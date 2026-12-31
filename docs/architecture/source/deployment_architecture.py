@@ -1,7 +1,7 @@
 """Deployment Architecture Diagram for Smart Timetable Management SaaS.
 
 Generated with mingrammer/diagrams + Graphviz.
-Derived directly from docker-compose.yml and nginx.conf.
+Derived directly from docker-compose.yml and docker/nginx/nginx.conf.
 """
 from pathlib import Path
 from diagrams import Cluster, Diagram, Edge

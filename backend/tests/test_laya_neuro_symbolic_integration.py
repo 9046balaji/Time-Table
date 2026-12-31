@@ -426,10 +426,11 @@ class TestDownloadLayaHelper:
     def test_verify_function_importable(self):
         import importlib.util
         candidates = [
+            Path(__file__).parent.parent.parent / "scripts" / "download_laya_model.py",
             Path(__file__).parent.parent.parent / "download_laya_model.py",
-            Path(__file__).parent.parent / "download_laya_model.py",
-            Path("download_laya_model.py"),
-            Path("/app/download_laya_model.py"),
+            Path(__file__).parent.parent / "scripts" / "download_laya_model.py",
+            Path("scripts/download_laya_model.py"),
+            Path("/app/scripts/download_laya_model.py"),
         ]
         script_path = next((p for p in candidates if p.exists()), None)
         if script_path is None:
@@ -441,10 +442,11 @@ class TestDownloadLayaHelper:
     def test_verify_returns_true_if_model_present(self):
         """Verify local weights in models/laya-typed-decisions/ — should be True if model.safetensors exists."""
         candidates = [
+            Path(__file__).parent.parent.parent / "scripts" / "download_laya_model.py",
             Path(__file__).parent.parent.parent / "download_laya_model.py",
-            Path(__file__).parent.parent / "download_laya_model.py",
-            Path("download_laya_model.py"),
-            Path("/app/download_laya_model.py"),
+            Path(__file__).parent.parent / "scripts" / "download_laya_model.py",
+            Path("scripts/download_laya_model.py"),
+            Path("/app/scripts/download_laya_model.py"),
         ]
         script_path = next((p for p in candidates if p.exists()), None)
 

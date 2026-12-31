@@ -10,9 +10,8 @@ on:
       - 'models/**'
       - 'scripts/**'
       - 'time_table/**'
-      - 'Dockerfile*'
+      - 'docker/laya/**'
       - '.dockerignore'
-      - 'requirements-laya*.txt'
       - 'docker-compose*.yml'
       - '.github/workflows/docker-build-and-publish.yml'
   pull_request:
@@ -23,9 +22,8 @@ on:
       - 'models/**'
       - 'scripts/**'
       - 'time_table/**'
-      - 'Dockerfile*'
+      - 'docker/laya/**'
       - '.dockerignore'
-      - 'requirements-laya*.txt'
       - 'docker-compose*.yml'
       - '.github/workflows/docker-build-and-publish.yml'
   workflow_dispatch:
@@ -81,14 +79,14 @@ jobs:
           - component: laya-cpu
             display_name: Laya CPU
             context: .
-            file: ./Dockerfile.laya.optimized
+            file: ./docker/laya/Dockerfile.laya.optimized
             image_name: timetable-laya-cpu
             dockerhub_name: timetable-laya-cpu
             multiarch_supported: false
             build_args: |
               PYTORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
               TORCH_PACKAGE=torch==2.16.0+cpu
-              REQUIREMENTS_FILE=requirements-laya-patched.txt
+              REQUIREMENTS_FILE=docker/laya/requirements-laya-patched.txt
 
     steps:
       - name: Check out repository

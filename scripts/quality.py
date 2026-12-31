@@ -157,7 +157,8 @@ def command_for(label: str) -> list[str] | None:
             dockerfiles = [
                 path
                 for path in (
-                    ROOT / "Dockerfile.laya",
+                    ROOT / "docker" / "laya" / "Dockerfile.laya",
+                    ROOT / "docker" / "laya" / "Dockerfile.laya.optimized",
                     ROOT / "backend" / "Dockerfile",
                     ROOT / "frontend" / "Dockerfile",
                     ROOT / "frontend" / "Dockerfile.p10",

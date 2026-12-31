@@ -1338,7 +1338,7 @@ def main() -> int:
                 evidence_failures.append(
                     f"nginx_otel_log_privacy backend_image_id mismatch (expected={exp_be_id}, actual={pd_obj['backend_image_id']})"
                 )
-            _ngx_p = root / "nginx.conf"
+            _ngx_p = root / "docker" / "nginx" / "nginx.conf"
             if _ngx_p.is_file() and pd_obj.get("nginx_conf_sha256") and pd_obj["nginx_conf_sha256"] != _sha256(_ngx_p):
                 evidence_failures.append("nginx_otel_log_privacy nginx_conf_sha256 mismatch vs live nginx.conf")
             _in_img = (pd_obj.get("otel_sanitization_evidence") or {}).get("in_image_sanitization_check") or {}

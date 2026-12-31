@@ -26,7 +26,7 @@ Alternate notification integrations are optional pass-throughs: Meta WhatsApp re
 - Do not run production Compose with the development `ALLOWED_ORIGINS` value from a local example environment.
 - The API and worker must use the same Laya endpoint, WAHA endpoint, session, and signing configuration so inference and asynchronous notifications behave consistently.
 - A WAHA URL or credential being present does not prove delivery. Before enabling production dispatch, verify the external gateway identity, TLS, network route, key match, webhook signature, and delivery/readback behavior in an approved non-production environment.
-- The checked-in `nginx.conf` currently has its HTTPS server block commented out, while production Compose publishes port 443. The stack therefore does not currently terminate TLS on that port. Configure and validate TLS at this Nginx instance or an explicitly documented trusted upstream before production traffic; do not treat the port mapping alone as TLS readiness.
+- The checked-in `docker/nginx/nginx.conf` currently has its HTTPS server block commented out, while production Compose publishes port 443. The stack therefore does not currently terminate TLS on that port. Configure and validate TLS at this Nginx instance or an explicitly documented trusted upstream before production traffic; do not treat the port mapping alone as TLS readiness.
 - Changing runtime values requires recreating the affected containers. `NEXT_PUBLIC_*` values are required production build arguments and require rebuilding the frontend image.
 - This change does not deploy or restart services, change live environment credentials, or provision external services.
 

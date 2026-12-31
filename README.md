@@ -100,7 +100,7 @@ The platform separates edge routing, stateless ASGI request handling, asynchrono
 | **Cache & Async Tasks** | Redis 7, Celery `5.5.3` (`redis<=5.2.1` for `kombu` compatibility) | `backend/requirements.txt` |
 | **Optimization & I/O** | Google OR-Tools `9.15.6755`, NumPy `>=1.26.0`, OpenPyXL `3.1.5`, ReportLab `>=4.0.0`, `psutil>=6.0.0` | `backend/requirements.txt` |
 | **Frontend UI** | Next.js `16.5.3`, React `19.3.1`, TypeScript `^5.6.2`, Tailwind CSS `^3.4.13`, Zustand `^4.5.5`, Axios `^1.23.0`, Recharts `^2.12.7`, Motion `^14.14.0` | `frontend/package.json` |
-| **Testing & Quality** | `pytest` `9.0.3`, `ruff` `0.6.9`, `mypy` `1.11.0`, `bandit` `1.9.4`, Vitest `4.1.12`, Playwright `^1.61.1`, ESLint `9.39.5`, `oxlint`, `knip` | `backend/requirements-dev.txt`, `requirements-quality.txt`, `frontend/package.json` |
+| **Testing & Quality** | `pytest` `9.0.3`, `ruff` `0.6.9`, `mypy` `1.11.0`, `bandit` `1.9.4`, Vitest `4.1.12`, Playwright `^1.61.1`, ESLint `9.39.5`, `oxlint`, `knip` | `backend/requirements-dev.txt`, `config/quality/requirements-quality.txt`, `frontend/package.json` |
 | **Docs & Diagrams** | Zensical `0.1.8`, `pdoc` `16.0.0`, `griffe` `2.5.0`, Redocly CLI `2.99.0`, Spectral `6.17.1`, `markdownlint-cli2` `0.25.0`, `cspell` `10.7.0`, `lychee` `0.24.2`, Vale `3.33.2`, Structurizr (digest-pinned), Draw.io `33.0.9`, Mermaid CLI `12.2.0`, D2 `v0.12.0`, PlantUML `1.2026.10`, Graphviz `16.1.3` | `config/docs/`, `docs/zensical.toml` |
 
 ---
@@ -174,7 +174,7 @@ Additional profile-gated Compose tasks run under `profiles: ["migration"]` and `
 Five tracked workflows automate quality, security, builds, and documentation (actions pinned by commit SHA or immutable digest):
 
 - **`ci.yml`** — `actionlint`, `zizmor --offline`, `hadolint`, `gitleaks`, lockfile audits, `ruff==0.6.9`, `mypy==1.11.0`, `bandit==1.9.4`, sharded offline `pytest`, PG/Redis crash-recovery tests.
-- **`security-scan.yml`** — `trufflehog:3.99.8`, `bandit==1.9.4`, `pip-audit==2.10.1` (blocking on `backend/requirements.txt` with documented `CVE-2026-137940` exception and on `requirements-laya-patched.txt`).
+- **`security-scan.yml`** — `trufflehog:3.99.8`, `bandit==1.9.4`, `pip-audit==2.10.1` (blocking on `backend/requirements.txt` with documented `CVE-2026-137940` exception and on `docker/laya/requirements-laya-patched.txt`).
 - **`architecture-docs.yml`** — Runs `verify_docs.py` (first, before extraction), `test_verify_docs.py`, `validate_diagrams.py`, `test_architecture_validation.py`, Zensical build, `markdownlint-cli2`, `cspell`, and pinned Structurizr `validate`/`inspect`.
 - **`docker-build-and-publish.yml`** — Builds, scans, and publishes container images with SBOM/attestations.
 - **`ghcr-cleanup.yml`** — Cleans up old GHCR image tags.
@@ -237,7 +237,7 @@ Captured from the running stack on `2026-12-27` (`1440×900`, `page_errors: []`,
 
 - **Recommended (Docker):** Docker Engine `>= 24.0`, Docker Compose `>= 2.20`
 - **Local host tooling (optional):** Python `3.11+` (Conda `heart` env on Windows), Node.js `22+` / npm `10+`, `uv` (for isolated docs env)
-- **Optional Laya weights:** Run `python download_laya_model.py` to populate `models/laya-typed-decisions/` (~842 MB)
+- **Optional Laya weights:** Run `python scripts/download_laya_model.py` to populate `models/laya-typed-decisions/` (~842 MB)
 
 ### 1. Run with Docker Compose (Recommended)
 

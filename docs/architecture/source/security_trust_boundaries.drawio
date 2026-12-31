@@ -24,7 +24,7 @@
         <mxCell id="tb2" value="Trust Boundary 2 — Hardened Edge &amp; API" style="swimlane;startSize=28;fillColor=#fffbeb;strokeColor=#d97706;dashed=1;strokeWidth=2;fontStyle=1;fontColor=#92400e;rounded=1;" vertex="1" parent="1">
           <mxGeometry x="320" y="80" width="430" height="470" as="geometry" />
         </mxCell>
-        <mxCell id="s-ng" value="Nginx Hardening (nginx.conf)&#xa;• server_tokens off · DENY frames · nosniff&#xa;• Rate limits: api_limit (6000r/m), solver_limit (600r/m)&#xa;• Redacts /api/v1/calendar/signed/[REDACTED].ics" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#d97706;fontColor=#78350f;align=left;spacingLeft=10;" vertex="1" parent="tb2">
+        <mxCell id="s-ng" value="Nginx Hardening (docker/nginx/nginx.conf)&#xa;• server_tokens off · DENY frames · nosniff&#xa;• Rate limits: api_limit (6000r/m), solver_limit (600r/m)&#xa;• Redacts /api/v1/calendar/signed/[REDACTED].ics" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#d97706;fontColor=#78350f;align=left;spacingLeft=10;" vertex="1" parent="tb2">
           <mxGeometry x="25" y="55" width="380" height="80" as="geometry" />
         </mxCell>
         <mxCell id="s-auth" value="JWT &amp; RBAC Gate (backend/app/core/auth.py)&#xa;• Verifies signature, expiry &amp; revoked_at&#xa;• Boundary: issued_at_ms &lt;= int(user_revoked_at) fails closed&#xa;• Explicit RM ownership: require_explicit_assignment_for_rm=True" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fef3c7;strokeColor=#d97706;fontColor=#78350f;align=left;spacingLeft=10;" vertex="1" parent="tb2">
@@ -76,7 +76,7 @@
         <mxCell id="se6" style="edgeStyle=orthogonalEdgeStyle;html=1;strokeColor=#4338ca;strokeWidth=1.5;" edge="1" parent="1" source="p-rls" target="p-lock">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="slegend" value="Note: Every security boundary above is verified in nginx.conf, docker-compose.yml, backend/app/core/auth.py, backend/app/core/database.py, and AGENTS.md invariants." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#cbd5e1;fontSize=11;fontColor=#334155;" vertex="1" parent="1">
+        <mxCell id="slegend" value="Note: Every security boundary above is verified in docker/nginx/nginx.conf, docker-compose.yml, backend/app/core/auth.py, backend/app/core/database.py, and AGENTS.md invariants." style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f8fafc;strokeColor=#cbd5e1;fontSize=11;fontColor=#334155;" vertex="1" parent="1">
           <mxGeometry x="40" y="575" width="1220" height="36" as="geometry" />
         </mxCell>
       </root>

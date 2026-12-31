@@ -16,7 +16,7 @@ From `backend/requirements.txt`:
 - MCP & SSE: `mcp==2.3.0`, `sse-starlette==3.0.3`
 - Document I/O: `openpyxl==3.1.5`, `reportlab>=4.0.0`
 
-> **Alignment note:** `requirements-quality.txt` was reconciled on `2026-12-30` to `mypy==1.11.0` and `pytest==9.0.3` to match `backend/requirements-dev.txt` and `.github/workflows/ci.yml`.
+> **Alignment note:** `config/quality/requirements-quality.txt` was reconciled on `2026-12-30` to `mypy==1.11.0` and `pytest==9.0.3` to match `backend/requirements-dev.txt` and `.github/workflows/ci.yml`.
 
 ## Entrypoint & Startup Safety Gates
 

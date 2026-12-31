@@ -31,7 +31,7 @@ workspace "Smart Timetable Management SaaS" "Canonical C4 architecture model ext
                 structurizr.inspection.model.softwaresystem.decisions ignore
             }
 
-            nginx = container "Nginx Reverse Proxy" "TLS termination template, rate limiting (api_limit/solver_limit), gzip, WebSocket upgrade, signed-token log redaction, security headers." "Nginx Alpine (nginx.conf)" "Gateway"
+            nginx = container "Nginx Reverse Proxy" "TLS termination template, rate limiting (api_limit/solver_limit), gzip, WebSocket upgrade, signed-token log redaction, security headers." "Nginx Alpine (docker/nginx/nginx.conf)" "Gateway"
 
             frontend = container "Web Application UI" "15 App Router routes: /, /schedule, /configure, /ai-scheduler, /agent, /analytics, /academic-policies, /constraints, /export, /import, /onboarding, /self-service, /settings, /substitute, /telemetry." "Next.js 16.5.3, React 19.3.1, TypeScript 5.6, TanStack Query, Zustand" "WebApp"
 
