@@ -85,11 +85,11 @@ services:
   laya_cpu:
     build:
       context: .
-      dockerfile: Dockerfile.laya.optimized
+      dockerfile: docker/laya/Dockerfile.laya.optimized
       args:
         PYTORCH_INDEX_URL: https://download.pytorch.org/whl/cpu
         TORCH_PACKAGE: torch==2.16.0+cpu
-        REQUIREMENTS_FILE: requirements-laya-patched.txt
+        REQUIREMENTS_FILE: docker/laya/requirements-laya-patched.txt
     image: timetable-laya-cpu:latest
     container_name: vfstr_laya_cpu
     profiles: ["laya"]
@@ -364,7 +364,7 @@ services:
       - /var/cache/nginx:rw,noexec,nosuid,size=50m
       - /var/run:rw,noexec,nosuid,size=10m
     volumes:
-      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./logs/nginx:/var/log/nginx:rw
     depends_on:
       frontend:

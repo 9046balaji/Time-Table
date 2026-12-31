@@ -1,6 +1,6 @@
 # Smart Timetable Management SaaS — Architecture-as-Code Documentation
 
-All diagrams in this directory are derived from actual repository source files (`docker-compose.yml`, `nginx.conf`, `backend/main.py`, `backend/app/api/v1/router.py`, `backend/app/models/`, `backend/solver/`, `backend/tasks/`, `frontend/src/app/`, and `.github/workflows/`). No fabricated components are included.
+All diagrams in this directory are derived from actual repository source files (`docker-compose.yml`, `docker/nginx/nginx.conf`, `backend/main.py`, `backend/app/api/v1/router.py`, `backend/app/models/`, `backend/solver/`, `backend/tasks/`, `frontend/src/app/`, and `.github/workflows/`). No fabricated components are included.
 
 ## Repository Snapshot (Extracted via `scripts/extract_architecture.py`)
 

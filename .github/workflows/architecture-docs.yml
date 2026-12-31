@@ -12,7 +12,7 @@ on:
       - "backend/alembic/versions/**"
       - "frontend/src/app/**"
       - "docker-compose*.yml"
-      - "nginx.conf"
+      - "docker/nginx/nginx.conf"
       - "config/docs/**"
       - "docs/zensical.toml"
       - "docs/site/**"

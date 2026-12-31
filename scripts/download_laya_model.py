@@ -6,9 +6,9 @@ Downloads or verifies the convaiinnovations/laya-typed-decisions model weights
 from HuggingFace Hub into models/laya-typed-decisions/.
 
 Usage:
-    python download_laya_model.py            # Download if not present
-    python download_laya_model.py --verify   # Verify existing weights only
-    python download_laya_model.py --force    # Force re-download
+    python scripts/download_laya_model.py            # Download if not present
+    python scripts/download_laya_model.py --verify   # Verify existing weights only
+    python scripts/download_laya_model.py --force    # Force re-download
 
 Expected output directory: models/laya-typed-decisions/
 Expected files:
@@ -32,7 +32,7 @@ from pathlib import Path
 
 
 HF_REPO_ID = "convaiinnovations/laya-typed-decisions"
-LOCAL_DIR = Path(__file__).parent / "models" / "laya-typed-decisions"
+LOCAL_DIR = Path(__file__).resolve().parent.parent / "models" / "laya-typed-decisions"
 REQUIRED_FILES = ["model.safetensors", "rl_agent_config.json"]
 MODEL_SAFETENSORS_MIN_SIZE_MB = 800  # ~842 MB expected
 

@@ -7,7 +7,7 @@ skinparam SequenceMessageAlign center
 title Authentication, Revocation Boundary, RBAC & Tenant RLS Sequence
 
 actor User
-participant "Nginx Gateway\n(nginx.conf)" as Nginx
+participant "Nginx Gateway\n(docker/nginx/nginx.conf)" as Nginx
 participant "Auth API\n(/api/v1/auth)" as AuthAPI
 participant "Protected Router\n(router.py)" as Router
 participant "auth.py\nget_current_user / require_roles" as Auth

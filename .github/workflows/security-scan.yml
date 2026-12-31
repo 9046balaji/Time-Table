@@ -68,17 +68,17 @@ jobs:
 
       - name: Audit patched Laya CPU dependencies (pip-audit, blocking)
         run: |
-          if [ -f requirements-laya-patched.txt ]; then
-            echo "Auditing requirements-laya-patched.txt with pip-audit..."
-            pip-audit -r requirements-laya-patched.txt --format=json --output=pip-audit-laya-cpu-report.json
+          if [ -f docker/laya/requirements-laya-patched.txt ]; then
+            echo "Auditing docker/laya/requirements-laya-patched.txt with pip-audit..."
+            pip-audit -r docker/laya/requirements-laya-patched.txt --format=json --output=pip-audit-laya-cpu-report.json
           fi
 
       - name: Audit legacy Laya GPU baseline dependencies (pip-audit, advisory)
         continue-on-error: true
         run: |
-          if [ -f requirements-laya.txt ]; then
-            echo "Auditing legacy requirements-laya.txt baseline with pip-audit (advisory)..."
-            pip-audit -r requirements-laya.txt --format=json --output=pip-audit-laya-legacy-report.json
+          if [ -f docker/laya/requirements-laya.txt ]; then
+            echo "Auditing legacy docker/laya/requirements-laya.txt baseline with pip-audit (advisory)..."
+            pip-audit -r docker/laya/requirements-laya.txt --format=json --output=pip-audit-laya-legacy-report.json
           fi
 
       # 4. Dockerfile and Compose Misconfiguration Scan

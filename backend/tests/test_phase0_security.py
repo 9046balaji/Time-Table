@@ -537,7 +537,7 @@ def test_proxy_ip_extraction_and_robustness():
     assert get_client_ip(req_malformed) == "172.18.0.2"
 
     repo = Path(__file__).resolve().parents[2]
-    nginx_path = repo / "nginx.conf"
+    nginx_path = repo / "docker" / "nginx" / "nginx.conf"
     if nginx_path.exists():
         nginx = nginx_path.read_text(encoding="utf-8")
         active = "\n".join(line.split("#", 1)[0] for line in nginx.splitlines())
