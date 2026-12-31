@@ -1,286 +1,209 @@
-# Smart Timetable Management SaaS
+# Time_Table
 
-**Configurable, multi-institution academic timetabling with constraint programming, fail-closed tenant isolation, and independent hard-constraint validation.**
+**Configurable, multi-institution academic timetabling with Google OR-Tools CP-SAT, tenant-scoped PostgreSQL storage, and independent hard-constraint validation.**
 
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.136.0-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
-[![Next.js](https://img.shields.io/badge/Next.js-16.5.3-000000?style=flat-square&logo=nextdotjs&logoColor=white)](https://nextjs.org)
-[![React](https://img.shields.io/badge/React-19.3.1-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev)
-[![OR-Tools](https://img.shields.io/badge/OR--Tools-9.15.6755-4285F4?style=flat-square&logo=google&logoColor=white)](https://developers.google.com/optimization)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org)
+[![FastAPI](https://img.shields.io/badge/FastAPI-Backend-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
+[![Next.js](https://img.shields.io/badge/Next.js-Frontend-000000?style=flat-square&logo=nextdotjs&logoColor=white)](https://nextjs.org)
+[![OR-Tools](https://img.shields.io/badge/OR--Tools-CP--SAT-4285F4?style=flat-square&logo=google&logoColor=white)](https://developers.google.com/optimization)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat-square&logo=postgresql&logoColor=white)](https://www.postgresql.org)
-[![Redis](https://img.shields.io/badge/Redis-7-DC382D?style=flat-square&logo=redis&logoColor=white)](https://redis.io)
-[![Celery](https://img.shields.io/badge/Celery-5.5.3-37814A?style=flat-square&logo=celery&logoColor=white)](https://docs.celeryq.dev)
-[![OpenAPI](https://img.shields.io/badge/OpenAPI-3.1.0-6BA539?style=flat-square&logo=openapiinitiative&logoColor=white)](docs/site/docs/apis.md)
-
 [![CI](https://github.com/9046balaji/Time-Table/actions/workflows/ci.yml/badge.svg)](https://github.com/9046balaji/Time-Table/actions/workflows/ci.yml)
 [![Security](https://github.com/9046balaji/Time-Table/actions/workflows/security-scan.yml/badge.svg)](https://github.com/9046balaji/Time-Table/actions/workflows/security-scan.yml)
-[![Docker Publish](https://github.com/9046balaji/Time-Table/actions/workflows/docker-build-and-publish.yml/badge.svg)](https://github.com/9046balaji/Time-Table/actions/workflows/docker-build-and-publish.yml)
 
-[Overview](#overview) ·
-[Capabilities](#capabilities--maturity-matrix) ·
-[Architecture](#system-architecture) ·
-[Scheduling Engine](#scheduling-engine--algorithms) ·
-[AI & Multi-Agent](#ai-ml--multi-agent-governance) ·
-[Security](#security--multi-tenant-isolation) ·
-[Benchmarks](#verified-benchmarks--evidence) ·
-[Quick Start](#quick-start) ·
-[Documentation](#documentation-map)
+[Overview](#overview) · [Capabilities](#capabilities-and-maturity) · [Architecture](#system-architecture) · [Benchmarks](#scheduling-benchmarks) · [Quick Start](#quick-start) · [Security](#security-and-release-status) · [Documentation](#documentation)
 
-> **Verification snapshot (2026-12-31):** All versions, module counts, database metrics, and test outcomes below reflect current source code and executed isolated acceptance evidence. Historical institutional baselines and benchmark runs are labeled separately. **Full production readiness and live institutional certification remain release-gated** — file or class presence does not establish production sign-off.
+> **Status snapshot (`main` @ `07f39973`, 2026-12-31):** Active engineering build with isolated acceptance evidence across two synthetic institutions (`SYNTH_A`, `SYNTH_B`). **Live production rollout and full institutional certification remain release-gated.**
 
----
+![Multi-institution onboarding view showing two distinct synthetic calendars](docs/site/docs/generated/roles/role-super-admin.png)
 
 ## Overview
 
-Higher-education timetable scheduling is an NP-hard combinatorial optimization problem across student cohorts, faculty qualifications, physical rooms, lab continuity, calendar boundaries, and institutional regulations. Historically managed in multi-sheet Excel workbooks, manual revisions routinely produce hidden room collisions, cascading swap regressions, and un-auditable policy overrides.
+Higher-education timetabling must coordinate cohorts, instructors, rooms, multi-period labs, and academic policies simultaneously. Spreadsheet-based edits introduce risk of hidden collisions, broken continuity, and un-auditable overrides.
 
-This platform replaces spreadsheet-only scheduling with a **multi-institution SaaS** system governed by strict operational priorities:
+Time_Table models academic scheduling as a configuration-driven, multi-institution web platform:
 
-1. **Data safety and hard-constraint correctness** (never traded for speed or score)
-2. **Functional correctness and reliability** (authoritative DB state, deterministic validation)
-3. **Maintainability and reproducibility** (schema-driven configs, pinned toolchains, drift checks)
-4. **Performance and operator usability** (localized repair, async workers, responsive web UI)
+1. **Configure institution** — define working days, shifts, period durations, departments, rooms, and policies.
+2. **Import and approve data** — validate `.xlsx` source evidence and lock confirmed faculty/room availability.
+3. **Generate timetable** — run deterministic CP-SAT scheduling asynchronously via durable jobs.
+4. **Validate and review** — audit clashes independently against overlapping clock intervals and resource identities.
+5. **Publish** — enforce source-revision, snapshot, and coverage checks before activating a version.
+6. **Repair disruptions** — apply localized large neighborhood search (LNS) repair while preserving unaffected classes.
 
-### Design Principles
+### Core Principles
 
-- **Zero institution-specific hardcoding:** Working days, periods, shifts, durations, workloads, room classifications, and academic policies are configuration-driven per tenant. Missing or invalid configuration fails explicitly rather than falling back to another institution's defaults.
-- **Database as source of truth:** Imported `.xlsx` workbooks serve as source evidence, not live state. Approved academic policies govern scheduling; conflicts are reported explicitly rather than silently resolved.
-- **Authoritative deterministic validation:** CP-SAT constraints, PostgreSQL locks, and independent validation always override heuristics, AI predictions, or agent proposals.
+- **Data safety and hard-constraint correctness first** — never traded for speed, heuristic score, or AI suggestions.
+- **Database as authoritative state** — imported workbooks serve as source evidence; approved policies govern scheduling.
+- **Configuration-driven supported paths** — working days, periods, shifts, durations, and policies are parameterized per tenant. *(Exception: the disabled experimental neural warm-start model currently assumes a fixed 48-slot grid; see [AI and ML](docs/site/docs/ai-ml.md).)*
+- **Deterministic authority** — constraints, locks, and independent validation override heuristics, classifiers, or agent votes.
 
 ---
 
-## Capabilities & Maturity Matrix
+## Capabilities and Maturity
 
-To prevent conflating prototype modules with certified features, capabilities are categorized by implementation status:
+Maturity terms are used consistently: **Implemented** (code exists), **Integrated** (wired into runtime execution), **Verified (isolated)** (tested on disposable synthetic infrastructure), **Experimental** (disabled or non-production), and **Release-gated** (formal acceptance pending).
 
-| Domain | Capability | Status | Evidence / Entrypoint |
+| Area | Capability | Maturity | Details |
 | --- | --- | --- | --- |
-| **Multi-Tenancy** | Institution onboarding, tenant-scoped CRUD, PostgreSQL forced RLS (`78/80` tables, `82` policies) | **Implemented** (verified on isolated PG16) | `backend/app/core/database.py`, `backend/app/api/v1/institutions.py` |
-| **Auth & RBAC** | JWT auth, 8 institutional roles, Redis 7 session revocation (`issued_at_ms <= int(user_revoked_at)`), department scoping | **Implemented** | `backend/app/core/auth.py` |
-| **Master Data & Policies** | Faculty, rooms, subjects, sections, shifts, period grids, academic policy versions, preflight readiness | **Implemented** | `backend/app/api/v1/configure.py`, `backend/app/services/academic_policy_compiler.py` |
-| **Imports & Self-Service** | OOXML/ZIP-bomb guarded `.xlsx` import, row-locked self-service lifecycle (`ensure_not_locked(..., for_update=True)`) | **Implemented** | `backend/app/core/workbook_security.py`, `backend/app/services/self_service_service.py` |
-| **Scheduling & Repair** | Hierarchical CP-SAT generation, `O(N)` `ConflictChecker`, `O(1)` `ScheduleIndexStore`, localized LNS repair, durable job lifecycle | **Implemented** (full 44-sec candidate remains release-gated) | `backend/solver/csat_solver.py`, `backend/app/services/durable_solve_jobs.py` |
-| **Exports & Feeds** | Excel, PDF, iCalendar (`.ics`) exports, `HMAC`-signed calendar feeds, substitution dispatch | **Implemented** | `backend/app/api/v1/export.py`, `backend/app/api/v1/calendar.py` |
-| **Frontend Workspace** | 17 Next.js App Router pages (dashboard, schedule grid, AI wizard, constraints, configure, analytics, scenarios, onboarding, self-service, substitute, export, import, telemetry, settings) | **Implemented** (`88/88` Vitest files passing) | `frontend/src/app/` |
-| **Laya System 1 Engine** | `convaiinnovations/laya-typed-decisions` (ModernBERT-large, 421M) intent/risk/substitute triage with deterministic fallback | **Implemented (profile-gated; calibration required)** | `backend/app/services/laya_service.py` (`profiles: ["laya"]`) |
-| **Alternative Solvers & RL** | Genetic algorithm, beam search, Benders decomposition, adaptive LNS-RL, neural warm start | **Experimental / fallback-guarded** | `backend/solver/{genetic_algorithm,beam_search,benders_decomposer,adaptive_lns_rl,neural_warm_start}.py` |
-| **Multi-Agent & Disruption Sim** | Consensus types (`AgentVote`, `AgentCritique`), SHA-256 oscillation detection, disruption scenarios, exam scheduling | **Implemented (deterministic rules authoritative)** | `backend/app/services/{multi_agent_scheduler,mission_simulator,exam_scheduler_agent}.py` |
-| **WhatsApp Gateway** | WAHA webhook and substitute confirmation flow | **Profile-gated (`whatsapp`)** | `docker-compose.yml`, `backend/app/api/v1/substitute.py` |
-| **Production Cutover** | Live least-privilege DB credential migration, full institutional timetable acceptance & sign-off | **Planned / release-gated** | [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) |
+| Multi-tenancy | Institution onboarding, scoped CRUD, PostgreSQL forced RLS | **Verified (isolated)** | Two synthetic institutions (`6×8×50m`, `5×6×60m`); live least-privilege cutover release-gated |
+| Auth & RBAC | JWT login, 8 roles, Redis revocation, department scoping | **Verified (isolated)** | Logout revocation and `503` fail-closed outage tested; full matrix in [Security](docs/site/docs/security.md) |
+| Master data & policies | Rooms, faculty, subjects, sections, shifts, policy approval | **Integrated** | Legacy non-canonical room types readable safely (`unspecified`); full UI policy approval flow pending |
+| Imports & self-service | Guarded `.xlsx` ingestion and row-locked submission workflow | **Implemented** | OOXML/ZIP-bomb checks and `FOR UPDATE` locks; full UI lock/unlock E2E pending |
+| Scheduling & repair | Hierarchical CP-SAT, conflict validator, localized LNS, durable jobs | **Verified (partial)** | 12-section cohort `FEASIBLE` (100%); 44-section benchmark `PARTIAL` (`91.73%`) |
+| Exports & feeds | Excel, PDF, iCalendar (`.ics`), signed feeds | **Implemented** | Published export E2E acceptance pending |
+| Web workspace | Role-aware Next.js interface with empty/error state handling | **Verified (smoke)** | `9/9` rebuilt-image role sessions (`0` console/5xx/403 errors); full scheduling E2E pending |
+| Laya decision support | Intent, repair-risk, and substitute triage with rule fallback | **Integrated (optional)** | Profile-gated (`laya`); probability calibration (`ECE`/`Brier`) required before gating decisions |
+| Adaptive LNS & neural hints | Online bandit operator selection; GNN warm-start prototype | **Experimental** | Neural LNS policy not loaded; GNN warm start hardcoded to 48 slots and disabled by default |
+| Multi-agent review | 7 domain agents + arbiter with unanimous/fail-closed gate | **Implemented** | Cannot bypass deterministic validation; recommendation effectiveness not benchmarked |
+| WhatsApp gateway | WAHA webhook and substitute confirmation | **Implemented (profile-gated)** | Disabled by default (`whatsapp`); operational acceptance pending |
 
 ---
 
 ## System Architecture
 
-The platform separates edge routing, stateless ASGI request handling, asynchronous Celery job execution, optional isolated AI inference, and tenant-enforced PostgreSQL persistence.
+Edge routing, stateless ASGI request handling, asynchronous worker execution, optional local AI inference, and tenant-enforced PostgreSQL persistence run as separate services.
 
-![System Architecture](docs/architecture/generated/png/system_architecture.png)
+![High-level system architecture](docs/architecture/generated/png/system_architecture.png)
 
-### Engineering handbook
-
-Start with the [handbook](docs/site/docs/index.md). Use the [architecture inventory](docs/architecture/README.md), [HTTP contract](docs/site/docs/generated/contract.json) and [workflow reference](docs/site/docs/workflows.md) for checkout-specific details.
-
-### Technology stack and dependency ranges
-
-| Layer | Stack & Verified Versions | Manifest |
+| Layer | Technologies | Authoritative Reference |
 | --- | --- | --- |
-| **Backend API** | Python 3.11+, FastAPI `0.136.0`, Starlette `1.3.1`, Uvicorn `0.35.0`, Pydantic `2.12.5`, MCP `2.3.0`, SSE-Starlette `3.0.3` | `backend/requirements.txt` |
-| **Data & Migrations** | PostgreSQL 16 (forced RLS), PgBouncer, SQLAlchemy `2.0.35` (async), `asyncpg` `0.29.0`, Alembic `1.13.2` | `backend/requirements.txt` |
-| **Cache & Async Tasks** | Redis 7, Celery `5.5.3` (`redis<=5.2.1` for `kombu` compatibility) | `backend/requirements.txt` |
-| **Optimization & I/O** | Google OR-Tools `9.15.6755`, NumPy `>=1.26.0`, OpenPyXL `3.1.5`, ReportLab `>=4.0.0`, `psutil>=6.0.0` | `backend/requirements.txt` |
-| **Frontend UI** | Next.js `16.5.3`, React `19.3.1`, TypeScript `^5.6.2`, Tailwind CSS `^3.4.13`, Zustand `^4.5.5`, Axios `^1.23.0`, Recharts `^2.12.7`, Motion `^14.14.0` | `frontend/package.json` |
-| **Testing & Quality** | `pytest` `9.0.3`, `ruff` `0.6.9`, `mypy` `1.11.0`, `bandit` `1.9.4`, Vitest `4.1.12`, Playwright `^1.61.1`, ESLint `9.39.5`, `oxlint`, `knip` | `backend/requirements-dev.txt`, `config/quality/requirements-quality.txt`, `frontend/package.json` |
-| **Docs & Diagrams** | Zensical `0.1.8`, `pdoc` `16.0.0`, `griffe` `2.5.0`, Redocly CLI `2.99.0`, Spectral `6.17.1`, `markdownlint-cli2` `0.25.0`, `cspell` `10.7.0`, `lychee` `0.24.2`, Vale `3.33.2`, Structurizr (digest-pinned), Draw.io `33.0.9`, Mermaid CLI `12.2.0`, D2 `v0.12.0`, PlantUML `1.2026.10`, Graphviz `16.1.3` | `config/docs/`, `docs/zensical.toml` |
+| Backend API | Python 3.11+, FastAPI `0.136.0`, Pydantic | [Backend](docs/site/docs/backend.md), `backend/requirements.txt` |
+| Persistence | PostgreSQL 16, SQLAlchemy, Alembic, PgBouncer | [Database](docs/site/docs/database.md), [Data Dictionary](docs/site/docs/dictionary.md) |
+| Async & Cache | Redis 7, Celery `5.5.3` | [System Views](docs/site/docs/architecture-diagrams.md) |
+| Optimization | Google OR-Tools CP-SAT, localized LNS | [Scheduling Engine](docs/site/docs/scheduling-engine.md) |
+| Frontend UI | Next.js `16.5.3`, React, TypeScript, Tailwind CSS | [Frontend](docs/site/docs/frontend.md), `frontend/package.json` |
+| AI / ML | Local Laya ModernBERT classifier, bandit LNS, disabled GNN | [AI and ML](docs/site/docs/ai-ml.md) |
+| Operations & CI | Docker Compose, Nginx, GitHub Actions | [Deployment](docs/site/docs/deployment.md), [Workflows](docs/site/docs/workflows.md) |
+| Documentation | Zensical, OpenAPI / Redoc, Structurizr | [Handbook](docs/site/docs/index.md), [Architecture](docs/architecture/README.md) |
+
+Detailed C4, solver, security, AI, and ERD diagrams live in the [engineering handbook](docs/site/docs/architecture-diagrams.md) and [architecture inventory](docs/architecture/README.md).
 
 ---
 
-## Scheduling Engine & Algorithms
+## Scheduling Benchmarks
 
-The scheduling core lives under `backend/solver/` (51 modules) and treats hard-constraint satisfaction and truthful status reporting as non-negotiable invariants.
+Historical snapshot benchmarks from [`docs/review1_evidence/BASELINE_COMPARISON.csv`](docs/review1_evidence/BASELINE_COMPARISON.csv). Runs without a candidate report violations and soft penalty as `N/A` rather than `0`.
 
-![Solver Architecture](docs/architecture/generated/png/solver_architecture.png)
+| Method | Dataset | Assigned / Expected | Missing | Violations | Soft Penalty | Elapsed | Status / Scope |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Manual Excel V7 | 44 sec (historical) | 1,667 / 1,620 | 0 | 24\* | N/A | N/A | `MANUAL_HISTORICAL` |
+| Flat CP-SAT (60s cap) | 44 sec snapshot | 0 / 1,620 | 1,620 | N/A | N/A | `67.38s` | `UNKNOWN` (no incumbent) |
+| Hierarchical CP-SAT (90s cap) | 44 sec snapshot | 1,486 / 1,620 (`91.73%`) | 134 | 0 clashes | `16,565` | `88.24s` | `PARTIAL` (release-gated) |
+| Flat CP-SAT (45s cap) | 12 sec cohort | 492 / 492 (`100%`) | 0 | 0 | `8,640` | `53.00s` | `FEASIBLE` |
+| **Hierarchical CP-SAT (45s cap)** | **12 sec cohort** | **492 / 492 (`100%`)** | **0** | **0** | **`2,460`** | **`29.48s`** | **`FEASIBLE`** (`44.4%` less time / `1.80×`; `71.5%` lower penalty) |
+| Naive Global Re-Solve (30s cap) | 12 sec room outage | 0 / 492 | 492 | N/A | N/A | `37.65s` | `UNKNOWN` (no incumbent) |
+| **Localized LNS Repair (15s cap)** | **12 sec room outage** | **492 / 492 (`100%`)** | **0** | **0** | **`2,145`** | **`0.0095s`** | **`OPTIMAL` (local neighborhood)**, `0.48%` entries moved |
 
-- **Hierarchical CP-SAT (`backend/solver/csat_solver.py`):** Formulates timetabling with Google OR-Tools CP-SAT using configured calendar coordinates, exact teaching demand, continuity rules, room compatibility, and soft-penalty objectives.
-- **Status truthfulness (`_certify_cp_status`):** Reports `OPTIMAL` **only** when `status == "OPTIMAL"`, both `objective` and `bound` are finite, and `objective == bound`. Gap-tolerance terminations are downgraded to `FEASIBLE` (`WITHIN_GAP_TOLERANCE`).
-- **Conflict checking (`backend/solver/conflict_checker.py`):** Independent validator evaluating physical-room, faculty, and section clashes using actual overlapping clock intervals and normalized resource identities.
-- **Incremental UI validation (`backend/solver/incremental_validator.py`):** In-memory inverted index (`ScheduleIndexStore`) providing low-latency move/swap feasibility checks for interactive editing.
-- **Targeted repair & alternatives:** Localized LNS repair (`lns_repair_solver.py`), hybrid CP-SAT orchestration (`hybrid_cpsat_solver.py`), genetic algorithm (`genetic_algorithm.py`), beam search (`beam_search.py`), and Benders decomposition (`benders_decomposer.py`).
-- **Deterministic snapshotting:** `_canonical_snapshot_value()` sorts keys and canonicalizes inputs; `_write_hierarchical_solver_input_snapshot()` stays disabled unless both an explicit path and a synthetic fixture classification are set (prevents accidental export of personal data).
-
----
-
-## AI, ML & Multi-Agent Governance
-
-All AI/ML components operate strictly behind deterministic constraint gates and preserve zero-downtime rule-based fallbacks.
-
-![AI/ML & Multi-Agent Governance](docs/architecture/generated/png/ai_ml_integration.png)
-
-- **Laya System 1 (`backend/app/services/laya_service.py`):** Wraps local `convaiinnovations/laya-typed-decisions` (ModernBERT-large, 421M parameters, `models/laya-typed-decisions/model.safetensors`, ~842 MB) behind `RemoteLayaRouter` (`follow_redirects=False`, scheme-validated URLs, `LAYA_REQUEST_TIMEOUT_S` default `5.0s`) and `LayaDecisionEngine` (`classify_intent`, `evaluate_repair_risk`, `select_best_substitute`).
-  - **Runtime profile:** Commit `e103cc4d` switched the default Compose service to CPU (`vfstr_laya_cpu`, gated under `profiles: ["laya"]`). Both `vfstr_laya_gpu` and `vfstr_laya_cpu` are protected services.
-  - **Calibration caveat:** Out-of-the-box `ECE = 0.213` (Brier `0.062`); probability thresholds require local labeled calibration before production gating. Keep `USE_TF=0` before importing `transformers`/`laya`.
-- **RL & warm-start modules (experimental):** `adaptive_lns_rl.py` and `neural_warm_start.py` are isolated behind deterministic baselines and cannot bypass validation.
-- **Multi-agent consensus (`backend/app/services/multi_agent_scheduler.py`):** Uses typed `AgentCritique` (`HARD_VETO` / `SOFT_PENALTY`), `AgentVote`, and SHA-256 `hash_schedule_state()` fingerprints to detect A–B repair oscillation loops.
-- **Campus disruption & exam agents:** `mission_simulator.py` and `exam_scheduler_agent.py` support emergency outage/absence simulations and exam timetabling workflows.
-
----
-
-## Security & Multi-Tenant Isolation
-
-![Security, Trust Boundaries & RLS](docs/architecture/generated/png/security_trust_boundaries.png)
-
-- **Authentication & RBAC (`backend/app/core/auth.py`):** Enforces `OAuth2PasswordBearer(auto_error=True)` across 8 `VALID_INSTITUTIONAL_ROLES`: `SUPER_ADMIN`, `ADMIN`, `INSTITUTION_ADMIN`, `RESOURCE_MANAGER`, `DEPT_COORDINATOR`, `HOD`, `FACULTY`, `STUDENT`. `ensure_department_scope()` fails closed (`403`) on missing/mismatched `dept_id`; `RESOURCE_MANAGER` writes require explicit assignment (`require_explicit_assignment_for_rm=True`).
-- **Redis 7 session revocation:** Stores SHA-256 digests under `auth:session-revocation:v1:{token,user}:<digest>`. Fails closed with `503` when Redis is unavailable, and enforces `issued_at_ms <= int(user_revoked_at)` so same-millisecond tokens are rejected.
-- **PostgreSQL forced RLS (`backend/app/core/database.py`):** Binds transaction-local `app.current_institution_id` via `set_config(..., true)`. Verified on an isolated PG16.14 instance bootstrapped via tracked `scripts/p07_postgres_bootstrap.py --bootstrap` (plus admin password assignment post-step; see `docs/site/docs/deployment.md`): **80** public tables (**78** ORM + `alembic_version` + `export_profile_sections_unmigrated`), **78** with `ENABLE` + `FORCE ROW LEVEL SECURITY`, **82** `pg_policies`, **70** triggers, **31** functions (**10** `SECURITY DEFINER`), **226** PostgreSQL FK constraints, and **8** least-privilege `timetable_*` roles (`NOSUPERUSER NOBYPASSRLS NOINHERIT`). Under `timetable_app`, unset GUC returned `0` rows, tenant `901` (`SYNTH_A`) saw only `ENG`, tenant `902` (`SYNTH_B`) saw only `SCI`, and cross-tenant `INSERT` was rejected by RLS.
-- **Workbook upload defense (`backend/app/core/workbook_security.py`):** `validate_xlsx_bytes` / `validate_xlsx_file` guard all import/parser entrypoints against malformed OOXML, traversal, encryption, and ZIP-bomb payloads.
-- **Self-service & edit locking:** Bulk/import update paths enforce `SelfServiceService.ensure_not_locked(..., for_update=True)` and lock parent `Faculty`/`Room` rows before transitioning submissions.
-- **Compensating control (`CVE-2026-137940`):** `backend/app/core/security_mitigations.py` disables `PIL.ImageMath.{eval,unsafe_eval,lambda_eval}` idempotently across entrypoints until an upstream patched Pillow release is published.
-
-![Core Multi-Tenant Database ERD](docs/architecture/generated/png/database_erd_core.png)
-
----
-
-## DevOps, DevSecOps & Observability
-
-### Docker Compose Topology (`docker-compose.yml`)
-
-| Container | Role | Profile |
-| --- | --- | --- |
-| `vfstr_postgres` | PostgreSQL 16 authoritative database (forced RLS) | default |
-| `vfstr_pgbouncer` | Connection pooler | default |
-| `vfstr_redis` | Redis 7 broker, cache, and session revocation store | default |
-| `vfstr_backend` | FastAPI ASGI backend with startup schema parity probe | default |
-| `vfstr_celery_worker` | Asynchronous scheduling, repair, and export workers | default |
-| `vfstr_celery_beat` | Periodic background task scheduler | default |
-| `vfstr_frontend` | Next.js `16.5.3` web server (`ARG BACKEND_INTERNAL_URL` build-time) | default |
-| `vfstr_nginx` | Reverse proxy and WebSocket gateway | default |
-| `vfstr_laya_cpu` | Laya CPU inference service (**protected**) | `laya` |
-| `vfstr_whatsapp_gateway` | WAHA WhatsApp gateway | `whatsapp` |
-
-Additional profile-gated Compose tasks run under `profiles: ["migration"]` and `profiles: ["dispatch-reconciler"]`. Never rebuild, stop, or recreate `vfstr_laya_gpu` or `vfstr_laya_cpu` without explicit authorization.
-
-### CI/CD & Security Scanners (`.github/workflows/`)
-
-Tracked workflows automate quality, security, builds, and documentation (actions pinned by commit SHA or immutable digest):
-
-- **`ci.yml`** — `actionlint`, `zizmor --offline`, `hadolint`, `gitleaks`, lockfile audits, `ruff==0.6.9`, `mypy==1.11.0`, `bandit==1.9.4`, sharded offline `pytest`, PG/Redis crash-recovery tests.
-- **`codeql.yml`** — `CodeQL Advanced` static security analysis (`actions`, `javascript-typescript`, `python`).
-- **`security-scan.yml`** — `trufflehog:3.99.8`, `bandit==1.9.4`, `pip-audit==2.10.1` (blocking on `backend/requirements.txt` with documented `CVE-2026-137940` exception and on `docker/laya/requirements-laya-patched.txt`).
-- **`architecture-docs.yml`** — Runs `verify_docs.py` (first, before extraction), `test_verify_docs.py`, `validate_diagrams.py`, `test_architecture_validation.py`, Zensical build, `markdownlint-cli2`, `cspell`, `redocly lint`, `spectral lint`, and pinned Structurizr `validate`/`inspect`.
-- **`docker-build-and-publish.yml`** — Builds, scans, and publishes container images with SBOM/attestations.
-- **`ghcr-cleanup.yml`** — Cleans up old GHCR image tags.
-
-### Health & Observability Endpoints
-
-- `GET /health` & `GET /api/v1/health` — Process liveness
-- `GET /ready` — PostgreSQL, Redis, and startup schema-parity readiness
-- `GET /ready/jobs` — Background worker/job readiness
-- `/telemetry` — Frontend telemetry view
-
----
-
-## Verified Benchmarks & Evidence
-
-### Solver Benchmark Matrix (`docs/review1_evidence/BASELINE_COMPARISON.csv`)
-
-| Method | Dataset | Coverage | Status | Elapsed | Hard Violations | Soft Penalty | Notes |
-| --- | --- | ---: | --- | ---: | ---: | ---: | --- |
-| Manual V7 Workbook | 44 sec (1,620 exp.) | 100.0% | `MANUAL_HISTORICAL` | N/A | `24*` (`20` room, `4` lab) | N/A | Historical Excel baseline |
-| Flat CP-SAT (60s) | 44 sec (1,620 exp.) | 0.0% | `UNKNOWN` | `67.384s` | `1,620` | `0` | Timeout without incumbent |
-| Hierarchical CP-SAT (90s) | 44 sec (1,620 exp.) | **91.73%** | `PARTIAL` | `88.243s` | `134` unassigned (`0` clashes) | `16,565` | `77.8%` morning lectures |
-| Flat CP-SAT (45s) | II-AIML (12 sec, 492) | 100.0% | `FEASIBLE` | `53.002s` | `0` | `8,640` | `65.3%` morning lectures |
-| **Hierarchical CP-SAT (45s)** | **II-AIML (12 sec, 492)** | **100.0%** | **`FEASIBLE`** | **`29.483s`** | **`0`** | **`2,460`** | **44.4% faster, 71.5% lower penalty, `99.1%` morning** |
-| Naive Global Re-Solve (30s) | MON LAB 2 Outage (12 sec) | 0.0% | `UNKNOWN` | `37.648s` | `492` | `0` | Failed to recover within cap |
-| **Localized LNS Repair (15s)** | **MON LAB 2 Outage (12 sec)** | **100.0%** | **`OPTIMAL`** | **`0.0095s`** | **`0`** | **`2,145`** | **`0.48%` disruption, `0.0%` optimality gap** |
-
-### Latest Executed Verification Summary (2026-12-31)
-
-| Suite | Result | Notes |
-| --- | --- | --- |
-| Backend focused `pytest` (`test_devsecops_upload_and_redaction.py`, `test_phase0_security.py`, `test_phase3_dynamic_timegrid_and_hierarchy.py`) | **67 / 67 PASSED** | Offline `--local-only --basetemp` |
-| Frontend `tsc --noEmit` & `eslint --quiet src/lib/api.ts` | **PASS (`EXIT=0`)** | After canonical shift-route update |
-| Frontend full `vitest run` | **88 / 88 files, 466 / 466 tests PASSED** | `56.75s` |
-| Isolated PG16 bootstrap & RLS proof | **PASS** | `80` tables, `78` forced RLS, `82` policies, cross-tenant `INSERT` rejected |
-| OpenAPI Redocly `2.99.0` / Spectral `6.17.1` | **`0` err (`8` warn) / `0` err (`1` warn)** | Down from `27` err / `79` warn & `2` err / `869` warn |
-| OpenAPI compatibility (`--runtime-routes`) | **`compatible: true`** | `0` breaking removals; `4` retained live aliases |
-| HTTP `TestClient` legacy route checks | **8 / 8 PASS** | `200` health; `401` fail-closed (never `404`) |
-| `scripts/verify_docs.py` & `test_verify_docs.py` | **PASS / 9 of 9 PASS** | Counts, links, versions, parity, secret & local-path scans |
-| `scripts/validate_diagrams.py` & `test_architecture_validation.py` | **PASS / 7 of 7 PASS** | All 6 diagram engines verified |
-| Zensical / `markdownlint-cli2` / `cspell` / `lychee` | **PASS (`0` issues / `0` errors)** | `15` HTML pages (`0.54s`), `124` links (`97 OK`) |
-
----
-
-## Application Screenshots
-
-Captured from the running stack on `2026-12-27` (`1440×900`, `page_errors: []`, `http_4xx_5xx: []` per `docs/review1_evidence/screenshots/_capture_manifest.json`).
-
-| Dashboard Overview | Weekly Section Timetable |
-| :---: | :---: |
-| ![Dashboard Overview](docs/review1_evidence/screenshots/01_dashboard_overview.png) | ![Weekly Section Timetable](docs/review1_evidence/screenshots/02_section_weekly_timetable.png) |
-| **Constraints & Validation Summary** | **Analytics Observatory** |
-| ![Constraints Validation](docs/review1_evidence/screenshots/06_constraints_validation.png) | ![Analytics Observatory](docs/review1_evidence/screenshots/08_analytics_observatory.png) |
+*\*Historical V7 counts 20 room collisions and 4 lab-continuity violations. Local repair optimality applies strictly to the bounded repair neighborhood, not the global problem. Full methodology, hardware notes, and solver classification live in [Scheduling Engine](docs/site/docs/scheduling-engine.md).*
 
 ---
 
 ## Quick Start
 
-### Prerequisites
+Choose the initialization procedure that matches your environment:
 
-- **Recommended (Docker):** Docker Engine `>= 24.0`, Docker Compose `>= 2.20`
-- **Local host tooling (optional):** Python `3.11+` (Conda `heart` env on Windows), Node.js `22+` / npm `10+`, `uv` (for isolated docs env)
-- **Optional Laya weights:** Run `python scripts/download_laya_model.py` to populate `models/laya-typed-decisions/` (~842 MB)
+- **Disposable acceptance / testing database:** use the guarded `scripts/p07_postgres_bootstrap.py --bootstrap` helper (requires a `p07_fresh_<12 hex>` database on loopback port `15433`).
+- **Existing local / developer stack:** configure `.env`, initialize schema via the frozen baseline or `docker compose --profile migration run --rm --no-deps migrator`, then start services.
+- **Production deployment:** follow the authorized DBA procedure in [Deployment](docs/site/docs/deployment.md) and `docs/PRODUCTION_CONFIGURATION_CONTRACT.md` (do **not** weaken P07 guards for production).
 
-### 1. Run with Docker Compose (Recommended)
+### Run with Docker Compose (Local Reference Stack)
+
+1. **Clone and configure secrets** (never commit `.env` or leave placeholder passwords):
+
+   Linux / macOS (Bash):
+
+   ```bash
+   git clone https://github.com/9046balaji/Time-Table.git
+   cd Time-Table
+   cp .env.example .env
+   ```
+
+   Windows (PowerShell):
+
+   ```powershell
+   git clone https://github.com/9046balaji/Time-Table.git
+   Set-Location Time-Table
+   Copy-Item .env.example .env
+   ```
+
+2. **Bootstrap an empty disposable PostgreSQL 16 database** (assigns `TIMETABLE_APP_PASSWORD` on fresh role creation and verifies `timetable_app` login automatically):
+
+   ```bash
+   # Linux / macOS — with a disposable PostgreSQL 16 instance listening on 127.0.0.1:15433
+   P07_BOOTSTRAP_DATABASE_URL="postgresql+asyncpg://postgres:<admin-pw>@127.0.0.1:15433/p07_fresh_a1b2c3d4e5f6" \
+   TIMETABLE_APP_PASSWORD="<32+-char-ascii-alphanumeric>" \
+   python3 scripts/p07_postgres_bootstrap.py --bootstrap
+   ```
+
+   *(Note: raw `alembic upgrade head` fails on a completely empty database because early migrations precede the frozen baseline `20261111_tenant_fk_integrity`.)*
+
+3. **Provision the initial platform administrator** against an active institution record:
+
+   ```bash
+   INITIAL_SUPER_ADMIN_PW="<strong-password>" \
+   python3 backend/scripts/provision_accounts.py super-admin \
+     --institution-short-name "<INSTITUTION_CODE>" \
+     --email "<admin@example.edu>" \
+     --password-env INITIAL_SUPER_ADMIN_PW
+   ```
+
+4. **Start services and verify readiness** (not just liveness):
+
+   ```bash
+   docker compose up -d
+   curl -sf http://localhost/health
+   curl -sf http://localhost/ready
+   curl -sf http://localhost/ready/jobs
+   ```
+
+   Optional Compose profiles (`laya`, `whatsapp`, `docs`, `migration`, `dispatch-reconciler`) stay disabled unless explicitly enabled. Reference container names use the `vfstr_*` prefix for the current deployment; the application itself has no dependency on that name.
+
+### Build and Verify Documentation
+
+Linux / macOS (Bash):
 
 ```bash
-cp .env.example .env
-# Populate required secrets in .env (never commit .env or use fallback literals)
-
-docker compose up -d
-curl -sf http://localhost/health
+python3 -m venv .doc-tools/py-docs/.venv
+.doc-tools/py-docs/.venv/bin/pip install -r config/docs/requirements-docs.lock.txt
+npm ci --prefix config/docs --no-audit --no-fund
+python3 scripts/verify_docs.py
+python3 scripts/tests/test_verify_docs.py
+.doc-tools/py-docs/.venv/bin/zensical build --clean -f docs/zensical.toml
 ```
 
-Key URLs (via `vfstr_nginx`):
-
-- Web UI: `http://localhost`
-- OpenAPI Swagger UI: `http://localhost/docs`
-- OpenAPI ReDoc: `http://localhost/redoc`
-
-### 2. Initialize an Empty PostgreSQL Database
-
-Raw `alembic upgrade head` fails on a completely empty database because early migrations precede the frozen baseline. Use the tracked guarded helper `scripts/p07_postgres_bootstrap.py --bootstrap` against an empty disposable PostgreSQL 16 database named `p07_fresh_<12 hex>` on loopback port `15433` (assigns `TIMETABLE_APP_PASSWORD` on fresh role creation and verifies `timetable_app` login automatically):
-
-```bash
-P07_BOOTSTRAP_DATABASE_URL="postgresql+asyncpg://<admin_url>/p07_fresh_a1b2c3d4e5f6" \
-TIMETABLE_APP_PASSWORD="<32+_char_random_alphanumeric>" \
-python scripts/p07_postgres_bootstrap.py --bootstrap
-```
-
-### 3. Run Targeted Tests & Quality Checks
+Windows (PowerShell):
 
 ```powershell
-# Backend (focused offline tests — activate your Python 3.11+ environment first)
-pytest backend/tests/test_phase0_security.py --local-only -q --tb=short
-
-# Frontend (type-check, lint, unit tests)
-cd frontend && npx tsc --noEmit && npm run lint && npx vitest run
-
-# Repository quality runner profiles (backend|frontend|security|tests|build|advanced-static|hardcoding|all|fix)
-python scripts/quality.py backend
+python -m venv .doc-tools\py-docs\.venv
+.doc-tools\py-docs\.venv\Scripts\pip install -r config\docs\requirements-docs.lock.txt
+npm ci --prefix config\docs --no-audit --no-fund
+python scripts\verify_docs.py
+python scripts\tests\test_verify_docs.py
+.doc-tools\py-docs\.venv\Scripts\zensical.exe build --clean -f docs\zensical.toml
 ```
 
-### 4. Build & Verify Documentation (Clean Checkout)
+See [Local Development](docs/site/docs/developer-guide.md) for backend `pytest` and frontend `vitest` / lint commands.
 
-```bash
-# Isolated Python docs env (Python 3.12 + uv)
-uv venv --python 3.12 .doc-tools/py-docs/.venv
-uv pip install --python .doc-tools/py-docs/.venv/Scripts/python.exe -r config/docs/requirements-docs.lock.txt  # Linux/macOS: .venv/bin/python
-npm ci --prefix config/docs --no-audit --no-fund
+---
 
-python scripts/verify_docs.py
-python scripts/tests/test_verify_docs.py
-.doc-tools/py-docs/.venv/Scripts/zensical.exe build --clean -f docs/zensical.toml  # Linux/macOS: .venv/bin/zensical
-config/docs/node_modules/.bin/markdownlint-cli2 --config config/docs/.markdownlint-cli2.jsonc "docs/site/docs/*.md" README.md
-config/docs/node_modules/.bin/cspell --no-progress --config config/docs/cspell.json "docs/site/docs/*.md" README.md
-```
+## Security and Release Status
+
+Security controls are evaluated separately across isolated verification and live deployment:
+
+| Environment | Status |
+| --- | --- |
+| Isolated PG16 acceptance environment | Restricted `timetable_app` RLS CRUD (`SELECT`/`INSERT`/`UPDATE`/`DELETE`), `10` `SECURITY DEFINER` audits (`search_path`, owners, ACLs), and Redis `503` fail-closed outage verified |
+| Rebuilt `backend` / `frontend` images | Verified in isolated containers (`9/9` zero-error role smoke sessions, Celery worker restart ping drill) |
+| Live deployment | **Release-gated** — least-privilege DB cutover and image rollout require explicit authorization |
+
+### Open Release Gates
+
+- **Full 44-section timetable acceptance:** Current snapshot benchmark is `PARTIAL` (`91.73%`); full approved-input certification pending.
+- **End-to-end UI scheduling lifecycle:** Policy approval, self-service locking, generation, publication, student view, and PDF/XLSX export remain to be exercised as one continuous flow across two institutions.
+- **Interrupted-job recovery:** Worker kill/restart `ping` is verified; mid-solve crash replay without duplication remains unverified.
+- **Remote CI:** PR #18 merged with `18/20` green (docs, CodeQL, security, frontend, PG/Redis, builds); PR #19 fixed the `Shard 4/4` test-signature regression; one `Shard 2/4` genetic-algorithm test flake remains to be investigated.
+- **API & docs items:** No Git-tagged release OpenAPI baseline yet; `no-ambiguous-paths` (`/solve/jobs/{job_id}`, `/solve/{run_id}/abort`, `/solve/{run_id}/status` — 2 segments after `/api/v1/solve`) retains runtime verification notes in [API Integration](docs/site/docs/apis.md); 3 gitignored local workflow drafts await disposition; Zensical `0.1.8` reports `20` `color-contrast` and `48` `link-name` `axe-core` nodes; documentation search UI interaction remains unverified in Playwright (`search.json` indexes `186` sections).
+- **Laya calibration & Pillow mitigation:** Local calibration dataset/evaluation and upstream Pillow fix tracking are documented in [AI and ML](docs/site/docs/ai-ml.md) and [Security](docs/site/docs/security.md).
+- **Operational objectives & licensing:** Production SLOs, RPO/RTO targets, on-call ownership, and repository `LICENSE` terms are pending owner decisions.
 
 ---
 
@@ -288,72 +211,39 @@ config/docs/node_modules/.bin/cspell --no-progress --config config/docs/cspell.j
 
 ```text
 Time_Table/
-├── backend/
-│   ├── alembic/versions/        # 66 migrations (head: 20261229_solver_execution)
-│   ├── app/
-│   │   ├── api/v1/              # 29 mounted route modules + router.py
-│   │   ├── core/                # Auth, RBAC, RLS context, workbook_security, mitigations
-│   │   ├── models/              # 44 SQLAlchemy ORM modules (78 PG tenant tables)
-│   │   ├── schemas/             # Pydantic v2 request/response schemas
-│   │   └── services/            # 124 business-logic, policy, agent, and Laya services
-│   ├── parser/                  # 6 Excel import/export modules
-│   ├── solver/                  # 51 CP-SAT, LNS, GA, conflict, and validation modules
-│   ├── tasks/                   # 8 Celery worker and beat modules
-│   └── tests/                   # 436 pytest modules across offline & isolated lanes
-├── frontend/src/
-│   ├── app/                     # 17 Next.js 16.5.3 App Router pages
-│   ├── components/              # Shared UI components
-│   └── lib/                     # 29 typed API/state/helper modules (0 cycles)
-├── config/docs/                 # Tracked doc linters, dictionaries, and lockfiles
-├── docs/
-│   ├── zensical.toml            # Diátaxis + arc42 + C4 documentation site config
-│   ├── site/docs/               # 20 source-grounded engineering docs + generated/
-│   ├── architecture/            # Structurizr DSL, Draw.io, Mermaid, D2, PlantUML, DOT, ERD
-│   └── review1_evidence/        # Benchmarks, screenshots, and audit evidence
-├── scripts/                     # Bootstrap, architecture, OpenAPI, drift, quality scripts
-├── .github/workflows/           # Tracked CI/CD, security, and docs workflows
-├── docker-compose.yml           # Local/self-hosted multi-service topology
-├── docker-compose.prod.yml      # Production Compose manifest (explicit secrets required)
-└── RELEASE_CHECKLIST.md         # Pre-freeze, SBOM/Trivy, clone, and sign-off gates
+├── backend/          FastAPI API, domain services, ORM models, and Celery tasks
+│   ├── alembic/      Database migrations and frozen bootstrap baseline
+│   ├── solver/       CP-SAT, LNS repair, validation, and experimental solvers
+│   └── tests/        Offline unit, security, and isolated acceptance suites
+├── frontend/         Next.js web application and Vitest suites
+├── config/           Documentation and quality tool configurations / lockfiles
+├── docs/             Engineering handbook (Zensical), C4/diagram sources, and evidence
+├── scripts/          Bootstrap, reference generation, drift, and quality scripts
+├── .github/          Tracked CI/CD, CodeQL, security, and docs workflows
+└── docker-compose*.yml
 ```
 
----
+## Documentation
 
-## Documentation Map
+| Topic | Link |
+| --- | --- |
+| Engineering handbook (home) | [docs/site/docs/index.md](docs/site/docs/index.md) |
+| Institution setup, scheduling & self-service guides | [user-guide.md](docs/site/docs/user-guide.md) · [scheduling.md](docs/site/docs/scheduling.md) · [self-service.md](docs/site/docs/self-service.md) |
+| Backend, frontend, database & architecture views | [backend.md](docs/site/docs/backend.md) · [frontend.md](docs/site/docs/frontend.md) · [database.md](docs/site/docs/database.md) · [architecture-diagrams.md](docs/site/docs/architecture-diagrams.md) |
+| Scheduling engine, AI/ML & security | [scheduling-engine.md](docs/site/docs/scheduling-engine.md) · [ai-ml.md](docs/site/docs/ai-ml.md) · [security.md](docs/site/docs/security.md) |
+| API integration & generated references | [apis.md](docs/site/docs/apis.md) · [configuration.md](docs/site/docs/configuration.md) · [dictionary.md](docs/site/docs/dictionary.md) · [workflows.md](docs/site/docs/workflows.md) |
+| Development, deployment, runbooks & recovery | [developer-guide.md](docs/site/docs/developer-guide.md) · [deployment.md](docs/site/docs/deployment.md) · [runbooks.md](docs/site/docs/runbooks.md) · [recovery.md](docs/site/docs/recovery.md) |
+| Acceptance checklist & release gates | [docs/documentation-checklist.md](docs/documentation-checklist.md) · [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) |
+| Testing environments & DB migration runbook | [docs/testing_environments.md](docs/testing_environments.md) · [docs/FINAL_DATABASE_MIGRATION_RUNBOOK.md](docs/FINAL_DATABASE_MIGRATION_RUNBOOK.md) · [docs/PRODUCTION_CONFIGURATION_CONTRACT.md](docs/PRODUCTION_CONFIGURATION_CONTRACT.md) |
 
-| Guide | Audience | Link |
-| --- | --- | --- |
-| **Engineering Docs Portal (Diátaxis + arc42 + C4)** | All contributors | [`docs/site/docs/index.md`](docs/site/docs/index.md) |
-| **Architecture-as-Code & C4 Models** | Architects & reviewers | [`docs/architecture/README.md`](docs/architecture/README.md) |
-| **Testing Environments & Lanes** | Developers & QA | [`docs/testing_environments.md`](docs/testing_environments.md) |
-| **Database Migration Runbook** | SRE / DBAs | [`docs/FINAL_DATABASE_MIGRATION_RUNBOOK.md`](docs/FINAL_DATABASE_MIGRATION_RUNBOOK.md) |
-| **Production Configuration Contract** | Operators & DevSecOps | [`docs/PRODUCTION_CONFIGURATION_CONTRACT.md`](docs/PRODUCTION_CONFIGURATION_CONTRACT.md) |
-| **Release Checklist** | Release managers | [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) |
-| **Product Scope & Principles** *(local/untracked)* | Product & stakeholders | `PRODUCT.md` |
-| **Code Quality Reports** *(local/untracked)* | Maintainers | `docs/CODE_QUALITY_IMPLEMENTATION_PLAN.md` · `docs/CODE_QUALITY_PROGRESS.md` · `docs/CODE_QUALITY_AUDIT_REPORT.md` |
+## Contributing and Licensing
 
----
+- Keep pull requests focused, avoid institution-specific hardcoding, and never weaken `ConflictChecker`, RBAC, forced RLS, session revocation, or upload guards.
+- Before opening a PR touching code or docs, run `scripts/verify_docs.py` and `scripts/tests/test_verify_docs.py` along with the relevant backend/frontend tests.
+- **License:** No repository `LICENSE` file is currently present; licensing and distribution terms require an explicit owner decision.
 
-## Known Limitations & Release Gates
+## References
 
-- **Full-scale 44-section candidate:** The 90-second Hierarchical CP-SAT snapshot benchmark returned `PARTIAL` (`1,486/1,620` periods, `91.73%`). Full approved-input scheduling and independent hard-rule certification remain release gates.
-- **Live least-privilege DB cutover:** Production credentials must not use `SUPERUSER`/`BYPASSRLS`; migration to `timetable_app` and removal of any Compose fallback literals are tracked in `RELEASE_CHECKLIST.md`.
-- **Laya probability calibration:** Local temperature calibration on institution-labeled examples is required before relying on `noul` probability thresholds in production.
-- **No repository `LICENSE` file:** Licensing terms are not declared in this repository (Redocly `info-license` warning intentionally remains open).
-- **Upstream dev-only advisories:** `config/docs/` carries 4 low transitive math-rendering advisories via `markdownlint-cli2@0.25.0` (latest upstream); zero high/moderate/critical findings and zero runtime exposure.
-- **OpenAPI metadata exceptions:** `info-contact` (no published email) and `no-ambiguous-paths` (`/solve/{run_id}/status` vs `/solve/jobs/{job_id}`, valid static-before-param FastAPI route order).
-
----
-
-## Contributing & Governance
-
-- Keep pull requests narrowly scoped and follow Conventional Commits when committing.
-- Never hardcode institution-specific rules, codes, timezones, or policies in production code.
-- Never weaken `ConflictChecker`, RBAC, forced RLS, session revocation, or upload security guards.
-- Before submitting documentation or API changes, run `python scripts/verify_docs.py`, `python scripts/tests/test_verify_docs.py`, and `python scripts/check_openapi_compat.py` as applicable.
-
-## Academic & Standards References
-
-- **Google OR-Tools CP-SAT:** Perron, L. & Furnon, V. — *OR-Tools*, Google AI (`ortools==9.15.6755`).
-- **Laya Typed-Decisions:** Convai Innovations — [`convaiinnovations/laya-typed-decisions`](https://huggingface.co/convaiinnovations/laya-typed-decisions) (ModernBERT-large, 421M).
-- **Documentation & Architecture Standards:** [Diátaxis](https://diataxis.fr), [arc42](https://arc42.org), [C4 Model](https://c4model.com), [Standard Readme](https://github.com/RichardLitt/standard-readme), and [RFC 9457 / 7807 Problem Details](https://www.rfc-editor.org/rfc/rfc9457).
+- Google OR-Tools CP-SAT — [developers.google.com/optimization](https://developers.google.com/optimization)
+- Laya typed-decisions model — [`convaiinnovations/laya-typed-decisions`](https://huggingface.co/convaiinnovations/laya-typed-decisions) (`noul` is Laya's typed binary-probability output primitive)
+- Documentation & architecture standards — [Diátaxis](https://diataxis.fr), [arc42](https://arc42.org), [C4 Model](https://c4model.com), [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)
