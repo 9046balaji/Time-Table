@@ -171,9 +171,10 @@ Additional profile-gated Compose tasks run under `profiles: ["migration"]` and `
 
 ### CI/CD & Security Scanners (`.github/workflows/`)
 
-Five tracked workflows automate quality, security, builds, and documentation (actions pinned by commit SHA or immutable digest):
+Six tracked workflows automate quality, security, builds, and documentation (actions pinned by commit SHA or immutable digest):
 
 - **`ci.yml`** — `actionlint`, `zizmor --offline`, `hadolint`, `gitleaks`, lockfile audits, `ruff==0.6.9`, `mypy==1.11.0`, `bandit==1.9.4`, sharded offline `pytest`, PG/Redis crash-recovery tests.
+- **`codeql.yml`** — `CodeQL Advanced` static security analysis (`actions`, `javascript-typescript`, `python`).
 - **`security-scan.yml`** — `trufflehog:3.99.8`, `bandit==1.9.4`, `pip-audit==2.10.1` (blocking on `backend/requirements.txt` with documented `CVE-2026-137940` exception and on `docker/laya/requirements-laya-patched.txt`).
 - **`architecture-docs.yml`** — Runs `verify_docs.py` (first, before extraction), `test_verify_docs.py`, `validate_diagrams.py`, `test_architecture_validation.py`, Zensical build, `markdownlint-cli2`, `cspell`, and pinned Structurizr `validate`/`inspect`.
 - **`docker-build-and-publish.yml`** — Builds, scans, and publishes container images with SBOM/attestations.

@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "generated_at": "2026-12-30T11:32:11.296908+00:00",
+  "generated_at": "2026-12-31T08:37:03.126487+00:00",
   "model_file": "docs/architecture/model/workspace.dsl",
   "status_legend": {
     "implemented": "Present in source tree and wired into runtime/router/compose.",
@@ -106,7 +106,7 @@
       "status": "implemented",
       "evidence": [
         "docker-compose.yml",
-        "docker/laya/Dockerfile.laya",
+        "docker/laya/Dockerfile.laya.optimized",
         "backend/app/services/laya_service.py"
       ],
       "note": "Protected services vfstr_laya_gpu and vfstr_laya_cpu; local weights under models/laya-typed-decisions are gitignored and not committed."

@@ -290,7 +290,7 @@ def build_inventory() -> tuple[dict[str, Any], dict[str, Any]]:
             {
                 "id": "timetable.layaGpu",
                 "status": "implemented",
-                "evidence": ["docker-compose.yml", "docker/laya/Dockerfile.laya", "backend/app/services/laya_service.py"],
+                "evidence": ["docker-compose.yml", "docker/laya/Dockerfile.laya.optimized", "backend/app/services/laya_service.py"],
                 "note": "Protected services vfstr_laya_gpu and vfstr_laya_cpu; local weights under models/laya-typed-decisions are gitignored and not committed.",
             },
             {
