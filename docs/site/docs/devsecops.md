@@ -10,8 +10,8 @@ All inspected actions (`actions/checkout`, `actions/setup-python`, `actionlint`,
 1. `ci.yml` — Workflow lint (`actionlint`), workflow security (`zizmor --offline`), Dockerfile lint (`hadolint`), secret scan (`gitleaks`), lockfile audit, tests.
 2. `security-scan.yml` — `trufflehog:3.99.8` verified secret scan, `bandit==1.9.4` SAST, `pip-audit==2.10.1` (blocking on `backend/requirements.txt` with documented `CVE-2026-137940` exception and on `docker/laya/requirements-laya-patched.txt`).
 3. `codeql.yml` — `CodeQL Advanced` (`actions`, `javascript-typescript`, `python`) with SHA-pinned actions and least-privilege permissions.
-3. `architecture-docs.yml` — Runs `extract_architecture.py`, `validate_diagrams.py`, and pinned Structurizr `validate`/`inspect`.
-4. `advanced-quality.yml`, `docker-build-and-publish.yml`, `ghcr-cleanup.yml`, `nightly-security.yml`, `release-verify.yml`.
+4. `architecture-docs.yml` — Runs `extract_architecture.py`, `validate_diagrams.py`, and pinned Structurizr `validate`/`inspect`.
+5. `advanced-quality.yml`, `docker-build-and-publish.yml`, `ghcr-cleanup.yml`, `nightly-security.yml`, `release-verify.yml`.
 
 ## Secret Allowlist Governance
 
