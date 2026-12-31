@@ -6,22 +6,27 @@ on:
       - "README.md"
       - "PRODUCT.md"
       - "RELEASE_CHECKLIST.md"
+      - "backend/main.py"
       - "backend/app/**"
       - "backend/solver/**"
       - "backend/tasks/**"
       - "backend/alembic/versions/**"
       - "frontend/src/app/**"
+      - ".env.example"
       - "docker-compose*.yml"
       - "docker/nginx/nginx.conf"
       - "config/docs/**"
       - "docs/zensical.toml"
       - "docs/site/**"
       - "docs/architecture/**"
+      - "scripts/build_doc_references.py"
+      - "scripts/p07_postgres_bootstrap.py"
       - "scripts/extract_*.py"
       - "scripts/validate_diagrams.py"
       - "scripts/test_architecture_validation.py"
       - "scripts/verify_docs.py"
       - "scripts/tests/test_verify_docs.py"
+      - ".github/workflows/architecture-docs.yml"
   workflow_dispatch:
 
 permissions:
@@ -48,12 +53,9 @@ jobs:
         with:
           node-version: "22"
 
-      # Stage Zensical diagram assets from canonical generated PNGs before drift check
-      # and run verify_docs.py FIRST so committed architecture.json drift cannot be masked.
+      # Run verify_docs.py FIRST so committed architecture.json/reference drift cannot be masked.
       - name: Run documentation drift, validator & negative tests
         run: |
-          mkdir -p docs/site/docs/assets
-          cp docs/architecture/generated/png/{system_architecture,security_trust_boundaries,ai_ml_integration,solver_architecture,database_erd_core,deployment_architecture,auth_rbac_sequence}.png docs/site/docs/assets/
           python scripts/verify_docs.py
           python scripts/tests/test_verify_docs.py
           python scripts/validate_diagrams.py
@@ -64,11 +66,13 @@ jobs:
           python -m pip install --disable-pip-version-check -r config/docs/requirements-docs.lock.txt
           zensical build --clean -f docs/zensical.toml
 
-      - name: Lint documentation & check spelling (pinned lockfile)
+      - name: Lint documentation, spelling & OpenAPI contract (pinned lockfile)
         run: |
           npm ci --prefix config/docs --no-audit --no-fund
           config/docs/node_modules/.bin/markdownlint-cli2 --config config/docs/.markdownlint-cli2.jsonc "docs/site/docs/*.md" "README.md"
           config/docs/node_modules/.bin/cspell --no-progress --config config/docs/cspell.json "docs/site/docs/*.md" "README.md"
+          config/docs/node_modules/.bin/redocly lint docs/site/docs/generated/contract.json --format=summary
+          config/docs/node_modules/.bin/spectral lint docs/site/docs/generated/contract.json --ruleset config/docs/spectral.yaml
 
       - name: Validate & Inspect Structurizr DSL (Pinned Digest)
         run: |

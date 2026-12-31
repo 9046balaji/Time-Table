@@ -1,4 +1,4 @@
-workspace "Smart Timetable Management SaaS" "Canonical C4 architecture model extracted from repository source code (multi-institution, FastAPI, Next.js 16, PostgreSQL 16 + RLS, Redis 7, Celery, OR-Tools CP-SAT, Laya GPU)." {
+workspace "Smart Timetable Management SaaS" "Canonical C4 architecture model extracted from repository source code (multi-institution, FastAPI, Next.js 16, PostgreSQL 16 + RLS, Redis 7, Celery, OR-Tools CP-SAT, Laya CPU profile)." {
 
     !identifiers hierarchical
 
@@ -33,12 +33,12 @@ workspace "Smart Timetable Management SaaS" "Canonical C4 architecture model ext
 
             nginx = container "Nginx Reverse Proxy" "TLS termination template, rate limiting (api_limit/solver_limit), gzip, WebSocket upgrade, signed-token log redaction, security headers." "Nginx Alpine (docker/nginx/nginx.conf)" "Gateway"
 
-            frontend = container "Web Application UI" "15 App Router routes: /, /schedule, /configure, /ai-scheduler, /agent, /analytics, /academic-policies, /constraints, /export, /import, /onboarding, /self-service, /settings, /substitute, /telemetry." "Next.js 16.5.3, React 19.3.1, TypeScript 5.6, TanStack Query, Zustand" "WebApp"
+            frontend = container "Web Application UI" "App Router pages for onboarding, scheduling, reporting and self-service." "Next.js 16.5.3, React 19.3.1, TypeScript, Axios, Zustand" "WebApp"
 
             backend = container "FastAPI ASGI Backend" "29 API v1 router modules, Pydantic v2 validation, JWT auth & Redis 7 revocation, tenant context & PostgreSQL RLS, RFC 7807 errors, optional MCP v2 endpoint." "Python 3.11, FastAPI 0.136.0, SQLAlchemy async" "Backend" {
-                authModule = component "Auth & RBAC Middleware" "JWT verification, issued_at_ms <= revoked_at boundary check, role guards (ADMIN, INSTITUTION_ADMIN, DEPT_COORDINATOR, RESOURCE_MANAGER)." "backend/app/core/auth.py"
+                authModule = component "Auth & RBAC Middleware" "JWT verification, issued_at_ms <= revoked_at boundary check, role guards (SUPER_ADMIN, ADMIN, INSTITUTION_ADMIN, HOD, DEPT_COORDINATOR, RESOURCE_MANAGER, FACULTY, STUDENT)." "backend/app/core/auth.py"
                 tenantModule = component "Tenant Context & RLS" "Sets transaction-local app.current_institution_id via set_config(..., true); fails closed on missing tenant." "backend/app/core/database.py, tenant_context.py"
-                apiRouters = component "API v1 Router Layer" "28 domain routers mounted under /api/v1 with explicit role & tenant dependencies." "backend/app/api/v1/router.py"
+                apiRouters = component "API v1 Router Layer" "29 domain routers mounted under /api/v1 with explicit role & tenant dependencies." "backend/app/api/v1/router.py"
                 servicesLayer = component "Domain Services Layer" "Academic policies, master data CRUD/bulk/preflight, self-service lock enforcement, durable solve jobs, exports, analytics, multi-agent consensus." "backend/app/services/*"
                 solverBridge = component "Solver & Validator Bridge" "Coordinates CP-SAT, LNS repair, GA, Benders, Hopcroft-Karp room allocation, O(N) ConflictChecker, and O(1) ScheduleIndexStore." "backend/solver/*"
                 excelParser = component "Workbook Parser & Exporter" "OOXML magic/ZIP-bomb guarded .xlsx ingestion and institutional Excel/PDF/ZIP/iCal export." "backend/parser/*"
@@ -52,7 +52,7 @@ workspace "Smart Timetable Management SaaS" "Canonical C4 architecture model ext
             layaGpu = container "Laya System 1 Engine (PROTECTED)" "On-premise ModernBERT-large 421M typed-decisions inference service (choice, score, noul). Protected containers: vfstr_laya_cpu (CPU default since e103cc4d) and vfstr_laya_gpu." "PyTorch, FastAPI, Port 8001/8002" "AI"
 
             pgbouncer = container "PgBouncer Connection Pooler" "Transaction-mode pooling (MAX_CLIENT_CONN=5000, DEFAULT_POOL_SIZE=50, SCRAM-SHA-256)." "PgBouncer" "Database"
-            postgres = container "PostgreSQL 16 Database" "Authoritative persistence: 42 SQLAlchemy model modules, 59 Alembic migrations, non-privileged timetable_app role, Row-Level Security." "PostgreSQL 16 Alpine" "Database"
+            postgres = container "PostgreSQL 16 Database" "Authoritative persistence: 44 SQLAlchemy model modules, 66 Alembic migrations, 80 public tables (78 FORCE RLS), non-privileged timetable_app role." "PostgreSQL 16 Alpine" "Database"
             redis = container "Redis 7 Broker & Cache" "Celery broker (DB 0), result backend (DB 1), pub/sub, caching, and rate-limit support." "Redis 7 Alpine" "Cache"
         }
 
@@ -101,7 +101,7 @@ workspace "Smart Timetable Management SaaS" "Canonical C4 architecture model ext
         # Deployment Environment (Docker Compose)
         deploymentEnvironment "Docker Compose (Local/Self-Hosted)" {
             deploymentNode "Docker Host" "Single-host Compose runtime (docker-compose.yml)" "Docker Engine" {
-                deploymentNode "Edge & Web Network" "Public ports: 80, 8080 (nginx); 127.0.0.1:3000 (waha); 8002 (laya_gpu)" "Docker Bridge Network" {
+                deploymentNode "Edge & Web Network" "Public ports: 80, 8080 (nginx); 127.0.0.1:3000 (waha)" "Docker Bridge Network" {
                     containerInstance timetable.nginx
                     containerInstance timetable.frontend
                     containerInstance timetable.backend

@@ -1,74 +1,51 @@
-# Developer Guide
+# Make a first change
 
-**Verified Revision:** `c0a63915` (`main`), `2026-12-30`
-**Evidence:** `repo://AGENTS.md`, `repo://backend/requirements.txt`, `repo://frontend/package.json`, `repo://backend/requirements-dev.txt`
+Start with a clean checkout, Git, Python 3.11, Node.js 24 and Docker Compose. Run the application through Docker. Keep test credentials, volumes and networks separate from institutional resources.
 
-## Local Development Setup
+## Prepare dependencies
 
-### Runtime & Host Environments
-
-- **Application stack:** Run through Docker Compose (`docker-compose.yml`). Do not launch parallel host API servers.
-- **Host Python (tests/migrations/scripts):** Python `3.11+` (`heart` Conda environment on Windows; set `PYTHONNOUSERSITE=1` when using Conda Python).
-- **Architecture-as-Code Python:** Isolated `architecture` Python `3.11+` environment with `diagrams`, `graphviz`, and `pylint`.
-- **Isolated docs tools:** `.doc-tools/py-docs/.venv` (Python `3.12.13`) and `.doc-tools/node-docs` (Node `v22.23.5`).
-
-### Repository Map
-
-- `backend/app/` — FastAPI routes (`api/v1/`), core security/DB (`core/`), ORM models (`models/`), schemas, and services (`services/`).
-- `backend/solver/` — Generation, repair, validation, and optimization solvers (`ortools==9.15.6755`).
-- `backend/parser/` — Excel import/export modules.
-- `backend/tasks/` — Celery background workers and beat schedules (`celery[redis]==5.5.3`).
-- `backend/alembic/` — Schema migrations (66 files; single head `20261229_solver_execution`).
-- `frontend/src/` — Next.js `16.5.3` / React `19.3.1` App Router (`app/`), components (`components/`), API client & types (`lib/`).
-- `docs/` — Architecture-as-code (`architecture/`), ADRs (`adr/`), audits, and testing guides.
-
-## Verification Commands
-
-### Backend (Focused Tests & Alembic)
-
-```bash
-pytest backend/tests/<file>.py --local-only -q --tb=short
-
-# Verify single Alembic migration head
-(cd backend && alembic heads)
-```
-
-### Frontend Static & Unit Checks
+Run from the repository root in PowerShell. Reuse an existing development environment when available.
 
 ```powershell
-cd frontend
-npx tsc --noEmit
-npx eslint --quiet <changed-files>
-npx vitest run <affected-tests>
+git status --short
+python -m venv .venv
+.venv/Scripts/python -m pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+npm ci --prefix frontend
 ```
 
-### Documentation & Architecture Checks
+Review the [configuration catalogue](configuration.md). Use disposable PostgreSQL and Redis instances. Disable outbound messaging and provider access. Verify destinations privately. A Compose project name alone cannot isolate fixed names and ports.
 
-```bash
-# Reproducible clean-checkout install (dev-only isolated envs under .doc-tools/)
-uv venv --python 3.12 .doc-tools/py-docs/.venv
-uv pip install --python .doc-tools/py-docs/.venv/bin/python -r config/docs/requirements-docs.lock.txt   # Windows: Scripts/python.exe
-npm ci --prefix config/docs --no-audit --no-fund
+## Create a practice workspace
 
-# Architecture & diagram validation (using architecture Python env)
-python scripts/validate_diagrams.py
-python scripts/test_architecture_validation.py
+Follow [database initialization](deployment.md) in an isolated environment. Use an approved synthetic institution fixture and provision the administrator against that active record. Sign in and verify the institution. Use [onboarding](user-guide.md) to create a department, section, room and instructor. Register a second institution with a different working week for isolation tests.
 
-# Drift, negative tests & static doc checks
+If startup fails before login, inspect schema parity and connection roles. If the section is absent, compare membership and academic filters before changing the fixture.
+
+## Change one workflow
+
+Improve the empty result message in `frontend/src/app/schedule`. Distinguish a successful empty response from a failed request. Add a component test for both states. Check that an earlier institution's rows disappear on switch.
+
+```powershell
+npm --prefix frontend run lint
+npm --prefix frontend run type-check
+npm --prefix frontend test
+.venv/Scripts/python -m pytest backend/tests/test_strategy_selector.py -q
+```
+
+The Python example targets strategy selection. Choose tests for the changed domain. SQLite cannot verify forced row security. For persistence changes use isolated PostgreSQL and Redis. Include the revision, commands, negative cases and outstanding risks in the pull request.
+
+## Maintain the handbook
+
+Use the tracked locks in `config/docs`. Install the Python documentation lock in a separate environment and run `npm ci --prefix config/docs` for a clean setup. Existing workstations can use binaries in `.doc-tools/node-docs/node_modules/.bin`. Use backend Python with PyYAML for generation and the documentation environment for Zensical. Because `pdoc` attempts runtime imports of backend dependencies, use `griffe` inside the isolated documentation environment for static Python API extraction.
+
+```powershell
+python scripts/build_doc_references.py
+config/docs/node_modules/.bin/redocly.cmd build-docs --inlineBundle docs/site/docs/generated/contract.json -o docs/site/docs/generated/api.html
 python scripts/verify_docs.py
 python scripts/tests/test_verify_docs.py
-.doc-tools/py-docs/.venv/bin/zensical build --clean -f docs/zensical.toml   # Windows: Scripts/zensical.exe
-config/docs/node_modules/.bin/markdownlint-cli2 --config config/docs/.markdownlint-cli2.jsonc "docs/site/docs/*.md" README.md
-lychee --offline --no-progress README.md PRODUCT.md RELEASE_CHECKLIST.md docs/architecture/README.md docs/site/docs
-config/docs/node_modules/.bin/cspell --no-progress --config config/docs/cspell.json "docs/site/docs/*.md" README.md
+python scripts/validate_diagrams.py
+python scripts/test_architecture_validation.py
+zensical build --clean -f docs/zensical.toml
 ```
 
-## Non-Negotiable Engineering Invariants
-
-1. **No institution-specific hardcoding** in production code. Missing/invalid config must fail explicitly.
-2. **Fail-closed tenant isolation** using PostgreSQL RLS (`app.current_institution_id`) verified with non-privileged role `timetable_app`.
-3. **Never weaken security or validation** — keep `ConflictChecker`, RBAC checks, `ensure_not_locked(..., for_update=True)`, and `_SensitiveDataRedactionFilter` intact.
-4. **Never touch protected services** (`vfstr_laya_gpu` and `vfstr_laya_cpu`) without explicit authorization.
-5. **Preserve solver status truthfulness** — report `OPTIMAL` only when `objective == bound`.
-
-Back to [Overview](index.md).
+Review generated differences before publishing. Open `docs/site_build/index.html`. Add new pages to `docs/zensical.toml` and check narrow and wide layouts.

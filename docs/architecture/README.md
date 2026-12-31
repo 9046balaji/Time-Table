@@ -1,12 +1,12 @@
 # Smart Timetable Management SaaS — Architecture-as-Code Documentation
 
-All diagrams in this directory are derived from actual repository source files (`docker-compose.yml`, `docker/nginx/nginx.conf`, `backend/main.py`, `backend/app/api/v1/router.py`, `backend/app/models/`, `backend/solver/`, `backend/tasks/`, `frontend/src/app/`, and `.github/workflows/`). No fabricated components are included.
+Use the [system views](../site/docs/architecture-diagrams.md) for runtime explanations. This directory holds models, editable sources, generated illustrations and dated evidence. Revalidate older exports before using them in a release.
 
 ## Repository Snapshot (Extracted via `scripts/extract_architecture.py`)
 
 | Component | Verified Count | Source Location |
 |---|---:|---|
-| Docker Compose services | 13 (10 core + 3 profile-gated) | `docker-compose.yml` |
+| Docker Compose services | 13 (8 core + 5 profile-gated) | `docker-compose.yml` |
 | Frontend App Router pages | 17 | `frontend/src/app/` |
 | Backend API v1 router modules (excl. `__init__.py` & `router.py`) | 29 | `backend/app/api/v1/` |
 | Core modules | 24 | `backend/app/core/` |
@@ -43,7 +43,7 @@ All diagrams in this directory are derived from actual repository source files (
 | Auth, Revocation Boundary, RBAC & Tenant RLS | PlantUML | [auth_rbac_sequence.puml](source/auth_rbac_sequence.puml) | [auth_rbac_sequence.png](generated/png/auth_rbac_sequence.png) |
 | API Request & Durable Solve Job Lifecycle | PlantUML | [api_request_lifecycle.puml](source/api_request_lifecycle.puml) | [api_request_lifecycle.png](generated/png/api_request_lifecycle.png) |
 | Docker Compose Deployment Architecture | Python Diagrams | [deployment_architecture.py](source/deployment_architecture.py) | [deployment_architecture.png](generated/png/deployment_architecture.png) |
-| Core Multi-Tenant Database ERD (21 core / 78 total, 79 FK relations) | Mermaid (extracted) | [database_erd_core.mmd](source/database_erd_core.mmd) | [database_erd_core.png](generated/png/database_erd_core.png) |
+| Core Multi-Tenant Database ERD (21 core / 78 ORM / 80 PG16 tables, 226 PG FK constraints / 342 column FK edges) | Mermaid (extracted) | [database_erd_core.mmd](source/database_erd_core.mmd) | [database_erd_core.png](generated/png/database_erd_core.png) |
 | Excel Import & OOXML Security Pipeline | Mermaid | [excel_import_pipeline.mmd](source/excel_import_pipeline.mmd) | [excel_import_pipeline.png](generated/png/excel_import_pipeline.png) |
 | Frontend Core Module Dependencies (29 files, 20 edges, 0 cycles) | Graphviz (extracted) | [frontend_lib_dependencies.dot](source/frontend_lib_dependencies.dot) | [frontend_lib_dependencies.png](generated/png/frontend_lib_dependencies.png) |
 | Backend Solver Classes & Packages | Pyreverse | `backend/solver/` | [classes_backend_solver.svg](generated/svg/classes_backend_solver.svg) |

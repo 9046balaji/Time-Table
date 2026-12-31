@@ -5,7 +5,7 @@ skinparam backgroundColor #ffffff
 
 title API Request & Durable Solve Job Lifecycle
 
-actor Client as "Next.js 16 Client\n(TanStack Query)"
+actor Client as "Next.js 16 Client\n(Axios)"
 participant "Nginx\n(Port 80)" as Nginx
 participant "FastAPI\n(Port 8000)" as API
 participant "Middleware\nLogging + Redaction" as Log

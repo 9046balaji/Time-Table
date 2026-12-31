@@ -147,6 +147,22 @@ def _run_case(mod, mutate_fn, expect_rc: int, label: str) -> bool:
 def main() -> int:
     mod = _load_verifier()
     cases = [
+        (
+            "missing_navigation",
+            lambda r: (r / "docs/zensical.toml").write_text('nav = []', encoding="utf-8"),
+            1,
+        ),
+        (
+            "wrong_method",
+            lambda r: (r / "docs/site/docs/apis.md").write_text("`DELETE /auth/login`", encoding="utf-8"),
+            1,
+        ),
+        (
+            "workflow_reference_missing",
+            lambda r: (r / "docs/site/docs/workflows.md").write_text("# Workflows", encoding="utf-8"),
+            1,
+        ),
+
         ("baseline_valid", lambda r: None, 0),
         (
             "stale_architecture_count",
@@ -200,8 +216,73 @@ def main() -> int:
     ]
     print("=== VERIFY_DOCS NEGATIVE & POSITIVE TESTS ===")
     passed = sum(1 for label, fn, rc in cases if _run_case(mod, fn, rc, label))
-    print(f"Total: {len(cases)} | Passed: {passed} | Failed: {len(cases) - passed}")
-    return 0 if passed == len(cases) else 1
+
+    # Git-aware reference-inputs.json manifest tests (exercises the `.git` branch)
+    import hashlib
+    import io
+    import subprocess
+    from contextlib import redirect_stdout
+
+    def _run_git_case(label: str, mutate_fn, expect_rc: int, expect_substr: str) -> bool:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            _copy_fixture(root)
+            tracked_src = root / "backend" / "solver" / "m0.py"
+            tracked_src.write_text("# solver stub\n", encoding="utf-8")
+            manifest_path = root / "docs" / "architecture" / "evidence" / "reference-inputs.json"
+            manifest_path.parent.mkdir(parents=True, exist_ok=True)
+            artifacts = [
+                "docs/site/docs/dictionary.md",
+                "docs/site/docs/configuration.md",
+                "docs/site/docs/workflows.md",
+                "docs/site/docs/generated/contract.json",
+            ]
+            files = {
+                name: hashlib.sha256((root / name).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+                for name in ["backend/solver/m0.py", *artifacts]
+            }
+            manifest_path.write_text(
+                json.dumps({"patterns": ["backend/solver/m0.py"], "files": files}, indent=2),
+                encoding="utf-8",
+            )
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            subprocess.run(["git", "add", "backend/solver/m0.py"], cwd=root, check=True)
+            mutate_fn(root, tracked_src, manifest_path)
+            mod.REPO_ROOT = root
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = mod.main()
+            out = buf.getvalue()
+            ok = (rc == expect_rc) and (expect_substr in out)
+            print(f"  [{'PASS' if ok else 'FAIL'}] {label} (rc={rc}, expected={expect_rc})")
+            return ok
+
+    git_cases = [
+        ("git_manifest_valid", lambda r, s, m: None, 0, "[PASS]"),
+        (
+            "git_manifest_source_modified",
+            lambda r, s, m: s.write_text("# drifted\n", encoding="utf-8"),
+            1,
+            "Reference drift at backend/solver/m0.py",
+        ),
+        (
+            "git_manifest_artifact_modified",
+            lambda r, s, m: (r / "docs/site/docs/dictionary.md").write_text("# edited\n", encoding="utf-8"),
+            1,
+            "Reference drift at docs/site/docs/dictionary.md",
+        ),
+        (
+            "git_manifest_source_deleted",
+            lambda r, s, m: s.unlink(),
+            1,
+            "Reference drift at backend/solver/m0.py",
+        ),
+    ]
+    git_passed = sum(1 for args in git_cases if _run_git_case(*args))
+    total = len(cases) + len(git_cases)
+    total_passed = passed + git_passed
+    print(f"Total: {total} | Passed: {total_passed} | Failed: {total - total_passed}")
+    return 0 if total_passed == total else 1
 
 
 if __name__ == "__main__":

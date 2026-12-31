@@ -1,71 +1,103 @@
-# APIs & OpenAPI Validation
+# Integrate with the v1 API
 
-**Evidence:** `repo://backend/app/api/v1/router.py#L1-L111`, `.doc-tools/openapi.generated.json`
-**Scope:** Offline FastAPI `app.openapi()` export using in-memory SQLite (no live DB or Redis required).
+Use the [Redoc reference](generated/api.html) for request bodies, parameters and response schemas. The interactive reference includes its own scripts. The [OpenAPI JSON](generated/contract.json) works offline. The contract documents HTTP routes. It does not describe every authorization check or WebSocket message.
 
-## Offline OpenAPI 3.1.0 Export (`backend/main.py`)
+## Sign in and verify scope
 
-- **OpenAPI version:** `3.1.0`
-- **API info version:** `1.0.0`
-- **Mounted modules:** **29** router modules in `backend/app/api/v1/` (excluding `__init__.py` & `router.py`)
-- **Exported paths:** **415** (includes `/health`, `/api/v1/health`, `/ready`, `/ready/jobs`)
-- **Exported HTTP operations:** **554**
-- **Documented tags:** **33**
-- **Breaking-change check (`scripts/check_openapi_compat.py`):** **`compatible: true`**, `breaking_changes: []`
+Use an approved test account and set `API_ORIGIN` to the trusted HTTPS origin without a trailing slash. Run this example in PowerShell. Keep session objects out of console transcripts.
 
-Router mounting in `backend/app/api/v1/router.py` attaches `establish_tenant_context` across protected tenant routes and `require_roles(...)` on administrative routes (`/master-data`, `/constraints` admin, `/configure`, `/import/excel`). `backend/main.py` (`_custom_openapi()`) populates `servers`, `tags`, and `components.securitySchemes.OAuth2PasswordBearer` without changing runtime authentication or authorization.
-
-## Authentication & Request Pattern
-
-Protected routes require a bearer JWT issued by `/api/v1/auth/token` (or `/api/v1/auth/login`). Tenant scope is derived exclusively from authenticated membership (`institution_id`), never from untrusted client headers alone.
-
-```bash
-# 1. Obtain access token (do not hardcode credentials in scripts)
-curl -sf -X POST "http://localhost/api/v1/auth/token" \
-  -H "Content-Type: application/x-www-form-urlencoded" \
-  -d "username=${API_USER}&password=${API_PASSWORD}"
-
-# 2. Call a tenant-scoped endpoint
-curl -sf "http://localhost/api/v1/timetable" \
-  -H "Authorization: Bearer ${ACCESS_TOKEN}"
+```powershell
+$base = "$env:API_ORIGIN/api/v1"
+$credential = Get-Credential
+$body = @{
+  username = $credential.UserName
+  password = $credential.GetNetworkCredential().Password
+} | ConvertTo-Json
+$login = Invoke-RestMethod "$base/auth/login" -Method Post -ContentType application/json -Body $body
+$headers = @{Authorization = "Bearer $($login.access_token)"}
+try {
+  $me = Invoke-RestMethod "$base/auth/me" -Headers $headers
+  $me | Select-Object institution_id, role
+} finally {
+  Invoke-RestMethod "$base/auth/logout" -Method Post -Headers $headers | Out-Null
+  Remove-Variable credential,body,login,headers
+}
 ```
 
-Domain errors are formatted via `rfc7807_domain_exception_handler` in `backend/main.py`. Unauthenticated requests return `401`; unauthorized department/role/tenant requests return `403`; Redis revocation outage returns `503`.
+Login accepts JSON fields `username` and `password`. The response includes `access_token`, `role` and `institution_id`. Compare the identity response with the intended membership before performing a write. The [login handler](https://github.com/9046balaji/Time-Table/blob/main/backend/app/api/v1/auth.py) issues a 24-hour token. Revocation or membership changes can end access earlier. Form-based clients can use `POST /auth/token`.
 
-## Canonical vs. Legacy Routes
+## Choose an operation
 
-| Canonical Route (OpenAPI) | Legacy Runtime Alias (`include_in_schema=False`) | Reason |
+Paths below follow `/api/v1`. Substitute identifiers returned by the server. Keep the original session open when adapting the example.
+
+| Task | Operation | Decision |
 | --- | --- | --- |
-| `DELETE /api/v1/configure/shifts/code/{shift_code}` | `DELETE /api/v1/configure/shifts/{shift_code}` | Avoids path collision with `PUT /shifts/{shift_id}` |
-| `DELETE /api/v1/shifts/code/{shift_code}` | `DELETE /api/v1/shifts/{shift_code}` | Direct-alias parity for backward compatibility |
-| `GET /api/v1/timetable` | `GET /api/v1/timetable/` | Removes trailing-slash OpenAPI error |
-| `GET /api/v1/validate` | `GET /api/v1/validate/` | Removes trailing-slash OpenAPI error |
+| Register a tenant | `POST /institutions` | Platform administrator only. Expect 201 and retain the returned identifier. |
+| Check setup | `GET /institutions/{institution_id}/readiness` | Resolve configuration gaps in the authorized institution. |
+| Check academic time | `GET /institutions/{institution_id}/timegrid` | Compare periods against the intended shift before importing assignments. |
+| Prepare master data | Browse the configure operations in Redoc | Resolve faculty, rooms, subjects and sections within the same scope. |
+| Submit availability | `POST /self-service/faculty/me/submit` | Use the linked faculty identity. Confirmation and review are separate actions. |
+| Start scheduling | `POST /solve` | Expect 202. Save the run identifier before polling. |
+| Inspect a run | `GET /solve/{run_id}/status` | Use the returned run identifier. |
+| Cancel a durable job | `POST /solve/jobs/{job_id}/cancel` | Read `GET /solve/jobs/{job_id}` again to confirm the terminal state. |
+| Review repair | `POST /agent/sessions/{session_id}/repair-suggestion` | Check the session's current state before applying a decision. |
+| Publish | `POST /timetable/versions/{version_id}/publish` | Institutional administrators or timetable committee under the role guard. Check [release rules](scheduling-engine.md#publication). |
 
-## Automated Validation Results (Final Verified Closure)
+## Submit one scoped solve
 
-### Redocly CLI `2.99.0` (Primary Validator & Renderer)
+Use this example only with permission to generate in a disposable institution. Run it inside the authenticated block before logout. Obtain the year identifier and shift code from that institution. The request validator rejects null values even where the generated types allow them.
 
-- **Initial baseline:** `27` errors, `79` warnings (`106` total)
-- **Final:** **`0` errors**, **`8` warnings** (`REDOCLY_EXIT=0`, validated in `212ms`, HTML bundle `883 KiB` in `809ms`)
-  - Resolved: `security-defined` (`22 → 0`), `tag-description` (`33 → 0`), `no-identical-paths` (`2 → 0`), `no-path-trailing-slash` (`2 → 0`), `no-empty-servers` (`1 → 0`), `no-illogical-composition-keywords` (`2 → 0`, fixed `FacultyResponse.created_at`/`updated_at` in `backend/app/schemas/configure.py`), `operation-4xx-response` (`77 → 6`)
-  - Evidence-backed remaining warnings (`8`):
-    - `operation-4xx-response` (`6`): public zero-parameter endpoints where no 4xx body is forced
-    - `info-license` (`1`): no root `LICENSE` file exists (none fabricated)
-    - `no-ambiguous-paths` (`1`): `/api/v1/solve/{run_id}/status` vs `/api/v1/solve/jobs/{job_id}` (valid FastAPI static-before-param order)
+```powershell
+$payload = @{
+  academic_year_id = [int]$env:TEST_YEAR_ID
+  shift_code = $env:TEST_SHIFT
+} | ConvertTo-Json
+$key = [guid]::NewGuid().ToString()
+$jobHeaders = $headers.Clone()
+$jobHeaders['Idempotency-Key'] = $key
+$job = Invoke-RestMethod "$base/solve" -Method Post -Headers $jobHeaders -ContentType application/json -Body $payload
+Invoke-RestMethod "$base/solve/jobs/$($job.run_id)" -Headers $headers |
+  Select-Object run_id, status, cancel_requested
+```
 
-### Spectral CLI `6.17.1` (OAS Style Benchmark)
+An accepted job can still be queued. The [durable payload](https://github.com/9046balaji/Time-Table/blob/main/backend/app/services/durable_solve_jobs.py#L477-L510) exposes the job identifier as `run_id`. Keep the same key for a transport retry of the same request. A new generation needs a new key. A missing or blank key results in 422. Resolve a readiness conflict before submitting again.
 
-- **Initial baseline:** `871` findings (`2` errors, `869` warnings)
-- **Final:** **`0` errors**, **`1` warning** (`info-contact: 1` — no contact email fabricated)
+## Handle errors and upgrades
 
-## Backward Compatibility Verification (Live `TestClient`)
+- **401** — Authenticate again. Never retry a credential loop automatically.
+- **403** — Verify role, department, ownership and membership. Changing a header cannot grant access.
+- **404** — Verify the identifier within the current scope.
+- **409** — Read the newest state. Reconcile edits before retrying.
+- **422** — Locate the failing field in the validation detail and correct its type or value.
+- **503** — Check readiness and the revocation store. Honor a retry delay when present.
 
-Canonical `DELETE /api/v1/configure/shifts/code/{shift_code}` replaces the conflicting `DELETE /shifts/{shift_code}` path in OpenAPI (`frontend/src/lib/api.ts` updated). Legacy runtime aliases remain mounted with `include_in_schema=False` and were verified via FastAPI `TestClient` (`8/8 PASS`):
+Use the documented path spelling, including `/timetable` and the shift deletion path `/configure/shifts/code/{shift_code}`. A hidden alias can still work without appearing in the schema. Compare the previous release contract and exercise affected clients before retiring an alias.
 
-- `GET /health` & `GET /api/v1/health` → `200 OK`
-- `DELETE /api/v1/configure/shifts/code/MORNING` & legacy `DELETE /api/v1/configure/shifts/MORNING` → `401 Unauthorized` (fail-closed, not `404`)
-- `GET /api/v1/timetable` & legacy `GET /api/v1/timetable/` → `401 Unauthorized`
-- `GET /api/v1/validate` & legacy `GET /api/v1/validate/` → `401 Unauthorized`
-- `scripts/check_openapi_compat.py --runtime-routes` → **`compatible: true`**, `removed_breaking: []`, `removed_from_schema_but_live: 4`
+## Contract warnings and compatibility (2026-12-31)
 
-Back to [Overview](index.md).
+| Tool | Rule | Count | Disposition |
+| --- | --- | --- | --- |
+| Redocly | `info-license` | 1 | Justified: proprietary SaaS API; no OSS license declared. |
+| Redocly | `no-ambiguous-paths` | 2 | Verified runtime behavior: `/api/v1/solve/jobs/{job_id}`, `/api/v1/solve/{run_id}/abort`, and `/api/v1/solve/{run_id}/status` all have **three** segments after `/api/v1/solve`; FastAPI registers literal `jobs` before parameterized `{run_id}`, and `abort` uses `POST` while `jobs`/`status` use `GET`. Paths retained to preserve client compatibility. |
+| Redocly | `operation-4xx-response` | 6 | Probe/webhook routes without declared `4XX` schemas: `/api/v1/agent/substitute/confirm-whatsapp`, `/api/v1/agent/substitute/webhook`, `/api/v1/health`, `/health`, `/ready`, `/ready/jobs`. |
+| Spectral | `info-contact` | 1 | Justified: no approved public support email configured yet. |
+
+Comparing `generated/contract.json` (`552` operations, `413` paths) with the local pre-update baseline (`550` operations) via `scripts/check_openapi_compat.py` reports 4 removed or renamed paths (the unprefixed `DELETE` shift routes under `/configure/shifts/{shift_code}` and `/shifts/{shift_code}` moved under `/code/{shift_code}`, and trailing slashes were trimmed on `/timetable` and `/validate`) and 6 added paths (the two `/code/` routes plus `/health`, `/ready`, `/ready/jobs`, and `/api/v1/health`). No Git-tagged release OpenAPI baseline exists yet.
+
+## Verified eight-role isolation matrix
+
+Tested live over HTTP against an isolated two-institution stack (`SYNTH_A` = `901`, `SYNTH_B` = `902`):
+
+| Role | Tenant | Login | `/auth/me` | Readiness `901` | Readiness `902` |
+| --- | --- | --- | --- | --- | --- |
+| `SUPER_ADMIN` | `901` | 200 | 200 | 200 | 200 |
+| `ADMIN` | `901` | 200 | 200 | 200 | 403 |
+| `INSTITUTION_ADMIN` | `901` | 200 | 200 | 200 | 403 |
+| `HOD` | `901` | 200 | 200 | 200 | 403 |
+| `DEPT_COORDINATOR` | `901` | 200 | 200 | 200 | 403 |
+| `RESOURCE_MANAGER` | `901` | 200 | 200 | 200 | 403 |
+| `FACULTY` | `901` | 200 | 200 | 200 | 403 |
+| `STUDENT` | `901` | 200 | 200 | 200 | 403 |
+| `INSTITUTION_ADMIN` | `902` | 200 | 200 | 403 | 200 |
+
+Logout revocation check: `POST /auth/logout` returned `200`, and a subsequent `GET /auth/me` with the same bearer token returned `401`.

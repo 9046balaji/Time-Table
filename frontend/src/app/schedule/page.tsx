@@ -11,7 +11,8 @@ import {
 } from "lucide-react";
 import { TimetableGrid, SlotEntry } from "@/components/timetable/TimetableGrid";
 import { SlotEditorModal } from "@/components/timetable/SlotEditorModal";
-import { timetableApi } from "@/lib/api";
+import { getApiBaseUrl, timetableApi } from "@/lib/api";
+import { fetchCurrentUser } from "@/lib/auth";
 import { periodConfigsFromHistoricalSnapshot } from "@/lib/historicalCalendar";
 import { describeTimetableNotificationOutcome, resolveTimetableChangeSetState } from "@/lib/timetableNotificationOutcome";
 import { toast } from "@/hooks/useToast";
@@ -59,6 +60,26 @@ export default function SchedulePage() {
   const [cohortAllSlots, setCohortAllSlots] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [isSidePanelCollapsed, setIsSidePanelCollapsed] = useState(false);
+  const [userRole, setUserRole] = useState<string | null>(null);
+  const canReadConfigureMaster = useMemo(
+    () =>
+      userRole !== null &&
+      ['SUPER_ADMIN', 'ADMIN', 'INSTITUTION_ADMIN', 'HOD', 'DEPT_COORDINATOR'].includes(userRole),
+    [userRole],
+  );
+
+  useEffect(() => {
+    let active = true;
+    fetchCurrentUser(getApiBaseUrl())
+      .then((res) => {
+        if (!active) return;
+        setUserRole(res.ok ? String(res.data?.role || '').toUpperCase() : '');
+      })
+      .catch(() => {
+        if (active) setUserRole('');
+      });
+    return () => { active = false; };
+  }, []);
 
   // Slot Editor Modal State
   const [editingSlot, setEditingSlot] = useState<SlotEntry | null>(null);
@@ -349,6 +370,10 @@ export default function SchedulePage() {
   }, [dbSectionsList, sectionProfiles, selectedSection]);
 
   useEffect(() => {
+    if (!canReadConfigureMaster) {
+      setSectionProfiles([]);
+      return;
+    }
     let cancelled = false;
     timetableApi.getSectionProfiles()
       .then((res) => {
@@ -364,7 +389,7 @@ export default function SchedulePage() {
         }
       });
     return () => { cancelled = true; };
-  }, [masterDataRetryKey]);
+  }, [masterDataRetryKey, canReadConfigureMaster]);
 
   useEffect(() => {
     let cancelled = false;
@@ -451,7 +476,11 @@ export default function SchedulePage() {
         if (cancelled) return;
         clearFailure('timetable versions');
         const vList = Array.isArray(res.data) && res.data.length > 0 ? res.data : [];
-        if (!vList.length) { setVersions([]); return; }
+        if (!vList.length) {
+          setVersions([]);
+          setLoading(false);
+          return;
+        }
 
         // Sort versions consistently in ascending version order (V1, V2, ..., V7, ..., V89)
         const sortedVersions = sortVersionsByOrder(vList);
@@ -485,8 +514,18 @@ export default function SchedulePage() {
       .catch(() => {
         if (cancelled) return;
         setVersions([]);
+        setLoading(false);
         reportFailure('timetable versions');
       });
+
+    if (!canReadConfigureMaster) {
+      setFacultyList([]);
+      setDepartmentList([]);
+      setBranchMasterList([]);
+      setRoomList([]);
+      setSubjectList([]);
+      return () => { cancelled = true; };
+    }
 
     timetableApi.getFaculty().then(res => {
       if (cancelled) return;
@@ -534,7 +573,7 @@ export default function SchedulePage() {
       initializeSubjectCatalog();
     }).catch(() => { if (!cancelled) { setSubjectList([]); reportFailure('subjects'); } });
     return () => { cancelled = true; };
-  }, [urlVersionId, masterDataRetryKey]);
+  }, [urlVersionId, masterDataRetryKey, canReadConfigureMaster]);
 
   // The matrix view fetches only its selected section below. Fetch the full
   // timetable only when a view that needs cross-section data is active.

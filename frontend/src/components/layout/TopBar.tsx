@@ -63,6 +63,57 @@ interface RoleOption {
   icon: React.ReactNode;
 }
 
+const AUTH_ROLE_META: Record<string, { label: string; badge: string; sub: string; icon: React.ReactNode }> = {
+  SUPER_ADMIN: {
+    label: 'Platform Super Admin',
+    badge: 'SA',
+    sub: 'Cross-Institution Administration',
+    icon: <Crown className="w-3.5 h-3.5 text-amber-500" />,
+  },
+  ADMIN: {
+    label: 'Institution Admin',
+    badge: 'AD',
+    sub: 'Institution Configuration & Policy',
+    icon: <Crown className="w-3.5 h-3.5 text-indigo-500" />,
+  },
+  INSTITUTION_ADMIN: {
+    label: 'Institution Admin',
+    badge: 'IA',
+    sub: 'Institution Configuration & Policy',
+    icon: <Crown className="w-3.5 h-3.5 text-indigo-500" />,
+  },
+  HOD: {
+    label: 'Head of Department',
+    badge: 'HD',
+    sub: 'Department Oversight & Approvals',
+    icon: <Briefcase className="w-3.5 h-3.5 text-blue-500" />,
+  },
+  DEPT_COORDINATOR: {
+    label: 'Dept Coordinator',
+    badge: 'DC',
+    sub: 'Demand & Timetable Generation',
+    icon: <Briefcase className="w-3.5 h-3.5 text-cyan-500" />,
+  },
+  RESOURCE_MANAGER: {
+    label: 'Resource Manager',
+    badge: 'RM',
+    sub: 'Assigned Rooms & Labs',
+    icon: <Building2 className="w-3.5 h-3.5 text-teal-500" />,
+  },
+  FACULTY: {
+    label: 'Faculty Member',
+    badge: 'FA',
+    sub: 'Availability & Teaching Schedule',
+    icon: <UserCheck className="w-3.5 h-3.5 text-purple-500" />,
+  },
+  STUDENT: {
+    label: 'Student',
+    badge: 'ST',
+    sub: 'Read-Only Published Schedule',
+    icon: <GraduationCap className="w-3.5 h-3.5 text-emerald-500" />,
+  },
+};
+
 const ROLES: RoleOption[] = [
   {
     id: 'coordinator',
@@ -317,7 +368,10 @@ export function TopBar({
     toast.info(`Switched view persona to: ${roleObj?.label}`);
   };
 
-  const currentRole = ROLES.find((r) => r.id === activeRole) || ROLES[0];
+  const canSwitchPersona = ['SUPER_ADMIN', 'ADMIN', 'INSTITUTION_ADMIN'].includes(authRole);
+  const currentRole =
+    (authRole && AUTH_ROLE_META[authRole]) ||
+    (ROLES.find((r) => r.id === activeRole) || ROLES[0]);
 
   return (
     <>
@@ -543,20 +597,21 @@ export function TopBar({
             <LogOut aria-hidden="true" className="w-4 h-4" />
           </button>
 
-          {/* Stakeholder Persona / Role Switcher */}
+          {/* Stakeholder Persona / Authenticated Role Badge */}
           <div className="relative border-l border-slate-200 dark:border-slate-800 pl-2 sm:pl-3">
             <button
-              onClick={() => setIsRoleDropdownOpen((prev) => !prev)}
-              className="flex items-center gap-2 p-1 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer text-left"
-              title="Switch Persona / Role View"
+              onClick={() => canSwitchPersona && setIsRoleDropdownOpen((prev) => !prev)}
+              className={`flex items-center gap-2 p-1 rounded-xl transition-colors text-left ${canSwitchPersona ? 'hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer' : 'cursor-default'}`}
+              title={canSwitchPersona ? 'Authenticated Role & Persona View' : `Signed in as ${currentRole.label}`}
+              aria-label={`Signed in as ${currentRole.label}`}
             >
               <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center font-black text-xs shadow-xs shrink-0">
                 {currentRole.badge.substring(0, 2).toUpperCase()}
               </div>
               <div className="text-xs hidden xl:block whitespace-nowrap">
                 <div className="flex items-center gap-1 font-bold text-slate-900 dark:text-slate-100 leading-tight">
-                  <span className="truncate max-w-[140px]">{currentRole.label}</span>
-                  <ChevronDown className="w-3 h-3 text-slate-500 dark:text-slate-400 shrink-0" />
+                  <span className="truncate max-w-[160px]">{currentRole.label}</span>
+                  {canSwitchPersona && <ChevronDown className="w-3 h-3 text-slate-500 dark:text-slate-400 shrink-0" />}
                 </div>
                 <div className="text-slate-600 dark:text-slate-300 text-[10px] font-medium">
                   {currentRole.sub}
@@ -564,8 +619,8 @@ export function TopBar({
               </div>
             </button>
 
-            {/* Role Dropdown Menu */}
-            {isRoleDropdownOpen && (
+            {/* Role Dropdown Menu (admin preview only; never grants backend privileges) */}
+            {canSwitchPersona && isRoleDropdownOpen && (
               <div className="absolute right-0 mt-2 w-64 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl p-2 z-30 animate-in fade-in zoom-in-95 duration-100">
                 <div className="px-3 py-1.5 text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                   Switch Stakeholder Persona

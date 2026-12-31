@@ -219,3 +219,7 @@ data/v7_*.json
 # Personal editor configuration (keep .vscode/extensions.json tracked)
 .vscode/settings.json
 .vscode/tasks.json
+
+!scripts/build_doc_references.py
+!docs/documentation-checklist.md
+!docs/site/docs/generated/**

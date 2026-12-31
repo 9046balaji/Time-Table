@@ -1,40 +1,26 @@
-# Backend Architecture
+# Backend request and job lifecycle
 
-**Evidence:** `repo://backend/main.py#L1-L120`, `repo://backend/requirements.txt#L1-L45`
-**Scope:** Static source inspection (no live API traffic executed).
+FastAPI owns the HTTP boundary. Academic services translate institutional rules into persisted state. Solver code consumes scheduling inputs and returns candidates. This separation lets a worker compute for longer than an HTTP timeout while the API continues to serve status requests.
 
-## Pinned Runtime Dependencies
+## Trace a protected change
 
-From `backend/requirements.txt`:
+1. The [application](https://github.com/9046balaji/Time-Table/blob/main/backend/main.py) mounts the v1 router. At PostgreSQL startup it probes required tables and columns. A schema failure can stop the process before any request arrives.
+2. [Router dependencies](https://github.com/9046balaji/Time-Table/blob/main/backend/app/api/v1/router.py) establish identity and tenant context for protected routes. Request schemas check shape. Route and service checks enforce roles, department scope, ownership and record state.
+3. The [database dependencies](https://github.com/9046balaji/Time-Table/blob/main/backend/app/core/database.py#L505-L565) supply a scoped session. The write path must commit deliberately. An exception rolls back pending work. A later rollback cannot undo an earlier commit.
+4. Return the persisted identifier and reload through the same tenant scope. Domain errors can use problem details. HTTP exceptions can carry a string or structured detail. Preserve the status and machine code when reporting errors.
 
-- Web framework: `fastapi==0.136.0`, `starlette==1.3.1`, `uvicorn[standard]==0.35.0`
-- Validation/config: `pydantic==2.12.5`, `pydantic-settings==2.5.2`
-- Auth & crypto: `PyJWT>=2.8.0,<3.0.0`, `argon2-cffi>=23.1.0`
-- Database & async driver: `sqlalchemy[asyncio]==2.0.35`, `asyncpg==0.29.0`, `alembic==1.13.2`
-- Broker & workers: `celery[redis]==5.5.3`, `redis>=4.5.2,!=4.5.5,!=5.0.2,<=5.2.1`
-- Solver & math: `ortools==9.15.6755`, `numpy>=1.26.0`
-- MCP & SSE: `mcp==2.3.0`, `sse-starlette==3.0.3`
-- Document I/O: `openpyxl==3.1.5`, `reportlab>=4.0.0`
+## Concurrent changes
 
-> **Alignment note:** `config/quality/requirements-quality.txt` was reconciled on `2026-12-30` to `mypy==1.11.0` and `pytest==9.0.3` to match `backend/requirements-dev.txt` and `.github/workflows/ci.yml`.
+For a room submission, lock the parent room before changing submission state. Check self-service locks inside the transaction for individual edits, bulk updates and imports. With automatic flushing disabled, flush new rows before a query must see them. For a physical room swap, keep both update phases inside one transaction so the unique slot constraint remains effective.
 
-## Entrypoint & Startup Safety Gates
+On a conflict, reload the latest revision and ask the caller to reconcile changes. Retrying an earlier write blindly can overwrite the state that caused the conflict.
 
-In `backend/main.py`:
+## Asynchronous work
 
-- Configures structured enterprise logging via `setup_backend_logging()` and attaches `RequestAndErrorLoggingMiddleware`.
-- Applies `apply_pillow_imagemath_mitigation()` (`backend/app/core/security_mitigations.py`) as a compensating runtime mitigation for Pillow `CVE-2026-137940`.
-- Guards optional MCP v2 imports (`authenticated_mcp_v2_app`, `mcp_server`) when the host Conda environment lags the pinned `mcp==2.3.0` backend image.
-- During `lifespan()` on PostgreSQL, verifies required migrated tables (`substitute_offers`, `solve_jobs`, `academic_policy_versions`, `system_setting_revisions`) and calendar-scoping columns (`time_slots.academic_year_id`, `time_slots.shift_code`, `calendar_shifts.academic_year_id`, `institution_period_config.academic_year_id`). Refuses startup if schema parity fails.
+A solve request returns an acceptance response. Track the durable job separately from Redis delivery and Celery execution. The worker needs the same institution context as the caller. The optional dispatch reconciler handles dispatch work when enabled. Check job state, queue subscription and worker health before retrying. Cancellation is cooperative and can race with completion.
 
-## Module Inventory
+Keep inference and outbound notification failures separate from the database result. A missing notification cannot establish that a write failed. See [incident procedures](runbooks.md).
 
-- `backend/app/api/v1/`: **29** router modules (excluding `__init__.py` and `router.py`)
-- `backend/app/core/`: **24** core modules (excluding `__init__.py`)
-- `backend/app/services/`: **124** service modules (excluding `__init__.py`)
-- `backend/app/models/`: **44** SQLAlchemy model modules (excluding `__init__.py`)
-- `backend/tasks/`: **8** Celery/background task modules (excluding `__init__.py`)
-- `backend/parser/`: **6** workbook parser/exporter modules (excluding `__init__.py`)
-- `backend/tests/`: **436** pytest test files (`test_*.py`)
+## Extend a workflow
 
-Back to [Overview](index.md).
+Add a request schema, route dependency and service method. Place cross-record invariants in the service used by every entry point. Test a permitted write with independent read-back, a foreign institution, a locked row, a stale revision and rollback after a partial operation. Regenerate the [contract](apis.md) and update the matching client and user procedure.

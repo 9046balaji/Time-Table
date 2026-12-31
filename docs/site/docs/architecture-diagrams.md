@@ -1,64 +1,29 @@
-# Architecture Diagrams & Tool Roles
+# System boundaries and runtime flows
 
-**Verified Revision:** `c0a63915` (`main`), `2026-12-30`
-**Evidence:** `repo://docs/architecture/README.md`, `repo://scripts/generate_diagrams.py`, `repo://scripts/validate_diagrams.py`
+The [C4 workspace](https://github.com/9046balaji/Time-Table/blob/main/docs/architecture/model/workspace.dsl) defines the actors, containers, backend components and deployment views. Use it to identify which component can answer a question before inspecting a specific request.
 
-Each installed diagram tool owns one distinct responsibility — zero duplicate diagrams across tools.
+## Context and containers
 
-## Distinct Tool Assignment Matrix
+![Users, web application, workers and storage](generated/context.svg)
 
-| Tool | Verified Version / Path | Distinct Purpose | Canonical Assets in `docs/architecture/` |
-| --- | --- | --- | --- |
-| **Structurizr** | `structurizr/structurizr@sha256:8aebde64...` (Docker, pinned) | C4 System Context, Container, Component, and Deployment model + `validate` / `inspect` | `model/workspace.dsl`, `source/structurizr_exports/` |
-| **Draw.io Desktop** | `33.0.9` (`%LOCALAPPDATA%\Programs\draw.io\draw.io.exe`) | Editable high-level architecture, security/RLS trust boundaries, AI governance | `source/system_architecture.drawio`, `source/security_trust_boundaries.drawio`, `source/ai_ml_integration.drawio` |
-| **Mermaid CLI (`mmdc`)** | `12.2.0` (`-p .doc-tools/puppeteer-edge.json`) | GitHub-native workflows, CI/CD, OOXML import pipeline, core DB ERD | `source/celery_redis_tasks.mmd`, `source/cicd_pipeline.mmd`, `source/excel_import_pipeline.mmd`, `source/database_erd_core.mmd` |
-| **D2** | `v0.12.0` (`d2` on `PATH`) | Declarative solver and pipeline layout | `source/solver_architecture.d2` |
-| **PlantUML** | `1.2026.10` (`plantuml.jar` + OpenJDK `25.0.5.1 LTS`) | Sequence and request lifecycle diagrams | `source/auth_rbac_sequence.puml`, `source/api_request_lifecycle.puml` |
-| **Graphviz (`dot`) + `diagrams`** | `16.1.3` (`dot` binary) + Conda `architecture` | Generated deployment diagram and static dependency graphs (`src/lib` DOT, `pyreverse`) | `source/deployment_architecture.py`, `source/frontend_lib_dependencies.dot` |
+Arrows describe requests or data transfers. The upper path serves interactive reads. The worker path lets scheduling continue after the browser returns. PostgreSQL holds durable state. Redis delivery and session controls create a separate failure boundary.
 
-## Verification Status (2026-12-30)
+## Trace a scheduling request
 
-- `structurizr validate` → **exit 0**
-- `structurizr inspect` → **exit 0**
-- `mmdc` with system Edge config (`-p .doc-tools/puppeteer-edge.json`) → **PASS** (197 KB SVG)
-- `d2` → **PASS** (32ms SVG)
-- `plantuml` + OpenJDK `25.0.5.1` → **installed and version-verified**
-- `draw.io.exe` → **installed (`33.0.9`)**
-- `dot` (`16.1.3`) → **installed and version-verified** (explicit path added in `scripts/generate_diagrams.py`)
-- `scripts/validate_diagrams.py` → **PASS**
+![Request, execution and cancellation](generated/jobs.svg)
 
-## Visual Architecture Gallery (Rendered from Verified Sources)
+Arrows label actions. The cancellation branch signals an existing run. A competing completion can win the race. Reconcile against the durable result before retrying or showing success.
 
-### System Architecture (Draw.io `33.0.9`)
+## Choose a deeper view
 
-![System Architecture](assets/system_architecture.png)
+- [Frontend session handling](frontend.md) explains why a late response can disappear after a switch.
+- [Backend transactions](backend.md) explain how a request becomes a scoped write.
+- [Entity relationships](database.md) connect demand, resources and versioned output.
+- [Release decisions](scheduling-engine.md#publication) distinguish a candidate from the active timetable.
+- [Trust boundaries](security.md) and [decision support](ai-ml.md) describe which checks a recommendation cannot replace.
 
-### Security, Trust Boundaries & Tenant RLS (Draw.io `33.0.9`)
+## Architectural trade-offs
 
-![Security and Trust Boundaries](assets/security_trust_boundaries.png)
+Shared storage makes cross-department scheduling practical and raises the cost of a missing tenant filter. Enforce scope in both service and database layers. Asynchronous dispatch limits web request duration and introduces uncertainty between acceptance and execution. Durable identifiers and status queries let operators resolve that uncertainty.
 
-### Auth & Redis 7 Session Revocation Sequence (PlantUML `1.2026.10`)
-
-![Auth and RBAC Sequence](assets/auth_rbac_sequence.png)
-
-### Core Multi-Tenant Database ERD — 21 Core / 78 Total Tables (Mermaid `12.2.0`)
-
-![Core Database ERD](assets/database_erd_core.png)
-
-### CP-SAT / LNS Solver Architecture (D2 `v0.12.0`)
-
-![Solver Architecture](assets/solver_architecture.png)
-
-### 3-Tier AI / ML & Multi-Agent Governance (Draw.io `33.0.9`)
-
-![AI/ML Integration](assets/ai_ml_integration.png)
-
-### Docker Compose Deployment Architecture (Python `diagrams` + Graphviz `16.1.3`)
-
-![Deployment Architecture](assets/deployment_architecture.png)
-
-## Mermaid Workaround
-
-`mmdc 12.2.0` looks for `chrome-headless-shell 158.0.8127.88` in Puppeteer's cache. `scripts/generate_diagrams.py` now automatically passes `-p .doc-tools/puppeteer-edge.json` when present, reusing system Microsoft Edge with zero extra Chromium download.
-
-Back to [Overview](index.md).
+The editable runtime views live under `docs/architecture/source` as `context.d2`, `jobs.d2` and `release.d2`. The schema extractor owns `database_erd_core.mmd`. Keep [architecture decisions](https://github.com/9046balaji/Time-Table/tree/main/docs/architecture/decisions) separate from historical inspection reports.

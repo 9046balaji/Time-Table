@@ -1,37 +1,27 @@
-# AI/ML & Multi-Agent Architecture
+# Decision support and model governance
 
-**Evidence:** `repo://backend/app/services/laya_service.py#L1-L90`, `repo://backend/app/services/multi_agent_scheduler.py#L1-L90`, `repo://docker-compose.yml#L94`
-**Scope:** Static source inspection and local model artifact check. No inference or external LLM call was executed.
+Use a deterministic check for every proposed timetable change. A classifier can suggest a workflow. It cannot establish room availability, approve a policy or publish a version.
 
-## Laya Decision Engine (System 1)
+## Decision paths
 
-- **Model:** `convaiinnovations/laya-typed-decisions` (ModernBERT-large backbone, 421M parameters)
-- **Local weights verified:** `models/laya-typed-decisions/model.safetensors` (`842,609,220` bytes) alongside `rl_agent_config.json`, `encoder/`, and `tokenizer/`.
-- **Service architecture (`backend/app/services/laya_service.py`):**
-  - `RemoteLayaRouter` proxies HTTP `/predict` requests with `follow_redirects=False` and validated `http`/`https` schemes, reading timeout from `LAYA_REQUEST_TIMEOUT_S` (default `5.0s`).
-  - `LayaDecisionEngine` is a singleton providing `classify_intent()`, `evaluate_repair_risk()`, and `select_best_substitute()`, with bounded caches (`_MAX_CACHE_SIZE = 1024`) and reconnect cooldown (`15.0s`).
-  - Module docstring documents calibration caution: out-of-the-box `ECE = 0.213` (Brier `0.062`); probability thresholds require local labeled calibration before production gating.
-  - Hard configuration rule: `USE_TF=0` must be set before importing `transformers` or `laya`; keep choice questions to `<= 16` options with `<= 60` char descriptions.
+| Component | Evidence level | Input and result |
+| --- | --- | --- |
+| [Laya service](https://github.com/9046balaji/Time-Table/blob/main/backend/app/services/laya_service.py) | Implemented, optional | Calls `LAYA_SERVICE_URL` (`LAYA_REQUEST_TIMEOUT_S`, default `5.0s`) for `classify_intent()`, `evaluate_repair_risk()`, and `select_best_substitute()`. Rule-based `_fallback_intent()` activates when unavailable. Local checkpoint directory `models/laya-typed-decisions/` is present outside Git. |
+| [Agent review](https://github.com/9046balaji/Time-Table/blob/main/backend/app/services/multi_agent_scheduler.py) | Implemented | 7 domain agents (`SectionCurriculumAgent` with hard veto power, `FacultyWorkloadAgent`, `VenueBlockAgent`, `TemporalFlowAgent`, `StudentWelfareAgent`, `LabTechInfraAgent`, `ValidatorAgent`) orchestrated by `MasterArbiterAgent`. Requires unanimous `APPROVE` and `VALIDATED` status (line 1450); agent exceptions fail closed (line 1251). |
+| [Adaptive repair](https://github.com/9046balaji/Time-Table/blob/main/backend/solver/adaptive_lns_rl.py) | Experimental (MAB active, neural inactive) | Online Multi-Armed Bandit roulette-wheel over 5 destroy (`ROOM_NEIGHBORHOOD_DESTROY`, `FACULTY_ROTATION_DESTROY`, `TEMPORAL_WINDOW_SHIFT`, `WORST_PENALTY_DESTROY`, `CONFLICT_CORE_MUS_DESTROY`) and 2 repair (`CPSAT_BOUNDED_REPAIR`, `GREEDY_BEST_FIT_INSERT`) operators (`MAX_UNFROZEN=6`, `DECAY_LAMBDA=0.85`, `MIN_WEIGHT=1.0`, rewards `+10/+5/+1/-2`). `NeuLNSPolicyNetwork` (`16->32->16->5+1`) is not loaded (`policy_net=None`; no verified checkpoint configured). |
+| [Neural warm starts](https://github.com/9046balaji/Time-Table/blob/main/backend/solver/neural_warm_start.py) | Experimental, disabled by default | `BipartiteGraphMessagePassing` (`in_dim=16`, `hidden_dim=32`, fixed `num_slots=48` hardcoded to `MON`–`SAT` × periods `1`–`8`, 1 message-passing step implemented) predicts slot and room affinity logits. Disabled unless `GNN_REMOTE_WARM_START_ENABLED=true` and `GNN_REMOTE_CHECKPOINT_PATH` is set. Does **not** dynamically adapt to non-48-slot grids (such as a 5×6 = 30-slot institution). Normal path emits deterministic hints only. |
 
-> **Drift note (important):** Commit `e103cc4d` switched the default Laya Compose service from GPU to CPU. `docker-compose.yml` line 94 defines **`vfstr_laya_cpu`**, whereas `AGENTS.md`, `RELEASE_CHECKLIST.md`, and `docs/architecture/decisions/0001-architecture-as-code.md` still mention only `vfstr_laya_gpu`. Both names must be treated as protected until updated explicitly.
+The Compose Laya profile names the CPU service. Both CPU and GPU instances are protected. Check the selected inference path and fallback reason before interpreting a score. An unavailable router can produce a rule-based intent. Other tasks need their own failure handling. Avoid routing institutional content to an external model without authorization.
 
-## AI/ML Maturity & Responsibility Matrix
+## Evaluate a proposal
 
-| Component | Module | Status | Deterministic Boundary |
-| --- | --- | --- | --- |
-| Laya System 1 Router | `backend/app/services/laya_service.py` | Implemented (profile-gated `laya`; calibration required) | Rule fallback if unreachable; cannot bypass hard constraints |
-| Multi-Agent Consensus | `backend/app/services/multi_agent_scheduler.py` | Implemented (`AgentVote`, `AgentCritique`, SHA-256 loop hash) | Hard vetoes enforced deterministically |
-| Disruption Simulator | `backend/app/services/mission_simulator.py` | Implemented | Stress-tests rooms/labs/faculty without mutating live data |
-| Exam Scheduler Agent | `backend/app/services/exam_scheduler_agent.py` | Implemented | Separate exam constraint rules |
-| Adaptive LNS-RL & Neural Warm Start | `backend/solver/{adaptive_lns_rl,neural_warm_start}.py` | Experimental | Optional accelerators; independent validation authoritative |
+For a substitute or room disruption, review curriculum coverage, workload and venue critiques together. Preserve vetoes and require unanimous agreement where the repair path requires it. Run independent checks on the resulting entries. Escalate a repeated or rejected proposal to the coordinator.
 
-## Multi-Agent Scheduler Types
+## Promote a model
 
-In `backend/app/services/multi_agent_scheduler.py`:
+1. Record the model identifier, checkpoint digest, feature schema, inference configuration and code revision. Document training data provenance and permitted use. Keep evaluation terms or institutions out of training.
+2. Compare with a deterministic baseline on identical snapshots and budgets. Measure valid coverage, hard violations, time to first feasible result, moved classes and fallback frequency.
+3. For confidence decisions, compare predicted probability bands with observed correctness. Recalibrate against approved labeled samples before setting a threshold.
+4. Monitor changes in missing features, score distribution and rejection rates by cohort. If quality drops, stop using the affected recommendation and route decisions to review.
 
-- `hash_schedule_state(entries)` produces a deterministic SHA-256 fingerprint of sorted `(day, period, room, section, faculty, subject)` tuples to prove A-B oscillation loops.
-- Defines `AgentCritique` (`severity`: `HARD_VETO` or `SOFT_PENALTY`) and `AgentVote`.
-- Imports `ConflictChecker`, `CPSATSolver`, and optional `ConflictPriorityRanker`, `AgentNegotiatedLNS`, and `SolverConflictExplainer` with graceful fallback.
-- Governance invariant: deterministic hard constraints and independent validation always override model or agent outputs.
-
-Back to [Overview](index.md).
+Use **integrated** only after tracing an executed application path, **validated** after a defined acceptance test and **production-approved** after operational sign-off. Planned work has no implementation evidence. This reference assigns no production approval.

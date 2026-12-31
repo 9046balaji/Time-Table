@@ -1,6 +1,6 @@
 {
   "framework": null,
   "installCommand": "python3 -m pip install --disable-pip-version-check zensical==0.1.8",
-  "buildCommand": "mkdir -p site/docs/assets && cp architecture/generated/png/system_architecture.png architecture/generated/png/security_trust_boundaries.png architecture/generated/png/ai_ml_integration.png architecture/generated/png/solver_architecture.png architecture/generated/png/database_erd_core.png architecture/generated/png/deployment_architecture.png architecture/generated/png/auth_rbac_sequence.png site/docs/assets/ && zensical build --clean -f zensical.toml",
+  "buildCommand": "zensical build --clean -f zensical.toml",
   "outputDirectory": "site_build"
 }

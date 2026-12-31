@@ -1,58 +1,58 @@
-# Scheduling Engine & Solvers
+# How generation works
 
-**Evidence:** `repo://backend/solver/csat_solver.py#L20-L55`
-**Scope:** Static source inspection and offline AST dependency graph benchmark (CodeWiki `2.0.0`, later removed after evaluation). No solver run or timetable publication was executed.
+A timetable must cover teaching demand while keeping shared resources available for every assigned period. Optimization ranks legal alternatives. Coverage, conflict detection and release eligibility answer different questions.
 
-## Verified Inventory & AST Graph Metrics
+## From academic records to variables
 
-- **Solver modules:** **51** Python files in `backend/solver/` (excluding `__init__.py`)
-- **Core engine dependency:** `ortools==9.15.6755` (`backend/requirements.txt`)
-- **Recorded offline CodeWiki AST benchmark on `backend/solver/`** (2.212s, zero LLM calls):
-  - **52** files covered (includes package init)
-  - **664** extracted components (`163` functions, `95` classes, `404` methods, `2` file nodes)
-  - **95** leaf nodes
-  - **923** dependency edges
+Start with section and subject requirements, instructor allocations, room eligibility, approved rules, locked entries and the effective time grid. Preserve the source revision and the exact input snapshot with the run. Sorting dictionary keys and sets during snapshot construction makes comparisons meaningful when input order changes.
 
-> **Status note:** `docs/architecture/README.md` was refreshed on `2026-12-30` from 43 to 51 solver modules.
+In the [Boolean model](https://github.com/9046balaji/Time-Table/blob/main/backend/solver/csat_solver.py#L2725), `x[s,c,r,t]` represents a section, subject, room and slot choice. Actual CP-SAT variable families constructed in `csat_solver.py` include:
 
-## Status Certification Truthfulness
+- `x_{s_id}_{sub_id}_{r_id}_{t_id}` (line 2725) — primary assignment Boolean variable.
+- `start_{s_id}_{sub_id}_{r_id}_{lab_day}_{p1}` (line 3475) and `single_start_{...}` (line 3544) — contiguous multi-period and single-period practical start indicators.
+- `has_lab_*`, `has_th_*`, `same_day_*` (lines 3622–3628) — cross-modality same-day lab and theory isolation.
+- `sec_fatigue_*` (line 3180) — consecutive-period fatigue slack.
+- `act_*` (line 4172), `u_*`, `v_*`, `hole_*` (line 4228), `p4_sandwich_*` (line 4243), `empty_first_hour_*`, `empty_p3_anchor_*`, `morning_contig_*` (lines 4266–4312) — daily activity, hole/gap linearization, and morning-anchor slack variables.
 
-In `backend/solver/csat_solver.py` (`_certify_cp_status`, lines 20-29):
+The teaching allocation connects choices to instructors. A selected assignment consumes capacity in each affected resource's timetable. For an ordinary exclusive room, the sum of choices using that room in a slot must be at most one. Combined teaching and virtual activities require their own resource rules.
 
-- Returns `("OPTIMAL", "GLOBAL_OPTIMAL")` **only** when `status == "OPTIMAL"`, both `objective` and `bound` are finite, and `objective == bound`.
-- Downgrades tolerance-gap terminations (`objective != bound`) to `("FEASIBLE", "WITHIN_GAP_TOLERANCE")`.
-- Downgrades missing or non-finite bounds to `("FEASIBLE", "FEASIBLE_INCUMBENT")`.
+A practical spanning consecutive periods needs a legal start. The model links start indicators to occupied periods. For example, three isolated free periods can satisfy a count of three but cannot host a three-period block. Check eligible starts before increasing the time limit.
 
-## Core Solver Module Map (`backend/solver/`, 51 modules)
+## Hard rules and cost
 
-| Module | Role | Status |
-| --- | --- | --- |
-| `csat_solver.py` | Hierarchical Google OR-Tools CP-SAT solver (`ortools==9.15.6755`) | Primary generator |
-| `conflict_checker.py` | Independent `O(N)` physical-room, faculty, and section overlap detector | Authoritative validator |
-| `incremental_validator.py` | `ScheduleIndexStore` inverted index for interactive move/swap checks | Production UI gate |
-| `lns_repair_solver.py` | Localized Large Neighborhood Search CP-SAT repair | Targeted repair |
-| `hybrid_cpsat_solver.py` | Hybrid CP-SAT orchestration wrapper | Alternative / hybrid |
-| `genetic_algorithm.py`, `beam_search.py`, `benders_decomposer.py` | Metaheuristic / decomposition solvers | Experimental |
-| `adaptive_lns_rl.py`, `neural_warm_start.py` | RL-assisted LNS and warm-start accelerators | Experimental (fallback-guarded) |
+Room eligibility, instructor availability, section collisions and fixed commitments restrict choices. `csat_solver.py` and `conflict_checker.py` reference hard constraints `HC-01` through `HC-15` (including room conflict `HC-01`, faculty conflict `HC-02`, section conflict `HC-03`, subject frequency `HC-04`, capacity/room-type pruning `HC-05`/`HC-06`, multi-period lab isolation & continuity `HC-07`/`HC-08`, Minors/Honors global window `HC-09`, senior morning blank/consecutive faculty limits `HC-10`, leadership morning exclusion `HC-11`, library study hours `HC-14`, mentoring/counselling lock `HC-15`) and soft constraints `SC-01` through `SC-12` (including weekly workload cap `SC-01`, theory/lab day spreading `SC-04`, capacity fit & home-room anchor `SC-05`, GPU lab suitability `SC-06`, building locality `SC-07`, anti-homogenization `SC-08`, diurnal alignment `SC-09`, end-of-day quiet hour `SC-12`).
 
-## Status Certification Truth Table (`_certify_cp_status`)
+Key numeric penalties configured in `csat_solver.py`: `hard_penalty_weight=10000`, schedule hole `1500` (periods 3–5) / `800` (other), lab-only faculty in lecture `1000`, cross-building theory roaming `600`, foreign classroom `350`, math tutorial in lab `100`, non-GPU lab for AI/DL `int(w_sc06 * 0.70)`, and Period 8 quiet hour `50`.
 
-| Raw CP-SAT Status | Condition | Returned `(status, certification)` |
-| --- | --- | --- |
-| `OPTIMAL` | Finite `objective` and `bound`, `objective == bound` | `("OPTIMAL", "GLOBAL_OPTIMAL")` |
-| `OPTIMAL` | Finite `objective` and `bound`, `objective != bound` | `("FEASIBLE", "WITHIN_GAP_TOLERANCE")` |
-| `OPTIMAL` | Missing or non-finite `objective` / `bound` | `("FEASIBLE", "FEASIBLE_INCUMBENT")` |
-| `FEASIBLE` | Any incumbent solution | `("FEASIBLE", "FEASIBLE_INCUMBENT")` |
-| Other (`UNKNOWN`, `INFEASIBLE`) | No proven solution | `(status, "NONE")` |
+Check the effective rule configuration before treating a preference as mandatory. Increasing a weight changes candidate ranking and can shift gaps to another group. Compare objective values only for the same demand, constraints and weights. An apparent improvement after losing a required class is a coverage regression.
 
-## Recorded Benchmark Highlights (`docs/review1_evidence/BASELINE_COMPARISON.csv`)
+## Choosing a formulation
 
-- **II-AIML (12 sec, 492 periods):** Hierarchical CP-SAT reached `492/492` (`FEASIBLE`) in `29.483s` (soft penalty `2,460`, `99.1%` morning) vs. flat baseline `53.002s` (soft penalty `8,640`, `65.3%` morning).
-- **MON LAB 2 Outage (12 sec, 492 periods):** Localized LNS repair recovered `492/492` (`OPTIMAL`, `0.0%` gap) in `0.0095s` with `0.48%` disruption vs. naive global re-solve timing out (`UNKNOWN`, `37.648s`).
-- **Full ACSE Snapshot (44 sec, 1,620 periods):** Hierarchical CP-SAT (90s) achieved `1,486/1,620` (`91.73%`, `PARTIAL`, `0` clashes) vs. flat baseline `0/1,620` (`UNKNOWN`). Complete 44-section approved-input generation remains a release gate.
+The [strategy selector](https://github.com/9046balaji/Time-Table/blob/main/backend/solver/strategy_selector.py) uses `FLAT_BINARY_VAR_BUDGET = 250_000` and `MIN_VIABLE_STAGE_BUDGET_SECONDS = 1.5` to separate recommendations from compatibility checks. Once `assignments * usable_slots * rooms` exceeds the flat budget, it never falls back to `FLAT` even when `stage_budget_tight=True`. Record the selected strategy and fallback reason as well as the requested mode.
 
-## Deterministic Input Snapshotting
+- **Flat CP-SAT** considers choices together. The selector compares an estimate of Boolean variables with its flat budget. A small problem can benefit from keeping all shared resources visible.
+- **Hierarchical solving** stages groups of sections. Earlier allocations reduce later options. The budget estimate uses individual stages above 20 sections and pairs for smaller groups. A tight stage budget can leave later groups incomplete. Inspect the first stage that loses demand.
+- **Two-stage solving** assigns global times and faculty first, then assigns physical rooms. Pool capacity in the first stage cannot guarantee an exact room match. The second stage can retry separated classroom and lab pools as a combined dual-use pool. Custom rules or locks affect eligibility.
+- **Hybrid intervals** require an explicit compatible selection. Check practical span, dynamic rules, availability and blocked slots. Beam search requires the hierarchical path. Do not assume every solver module participates in a run.
 
-`_canonical_snapshot_value()` converts dictionaries (sorted keys), sets/frozensets (canonical sorted JSON order), lists/tuples, paths (POSIX), and Pydantic models into deterministic JSON-compatible payloads. `_write_hierarchical_solver_input_snapshot()` is disabled unless both an explicit path and a synthetic fixture classification are set, preventing accidental persistence of production personal data.
+## Read the outcome
 
-Back to [Overview](index.md).
+[Certification](https://github.com/9046balaji/Time-Table/blob/main/backend/solver/csat_solver.py#L21-L29) preserves an optimal result only with finite, equal objective and bound. A gap-tolerance result becomes feasible. A feasible incumbent establishes a candidate for the modeled problem. It offers no proof that all institutional demand reached that model.
+
+Distinguish a proven infeasible model from a timeout without a solution. For infeasibility, trace a missing activity from required hours through instructor windows, room eligibility, legal block starts and locks. For a timeout, compare model size and stage consumption before changing the budget. Preserve an incomplete result for diagnosis.
+
+## Repair a disruption
+
+For a room closure, identify entries in the affected window and their competing resources. Keep locked assignments fixed. Local large neighborhood search reconsiders a subset of assignments to limit disruption. Compare moved entries and remaining demand with the original. A local failure may require a wider authorized solve. Recheck conflicts across the boundary, including instructors teaching outside the repaired department.
+
+## Publication
+
+![Decision path from approved inputs to an active timetable](generated/release.svg)
+
+Arrows label decisions. The green box is the released state. A return arrow means the coordinator must correct inputs and request a new candidate.
+
+The [publication service](https://github.com/9046balaji/Time-Table/blob/main/backend/app/services/version_lifecycle_service.py#L808-L1100) checks snapshots and, for bound v1 output, source revision and output integrity. It can reject a blocked session contract, provisional room coverage, missing physical rooms, empty output or insufficient section coverage. It checks hard violations and can reject a candidate on independent validation. Preserve the exact rejection code. A source revision mismatch requires regeneration against current data.
+
+## Benchmark a change
+
+Use an isolated synthetic snapshot. Record revision, input hash, strategy, seed, worker count, work cap and wall deadline. Run baseline and candidate with one worker and repeat with a second calendar. Compare required versus assigned demand, independent violations, bound, objective, moves and elapsed time. Report timeouts and partial runs alongside successful ones. Check assignment hashes before claiming repeatability.
