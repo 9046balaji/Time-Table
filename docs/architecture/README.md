@@ -6,7 +6,7 @@ All diagrams in this directory are derived from actual repository source files (
 
 | Component | Verified Count | Source Location |
 |---|---:|---|
-| Docker Compose services | 12 (10 core + 2 profile-gated) | `docker-compose.yml` |
+| Docker Compose services | 13 (10 core + 3 profile-gated) | `docker-compose.yml` |
 | Frontend App Router pages | 17 | `frontend/src/app/` |
 | Backend API v1 router modules (excl. `__init__.py` & `router.py`) | 29 | `backend/app/api/v1/` |
 | Core modules | 24 | `backend/app/core/` |
@@ -17,7 +17,7 @@ All diagrams in this directory are derived from actual repository source files (
 | Solver modules | 51 | `backend/solver/` |
 | Celery / task modules | 8 | `backend/tasks/` |
 | Parser / exporter modules | 6 | `backend/parser/` |
-| GitHub Actions workflows | 5 | `.github/workflows/` |
+| GitHub Actions workflows | 6 | `.github/workflows/` |
 | Local AI model directories | 1 (`laya-typed-decisions`) | `models/` |
 
 ## Directory Structure

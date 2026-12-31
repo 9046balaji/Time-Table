@@ -1,9 +1,9 @@
 {
   "schema_version": "1.0",
-  "generated_at": "2026-12-30T12:16:07.701682+00:00",
+  "generated_at": "2026-12-31T08:37:03.126487+00:00",
   "repository": "Time_Table (Smart Timetable Management SaaS)",
   "summary": {
-    "compose_services": 12,
+    "compose_services": 13,
     "frontend_routes": 17,
     "api_v1_routers": 29,
     "core_modules": 24,
@@ -13,7 +13,7 @@
     "solver_modules": 51,
     "task_modules": 8,
     "parser_modules": 6,
-    "workflows": 5,
+    "workflows": 6,
     "local_ai_models": 1
   },
   "runtime": {
@@ -121,6 +121,16 @@
         "image": null,
         "profiles": [],
         "status": "implemented"
+      },
+      {
+        "name": "docs",
+        "path": "docker-compose.yml",
+        "container_name": "vfstr_docs",
+        "image": "nginx:1.27-alpine",
+        "profiles": [
+          "docs"
+        ],
+        "status": "profile-gated"
       }
     ],
     "protected_services": [
@@ -2904,6 +2914,11 @@
       "file": "ci.yml",
       "name": "Timetable CI",
       "path": ".github/workflows/ci.yml"
+    },
+    {
+      "file": "codeql.yml",
+      "name": "CodeQL Advanced",
+      "path": ".github/workflows/codeql.yml"
     },
     {
       "file": "docker-build-and-publish.yml",

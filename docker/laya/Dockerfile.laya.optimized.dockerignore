@@ -1,11 +1,9 @@
-# Allowlist build context for docker/laya/Dockerfile.laya / docker/laya/Dockerfile.laya.optimized
+# Allowlist build context for docker/laya/Dockerfile.laya.optimized
 # Minimizes context transfer and excludes datasets, weights, logs, git history, and frontend.
 **
 !docker/
 !docker/laya/
-!docker/laya/Dockerfile.laya
 !docker/laya/Dockerfile.laya.optimized
-!docker/laya/requirements-laya.txt
 !docker/laya/requirements-laya-patched.txt
 !scripts/
 !scripts/gpu_laya_server.py

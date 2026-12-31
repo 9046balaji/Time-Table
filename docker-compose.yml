@@ -453,6 +453,36 @@ services:
       pgbouncer:
         condition: service_started
 
+  docs:
+    image: nginx:1.27-alpine
+    container_name: vfstr_docs
+    profiles: ["docs"]
+    restart: unless-stopped
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - CHOWN
+      - SETGID
+      - SETUID
+    tmpfs:
+      - /var/cache/nginx:rw,noexec,nosuid,size=20m
+      - /var/run:rw,noexec,nosuid,size=10m
+      - /tmp:rw,noexec,nosuid,size=10m
+    ports:
+      - "127.0.0.1:8088:80"
+    volumes:
+      - ./docs/site_build:/usr/share/nginx/html:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:80/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
 volumes:
   postgres_data:
   redis_data:
