@@ -1027,7 +1027,7 @@ async def update_timetable_slot(req: Dict[str, Any], db: AsyncSession = Depends(
             return {
                 "success": False,
                 "error": "DB_UPDATE_FAILED",
-                "message": f"Failed to persist slot update in database: {str(ex)}"
+                "message": "Failed to persist slot update in database.",
             }
 
     import time

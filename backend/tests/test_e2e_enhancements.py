@@ -369,7 +369,7 @@ def test_gnn_checkpoint_save_load_and_room_faculty_heads(tmp_path):
     ckpt.with_name(f"{ckpt.name}.manifest.json").write_text(
         json.dumps({"training_verified": True, "sha256": ckpt_sha}), encoding="utf-8"
     )
-    assert gnn_dst.load_checkpoint(str(ckpt)) is True
+    assert gnn_dst.load_checkpoint(str(ckpt), allowed_base_dir=str(tmp_path)) is True
     assert gnn_dst._inference_enabled is True
 
     hints = gnn_dst.generate_warm_start_hints(

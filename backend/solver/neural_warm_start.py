@@ -163,24 +163,48 @@ class HeterogeneousGNNWarmStarter:
             "fallback": "deterministic_rule_based",
         }
 
-    def load_checkpoint(self, checkpoint_path: str) -> bool:
+    def load_checkpoint(
+        self,
+        checkpoint_path: str,
+        *,
+        allowed_base_dir: Optional[str] = None,
+    ) -> bool:
         """Load a trained PyTorch state_dict checkpoint and enable neural inference."""
         if not HAS_TORCH:
             return False
         import hashlib
+        import io
         import json
         import os
-        if not checkpoint_path or not os.path.isfile(checkpoint_path):
+
+        if not checkpoint_path or "\x00" in str(checkpoint_path):
+            return False
+
+        # Always enforce base-directory containment (fail closed by default).
+        base_dir = allowed_base_dir or os.environ.get("LAYA_MODELS_DIR") or "/app/models"
+        resolved_base = os.path.realpath(base_dir)
+        resolved_ckpt = os.path.realpath(checkpoint_path)
+        if not resolved_ckpt.startswith(resolved_base + os.sep):
+            logger.warning("HeterogeneousGNNWarmStarter: rejected checkpoint outside allowed directory")
+            self.policy_status = {
+                "available": False,
+                "status": "rejected_path_outside_allowed_dir",
+                "fallback": "deterministic_rule_based",
+            }
+            return False
+
+        if not os.path.isfile(resolved_ckpt):
             return False
         # Require explicit verified provenance sidecar (<ckpt>.manifest.json) before
         # enabling neural inference (UE-06 / UE-12 / checkpoint provenance mandate).
-        manifest_path = f"{checkpoint_path}.manifest.json"
+        manifest_path = os.path.realpath(f"{resolved_ckpt}.manifest.json")
+        if not manifest_path.startswith(resolved_base + os.sep):
+            return False
         if not os.path.isfile(manifest_path):
-            logger.warning("HeterogeneousGNNWarmStarter: rejecting checkpoint without provenance manifest: %s", manifest_path)
+            logger.warning("HeterogeneousGNNWarmStarter: rejecting checkpoint without provenance manifest")
             self.policy_status = {
                 "available": False,
                 "status": "rejected_missing_provenance_manifest",
-                "checkpoint_path": checkpoint_path,
                 "fallback": "deterministic_rule_based",
             }
             return False
@@ -190,20 +214,21 @@ class HeterogeneousGNNWarmStarter:
             if not manifest.get("training_verified"):
                 raise ValueError("training_verified flag is not true")
             expected_sha = str(manifest.get("sha256") or "").strip().lower()
-            actual_sha = hashlib.sha256(open(checkpoint_path, "rb").read()).hexdigest().lower()
+            with open(resolved_ckpt, "rb") as cf:
+                raw_bytes = cf.read()
+            actual_sha = hashlib.sha256(raw_bytes).hexdigest().lower()
             if not expected_sha or actual_sha != expected_sha:
                 raise ValueError("checkpoint SHA-256 mismatch against manifest")
         except Exception as exc:
             logger.warning("HeterogeneousGNNWarmStarter: rejected unverified checkpoint (%s)", exc)
             self.policy_status = {
                 "available": False,
-                "status": f"rejected_invalid_provenance: {exc}",
-                "checkpoint_path": checkpoint_path,
+                "status": "rejected_invalid_provenance",
                 "fallback": "deterministic_rule_based",
             }
             return False
         model = BipartiteGraphMessagePassing(hidden_dim=self.hidden_dim)
-        state = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+        state = torch.load(io.BytesIO(raw_bytes), map_location="cpu", weights_only=True)
         model.load_state_dict(state)
         model.eval()
         self.model = model
@@ -211,7 +236,6 @@ class HeterogeneousGNNWarmStarter:
         self.policy_status = {
             "available": True,
             "status": "enabled_verified_checkpoint",
-            "checkpoint_path": checkpoint_path,
             "checkpoint_sha256": actual_sha,
             "manifest_version": manifest.get("schema_version"),
             "fallback": "deterministic_rule_based",

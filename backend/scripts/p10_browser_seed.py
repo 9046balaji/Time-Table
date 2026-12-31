@@ -53,7 +53,7 @@ async def main() -> None:
         raise RuntimeError("P10 seed accepts only the isolated p10-postgres/p07_fresh_<12 hex> admin DSN")
 
     scenario, source_fixture, source_sha256 = _load_fixture()
-    password = secrets.token_urlsafe(32)
+    password = os.environ.get("P10_SEED_PASSWORD") or secrets.token_urlsafe(32)
     admin_engine = create_async_engine(admin_dsn)
     try:
         async with admin_engine.begin() as connection:
@@ -79,13 +79,11 @@ async def main() -> None:
     if len(expected_components) != 680 or sum(row["required_periods"] for row in expected_components) != 1618:
         raise RuntimeError("P10 expected-component manifest failed exact source reconciliation.")
 
-    # The supervisor receives secrets and the exact expected component ledger
-    # through captured stdout only. It writes the sanitized manifest to its
-    # unique artifact directory and does not log credentials.
+    # Never emit plaintext credentials to stdout; callers supply P10_SEED_PASSWORD
+    # via environment and read only non-secret fixture metadata here.
     print(json.dumps({
         "section_names": fixture["section_names"],
         "username": fixture["admin_email"],
-        "password": password,
         "institution_id": fixture["institution"],
         "academic_year_id": fixture["year"],
         "source_component_count": len(expected_components),

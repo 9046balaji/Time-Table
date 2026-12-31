@@ -43,6 +43,11 @@ def main() -> int:
         action="store_true",
         help="Generate credentials for SUPER_ADMIN, ADMIN, DEPT_COORDINATOR, and HOD",
     )
+    parser.add_argument(
+        "--output-file",
+        default=None,
+        help="Optional file path (written with 0600 permissions) to save generated credentials",
+    )
     args = parser.parse_args()
 
     print("=" * 80)
@@ -81,6 +86,7 @@ def main() -> int:
         ]
 
     env_lines = []
+    secret_lines = []
     for role, email, email_key, hash_key in roles_to_generate:
         if args.password and not args.all_roles:
             plaintext = validate_password_strength(args.password)
@@ -90,11 +96,22 @@ def main() -> int:
 
         print(f"\n[Role: {role}]")
         print(f"  Email:              {email}")
-        print(f"  Generated Password: {plaintext}")
-        print(f"  Argon2id Hash:      {argon_hash}")
+        print("  Generated Password: [redacted — pass --output-file to save securely]")
+        print("  Argon2id Hash:      [written to .env snippet below]")
 
         env_lines.append(f"{email_key}={email}")
         env_lines.append(f"{hash_key}={argon_hash}")
+        secret_lines.append(f"{role} | {email} | {plaintext}")
+
+    if args.output_file:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+        with os.fdopen(os.open(args.output_file, flags, 0o600), "w", encoding="utf-8") as out:
+            out.write("\n".join(secret_lines) + "\n")
+        try:
+            os.chmod(args.output_file, 0o600)
+        except OSError:
+            pass
+        print(f"\nSaved generated credentials with 0600 permissions to: {args.output_file}")
 
     print("\n" + "=" * 80)
     print("SET THESE IN YOUR .env FILE, THEN PERSIST TO POSTGRESQL:")

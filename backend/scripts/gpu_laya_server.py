@@ -204,7 +204,20 @@ def gnn_warm_start(req: GNNWarmStartRequest):
 
     gnn = HeterogeneousGNNWarmStarter()
     if req.checkpoint_path:
-        gnn.load_checkpoint(req.checkpoint_path)
+        models_root = os.path.realpath(os.getenv("LAYA_MODELS_DIR", "/app/models"))
+        candidate_raw = str(req.checkpoint_path)
+        if "\x00" in candidate_raw or not candidate_raw.endswith(".pt"):
+            raise HTTPException(status_code=400, detail="Invalid checkpoint path.")
+        candidate = os.path.realpath(
+            candidate_raw if os.path.isabs(candidate_raw) else os.path.join(models_root, candidate_raw)
+        )
+        try:
+            inside = os.path.commonpath([models_root, candidate]) == models_root
+        except ValueError:
+            inside = False
+        if not inside:
+            raise HTTPException(status_code=400, detail="Checkpoint path must reside within LAYA_MODELS_DIR.")
+        gnn.load_checkpoint(candidate, allowed_base_dir=models_root)
     hints = gnn.generate_warm_start_hints(
         sections=req.sections,
         section_subjects=req.section_subjects,
@@ -212,9 +225,15 @@ def gnn_warm_start(req: GNNWarmStartRequest):
         time_slots=req.time_slots,
         confidence_threshold=req.confidence_threshold,
     )
+    raw_status = gnn.policy_status if isinstance(gnn.policy_status, dict) else {}
+    safe_policy_status = {
+        "available": bool(raw_status.get("available", False)),
+        "status": str(raw_status.get("status", "unknown")).split(":", 1)[0],
+        "fallback": str(raw_status.get("fallback", "deterministic_rule_based")),
+    }
     return {
         "hints": hints,
-        "policy_status": gnn.policy_status,
+        "policy_status": safe_policy_status,
         "inference_enabled": gnn._inference_enabled,
         "latency_ms": round((time.perf_counter() - t0) * 1000, 2),
         "device": engine.device,

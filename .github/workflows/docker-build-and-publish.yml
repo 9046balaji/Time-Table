@@ -166,7 +166,7 @@ jobs:
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
-          username: ${{ github.repository_owner }}
+          username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Sign in to Docker Hub (when configured)
@@ -188,7 +188,16 @@ jobs:
           while IFS= read -r target_tag; do
             [ -z "$target_tag" ] && continue
             docker tag "$CANDIDATE_TAG" "$target_tag"
-            docker push "$target_tag"
+            pushed=false
+            for attempt in 1 2 3; do
+              if docker push "$target_tag"; then
+                pushed=true
+                break
+              fi
+              echo "Push attempt ${attempt}/3 failed for ${target_tag}; retrying..."
+              sleep $((attempt * 10))
+            done
+            [ "$pushed" = "true" ] || { echo "Failed to push ${target_tag} after 3 attempts"; exit 1; }
             if [[ "$target_tag" == ghcr.io/* && -z "$GHCR_DIGEST" ]]; then
               GHCR_DIGEST="$(docker inspect --format='{{index .RepoDigests 0}}' "$target_tag" | awk -F@ '{print $2}')"
             fi
