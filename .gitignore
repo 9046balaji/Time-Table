@@ -215,3 +215,7 @@ frontend/coverage/
 .vite/
 junit_*.xml
 data/v7_*.json
+
+# Personal editor configuration (keep .vscode/extensions.json tracked)
+.vscode/settings.json
+.vscode/tasks.json
