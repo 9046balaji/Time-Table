@@ -113,16 +113,18 @@ def _validate_app_password(password: str) -> None:
         )
 
 
-async def _ensure_app_role(connection, app_password: str) -> bool:
-    """Create the restricted runtime login identity with its initial password.
+async def _ensure_app_role(connection, app_password: str | None = None) -> bool:
+    """Create the restricted runtime login identity.
 
     The stamped schema (20261111_tenant_fk_integrity) predates the role-creation
     and password-setting migrations (20261106_phase1c_rls and
-    20261107_phase1d_compatibility). Assign TIMETABLE_APP_PASSWORD only when
-    creating the role for the first time so existing cluster credentials are
-    never silently rotated. Unexpected attributes or memberships fail closed.
+    20261107_phase1d_compatibility). When ``app_password`` is supplied (as in
+    ``_bootstrap()``), assign it only when creating the role for the first time
+    so existing cluster credentials are never silently rotated. Unexpected
+    attributes or memberships fail closed.
     """
-    _validate_app_password(app_password)
+    if app_password is not None:
+        _validate_app_password(app_password)
     role = await connection.fetchrow(
         """SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
                   rolbypassrls, rolinherit, rolreplication, rolconnlimit
@@ -131,10 +133,10 @@ async def _ensure_app_role(connection, app_password: str) -> bool:
     )
     created = role is None
     if created:
+        password_clause = f"PASSWORD '{app_password}' " if app_password is not None else ""
         await connection.execute(
-            "CREATE ROLE timetable_app LOGIN PASSWORD '"
-            + app_password
-            + "' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT NOREPLICATION"
+            f"CREATE ROLE timetable_app LOGIN {password_clause}"
+            "NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT NOREPLICATION"
         )
         role = await connection.fetchrow(
             """SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
