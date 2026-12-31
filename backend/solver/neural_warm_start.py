@@ -181,7 +181,8 @@ class HeterogeneousGNNWarmStarter:
             return False
 
         # Always enforce base-directory containment (fail closed by default).
-        resolved_base = os.path.realpath(allowed_base_dir or os.getenv("LAYA_MODELS_DIR", "/app/models"))
+        base_dir = allowed_base_dir or os.environ.get("LAYA_MODELS_DIR") or "/app/models"
+        resolved_base = os.path.realpath(base_dir)
         resolved_ckpt = os.path.realpath(checkpoint_path)
         if not resolved_ckpt.startswith(resolved_base + os.sep):
             logger.warning("HeterogeneousGNNWarmStarter: rejected checkpoint outside allowed directory")
