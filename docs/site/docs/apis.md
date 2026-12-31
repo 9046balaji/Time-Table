@@ -78,7 +78,7 @@ Use the documented path spelling, including `/timetable` and the shift deletion 
 | Tool | Rule | Count | Disposition |
 | --- | --- | --- | --- |
 | Redocly | `info-license` | 1 | Justified: proprietary SaaS API; no OSS license declared. |
-| Redocly | `no-ambiguous-paths` | 2 | Verified runtime behavior: `/api/v1/solve/jobs/{job_id}`, `/api/v1/solve/{run_id}/abort`, and `/api/v1/solve/{run_id}/status` all have **three** segments after `/api/v1/solve`; FastAPI registers literal `jobs` before parameterized `{run_id}`, and `abort` uses `POST` while `jobs`/`status` use `GET`. Paths retained to preserve client compatibility. |
+| Redocly | `no-ambiguous-paths` | 2 | Verified runtime behavior: `/api/v1/solve/jobs/{job_id}`, `/api/v1/solve/{run_id}/abort`, and `/api/v1/solve/{run_id}/status` all have **two** segments after `/api/v1/solve` (three including `solve`); FastAPI registers literal `jobs` before parameterized `{run_id}`, and `abort` uses `POST` while `jobs`/`status` use `GET`. Paths retained to preserve client compatibility. |
 | Redocly | `operation-4xx-response` | 6 | Probe/webhook routes without declared `4XX` schemas: `/api/v1/agent/substitute/confirm-whatsapp`, `/api/v1/agent/substitute/webhook`, `/api/v1/health`, `/health`, `/ready`, `/ready/jobs`. |
 | Spectral | `info-contact` | 1 | Justified: no approved public support email configured yet. |
 
