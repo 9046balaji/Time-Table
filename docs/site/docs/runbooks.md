@@ -1,77 +1,133 @@
-# Operational Runbooks
+# Incident runbooks
 
-**Verified Revision:** `c0a63915` (`main`), `2026-12-30`
-**Evidence:** `repo://backend/main.py#L204-L270`, `repo://AGENTS.md`, `repo://scripts/validate_diagrams.py`
-**Scope:** Standard read-only diagnostics and isolated verification procedures. No live mutations are authorized by default.
+Record UTC onset, affected scope, correlation identifiers, recent changes and the last known good revision. Use read-only diagnostics first. Only the authorized service owner performs recovery. Page the incident lead immediately for critical events. Escalate other incidents if the first recovery fails or impact spreads.
 
-## Quick Incident Triage Matrix
+See [probe commands](deployment.md#start-and-observe) and [job operations](apis.md). Keep personal data, credentials and raw workbooks out of incident notes.
 
-| Symptom | Signal / Probe | Read-Only Check | Safe Next Action |
-| --- | --- | --- | --- |
-| Backend refuses startup | `"Database schema is behind the backend"` | `(cd backend && alembic heads)` | Verify backup + run migration on isolated clone before authorized live upgrade. |
-| Auth returns `503` | `_redis_client_or_unavailable()` | Check Redis container health & logs | Restore Redis connectivity; never bypass revocation fail-closed check. |
-| Cross-tenant or dept `403` | `ensure_department_scope()` / RLS | Verify JWT `institution_id` and `dept_id` membership | Fix user membership/scope; never weaken RLS or trust client tenant IDs. |
-| Stale calendar edit `409` | Optimistic lock / `expected_updated_at` | Re-fetch current version/shift state | Reload latest master data before resubmitting edits. |
-| `mmdc` Chrome launch error | Missing `chrome-headless-shell` | Confirm system Edge/Chrome path | Pass `-p .doc-tools/puppeteer-edge.json` (auto-detected by `scripts/generate_diagrams.py`). |
-| Empty DB `alembic upgrade` fails | `relation "academic_years" does not exist` | Confirm DB is genuinely empty | Use `scripts/bootstrap_fresh_db.py` with `>= 32`-char `TIMETABLE_APP_PASSWORD`. |
+## Backend unavailable
 
-## Runbook 1: Health & Readiness Triage
+**Critical** — Requests fail across users. Escalate to the API owner.
 
-Check liveness and schema readiness probes exposed by `backend/main.py`:
+1. Compare /health with /ready and inspect the first startup error. If only ingress fails, check upstream routing.
+2. Restore the last compatible backend image for a startup regression. Route schema errors to the migration owner.
+3. Verify recovery. Readiness and an authenticated read succeed.
 
-- `GET /health` and `GET /api/v1/health` — Process liveness.
-- `GET /ready` — Dependency readiness (PostgreSQL, Redis, schema parity).
-- `GET /ready/jobs` — Background worker/job readiness.
+## PostgreSQL unavailable
 
-If `vfstr_backend` refuses startup with `"Database schema is behind the backend"`, check Alembic head first (read-only):
+**Critical** — Reads and saves time out. Escalate to the database owner.
 
-```bash
-(cd backend && alembic heads)
-```
+1. Check storage, connection limits and pool waits. Compare a direct approved read with a pooled read.
+2. Stop write retries. Have the database owner restore connectivity or invoke approved failover after fencing the old writer.
+3. Verify recovery. One writer is authoritative and tenant reads return the expected active version.
 
-Never run `alembic upgrade head` against a live database without a verified backup, isolated-clone test, and explicit authorization.
+## Tenant isolation failure
 
-## Runbook 2: Protected Laya Service Safety Check
+**Critical** — Another institution's data appears. Escalate to the security owner.
 
-Before and after any Docker build/restart/network task:
+1. Stop the affected workflow immediately. Preserve restricted request IDs and identify the first incorrect response without copying records.
+2. Contain the route, revoke affected sessions and investigate cache scope and transaction context with security.
+3. Verify recovery. Two distinct tenants pass positive and negative reads and writes under restricted roles. Security authorizes reopening.
 
-```powershell
-docker ps -a --filter name=vfstr_laya --format "{{.ID}} {{.Names}} {{.Status}}"
-```
+## Authentication and Redis failure
 
-Confirm container ID and status remain unchanged. Never stop, recreate, or replace `vfstr_laya_gpu` or `vfstr_laya_cpu`.
+**Critical** — Valid accounts receive widespread denials or 503 responses. Escalate to the identity owner.
 
-## Runbook 3: Isolated Database / Solver Debugging
+1. Compare one affected membership with broker and revocation store health. Distinguish expiry from dependency failure.
+2. Restore approved connectivity. Preserve revocation keys and keep authentication closed until the store is trustworthy.
+3. Verify recovery. A fresh login succeeds and a revoked session fails.
 
-1. Reproduce defects on an isolated PostgreSQL 16 + Redis 7 clone using a custom subnet (`--subnet 10.250.<octet>.0/24`).
-2. Connect as non-privileged role `timetable_app` (no `SUPERUSER` / `BYPASSRLS`).
-3. Verify both positive commit + independent read-back and negative fail-closed rejection (missing context, stale calendar `409`, cross-tenant `403`).
-4. Clean up disposable containers and networks in a `finally` block.
+## Failed migration
 
-## Runbook 4: Offline OpenAPI Export & Breaking-Change Check
+**Critical** — Startup reports missing tables or columns. Escalate to the database owner.
 
-```powershell
-$env:PYTHONNOUSERSITE = '1'
-$env:DATABASE_URL = 'sqlite+aiosqlite:///:memory:'
-$env:ENVIRONMENT = 'development'
-$env:JWT_SECRET_KEY = 'docs-export-ephemeral-not-a-real-secret-key-0123456789'
-python scripts/check_openapi_compat.py <baseline.json> <target.json>
-.doc-tools\node-docs\node_modules\.bin\redocly.cmd lint .doc-tools\openapi.generated.json --format=summary
-```
+1. Compare the database revision with the planned migration. Identify the last successful transaction and capture the first failing statement privately.
+2. Keep writers paused. Reproduce on a restored copy. Apply a reviewed forward fix or recover the backup.
+3. Verify recovery. Expected revision, schema probes and tenant checks pass.
 
-## Runbook 5: Documentation & Diagram Refresh
+## Failed deployment
 
-```bash
-# 1. Refresh project memory index (local SQLite/FTS5 only)
-python .agents/memory/scripts/project_memory.py update
+**Critical** — Errors rise immediately after promotion. Escalate to the release owner.
 
-# 2. Extract architecture & validate diagrams (architecture Python env)
-python scripts/extract_architecture.py
-python scripts/extract_frontend_deps.py
-python scripts/validate_diagrams.py
+1. Compare deployed digests, environment keys and schema compatibility with the prior release.
+2. Stop rollout and follow the [rollback decision](recovery.md#roll-back-a-release).
+3. Verify recovery. Readiness, sign-in and the affected workflow return to baseline.
 
-# 3. Rebuild static docs site
-zensical build --clean -f docs/zensical.toml
-```
+## Database restoration
 
-Back to [Overview](index.md).
+**Critical** — Data loss or corruption makes current state unsafe. Escalate to the database owner.
+
+1. Fence writes and determine the last known valid recovery point. Check archive checksum and role availability.
+2. Follow the [restore rehearsal](recovery.md) on a separate target. Obtain explicit approval for any data loss.
+3. Verify recovery. Reconcile later writes and confirm version, isolation and recovery time before cutover.
+
+## Stuck generation
+
+**High** — Progress stops before a terminal result. Escalate to the scheduler owner.
+
+1. Read the existing job and run status. Compare last progress with worker health and queue age.
+2. For `SUBMITTED_WAITING_FOR_WORKER` check queue consumption. For `RETRY_SCHEDULED` check the next dispatch time. For `RETRY_EXHAUSTED` escalate to the dispatch owner. If running beyond the approved budget, request cancellation and await a terminal state before retrying.
+3. Verify recovery. Only one intended result exists and status matches the persisted version.
+
+## Incomplete timetable
+
+**High** — Required classes or rooms are missing. Escalate to the academic owner.
+
+1. Compare section demand with assigned periods. Trace the first deficit to locks, eligible rooms and consecutive slots.
+2. Keep the draft unpublished. Correct approved inputs with the coordinator and regenerate.
+3. Verify recovery. Coverage matches demand and independent validation accepts the version.
+
+## Celery worker failure
+
+**High** — Queued jobs accumulate. Escalate to the worker owner.
+
+1. Check /ready/jobs and confirm worker subscriptions to celery, solver and notifications. Compare broker connectivity with process health.
+2. Restore the affected worker under change control. Reconcile active tasks before replay.
+3. Verify recovery. Queue age falls and a synthetic task reaches a single terminal result.
+
+## Laya unavailable
+
+**High** — Suggestions fail or use fallback. Escalate to the inference owner.
+
+1. Inspect the recorded fallback reason and selected inference profile. Separate optional inference from core scheduling.
+2. Use manual review where supported. Leave both protected services untouched.
+3. Verify recovery. The operator confirms safe review or the service owner verifies recovery on an approved sample.
+
+## Frontend data missing
+
+**High** — Pages load without expected records. Escalate to the frontend owner.
+
+1. Compare the network response status, selected version and current membership. Check for a recent account switch.
+2. Correct filters or sign in again. Escalate an unexpected foreign response immediately as an isolation incident.
+3. Verify recovery. The intended rows appear after reload and prior-session data stays absent.
+
+## Workbook import failure
+
+**High** — Rows are rejected or remain unchanged. Escalate to the data owner.
+
+1. Check the file type, size, reported row, scope and self-service lock. Determine whether any rows persisted.
+2. Correct a copy or request an authorized unlock. Reconcile saved rows before retrying.
+3. Verify recovery. Reopen affected records and compare accepted and rejected counts with the source.
+
+## Concurrent modification
+
+**Medium** — A save returns a conflict. Escalate to the domain owner.
+
+1. Compare the submitted revision with the current calendar or approved record. Identify intervening edits.
+2. Reload and merge changes with the owner. Submit once against the current revision.
+3. Verify recovery. Both intended changes survive independent read-back.
+
+## Export failure
+
+**Medium** — A file is missing, empty or out of date. Escalate to the reporting owner.
+
+1. Confirm version, filters, permissions and whether the source schedule contains entries.
+2. Regenerate the authorized export. Restrict any incorrectly scoped file and notify security.
+3. Verify recovery. Open the result and compare a sample day and room with the released timetable.
+
+## Documentation build failure
+
+**Low** — A page fails to build or a link breaks. Escalate to the documentation owner.
+
+1. Read the first failed gate and compare the source page with navigation and generated files.
+2. Run [documentation checks](developer-guide.md#maintain-the-handbook) in the locked environment. Keep the previous site available.
+3. Verify recovery. A clean build passes and the page opens from navigation.

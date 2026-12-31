@@ -2,6 +2,7 @@
   "version": "0.2",
   "language": "en",
   "words": [
+    "timegrid",
     "ACSE",
     "actionlint",
     "AFTF",
@@ -34,8 +35,10 @@
     "Kalman",
     "laya",
     "Laya",
+    "linearization",
     "lockfiles",
     "logfire",
+    "logits",
     "lychee",
     "markdownlint",
     "mathcal",

@@ -89,6 +89,7 @@ def _count_tracked_workflows(wf_dir: Path) -> int:
 
 
 def main() -> int:
+    """Check source, site navigation and contract consistency."""
     errors: list[str] = []
 
     arch_path = REPO_ROOT / "docs" / "architecture" / "model" / "architecture.json"
@@ -97,6 +98,19 @@ def main() -> int:
         return 1
     arch = json.loads(_read_text(arch_path))
     summary = arch.get("summary", {})
+
+    if (REPO_ROOT / ".git").exists():
+        import hashlib
+
+        record = json.loads(_read_text(REPO_ROOT / "docs/architecture/evidence/reference-inputs.json"))
+        owners = subprocess.check_output(["git", "ls-files", *record["patterns"]],
+                                         cwd=REPO_ROOT, text=True).splitlines()
+        if set(owners) != {name for name in record["files"] if not name.startswith("docs/")}:
+            errors.append("Reference inputs changed. Run scripts/build_doc_references.py")
+        for name, digest in record["files"].items():
+            file = REPO_ROOT / name
+            if not file.is_file() or hashlib.sha256(file.read_bytes().replace(b"\r\n", b"\n")).hexdigest() != digest:
+                errors.append(f"Reference drift at {name}. Run scripts/build_doc_references.py")
 
     # 1. Live filesystem counts vs architecture.json
     app_dir = REPO_ROOT / "frontend" / "src" / "app"
@@ -171,6 +185,22 @@ def main() -> int:
     site_docs_dir = REPO_ROOT / "docs" / "site" / "docs"
     if site_docs_dir.exists():
         md_files.extend(sorted(site_docs_dir.glob("*.md")))
+        pages = {p.name for p in site_docs_dir.glob("*.md")}
+        nav = re.findall(r'"([^"]+\.md)"', _read_text(REPO_ROOT / "docs/zensical.toml"))
+        if sorted(pages) != sorted(nav):
+            errors.append("Site navigation must list every Markdown topic once")
+        contract = json.loads(_read_text(site_docs_dir / "generated/contract.json"))
+        for method, path in re.findall(r"`(GET|POST|PUT|PATCH|DELETE) (/[^\s`]+)`", _read_text(site_docs_dir / "apis.md")):
+            if method.lower() not in contract["paths"].get("/api/v1" + path, {}):
+                errors.append(f"Undocumented API example {method} {path}")
+        for page in pages:
+            content = _read_text(site_docs_dir / page)
+            if "repo://" in content or "node-docs/.bin" in content or ".doc-tools/site/" in content:
+                errors.append(f"Obsolete reference in {page}")
+        workflow_page = _read_text(site_docs_dir / "workflows.md")
+        if len(re.findall(r"^## ", workflow_page, re.M)) != _count_tracked_workflows(REPO_ROOT / ".github/workflows"):
+            errors.append("Regenerate workflow reference")
+
     links_checked = 0
     for md in md_files:
         if md.exists():

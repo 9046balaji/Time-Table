@@ -113,15 +113,16 @@ def _validate_app_password(password: str) -> None:
         )
 
 
-async def _ensure_app_role(connection) -> bool:
-    """Create the restricted runtime login identity without a password.
+async def _ensure_app_role(connection, app_password: str) -> bool:
+    """Create the restricted runtime login identity with its initial password.
 
-    The stamped schema predates the role-creation migrations. The migration
-    chain will assign the supplied test password and reassert privileges; this
-    bootstrap step only creates a no-superuser, no-bypass, no-inherit login so
-    later schema loading/migrations have the expected role name. It never
-    changes an existing cluster role.
+    The stamped schema (20261111_tenant_fk_integrity) predates the role-creation
+    and password-setting migrations (20261106_phase1c_rls and
+    20261107_phase1d_compatibility). Assign TIMETABLE_APP_PASSWORD only when
+    creating the role for the first time so existing cluster credentials are
+    never silently rotated. Unexpected attributes or memberships fail closed.
     """
+    _validate_app_password(app_password)
     role = await connection.fetchrow(
         """SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
                   rolbypassrls, rolinherit, rolreplication, rolconnlimit
@@ -131,8 +132,9 @@ async def _ensure_app_role(connection) -> bool:
     created = role is None
     if created:
         await connection.execute(
-            "CREATE ROLE timetable_app LOGIN NOSUPERUSER NOCREATEDB "
-            "NOCREATEROLE NOBYPASSRLS NOINHERIT NOREPLICATION"
+            "CREATE ROLE timetable_app LOGIN PASSWORD '"
+            + app_password
+            + "' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT NOREPLICATION"
         )
         role = await connection.fetchrow(
             """SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
@@ -197,7 +199,7 @@ def _bootstrap() -> dict:
             # been proven empty. The frozen schema loader repeats this check.
             await _is_empty(connection)
             auth_created = await _ensure_auth_lookup_role(connection)
-            app_created = await _ensure_app_role(connection)
+            app_created = await _ensure_app_role(connection, app_password)
             return {"timetable_auth_lookup": auth_created, "timetable_app": app_created}
         finally:
             await connection.close()
@@ -228,12 +230,25 @@ def _bootstrap() -> dict:
             head_values = [row["version_num"] for row in revisions]
             if sorted(head_values) != sorted(expected_heads):
                 raise RuntimeError(f"Expected Alembic heads {expected_heads}, found {head_values}")
+            app_url = make_url(url).set(
+                drivername="postgresql",
+                username="timetable_app",
+                password=app_password,
+            ).render_as_string(hide_password=False)
+            app_conn = await asyncpg.connect(app_url)
+            try:
+                app_login_user = await app_conn.fetchval("SELECT current_user")
+                if app_login_user != "timetable_app":
+                    raise RuntimeError(f"Expected timetable_app login identity, got {app_login_user!r}")
+            finally:
+                await app_conn.close()
             return {
                 "database": (await connection.fetchval("SELECT current_database()")),
                 "baseline_revision": SOURCE_REVISION,
                 "alembic_revisions": [row["version_num"] for row in revisions],
                 "baseline_sha256": BASELINE_SHA256,
                 "baseline_roles_created": roles_created,
+                "app_role_login_verified": True,
                 "manifest_object_groups": {key: len(value) for key, value in expected["objects"].items()},
                 "head_count": len(head_values),
                 "status": "upgraded_to_head" if head_values else "missing_revision",

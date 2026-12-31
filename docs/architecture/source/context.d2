@@ -1,0 +1,16 @@
+direction: down
+people: Administrators, coordinators, faculty and students
+web: Next.js application
+api: FastAPI
+db: PostgreSQL
+queue: Redis
+worker: Celery worker
+ai: Optional inference
+people -> web: review and submit
+web -> api: authenticated HTTP
+api -> db: scoped queries
+api -> queue: dispatch work
+queue -> worker: queued task
+worker -> db: read inputs and store results
+api -> ai: request decision support
+db.style.fill: "#c7f4d8"

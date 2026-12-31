@@ -1,35 +1,45 @@
-# Database Architecture & Multi-Tenancy
+# Academic data and tenant boundaries
 
-**Evidence:** `repo://backend/app/core/database.py#L174-L206`, `repo://docs/architecture/evidence/db_schema_summary.json#L1-L40`
-**Scope:** Static ORM metadata summary, Alembic revision chain check, and RLS context inspection. Live PostgreSQL was not mutated or queried.
+An institution owns academic and physical resources. Departments and programmes organize teaching. Branches and sections identify cohorts within an academic context. Section subjects describe demand. Faculty and rooms supply resources. A timetable version groups the resulting allocations across time slots.
 
-## Schema & Migration Status
+[Open the core relationship diagram](generated/domain.svg) or look up a key in the [data dictionary](dictionary.md). Boxes represent tables. Crow's feet mark the many side of a relationship. The core view omits repetitive institution links to keep academic relationships readable.
 
-- SQLAlchemy model modules: **44** in `backend/app/models/` (excluding `__init__.py`)
-- Alembic migration scripts: **66** in `backend/alembic/versions/`
-- Verified single Alembic head (`alembic heads`, 2026-12-30): **`20261229_solver_execution`**
-- ORM metadata inventory (`docs/architecture/evidence/db_schema_summary.json`, refreshed `2026-12-30`): **78** total tables, **77** tenant-scoped (`institution_id`), **1** root non-tenant table (`institutions`), **342** per-column FK references.
-- Live isolated PostgreSQL 16 catalog (bootstrapped via `scripts/bootstrap_fresh_db.py` → `20261229_solver_execution`, `2026-12-30`): **80** public base tables (**78** with `RLS_ENABLED` and `FORCE ROW LEVEL SECURITY`, **82** `pg_policies`, only `alembic_version` and `institutions` non-forced), **226** distinct PG FK constraints (composite FKs count as 1 constraint in PG vs per-column in SQLAlchemy metadata).
-- Core ERD (`docs/architecture/source/database_erd_core.mmd`, refreshed `2026-12-30`): **21** core tables, **79** foreign-key relations.
+## Scope each transaction
 
-> **Fresh DB bootstrap requirement:** Running `alembic upgrade head` against a completely empty DB fails because early tables precede the Alembic baseline. Always initialize empty databases via `scripts/bootstrap_fresh_db.py` (loads SHA-256-verified baseline `20261111_tenant_fk_integrity`, provisions least-privilege `timetable_auth_lookup` and `timetable_app` roles requiring a >= 32-char ASCII alphanumeric `TIMETABLE_APP_PASSWORD`, stamps baseline, and runs `alembic upgrade head`).
+Authenticate through the restricted identity path before opening a tenant session. The application role should have no superuser or row security bypass privileges. Transaction-local context prevents a pooled connection from carrying its previous tenant into another request. A background task must establish its own context.
 
-## Tenant Isolation & RLS Context
+Use institution-aware foreign keys and uniqueness constraints as well as row policies. A visible parent ID alone does not authorize a relationship. Test a cross-institution reference and a missing context with the unprivileged role. Administrative migration access cannot prove tenant isolation.
 
-In `backend/app/core/database.py`:
+## Schema lifecycle
 
-- Tracks tenant scope using `current_institution_id()`, `set_current_institution_id()`, and `reset_current_institution_id()`.
-- Sets transaction-local PostgreSQL GUC via `SELECT set_config('app.current_institution_id', :tenant_id, true)`.
-- Uses `SET LOCAL lock_timeout = '5s';` on guarded DDL/setup paths.
-- Tenant isolation must be verified with a non-privileged role (`timetable_app`, without `SUPERUSER`/`BYPASSRLS`).
+Use the [fresh database procedure](deployment.md) for empty databases. Model creation alone omits migration-defined policies, functions, grants and triggers. For upgrades, compare the current revision with the migration chain on a restored copy first.
 
-## Core Table Groups
+The dictionary counts ORM tables and exposes individual column targets. A PostgreSQL catalog also includes migration-managed objects such as the Alembic version table. Count a composite foreign key once in a constraint query. Compare table names and constraint definitions before drawing conclusions from totals.
 
-The 21 core ERD tables tracked in `db_schema_summary.json` span:
+## PostgreSQL 16 catalogue reconciliation
 
-- **Hierarchy:** `institutions`, `campuses`, `departments`, `programs`, `academic_years`, `branches`, `sections`
-- **Curriculum & Resources:** `subjects`, `section_subjects`, `faculty`, `rooms`, `time_slots`
-- **Scheduling & Runs:** `timetable_versions`, `timetable_entries`, `timetable_entry_faculty`, `solve_jobs`, `solver_runs`
-- **Governance & Users:** `users`, `self_service_submissions`, `substitute_offers`, `audit_logs`
+Verified on an isolated disposable PostgreSQL `16.14` database bootstrapped to Alembic head `20261229_solver_execution` (2026-12-31):
 
-Back to [Overview](index.md).
+| Catalogue object | Count | Reconciliation notes |
+| --- | --- | --- |
+| Public tables (PostgreSQL) | 80 | Matches all 78 ORM tables plus 2 migration-only tables. |
+| SQLAlchemy ORM tables | 78 | Zero ORM tables missing from PostgreSQL. |
+| Migration-only tables | 2 | `alembic_version`, `export_profile_sections_unmigrated`. |
+| Tables with `ENABLE` + `FORCE ROW LEVEL SECURITY` | 78 | Only `alembic_version` and `institutions` are non-forced. |
+| RLS policies (`pg_policies`) | 82 | Tenant-scoped via `app.current_institution_id`. |
+| Foreign-key constraints (PostgreSQL) | 226 | Composite FKs count once (vs 342 column-level FK edges in ORM dict). |
+| Non-internal triggers | 70 | Includes immutability, no-truncate, and source-revision triggers. |
+| Public functions | 31 | 10 `SECURITY DEFINER` (`resolve_login_user`, `provision_institution`, `claim_due_solve_dispatches`, `finish_solve_dispatch`, `lock_timetable_output_write`, `bump_institution_source_revision`, `poll_due_analytics_report_tenants`, `set_institution_active`, `set_institution_logo_url`, `update_institution_metadata`). |
+| Views (public) | 4 | `v_current_timetable_grid`, `mv_current_timetable_grid`, `pg_stat_statements`, `pg_stat_statements_info`. |
+| Extensions | 2 | `pg_stat_statements 1.10`, `plpgsql 1.0`. |
+| Restricted `timetable_*` roles | 8 | All `NOSUPERUSER`, `NOBYPASSRLS`, `NOINHERIT`, `NOCREATEDB`, `NOCREATEROLE`; only `timetable_app` has `LOGIN` (308 table privileges; `timetable_metadata_writer` has 1). |
+
+**Isolated two-institution RLS & `SECURITY DEFINER` verification (2026-12-31):** With `SYNTH_A` (`901`, 6 days, 8 periods) and `SYNTH_B` (`902`, 5 days, 6 periods) under `timetable_app`: unset `app.current_institution_id` returned `0` rows, `901` saw only `ENG`, cross-tenant `UPDATE`/`DELETE` affected `0` rows, and cross-tenant `INSERT` failed with `InsufficientPrivilegeError`. All `10` `SECURITY DEFINER` functions declare explicit `search_path` (`pg_catalog` or `pg_catalog, public`), restricted owners (`postgres`, `timetable_auth_lookup`, `timetable_dispatch_owner`, `timetable_institution_provision`, `timetable_institution_lifecycle`), and zero `PUBLIC` `EXECUTE` grants.
+
+## Diagnose slow reads
+
+For a slow schedule, capture the tenant, version and filter shape without personal values. On a clone, inspect the query plan for scans across unrelated versions. Compare equality filters with leading index columns. Check lock waits and pool saturation before increasing pool limits. Multiply pool capacity by process count when estimating database connections.
+
+## Retain and recover
+
+Distinguish an archived timetable version from a database backup. Restrict workbooks, version snapshots and exports to their approved audience. Apply the institution's retention policy to each copy and record deletion approval. Verify restore and isolation before switching traffic. See [recovery](recovery.md).

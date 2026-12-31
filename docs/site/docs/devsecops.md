@@ -1,41 +1,34 @@
-# DevSecOps, CI/CD & Container Topology
+# Review and release a change
 
-**Evidence:** `repo://.github/workflows/ci.yml#L1-L80`, `repo://.github/workflows/security-scan.yml#L1-L80`, `repo://config/quality/.gitleaks.toml#L1-L50`, `repo://docker-compose.yml`
-**Scope:** Static workflow and Compose inspection (no CI run or container mutation executed).
+Create a focused branch and connect the change to a user-visible outcome. Include migration impact, access restrictions, fallback behavior and documentation in the pull request. Ask the owner of each affected boundary to review it.
 
-## GitHub Actions Workflows (8)
+## Interpret CI
 
-All inspected actions (`actions/checkout`, `actions/setup-python`, `actionlint`, `zizmor`, `hadolint`, `trufflehog`, `structurizr/structurizr`) are pinned by immutable **SHA-256 digest** or commit SHA:
+The [workflow reference](workflows.md) lists tracked triggers, job steps and artifacts. Check branch protection separately. A skipped job supplies no test evidence.
 
-1. `ci.yml` — Workflow lint (`actionlint`), workflow security (`zizmor --offline`), Dockerfile lint (`hadolint`), secret scan (`gitleaks`), lockfile audit, tests.
-2. `security-scan.yml` — `trufflehog:3.99.8` verified secret scan, `bandit==1.9.4` SAST, `pip-audit==2.10.1` (blocking on `backend/requirements.txt` with documented `CVE-2026-137940` exception and on `docker/laya/requirements-laya-patched.txt`).
-3. `codeql.yml` — `CodeQL Advanced` (`actions`, `javascript-typescript`, `python`) with SHA-pinned actions and least-privilege permissions.
-4. `architecture-docs.yml` — Runs `extract_architecture.py`, `validate_diagrams.py`, and pinned Structurizr `validate`/`inspect`.
-5. `advanced-quality.yml`, `docker-build-and-publish.yml`, `ghcr-cleanup.yml`, `nightly-security.yml`, `release-verify.yml`.
+| Workflow | Review and response |
+| --- | --- |
+| Architecture documentation | Regenerate affected references, resolve drift and inspect diagrams. |
+| CI | Reproduce the first failed lint, portability, secret, type or test job and inspect its report. |
+| CodeQL | Trace the reported data flow and review the fix or documented disposition with security. |
+| Security | Check dependency versions and scanner output. Assign remediation and rerun the affected scan. |
+| Docker | Inspect the candidate image scan and CycloneDX inventory. Resolve blocking high or critical findings before publication. |
+| GHCR cleanup | Check retention policy, package permissions and protected digests before retrying registry maintenance. |
 
-## Secret Allowlist Governance
+## Tracked versus local workflows
 
-`config/quality/.gitleaks.toml` extends default rules and narrowly scopes allowlists to caches/logs, two non-secret code constants (`GENERATION_PROVENANCE_KEY`, `leadership_faculty_period_1_2_ban`), and synthetic test fixtures.
+Only the **6** Git-tracked workflows above run in clean checkouts and remote GitHub Actions. Three additional local files exist in `.github/workflows/` but are excluded by `.gitignore`:
 
-## Docker Compose Container Names (10)
+- `advanced-quality.yml` — references `config/quality/requirements-quality-advanced.txt` and `scripts/quality.py advanced-static` (both present locally).
+- `nightly-security.yml` — references `docs/audits/2026-12-21-multi-institution/runtime-v32/current_openapi_v32.json` (**absent from this checkout**).
+- `release-verify.yml` — references `docs/audits/2026-12-21-multi-institution/RELEASE_MANIFEST_V32.json` (**absent from this checkout**).
 
-From `docker-compose.yml`:
+Do not document these local drafts as active CI or enable them until their missing baseline paths are reconciled with the release owner.
 
-- `vfstr_postgres`, `vfstr_redis`, `vfstr_pgbouncer`
-- `vfstr_laya_cpu` (switched from `vfstr_laya_gpu` in commit `e103cc4d`)
-- `vfstr_backend`, `vfstr_celery_worker`, `vfstr_celery_beat`
-- `vfstr_frontend`, `vfstr_nginx`, `vfstr_whatsapp_gateway`
+## Promote an artifact
 
-## Environment Manifest Reconciliation (Key Names Only — Zero Values)
+Rotate disclosed secrets, restrict evidence and investigate use before correcting source. Avoid broad scanner exclusions. Compare resolved dependency versions in the lockfile and verify the tested image digest.
 
-- `.env.example`: **108** keys (`106` matched in Python/TS/Compose; remaining `2` are `DISABLE_STANDALONE` and `NODE_ENV`)
-- `.env` (local, gitignored): **44** keys (`73` example keys absent locally; `9` legacy keys absent from `.env.example`: `COMPOSE_PROFILES`, `DEMO_LOGIN_PASSWORD_HASH`, `DEMO_LOGIN_USERNAME`, `NEXT_PUBLIC_DEMO_PASSWORD`, `NEXT_PUBLIC_DEMO_USERNAME`, `SOLVER_DEFAULT_TIMEOUT`, `SOLVER_MAX_WORKERS`, `VON_DEVICE`, `VON_MODEL_DIR`)
+The [image workflow](https://github.com/9046balaji/Time-Table/blob/main/.github/workflows/docker-build-and-publish.yml) scans a local candidate before publication. Verify the published digest and provenance, especially for multi-platform builds. Check that the scan covers the architecture you plan to run.
 
-## Tracked Tooling Configs & Lockfiles (`config/docs/`)
-
-- `config/docs/requirements-docs.lock.txt` — pinned Python docs env (`zensical==0.1.8`, `pdoc==16.0.0`, `griffe==2.5.0`)
-- `config/docs/package.json` & `package-lock.json` — pinned Node docs env (`0 high`, `0 moderate`, `0 critical`, `4 low` transitive `katex`)
-- `config/docs/cspell.json`, `.markdownlint-cli2.jsonc`, `.vale.ini`, `spectral.yaml`
-- `docs/zensical.toml` & `docs/site/docs/*.md` — tracked authoritative site sources (build output goes to gitignored `.doc-tools/site/`)
-
-Back to [Overview](index.md).
+Record the release commit, image digest, migration head, recovery rehearsal, isolation tests and user acceptance results. Resolve missing evidence with the release owner. Follow [targeted deployment](deployment.md) and retain the previous digest through the observation period. Registry publication alone does not authorize rollout.

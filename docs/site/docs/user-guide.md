@@ -1,43 +1,41 @@
-# User Guide
+# Set up an institution
 
-**Verified Revision:** `c0a63915` (`main`), `2026-12-30`
-**Evidence:** `repo://frontend/src/app/`, `repo://backend/app/api/v1/router.py#L1-L111`
-**Scope:** Route and workflow map grounded in current source code. Browser acceptance varies by institution configuration and release gate status.
+Use an authorized administrator account. Have the academic calendar, department list and teaching policy approved by the institution available. For practice, use a disposable institution with fictional names.
 
-This platform is a configurable, multi-institution SaaS timetable system. Every workflow operates within the authenticated user's `institution_id` tenant scope.
+![Sign in with your assigned institution account](generated/sign-in.png)
 
-## Core Roles
+## Platform administrator
 
-Defined in `backend/app/core/auth.py` (`VALID_INSTITUTIONAL_ROLES`):
+![Platform administrator onboarding view showing two synthetic institutions](generated/roles/role-super-admin.png)
 
-- `SUPER_ADMIN` — Platform-wide administration across institutions.
-- `ADMIN` / `INSTITUTION_ADMIN` — Institution-wide configuration, user management, policies, and scheduling.
-- `HOD` / `DEPT_COORDINATOR` — Department-scoped views, scheduling coordination, and workbook imports (restricted to assigned `dept_id`).
-- `RESOURCE_MANAGER` — Managed resource updates requiring explicit assignments (`require_explicit_assignment_for_rm=True`).
-- `FACULTY` / `STUDENT` — Read and self-service views scoped to their institution and profile.
+1. Open **Onboarding** with a platform administrator session. Check the institution list before creating a record. A short name must be unique.
+2. Register the name and short name. Assign the initial institution administrator through the institution admin account workflow. Keep credentials out of workbooks.
+3. Switch to that institution and check its identity before entering data. Ask the administrator to sign in independently and verify the same institution.
 
-## End-to-End Route & Role Matrix (All 17 App Router Pages)
+If the institution already exists, reconcile the record with the platform owner. Creating another record splits teaching data across two accounts. For automation, use the [institution API](apis.md).
 
-| Workflow Stage | Route | Primary Roles | Key Action |
-| --- | --- | --- | --- |
-| Overview | `/` | All authenticated roles | Inspect dashboard KPIs, clash summary, and active version health. |
-| Institution setup | `/onboarding` | `SUPER_ADMIN`, `ADMIN`, `INSTITUTION_ADMIN` | Configure tenant profile, working days, shifts, and academic year. |
-| Master data | `/configure` | `ADMIN`, `INSTITUTION_ADMIN`, `HOD`, `DEPT_COORDINATOR` (read) | Manage faculty, rooms, subjects, sections, and teaching assignments. |
-| Policy governance | `/academic-policies` | `ADMIN`, `INSTITUTION_ADMIN` | Version, review, and approve governing academic policies. |
-| Constraint rules | `/constraints` | `ADMIN`, `INSTITUTION_ADMIN` (writes) | Configure hard rules vs. soft optimization weights. |
-| Workbook import | `/import` | `ADMIN`, `INSTITUTION_ADMIN`, `DEPT_COORDINATOR` | Upload `.xlsx` source evidence (OOXML guarded; lock-checked). |
-| Generation | `/ai-scheduler` | `ADMIN`, `INSTITUTION_ADMIN`, `DEPT_COORDINATOR` | Launch guided CP-SAT generation via durable solve jobs. |
-| Interactive edit | `/schedule` | `ADMIN`, `INSTITUTION_ADMIN`, `HOD`, `DEPT_COORDINATOR`, `FACULTY`, `STUDENT` | Inspect 6-day / shift grids and validate slot moves. |
-| Multi-agent repair | `/agent` | `ADMIN`, `INSTITUTION_ADMIN`, `DEPT_COORDINATOR` | Run disruption simulations and inspect consensus critiques. |
-| Substitutes | `/substitute` | `ADMIN`, `INSTITUTION_ADMIN`, `HOD`, `DEPT_COORDINATOR` | Dispatch and track substitute faculty offers. |
-| Self-service | `/self-service` | `FACULTY`, `RESOURCE_MANAGER`, admins | Submit drafts isolated from approved snapshots until reviewed. |
-| Analytics | `/analytics` | Admins, `HOD`, `DEPT_COORDINATOR` | Review room utilization, workload, and clash metrics. |
-| Scheduled reports | `/analytics/reports` | Admins, `HOD` | Manage recurring analytical report definitions. |
-| What-if sandbox | `/analytics/scenarios` | Admins, `DEPT_COORDINATOR` | Evaluate counterfactual room/faculty/policy scenarios safely. |
-| Exports | `/export` | Admins, `HOD`, `DEPT_COORDINATOR`, `FACULTY` | Export `.xlsx`, printable PDF, and iCalendar (`.ics`) feeds. |
-| Telemetry | `/telemetry` | Admins, operators | View venue telemetry and API health diagnostics. |
-| Settings | `/settings` | Admins | Inspect runtime health, database diagnostics, and tenant settings. |
+## Institution administrator
 
-All `.xlsx` uploads pass `backend/app/core/workbook_security.py` validation and honor `SelfServiceService.ensure_not_locked(..., for_update=True)`.
+![Institution administrator academic policy approvals view](generated/roles/role-institution-admin.png)
 
-Back to [Overview](index.md).
+![Second synthetic institution isolated view showing 5-day 6-period schedule](generated/roles/institution-b-onboarding.png)
+
+1. Confirm the academic year, timezone and working days. Enter shifts, start times, breaks and period lengths. Compare the first and last teaching periods against the approved calendar.
+2. In **Configure**, add departments, programmes and sections. Associate each section with its academic scope. Check the effective grid for a section in each shift.
+3. Add rooms and faculty before assigning subjects. Include room capacity, laboratory type and who manages each space.
+4. Open **Academic Policies**. Review the applicable policy and its scope with the authorized reviewer. Resolve pending decisions before using the rules for generation.
+5. Return to onboarding and inspect readiness. Clear each blocker in its owning configuration screen. Reload to confirm that the saved values survived.
+
+For a practice check, give one section a two-period laboratory. Confirm that the shift contains a consecutive pair outside breaks and that an eligible room and instructor share that pair. Two free periods separated by lunch may leave the laboratory impossible to place.
+
+## Department head
+
+![Department head analytics view](generated/roles/role-hod.png)
+
+![Admin configuration view](generated/roles/role-admin.png)
+
+1. Confirm your assigned department and term. Compare enrolment with the largest eligible teaching space.
+2. Review teaching assignments with each coordinator. For shared instructors, compare commitments across departments with the institution administrator.
+3. Ask faculty and room managers to [confirm their data](self-service.md). Resolve outstanding changes before handing the term to the [coordinator](scheduling.md).
+
+If records disappear after switching institutions, verify the active account and department. Do not recreate them until the administrator confirms the scope.

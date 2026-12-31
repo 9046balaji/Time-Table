@@ -425,14 +425,26 @@ class ConfigureService:
         return await connection.run_sync(lambda sync_connection: inspect(sync_connection).has_table(table_name))
 
     @staticmethod
+    @staticmethod
     def _room_response(room: Room) -> RoomResponse:
-        """Serialize legacy room rows without allowing duplicate aliases to break reads."""
+        """Serialize legacy room rows without allowing duplicate aliases or legacy types to break reads."""
+        from app.schemas.configure import ROOM_RESPONSE_TYPES
+
         values = {
             field_name: getattr(room, field_name, field.default)
             for field_name, field in RoomResponse.model_fields.items()
         }
         aliases = values.get("aliases") or []
         values["aliases"] = sorted({str(alias).strip().upper() for alias in aliases if str(alias).strip()})
+        raw_type = str(values.get("room_type") or "").strip().lower()
+        if raw_type not in ROOM_RESPONSE_TYPES:
+            logger.warning(
+                "Room id=%s code=%s has non-canonical room_type=%r; returning 'unspecified' on read.",
+                values.get("id"),
+                values.get("code"),
+                values.get("room_type"),
+            )
+            values["room_type"] = "unspecified"
         return RoomResponse.model_validate(values)
 
     # ---------------------------------------------------------

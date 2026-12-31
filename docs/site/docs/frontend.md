@@ -1,42 +1,21 @@
-# Frontend Architecture
+# Browser application
 
-**Evidence:** `repo://frontend/package.json#L1-L49`, `frontend/src/app/**/page.tsx`
-**Scope:** Static source inspection (no browser run executed in this pass).
+The [root layout](https://github.com/9046balaji/Time-Table/blob/main/frontend/src/app/layout.tsx) sets the theme and wraps page content in MotionConfig, AuthGate and AppShell. The shell provides shared navigation. App Router folders under `frontend/src/app` define workflows. Keep browser events, storage and interactive state in client components.
 
-## Pinned Dependencies
+## Follow a data request
 
-From `frontend/package.json`:
+1. A page selects a version, institution context and filters. Keep temporary form edits separate from the last accepted server response.
+2. The [Axios client](https://github.com/9046balaji/Time-Table/blob/main/frontend/src/lib/api.ts) attaches session metadata. Response interceptors compare the request generation with the current session. A delayed response from an earlier login must never repopulate the new session.
+3. The client maintains an in-memory cache and generation counters. Invalidate affected reads after changes. Scope any new cache key to all relevant filters and clear tenant state on a session change. Zustand supports shared client state. PostgreSQL remains authoritative.
 
-- Framework: `next` `16.5.3`, `react` `19.3.1`, `react-dom` `19.3.1`
-- State & data: `zustand` `^4.5.5`, `axios` `^1.23.0`
-- UI & charts: `lucide-react` `^0.446.0`, `recharts` `^2.12.7`, `motion` `^14.14.0`, `tailwindcss` `^3.4.13`
-- Language & tooling: `typescript` `^5.6.2`, `eslint` `9.39.5`, `eslint-config-next` `16.5.3`, `oxlint` `^1.99.0`, `knip` `^6.58.0`
-- Testing: `vitest` `4.1.12`, `@testing-library/react` `^16.3.2`, `@playwright/test` `^1.61.1`, `jsdom` `^31.3.0`
+## Add a page
 
-## Verified App Router Pages (17)
+Create a route folder with `page.tsx`. Reuse the shell, typed API methods and permission checks from the closest workflow. Mirror the same access restriction on the server. Hiding a menu item only changes navigation.
 
-1. `/` — Dashboard
-2. `/academic-policies` — Academic policy approvals
-3. `/agent` — Autonomous agent console
-4. `/ai-scheduler` — Guided AI scheduler wizard
-5. `/analytics` — Visual analytics
-6. `/analytics/reports` — Scheduled analytics reports
-7. `/analytics/scenarios` — What-if scenario sandbox
-8. `/configure` — Master data configuration
-9. `/constraints` — Rules and constraints
-10. `/export` — Multi-format export hub
-11. `/import` — Workbook import
-12. `/onboarding` — Institution onboarding
-13. `/schedule` — Timetable workspace grid
-14. `/self-service` — Self-service submissions
-15. `/settings` — System settings
-16. `/substitute` — Substitute management
-17. `/telemetry` — Telemetry hub
+Show progress while data loads. Distinguish a successful empty result from a forbidden request or failed fetch. Use the route loading and error boundaries for navigation and rendering failures. Handle rejected mutations at the form so the user can retain unsaved edits.
 
-> **Drift note:** `README.md` documents only 8 pages and claims Next.js `14.2`. `PRODUCT.md` also claims Next.js `14`. `docs/architecture/README.md` (2026-12-26) listed 15 pages before `/academic-policies` or recent routes pushed the count to 17.
+Use theme variables from `globals.css` and respect the root reduced-motion setting. Preserve keyboard focus after dialogs close. Label controls, include text for status colors and keep row and period headers available when a wide timetable scrolls.
 
-## Core Library Graph (Refreshed 2026-12-30)
+## Test the transition
 
-Refreshed via `scripts/extract_frontend_deps.py` (`docs/architecture/evidence/frontend_lib_dependencies.json`): `frontend/src/lib/` contains **29** TypeScript modules, **20** internal edges, and **0 circular dependencies**.
-
-Back to [Overview](index.md).
+Run [frontend checks](developer-guide.md). Delay one request, switch accounts and release the old response. Confirm that earlier records never appear. Repeat with a forbidden response, an empty term, narrow viewport, keyboard navigation and reduced motion.

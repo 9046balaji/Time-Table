@@ -1,0 +1,15 @@
+direction: down
+client: Scheduler
+api: Solve API
+worker: Worker
+job: Durable job
+stop: Cooperative stop
+client -> api: submit
+api -> client: 202 accepted
+api -> job: record request
+api -> worker: enqueue via broker
+client -> api: request cancellation
+api -> stop: signal
+stop -> worker: interrupt search
+worker -> job: record outcome
+job -> api: status read

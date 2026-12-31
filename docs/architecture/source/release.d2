@@ -1,0 +1,15 @@
+direction: down
+input: Approved rules and calendar
+solver: CP-SAT candidate
+checks: Coverage, rooms and conflicts
+review: Coordinator review
+publish: Publication service
+active: Active timetable
+input -> solver: build legal choices
+solver -> checks: validate assignments
+checks -> review: complete
+checks -> input: correct rejected inputs
+review -> publish: authorized request
+publish -> active: snapshots and validation pass
+publish -> input: stale source
+active.style.fill: "#c7f4d8"

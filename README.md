@@ -25,7 +25,7 @@
 [Quick Start](#quick-start) ·
 [Documentation](#documentation-map)
 
-> **Verification snapshot (`c0a63915`, 2026-12-30):** All versions, module counts, database metrics, and test outcomes below reflect current source code and executed evidence. Historical institutional baselines and benchmark runs are labeled separately. **Full production readiness and institutional acceptance remain release-gated** — file or class presence does not establish end-to-end certification.
+> **Verification snapshot (2026-12-31):** All versions, module counts, database metrics, and test outcomes below reflect current source code and executed isolated acceptance evidence. Historical institutional baselines and benchmark runs are labeled separately. **Full production readiness and live institutional certification remain release-gated** — file or class presence does not establish production sign-off.
 
 ---
 
@@ -75,23 +75,11 @@ The platform separates edge routing, stateless ASGI request handling, asynchrono
 
 ![System Architecture](docs/architecture/generated/png/system_architecture.png)
 
-### Repository Inventory (Verified at `c0a63915`)
+### Engineering handbook
 
-| Layer | Count | Source Path |
-| --- | ---: | --- |
-| Frontend App Router pages | 17 | `frontend/src/app/**/page.tsx` |
-| Frontend `src/lib` modules | 29 (20 edges, 0 cycles) | `docs/architecture/evidence/frontend_lib_dependencies.json` |
-| Backend API v1 router modules | 29 (excl. `__init__.py` & `router.py`) | `backend/app/api/v1/` |
-| Backend core / service / model modules | 24 / 124 / 44 | `backend/app/{core,services,models}/` |
-| Solver / task / parser modules | 51 / 8 / 6 | `backend/{solver,tasks,parser}/` |
-| Alembic migration files | 66 (single head: `20261229_solver_execution`) | `backend/alembic/versions/` |
-| Database tables (PG16 isolated catalog) | 80 total (78 forced RLS, 82 policies, 226 PG FKs) | `scripts/bootstrap_fresh_db.py` |
-| OpenAPI 3.1.0 paths / operations / tags | 413 / 552 / 33 | Offline export from `backend/main.py` |
-| Docker Compose services | 12 (`10` named containers + `2` profile-gated tasks) | `docker-compose.yml` |
-| GitHub Actions workflows | 5 | `.github/workflows/*.yml` |
-| Backend pytest files | 436 | `backend/tests/**/test_*.py` |
+Start with the [handbook](docs/site/docs/index.md). Use the [architecture inventory](docs/architecture/README.md), [HTTP contract](docs/site/docs/generated/contract.json) and [workflow reference](docs/site/docs/workflows.md) for checkout-specific details.
 
-### Technology Stack (Pinned Manifest Versions)
+### Technology stack and dependency ranges
 
 | Layer | Stack & Verified Versions | Manifest |
 | --- | --- | --- |
@@ -141,7 +129,7 @@ All AI/ML components operate strictly behind deterministic constraint gates and 
 
 - **Authentication & RBAC (`backend/app/core/auth.py`):** Enforces `OAuth2PasswordBearer(auto_error=True)` across 8 `VALID_INSTITUTIONAL_ROLES`: `SUPER_ADMIN`, `ADMIN`, `INSTITUTION_ADMIN`, `RESOURCE_MANAGER`, `DEPT_COORDINATOR`, `HOD`, `FACULTY`, `STUDENT`. `ensure_department_scope()` fails closed (`403`) on missing/mismatched `dept_id`; `RESOURCE_MANAGER` writes require explicit assignment (`require_explicit_assignment_for_rm=True`).
 - **Redis 7 session revocation:** Stores SHA-256 digests under `auth:session-revocation:v1:{token,user}:<digest>`. Fails closed with `503` when Redis is unavailable, and enforces `issued_at_ms <= int(user_revoked_at)` so same-millisecond tokens are rejected.
-- **PostgreSQL forced RLS (`backend/app/core/database.py`):** Binds transaction-local `app.current_institution_id` via `set_config(..., true)`. Verified on an isolated PG16 instance bootstrapped via `scripts/bootstrap_fresh_db.py`: **80** public tables, **78** with `ENABLE` + `FORCE ROW LEVEL SECURITY`, **82** `pg_policies`, only `alembic_version` and `institutions` non-forced. Under non-privileged `timetable_app` (`NOSUPERUSER NOBYPASSRLS`), unset GUC returned `0` rows, tenant `901` saw only `DA:901`, tenant `902` saw only `DB:902`, and cross-tenant `INSERT` was rejected by RLS.
+- **PostgreSQL forced RLS (`backend/app/core/database.py`):** Binds transaction-local `app.current_institution_id` via `set_config(..., true)`. Verified on an isolated PG16.14 instance bootstrapped via tracked `scripts/p07_postgres_bootstrap.py --bootstrap` (plus admin password assignment post-step; see `docs/site/docs/deployment.md`): **80** public tables (**78** ORM + `alembic_version` + `export_profile_sections_unmigrated`), **78** with `ENABLE` + `FORCE ROW LEVEL SECURITY`, **82** `pg_policies`, **70** triggers, **31** functions (**10** `SECURITY DEFINER`), **226** PostgreSQL FK constraints, and **8** least-privilege `timetable_*` roles (`NOSUPERUSER NOBYPASSRLS NOINHERIT`). Under `timetable_app`, unset GUC returned `0` rows, tenant `901` (`SYNTH_A`) saw only `ENG`, tenant `902` (`SYNTH_B`) saw only `SCI`, and cross-tenant `INSERT` was rejected by RLS.
 - **Workbook upload defense (`backend/app/core/workbook_security.py`):** `validate_xlsx_bytes` / `validate_xlsx_file` guard all import/parser entrypoints against malformed OOXML, traversal, encryption, and ZIP-bomb payloads.
 - **Self-service & edit locking:** Bulk/import update paths enforce `SelfServiceService.ensure_not_locked(..., for_update=True)` and lock parent `Faculty`/`Room` rows before transitioning submissions.
 - **Compensating control (`CVE-2026-137940`):** `backend/app/core/security_mitigations.py` disables `PIL.ImageMath.{eval,unsafe_eval,lambda_eval}` idempotently across entrypoints until an upstream patched Pillow release is published.
@@ -171,12 +159,12 @@ Additional profile-gated Compose tasks run under `profiles: ["migration"]` and `
 
 ### CI/CD & Security Scanners (`.github/workflows/`)
 
-Six tracked workflows automate quality, security, builds, and documentation (actions pinned by commit SHA or immutable digest):
+Tracked workflows automate quality, security, builds, and documentation (actions pinned by commit SHA or immutable digest):
 
 - **`ci.yml`** — `actionlint`, `zizmor --offline`, `hadolint`, `gitleaks`, lockfile audits, `ruff==0.6.9`, `mypy==1.11.0`, `bandit==1.9.4`, sharded offline `pytest`, PG/Redis crash-recovery tests.
 - **`codeql.yml`** — `CodeQL Advanced` static security analysis (`actions`, `javascript-typescript`, `python`).
 - **`security-scan.yml`** — `trufflehog:3.99.8`, `bandit==1.9.4`, `pip-audit==2.10.1` (blocking on `backend/requirements.txt` with documented `CVE-2026-137940` exception and on `docker/laya/requirements-laya-patched.txt`).
-- **`architecture-docs.yml`** — Runs `verify_docs.py` (first, before extraction), `test_verify_docs.py`, `validate_diagrams.py`, `test_architecture_validation.py`, Zensical build, `markdownlint-cli2`, `cspell`, and pinned Structurizr `validate`/`inspect`.
+- **`architecture-docs.yml`** — Runs `verify_docs.py` (first, before extraction), `test_verify_docs.py`, `validate_diagrams.py`, `test_architecture_validation.py`, Zensical build, `markdownlint-cli2`, `cspell`, `redocly lint`, `spectral lint`, and pinned Structurizr `validate`/`inspect`.
 - **`docker-build-and-publish.yml`** — Builds, scans, and publishes container images with SBOM/attestations.
 - **`ghcr-cleanup.yml`** — Cleans up old GHCR image tags.
 
@@ -203,7 +191,7 @@ Six tracked workflows automate quality, security, builds, and documentation (act
 | Naive Global Re-Solve (30s) | MON LAB 2 Outage (12 sec) | 0.0% | `UNKNOWN` | `37.648s` | `492` | `0` | Failed to recover within cap |
 | **Localized LNS Repair (15s)** | **MON LAB 2 Outage (12 sec)** | **100.0%** | **`OPTIMAL`** | **`0.0095s`** | **`0`** | **`2,145`** | **`0.48%` disruption, `0.0%` optimality gap** |
 
-### Latest Executed Verification Summary (`c0a63915`, 2026-12-30)
+### Latest Executed Verification Summary (2026-12-31)
 
 | Suite | Result | Notes |
 | --- | --- | --- |
@@ -258,12 +246,12 @@ Key URLs (via `vfstr_nginx`):
 
 ### 2. Initialize an Empty PostgreSQL Database
 
-Raw `alembic upgrade head` fails on a completely empty database because early migrations precede the frozen baseline. Use `scripts/bootstrap_fresh_db.py` (refuses non-empty databases and requires a `>= 32`-char ASCII alphanumeric `TIMETABLE_APP_PASSWORD`):
+Raw `alembic upgrade head` fails on a completely empty database because early migrations precede the frozen baseline. Use the tracked guarded helper `scripts/p07_postgres_bootstrap.py --bootstrap` against an empty disposable PostgreSQL 16 database named `p07_fresh_<12 hex>` on loopback port `15433` (assigns `TIMETABLE_APP_PASSWORD` on fresh role creation and verifies `timetable_app` login automatically):
 
 ```bash
-DATABASE_URL="postgresql+asyncpg://<admin_url>" \
+P07_BOOTSTRAP_DATABASE_URL="postgresql+asyncpg://<admin_url>/p07_fresh_a1b2c3d4e5f6" \
 TIMETABLE_APP_PASSWORD="<32+_char_random_alphanumeric>" \
-python scripts/bootstrap_fresh_db.py
+python scripts/p07_postgres_bootstrap.py --bootstrap
 ```
 
 ### 3. Run Targeted Tests & Quality Checks
@@ -319,11 +307,11 @@ Time_Table/
 ├── config/docs/                 # Tracked doc linters, dictionaries, and lockfiles
 ├── docs/
 │   ├── zensical.toml            # Diátaxis + arc42 + C4 documentation site config
-│   ├── site/docs/               # 14 source-grounded engineering docs + assets/
+│   ├── site/docs/               # 20 source-grounded engineering docs + generated/
 │   ├── architecture/            # Structurizr DSL, Draw.io, Mermaid, D2, PlantUML, DOT, ERD
 │   └── review1_evidence/        # Benchmarks, screenshots, and audit evidence
 ├── scripts/                     # Bootstrap, architecture, OpenAPI, drift, quality scripts
-├── .github/workflows/           # 5 SHA-pinned CI/CD, security, and docs workflows
+├── .github/workflows/           # Tracked CI/CD, security, and docs workflows
 ├── docker-compose.yml           # Local/self-hosted multi-service topology
 ├── docker-compose.prod.yml      # Production Compose manifest (explicit secrets required)
 └── RELEASE_CHECKLIST.md         # Pre-freeze, SBOM/Trivy, clone, and sign-off gates
