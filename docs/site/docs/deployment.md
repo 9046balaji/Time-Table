@@ -38,11 +38,11 @@ Remove temporary secret material. If the institution cannot be resolved, verify 
 
 | Capability | Status (2026-12-31) | Notes |
 | --- | --- | --- |
-| Clean bootstrap (`p07_postgres_bootstrap.py`) | Rehearsed (isolated PG16.14) | Single head `20261229_solver_execution`; populated-DB refusal passed; `timetable_app` password post-step required. |
-| Super-admin provisioning CLI | Rehearsed (isolated PG16.14) | `provision_accounts.py super-admin` succeeded under `timetable_app`. |
-| Backup and restore (`pg_dump`/`pg_restore`) | Rehearsed (isolated PG16.14) | Exact schema, row, trigger, policy and RLS parity verified; see [recovery](recovery.md). |
+| Clean bootstrap (`p07_postgres_bootstrap.py`) | Rehearsed (isolated PG16.14) | Single head `20261229_solver_execution`; `TIMETABLE_APP_PASSWORD` assigned on fresh role creation only and login verified (`app_role_login_verified: true`); populated-DB refusal passed (`exit 2`). |
+| Super-admin provisioning CLI | Rehearsed (isolated PG16.14) | `provision_accounts.py super-admin` succeeded under `timetable_app` against an active institution record. |
+| Backup and restore (`pg_dump`/`pg_restore`) | Rehearsed (isolated PG16.14) | `80/80` table row-count parity (`0` mismatches across 10 populated tables) and post-restore RLS CRUD checks passed; see [recovery](recovery.md). |
+| Redis failure & Celery worker restart | Rehearsed (isolated) | Redis stop returned `503` on `/api/v1/auth/me` and recovered to `200`; Celery worker kill/restart preserved Redis `PONG` and recovered `inspect ping` → `pong`. Mid-solve interrupted-job replay remains open. |
 | Production SLOs, RPO/RTO targets, on-call | Undefined (operator decision) | Do not fabricate targets; formalize with the service owner before production certification. |
-| Redis failure & worker recovery drills | Pending isolated chaos run | Documented in [runbooks](runbooks.md); requires separate fault-injection acceptance. |
 
 ## Start and observe
 
