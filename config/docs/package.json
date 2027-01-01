@@ -8,5 +8,8 @@
     "@stoplight/spectral-cli": "6.17.1",
     "cspell": "10.7.0",
     "markdownlint-cli2": "0.25.0"
+  },
+  "overrides": {
+    "katex": "0.18.2"
   }
 }
