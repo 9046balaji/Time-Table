@@ -569,7 +569,10 @@ def test_canonical_calendar_uses_snapshot_timezone_times_and_stable_uid_only():
     assert "DTSTART;TZID=America/New_York:20261101T091500" in first
     assert "DTEND;TZID=America/New_York:20261101T101500" in first
     assert "RRULE:FREQ=WEEKLY;BYDAY=SU;UNTIL=20261202T045959Z" in first
-    assert "20261005" not in first and "20270101" not in first
+    non_dtstamp = "\n".join(
+        line for line in first.splitlines() if not line.startswith("DTSTAMP:")
+    )
+    assert "20261005" not in non_dtstamp and "20270101" not in non_dtstamp
     assert "EXDATE" not in first  # no holiday authority exists in this contract
     assert [line for line in first.splitlines() if line.startswith("UID:")] == [
         line for line in second.splitlines() if line.startswith("UID:")

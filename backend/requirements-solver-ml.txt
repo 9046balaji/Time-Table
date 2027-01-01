@@ -2,6 +2,7 @@
 # images intentionally install only backend/pyproject.toml default groups.
 # Remediated CVE-2025-32434 (CRITICAL) & CVE-2026-24747 (HIGH): locked CPU-only build.
 # Resolved for Python 3.11 compatibility (networkx 3.7 requires >=3.12).
+# Security floor: setuptools==84.1.0 (fixes CVE-2025-47273, CVE-2026-59890, GHSA-xmj3-9gf7-h52w).
 --extra-index-url https://download.pytorch.org/whl/cpu
 torch==2.16.0+cpu
 filelock==4.6.2
